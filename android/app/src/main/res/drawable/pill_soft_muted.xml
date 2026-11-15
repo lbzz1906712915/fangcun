@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 状态胶囊·中性关闭态（如"签到已关闭"）：muted 实底，与 pill_soft_green/gold 同规格 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <solid android:color="#2191A2AF"/>
+    <corners android:radius="8dp"/>
+</shape>

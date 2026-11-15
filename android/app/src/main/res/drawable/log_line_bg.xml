@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 日志行容器（草稿 .logline）：左侧 2dp 边线 + 12dp 文字缩进 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:gravity="left">
+        <shape>
+            <size android:width="2dp"/>
+            <solid android:color="@color/border"/>
+        </shape>
+    </item>
+    <item android:left="2dp">
+        <shape>
+            <solid android:color="#00000000"/>
+        </shape>
+    </item>
+</layer-list>

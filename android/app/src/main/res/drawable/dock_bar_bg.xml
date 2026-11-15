@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 底部导航通栏底（草稿 .dock）：全宽半透明面板，仅顶部 1dp 分隔线 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape>
+            <solid android:color="#F2111111"/>
+        </shape>
+    </item>
+    <item android:gravity="top">
+        <shape>
+            <size android:height="1dp"/>
+            <solid android:color="#66333333"/>
+        </shape>
+    </item>
+</layer-list>

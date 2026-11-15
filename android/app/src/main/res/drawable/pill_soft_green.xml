@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 状态胶囊·运行/正常：green_soft 实底（草稿 .pill.ok） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <solid android:color="#2170DEA7"/>
+    <corners android:radius="8dp"/>
+</shape>

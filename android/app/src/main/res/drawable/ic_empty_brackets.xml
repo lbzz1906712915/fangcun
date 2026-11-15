@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 空态占位的外层大括号：只取图标主体里的两段括号笔画，纯白描边（浅色主题下运行时改成墨色）。
+     viewport 裁到笔画本身（含 44 描边外扩），页面直接按比例摆，不用再放大裁切。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="127dp"
+    android:height="107dp"
+    android:viewportWidth="508"
+    android:viewportHeight="428">
+    <group
+        android:translateX="-258"
+        android:translateY="-278">
+        <path
+            android:pathData="M430,300 H370 A90,90 0 0 0 280,390 V594 A90,90 0 0 0 370,684 H430"
+            android:fillColor="#00000000"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="44"
+            android:strokeLineCap="round" />
+        <path
+            android:pathData="M594,300 H654 A90,90 0 0 1 744,390 V594 A90,90 0 0 1 654,684 H594"
+            android:fillColor="#00000000"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="44"
+            android:strokeLineCap="round" />
+    </group>
+</vector>

@@ -1,0 +1,109 @@
+/*
+ * Markdown 代码块高亮：把 highlight.js 的 token 类映射到 pierre 主题的色值。
+ * 色值由 App.css 里的 --代码-* 变量提供（深浅两套），这里只管分工。
+ */
+
+.hljs {
+  color: var(--代码-正文);
+  background: transparent;
+}
+
+.hljs-comment,
+.hljs-quote {
+  color: var(--代码-注释);
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal,
+.hljs-doctag,
+.hljs-meta,
+.hljs-section {
+  color: var(--代码-关键字);
+}
+
+.hljs-string,
+.hljs-regexp,
+.hljs-addition,
+.hljs-template-tag {
+  color: var(--代码-字符串);
+}
+
+.hljs-number,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-link {
+  color: var(--代码-数字);
+}
+
+.hljs-constant,
+.hljs-attr {
+  color: var(--代码-常量);
+}
+
+.hljs-variable,
+.hljs-template-variable,
+.hljs-property {
+  color: var(--代码-变量);
+}
+
+.hljs-params,
+.hljs-subst {
+  color: var(--代码-参数);
+}
+
+.hljs-title,
+.hljs-title.function_,
+.hljs-function .hljs-title {
+  color: var(--代码-函数);
+}
+
+.hljs-title.class_,
+.hljs-type,
+.hljs-built_in,
+.hljs-selector-class,
+.hljs-selector-id {
+  color: var(--代码-类型);
+}
+
+.hljs-name,
+.hljs-tag,
+.hljs-selector-pseudo {
+  color: var(--代码-标签);
+}
+
+.hljs-attribute,
+.hljs-selector-attr {
+  color: var(--代码-属性);
+}
+
+.hljs-punctuation,
+.hljs-tag .hljs-name {
+  color: var(--代码-标点);
+}
+
+.hljs-operator {
+  color: var(--代码-运算);
+}
+
+.hljs-char.escape_,
+.hljs-subst .hljs-string {
+  color: var(--代码-转义);
+}
+
+.hljs-deletion {
+  color: var(--代码-标签);
+}
+
+.hljs-emphasis {
+  font-style: italic;
+}
+
+.hljs-strong {
+  font-weight: 600;
+}
+
+/* 行内代码跟随正文色，不套语法色 */
+.条.assistant code.hljs {
+  color: inherit;
+}

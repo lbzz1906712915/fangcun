@@ -1,0 +1,27 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 棋盘边框 -->
+    <path
+        android:pathData="M3,3 H21 V21 H3 Z"
+        android:strokeColor="#EAF0F6"
+        android:strokeWidth="1.6"
+        android:fillColor="#00000000"/>
+    <!-- 网格：三横三竖 -->
+    <path
+        android:pathData="M3,9 H21 M3,15 H21 M9,3 V21 M15,3 V21"
+        android:strokeColor="#EAF0F6"
+        android:strokeWidth="1"
+        android:fillColor="#00000000"/>
+    <!-- 两颗棋子（黑白各一）+ 交叉点 -->
+    <path
+        android:pathData="M9,9 m-2.4,0 a2.4,2.4 0 1,1 4.8,0 a2.4,2.4 0 1,1 -4.8,0"
+        android:fillColor="#EAF0F6"/>
+    <path
+        android:pathData="M15,15 m-2.4,0 a2.4,2.4 0 1,1 4.8,0 a2.4,2.4 0 1,1 -4.8,0"
+        android:strokeColor="#EAF0F6"
+        android:strokeWidth="1.4"
+        android:fillColor="#00000000"/>
+</vector>

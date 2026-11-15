@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 模型分组卡背景：选中组（当前会话用着的那个分组）亮蓝底+描边；其余与 bg_card 同形。
+     2026-11-07 用户定：模型页顶部不下架当前模型就看得不够直观，分组卡也要表达"现在用哪组"。 -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_selected="true">
+        <shape android:shape="rectangle">
+            <corners android:radius="14dp"/>
+            <solid android:color="#3383C9F4"/>
+            <stroke android:width="1dp" android:color="#B383C9F4"/>
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="14dp"/>
+            <solid android:color="@color/card"/>
+        </shape>
+    </item>
+</selector>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 内嵌内容块（草稿 .metric/.detail）：card_inner 实底 + border 描边 + 10dp 圆角 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <solid android:color="@color/card_inner"/>
+    
+    <corners android:radius="10dp"/>
+</shape>

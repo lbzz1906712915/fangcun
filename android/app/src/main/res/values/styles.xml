@@ -1,0 +1,26 @@
+<resources>
+ <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+  <!-- 字体照 OpenCode 安卓版：正文用 Inter（内置 res/font/inter.ttf），字距轻微收紧；
+       默认 TextView 样式统一带字距与不额外留字体内边距，和 Compose 那边同一套观感。 -->
+  <item name="android:fontFamily">@font/inter</item><item name="android:windowActionModeOverlay">true</item><item name="android:colorAccent">@color/accent</item><item name="android:navigationBarColor">@color/bg</item><item name="android:statusBarColor">@color/bg</item><item name="android:windowLightStatusBar">false</item><item name="android:windowBackground">@color/bg</item>
+  <item name="android:textViewStyle">@style/GuardText</item>
+ </style>
+ <!-- 全局默认文字：Inter Medium（500）+ -0.01em 字距。
+      OpenCode 的正文是 Medium 而不是 Regular，之前用 400 看着"细一档"就是这里差出来的。 -->
+ <style name="GuardText">
+  <item name="android:fontFamily">@font/inter</item>
+  <item name="android:textFontWeight">500</item>
+  <item name="android:letterSpacing">-0.01</item>
+ </style>
+ <style name="AppDialog" parent="android:style/Theme.Material.Dialog.NoActionBar">
+  <item name="android:windowBackground">@android:color/transparent</item>
+  <item name="android:fontFamily">@font/inter</item>
+  <item name="android:textViewStyle">@style/GuardText</item>
+  <item name="android:colorBackgroundCacheHint">@null</item>
+  <item name="android:backgroundDimEnabled">true</item>
+  <item name="android:backgroundDimAmount">0.62</item>
+  <item name="android:colorAccent">@color/accent</item>
+  <item name="android:windowMinWidthMajor">86%</item>
+  <item name="android:windowMinWidthMinor">86%</item>
+ </style>
+</resources>

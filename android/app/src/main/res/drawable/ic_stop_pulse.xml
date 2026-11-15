@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 聊天停止·单波水纹版（2026-11-07 用户定：单轮脉冲、节奏放慢）：圆形按钮打底、无外框，
+     中心实心红圆收小（r2.6），单道空心波纹从中心小圆扩散到按钮外沿（基准 r10.4、缩放 0.25→1.0），
+     周期 2000ms 一拍，扩散同时淡出、到边正好归零衔接下一拍。
+     水波渐细：波圈靠 group 放大扩散时描边会跟着变粗，path 同相位挂 strokeWidth 反向动画
+     （4.8→0.55）两头对冲——净粗细 1.2→0.55 收细；缩放用 accelerate 略缓起，抵消两直线相乘的
+     中段鼓包，净粗细全程单调递减（1.2→1.17→0.55）。
+     兜底约束（前两稿闪退根因）：alpha/scale 只能挂 <group>；strokeWidth 是 path 官方可动画属性。
+     AnimatedVectorDrawable 循环驱动，流式开始时 start()，切回发送图标即自然停。 -->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt">
+    <aapt:attr name="android:drawable">
+        <vector
+            android:width="24dp"
+            android:height="24dp"
+            android:viewportWidth="24"
+            android:viewportHeight="24">
+            <!-- 唯一的波：外层管淡出、内层管扩散 -->
+            <group
+                android:name="pulse_fade"
+                android:pivotX="12"
+                android:pivotY="12"
+                android:alpha="0">
+                <group
+                    android:name="pulse_grow"
+                    android:pivotX="12"
+                    android:pivotY="12">
+                    <path
+                        android:name="pulse_ring"
+                        android:pathData="M12 12m-10.4 0a10.4 10.4 0 1 0 20.8 0a10.4 10.4 0 1 0 -20.8 0"
+                        android:strokeColor="@color/red"
+                        android:strokeWidth="1.2" />
+                </group>
+            </group>
+            <!-- 中心实心圆（再收小一号） -->
+            <path
+                android:fillColor="@color/red"
+                android:pathData="M12 12m-2.6 0a2.6 2.6 0 1 0 5.2 0a2.6 2.6 0 1 0 -5.2 0" />
+        </vector>
+    </aapt:attr>
+    <target android:name="pulse_fade">
+        <aapt:attr name="android:animation">
+            <objectAnimator
+                android:duration="2000"
+                android:repeatCount="infinite"
+                android:repeatMode="restart"
+                android:interpolator="@interpolator/accel_quart"
+                android:propertyName="alpha"
+                android:valueFrom="0.45"
+                android:valueTo="0" />
+        </aapt:attr>
+    </target>
+    <target android:name="pulse_grow">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator
+                    android:duration="2000"
+                    android:repeatCount="infinite"
+                    android:repeatMode="restart"
+                    android:interpolator="@android:interpolator/accelerate_quad"
+                    android:propertyName="scaleX"
+                    android:valueFrom="0.25"
+                    android:valueTo="1.0" />
+                <objectAnimator
+                    android:duration="2000"
+                    android:repeatCount="infinite"
+                    android:repeatMode="restart"
+                    android:interpolator="@android:interpolator/accelerate_quad"
+                    android:propertyName="scaleY"
+                    android:valueFrom="0.25"
+                    android:valueTo="1.0" />
+            </set>
+        </aapt:attr>
+    </target>
+    <!-- 波纹描边渐细：与扩散同相位，净粗细 ≈ 1.2 → 0.55（数值 = 净值/缩放比例） -->
+    <target android:name="pulse_ring">
+        <aapt:attr name="android:animation">
+            <objectAnimator
+                android:duration="2000"
+                android:repeatCount="infinite"
+                android:repeatMode="restart"
+                android:interpolator="@interpolator/accel_quart"
+                android:propertyName="strokeWidth"
+                android:valueType="floatType"
+                android:valueFrom="4.0"
+                android:valueTo="0.35" />
+        </aapt:attr>
+    </target>
+</animated-vector>

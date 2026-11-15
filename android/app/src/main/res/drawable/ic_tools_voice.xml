@@ -1,0 +1,15 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="22dp" android:height="22dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <!-- 音色试听：喇叭体 + 两道声波（iconfont 自描风格，1.8 描边圆头） -->
+    <path android:pathData="M4,10 H7 L11,6 V18 L7,14 H4 Z"
+        android:strokeColor="#000000" android:strokeWidth="1.8"
+        android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
+    <path android:pathData="M14,9.5 a3.5,3.5 0 0,1 0,5"
+        android:strokeColor="#000000" android:strokeWidth="1.8"
+        android:strokeLineCap="round" android:fillColor="#00000000" />
+    <path android:pathData="M16.5,7 a7,7 0 0,1 0,10"
+        android:strokeColor="#000000" android:strokeWidth="1.8"
+        android:strokeLineCap="round" android:fillColor="#00000000" />
+</vector>

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- t^4 加速曲线（等价系统私有 accelerate_quart）：前半程基本保持、最边缘急剧变化——
+     波纹走完大半程仍清晰，逼近按钮最外沿时透明度和粗细集中崩落。 -->
+<accelerateInterpolator xmlns:android="http://schemas.android.com/apk/res/android"
+    android:factor="2" />

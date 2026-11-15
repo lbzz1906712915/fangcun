@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 模型选择行：选中态重做（2026-11-07 用户定）——左侧亮蓝竖轨 + 加深的选中底色 + 亮蓝勾；
+     未选中是内嵌暗底。顶部常驻当前模型卡已下架，选中态就靠这行自己说话。 -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_selected="true">
+        <shape android:shape="rectangle">
+            <corners android:radius="11dp"/>
+            <solid android:color="#3383C9F4"/>
+            <stroke android:width="1dp" android:color="#B383C9F4"/>
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="11dp"/>
+            <solid android:color="@color/card_inner"/>
+        </shape>
+    </item>
+</selector>

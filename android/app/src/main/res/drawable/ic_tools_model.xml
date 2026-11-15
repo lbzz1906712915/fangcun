@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 模型：CPU 芯片外形 + 四边引脚，描边语言与其它工具图标一致（黑色源色，使用时按主题 tint） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="22dp" android:height="22dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:pathData="M7,4 H17 a2,2 0 0,1 2,2 V18 a2,2 0 0,1 -2,2 H7 a2,2 0 0,1 -2,-2 V6 a2,2 0 0,1 2,-2 Z"
+        android:strokeColor="#000000" android:strokeWidth="1.8"
+        android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
+    <path android:pathData="M9,8 H15 V16 H9 Z"
+        android:strokeColor="#000000" android:strokeWidth="1.6"
+        android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
+    <path android:pathData="M9,2 V4 M12,2 V4 M15,2 V4 M9,20 V22 M12,20 V22 M15,20 V22 M2,9 H4 M2,12 H4 M2,15 H4 M20,9 H22 M20,12 H22 M20,15 H22"
+        android:strokeColor="#000000" android:strokeWidth="1.6"
+        android:strokeLineCap="round" android:fillColor="#00000000" />
+</vector>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 设备组外层面板：手机版草稿 .group（panel 底 + border 描边 + 16dp 圆角） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <solid android:color="@color/panel"/>
+    
+    <corners android:radius="16dp"/>
+</shape>

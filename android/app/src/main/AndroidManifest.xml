@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- 番茄钟：通知 + 前台服务 + 闹铃振动 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- 检查更新：下载安装包走 dataSync 型前台服务（Android 14 起需单独声明） -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 手指跟踪：相机推流 + 指尖标记 -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <!-- H5 工具后台保活：camera 型前台服务（Android 14 起需单独声明） -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+    <application android:theme="@style/AppTheme" android:allowBackup="false" android:usesCleartextTraffic="true" android:label="方寸" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round">
+        <activity
+            android:name=".ui.GuardComposeActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="com.lbzz.servicemanager.action.OPEN_FILE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <!-- 浏览器身份：只声明 http/https + BROWSABLE，系统「默认应用 · 浏览器」
+                 才会把方寸列进候选。设为默认后，别处点链接直接进内置浏览页（App 内打开），
+                 不再弹「用什么打开」。没有这一条，系统连候选都不会给。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+            </intent-filter>
+            <!-- 自荐「我是个浏览器」：部分系统的浏览器清单按 MAIN + APP_BROWSER 去找。
+                 这条不会在桌面多出图标（图标只认 LAUNCHER），只影响系统怎么认这个 App。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.APP_BROWSER" />
+            </intent-filter>
+            <!-- 系统文件器/图库"分享到 AI"：收 Android 标准分享流（单文件 EXTRA_STREAM、
+                 多选 EXTRA_STREAM 列表），收到手里的文件经守护上传到电脑 ~/AI/.tmp/。
+                 分享面板里这一项显示 intent-filter 的 label，App 本体叫"方寸"容易认错，
+                 所以给它单独一个"传到电脑"的名字；SEND_MULTIPLE 也要声明——
+                 多选分享（相册选多张、文件管理器选多个）走的是 SEND_MULTIPLE，
+                 只声明 SEND 时这些入口压根不会把本 App 列进面板。 -->
+            <intent-filter android:label="方寸·传到电脑">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter android:label="方寸·传到电脑">
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+        <service
+            android:name=".PomodoroService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="countdown_timer" />
+        </service>
+        <service
+            android:name=".H5ToolService"
+            android:exported="false"
+            android:foregroundServiceType="camera" />
+        <!-- 检查更新：前台服务挂着通知栏进度，取消按钮也靠它接收 -->
+        <service
+            android:name=".update.UpdateService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+    </application>
+</manifest>

@@ -1,0 +1,593 @@
+package com.lbzz.servicemanager.ui.data
+
+import android.content.Context
+import android.net.Uri
+import android.provider.Settings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * 守护管理面客户端（Compose 版）。
+ *
+ * 口径照抄旧 MainActivity：先局域网地址、失败再走隧道地址；
+ * 每个请求带 X-Android-ID（管理面对非回环来源按设备白名单校验）。
+ */
+object GuardApi {
+    // 顺序即优先级：局域网不通才退到隧道
+    private val bases = listOf("http://192.168.1.65:8888", "http://8.137.213.214:16178")
+
+    @Volatile
+    private var preferred = 0
+
+    @Volatile
+    private var androidId: String = "unknown"
+
+    fun init(context: Context) {
+        androidId = Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown"
+    }
+
+    /**
+     * 返回原始 JSON 字符串；失败抛异常，调用方按"如实文案"展示。
+     *
+     * [readTimeoutMs] 默认 8 秒；手动触发定时任务这类同步等结果的调用要自己放大
+     * （守护侧硬上限 300 秒，短了会把还在跑的任务误报成失败）。
+     */
+    suspend fun raw(
+        path: String,
+        method: String = "GET",
+        body: String? = null,
+        readTimeoutMs: Int = 8000,
+    ): String = withContext(Dispatchers.IO) {
+        // 先把首选地址试一遍，失败换另一个，成功后把首选固定下来
+        val order = listOf(preferred, (preferred + 1) % bases.size)
+        var lastError: Exception? = null
+        for (index in order) {
+            val base = bases[index]
+            try {
+                val result = call("$base$path", method, body, readTimeoutMs)
+                preferred = index
+                return@withContext result
+            } catch (e: Exception) {
+                lastError = e
+            }
+        }
+        throw lastError ?: IllegalStateException("无法连接守护")
+    }
+
+    /**
+     * 取 JSON 并在 IO 线程上解析：`JSONObject(body)` 对模型库/工具清单这类大包是实打实的主线程开销，
+     * 放在调用方上下文里会在打开页面那几帧上抢时间（表现为"刚进来卡一下"）。
+     */
+    suspend fun json(
+        path: String,
+        method: String = "GET",
+        body: String? = null,
+        readTimeoutMs: Int = 8000,
+    ): JSONObject = withContext(Dispatchers.IO) {
+        JSONObject(raw(path, method, body, readTimeoutMs))
+    }
+
+    /**
+     * 原始字节流上传：`POST /api/v1/files/upload?name=<文件名>`，回电脑侧绝对路径。
+     *
+     * 与 [raw] 同一套地址优先级；流式写正文（不把整文件读进内存），
+     * 流式模式必须先写完正文再取响应码，否则服务端在等 Content-Length 时撞 EOF。
+     */
+    suspend fun upload(name: String, file: File): String = withContext(Dispatchers.IO) {
+        val order = listOf(preferred, (preferred + 1) % bases.size)
+        var lastError: Exception? = null
+        for (index in order) {
+            try {
+                val path = sendFile("${bases[index]}/api/v1/files/upload?name=${Uri.encode(name)}", file)
+                preferred = index
+                return@withContext path
+            } catch (e: Exception) {
+                lastError = e
+            }
+        }
+        throw lastError ?: IllegalStateException("无法连接守护")
+    }
+
+    private fun sendFile(url: String, file: File): String {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.requestMethod = "POST"
+        c.connectTimeout = 2500
+        c.readTimeout = 120000
+        c.doOutput = true
+        c.setFixedLengthStreamingMode(file.length())
+        c.setRequestProperty("Content-Type", "application/octet-stream")
+        c.setRequestProperty("Accept", "application/json")
+        c.setRequestProperty("X-Android-ID", androidId)
+        c.outputStream.use { out -> file.inputStream().use { it.copyTo(out, 8192) } }
+        val code = c.responseCode
+        val stream = if (code in 200..299) c.inputStream else c.errorStream
+        val resp = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        if (code in 200..299) {
+            val obj = JSONObject(resp)
+            if (obj.optBoolean("ok")) return obj.optString("path")
+            throw IllegalStateException(obj.optString("message").ifBlank { "上传失败" })
+        }
+        val message = runCatching { JSONObject(resp).optString("message") }.getOrDefault("")
+        throw IllegalStateException(message.ifBlank { "HTTP $code" })
+    }
+
+    /**
+     * 原始字节流下载：`GET /api/v1/files/raw?path=<绝对路径>`，正文写进 [sink]（由调用方关闭）。
+     *
+     * 与 [raw] 同一套地址优先级；非 2xx 抛服务端 message，失败文案如实带回。
+     */
+    suspend fun download(path: String, sink: java.io.OutputStream): Unit = withContext(Dispatchers.IO) {
+        val order = listOf(preferred, (preferred + 1) % bases.size)
+        var lastError: Exception? = null
+        for (index in order) {
+            try {
+                receiveFile("${bases[index]}/api/v1/files/raw?path=${Uri.encode(path)}", sink)
+                preferred = index
+                return@withContext
+            } catch (e: Exception) {
+                lastError = e
+            }
+        }
+        throw lastError ?: IllegalStateException("无法连接守护")
+    }
+
+    private fun receiveFile(url: String, sink: java.io.OutputStream) {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.requestMethod = "GET"
+        c.connectTimeout = 2500
+        c.readTimeout = 120000
+        c.setRequestProperty("X-Android-ID", androidId)
+        try {
+            val code = c.responseCode
+            if (code !in 200..299) {
+                val resp = c.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                val message = runCatching { JSONObject(resp).optString("message") }.getOrDefault("")
+                throw IllegalStateException(message.ifBlank { "HTTP $code" })
+            }
+            c.inputStream.use { it.copyTo(sink, 8192) }
+        } finally {
+            runCatching { c.disconnect() }
+        }
+    }
+
+    /**
+     * 媒体直连地址：工具回包里的音频 url 是相对路径，播放器只认绝对地址。
+     * 与请求同一份优先基址（局域网不通时自然落到隧道地址）。
+     */
+    fun absoluteUrl(path: String): String =
+        if (path.startsWith("http://") || path.startsWith("https://")) path else bases[preferred] + path
+
+    /** 媒体请求也要带 X-Android-ID：管理面对非回环来源按设备白名单校验。 */
+    val deviceId: String get() = androidId
+
+    private fun call(url: String, method: String, body: String?, readTimeoutMs: Int): String {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.requestMethod = method
+        c.connectTimeout = 2500
+        c.readTimeout = readTimeoutMs
+        c.setRequestProperty("Accept", "application/json")
+        c.setRequestProperty("X-Android-ID", androidId)
+        if (body != null) {
+            c.doOutput = true
+            c.setRequestProperty("Content-Type", "application/json")
+            c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        }
+        val code = c.responseCode
+        val stream = if (code in 200..299) c.inputStream else c.errorStream
+        val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
+        if (code in 200..299) return text
+        throw IllegalStateException("HTTP $code")
+    }
+
+    /** /help 里声明过的接口版本号，用于界面标注"接口自述版本"。 */
+    suspend fun helpVersion(): String = runCatching { json("/help").optString("version") }.getOrDefault("")
+
+    /**
+     * SSE 逐行读取：只 emit `data:` 行（心跳注释与 event 行由调用方忽略）。
+     *
+     * 生命周期口径：读超时 25 秒（守护每 15 秒必然写一次 ping，超时＝连接真死了），
+     * 出错就抛给调用方，由调用方带 `since` 重连——这里不做静默换地址，
+     * 因为已经推送过的事件换条连接会重复、丢一条就少一条。
+     */
+    fun sseLines(path: String, onOpen: () -> Unit = {}): Flow<String> = flow {
+        val order = listOf(preferred, (preferred + 1) % bases.size)
+        var lastError: Exception? = null
+        for (index in order) {
+            val conn = URL("${bases[index]}$path").openConnection() as HttpURLConnection
+            var connected = false
+            try {
+                conn.requestMethod = "GET"
+                conn.connectTimeout = 2500
+                conn.readTimeout = 25000
+                conn.setRequestProperty("Accept", "text/event-stream")
+                conn.setRequestProperty("X-Android-ID", androidId)
+                if (conn.responseCode !in 200..299) throw IllegalStateException("HTTP ${conn.responseCode}")
+                connected = true
+                preferred = index
+                // 只是握手成功，不代表业务链路已恢复：交给调用方用真数据（快照/首条事件）
+                // 确认后再撤「正在重连」，别让等待条一闪就没。
+                onOpen()
+                conn.inputStream.bufferedReader().use { reader ->
+                    while (currentCoroutineContext().isActive) {
+                        val line = reader.readLine() ?: throw IllegalStateException("事件流已结束")
+                        if (line.startsWith("data:")) {
+                            emit(line.removePrefix("data:").trim())
+                        }
+                    }
+                }
+                return@flow
+            } catch (e: Exception) {
+                lastError = e
+                // 已经连上过就别换地址重来：重复推送比重连更糟，交给调用方带 seq 续传
+                if (connected) throw e
+            } finally {
+                conn.disconnect()
+            }
+        }
+        throw lastError ?: IllegalStateException("无法连接守护")
+    }.flowOn(Dispatchers.IO)
+
+}
+
+/** /status 的解析结果：只取首页要用的字段，其余页面各自按需解析。 */
+data class GuardService(
+    val id: String,
+    val name: String,
+    val port: Int,
+    val running: Boolean,
+    val healthy: Boolean,
+    val category: String,
+    val lifecycle: String,
+    val giveUp: Boolean,
+    val giveUpReason: String?,
+    /** 守护给的现成详情（巡检节奏 + 最后一轮结果）；没有就退回 [process] · [lifecycle]。 */
+    val detail: String = "",
+    /** 行首短标：守护给了就用（如 ADB / 88FRP），没有按端口或“进程”补。 */
+    val tag: String = "",
+    /** 排班任务支撑的服务：启停落到任务开关上，服务行本身没有 start/stop。 */
+    val taskId: String = "",
+    val process: String = "",
+)
+
+/** Mac 指标：devices[].metrics，缺字段为 null（界面写“不可用”，不拿 0 冒充）。 */
+data class DeviceMetrics(
+    val cpu: Double? = null,
+    val temperature: Double? = null,
+    val memory: Double? = null,
+    val battery: Double? = null,
+    /** 启动盘已用占比（与 Finder 同口径）。 */
+    val disk: Double? = null,
+    /** 开机时长（秒）：界面按天/小时折算，不在这里格式化。 */
+    val uptimeSeconds: Double? = null,
+)
+
+data class GuardDevice(
+    val key: String,
+    val name: String,
+    val statusText: String,
+    val connection: String,
+    val busy: Boolean,
+    val debuggable: Boolean,
+    val self: Boolean,
+    val serial: String,
+    /** 守护还没回话时为 null：界面不拿 false 冒充“离线”。 */
+    val discovered: Boolean? = null,
+    val hint: String = "",
+    val metrics: DeviceMetrics? = null,
+)
+
+data class GuardSnapshot(
+    val version: String,
+    /** 三态：守护没报该字段时为 null，界面不拿默认 false 冒充“关”。 */
+    val autoRelaunch: Boolean?,
+    val services: List<GuardService>,
+    val devices: List<GuardDevice>,
+)
+
+/** 工具执行端点：清单里 `endpoint{method,path}` 原样声明，App 不猜。 */
+data class JsonEndpoint(
+    val method: String,
+    val path: String,
+)
+
+/** 下拉项：`options[]{label,value}`。 */
+data class GuardOption(
+    val label: String,
+    val value: String,
+)
+
+/**
+ * 参数声明：`params[]{key,label,type,default,min,max,step,options[],required}`。
+ *
+ * 控件按 [type] 自动生成（select / slider / text / textarea），缺省按 text 处理——
+ * 与旧外壳 `showToolForm` 的分支口径一致。
+ */
+data class GuardParam(
+    val key: String,
+    val label: String,
+    val type: String,
+    val required: Boolean,
+    val default: String,
+    val min: Double,
+    val max: Double,
+    val step: Double,
+    val options: List<GuardOption>,
+)
+
+/** /api/v1/tools 的一条清单项：核心坞、扩展入口都从这里取，App 不写死条目与顺序。 */
+data class GuardTool(
+    val id: String,
+    val name: String,
+    val description: String,
+    val client: String,
+    val core: Boolean,
+    val dockRow: Int,
+    val icon: String,
+    /** 分组页里的条目（如 stocks）：首页宫格不出现，只在分组页展示。 */
+    val group: String = "",
+    /** 模型入口固定成 Mac 指标下方的长条，不进宫格。 */
+    val homeStrip: Boolean = false,
+    /** 自己成卡的条目（行情卡这类），不占宫格位。 */
+    val homeCard: Boolean = false,
+    /** 走「扩展」同形入口卡的条目（当前是浏览器），不占宫格位。 */
+    val homeEntry: Boolean = false,
+    /** 扩展工具的离线包目录名；非空表示 h5 工具，宫格不出现。 */
+    val h5: String = "",
+    /** 服务端工具的执行端点；App 页面入口/h5/分组入口没有。 */
+    val endpoint: JsonEndpoint? = null,
+    /** 表单参数声明；无参数工具为空（旧外壳直接执行）。 */
+    val params: List<GuardParam> = emptyList(),
+)
+
+fun parseTools(root: JSONObject): List<GuardTool> {
+    val arr = root.optJSONArray("tools") ?: return emptyList()
+    val out = ArrayList<GuardTool>(arr.length())
+    for (i in 0 until arr.length()) {
+        val t = arr.optJSONObject(i) ?: continue
+        val ep = t.optJSONObject("endpoint")
+        out.add(
+            GuardTool(
+                id = t.optString("id"),
+                name = t.optString("name").ifBlank { t.optString("id") },
+                description = t.optString("description"),
+                client = t.optString("client"),
+                core = t.optBoolean("core"),
+                dockRow = t.optInt("dockRow", 1),
+                icon = t.optString("icon"),
+                group = t.optString("group"),
+                homeStrip = t.optBoolean("homeStrip"),
+                homeCard = t.optBoolean("homeCard"),
+                homeEntry = t.optBoolean("homeEntry"),
+                h5 = t.optString("h5"),
+                endpoint = ep?.let {
+                    JsonEndpoint(
+                        method = it.optString("method", "POST").uppercase(),
+                        path = it.optString("path"),
+                    )
+                },
+                params = t.optJSONArray("params").toParamList(),
+            ),
+        )
+    }
+    return out
+}
+
+private fun JSONArray?.toParamList(): List<GuardParam> {
+    if (this == null) return emptyList()
+    val out = ArrayList<GuardParam>(length())
+    for (i in 0 until length()) {
+        val p = optJSONObject(i) ?: continue
+        // 旧外壳读 key；兼容声明里写 name 的条目
+        val key = p.optString("key").ifBlank { p.optString("name") }
+        if (key.isEmpty()) continue
+        val options = ArrayList<GuardOption>()
+        p.optJSONArray("options")?.let { arr ->
+            for (j in 0 until arr.length()) {
+                val o = arr.optJSONObject(j) ?: continue
+                options.add(GuardOption(o.optString("label"), o.optString("value")))
+            }
+        }
+        out.add(
+            GuardParam(
+                key = key,
+                label = p.optString("label").ifBlank { key },
+                type = p.optString("type").ifBlank { "text" },
+                required = p.optBoolean("required"),
+                default = p.optString("default"),
+                min = p.optDouble("min", 0.0),
+                max = p.optDouble("max", 1.0),
+                step = p.optDouble("step", 0.1),
+                options = options,
+            ),
+        )
+    }
+    return out
+}
+
+fun parseStatus(root: JSONObject): GuardSnapshot {
+    val servicesObj = root.optJSONObject("services") ?: JSONObject()
+    val order = root.optJSONArray("servicesOrder") ?: JSONArray()
+    val ordered = ArrayList<GuardService>()
+    // 顺序以 servicesOrder 为准（契约：App 不写死端口/顺序），清单外的按对象自身顺序补在后面
+    for (i in 0 until order.length()) {
+        val id = order.optString(i)
+        servicesObj.optJSONObject(id)?.let { ordered.add(it.toService()) }
+    }
+    val known = ordered.map { it.id }.toHashSet()
+    servicesObj.keys().forEach { key ->
+        if (key !in known) servicesObj.optJSONObject(key)?.let { ordered.add(it.toService()) }
+    }
+
+    val devicesArr = root.optJSONArray("devices") ?: JSONArray()
+    val devices = ArrayList<GuardDevice>()
+    for (i in 0 until devicesArr.length()) {
+        val d = devicesArr.optJSONObject(i) ?: continue
+        devices.add(
+            GuardDevice(
+                key = d.optString("key"),
+                name = d.optString("name"),
+                statusText = d.optString("statusText"),
+                connection = d.optString("connection"),
+                busy = d.optBoolean("busy"),
+                debuggable = d.optBoolean("debuggable"),
+                self = d.optBoolean("self"),
+                serial = d.optString("deviceId").ifBlank { d.optString("serial") },
+                // 旧守护不报 discovered：按“未调试”落实，不许永远假呼吸
+                discovered = if (d.has("discovered")) d.optBoolean("discovered") else null,
+                hint = d.optString("hint"),
+                metrics = d.optJSONObject("metrics")?.toMetrics(),
+            ),
+        )
+    }
+
+    return GuardSnapshot(
+        version = root.optString("version"),
+        autoRelaunch = if (root.has("autoRelaunch") && !root.isNull("autoRelaunch")) {
+            root.optBoolean("autoRelaunch")
+        } else null,
+        services = ordered,
+        devices = devices,
+    )
+}
+
+private fun JSONObject.toMetrics(): DeviceMetrics {
+    fun number(key: String): Double? =
+        if (has(key) && !isNull(key)) optDouble(key) else null
+    return DeviceMetrics(
+        cpu = number("cpuPercent"),
+        temperature = number("temperatureC"),
+        memory = number("memoryPercent"),
+        battery = number("batteryPercent"),
+        disk = number("diskPercent"),
+        uptimeSeconds = number("uptimeSeconds"),
+    )
+}
+
+private fun JSONObject.toService(): GuardService {
+    val heal = optJSONObject("selfHeal")
+    return GuardService(
+        id = optString("id"),
+        name = optString("name"),
+        port = optInt("port"),
+        running = optBoolean("running"),
+        healthy = optBoolean("healthy"),
+        category = optString("category"),
+        lifecycle = optString("lifecycle"),
+        giveUp = heal?.optBoolean("giveUp") ?: false,
+        giveUpReason = heal?.optString("reason")?.takeIf { it.isNotBlank() && it != "null" },
+        detail = optString("detail"),
+        tag = optString("tag"),
+        taskId = optString("taskId"),
+        process = optString("process"),
+    )
+}
+
+/** /api/v1/models 的一个模型（只有 enabled 的算“库里可用”）。 */
+data class GuardModel(
+    val id: String,
+    val name: String,
+    val enabled: Boolean,
+)
+
+/** /api/v1/models 的一个供应商分组。 */
+data class GuardModelGroup(
+    val id: String,
+    val name: String,
+    val models: List<GuardModel>,
+)
+
+/**
+ * 模型清单（GET /api/v1/models）：分组名、当前模型显示名、默认模型都从这里取。
+ * [root] 保留原始回包，页面按需读价格等未建模字段，不为首页再拆一份解析。
+ */
+data class ModelCatalog(
+    val groups: List<GuardModelGroup>,
+    val defaultProvider: String,
+    val defaultModel: String,
+) {
+    /** 库里启用的模型显示名；不在库（已关/已删）返回 null。 */
+    fun modelName(provider: String, model: String): String? {
+        val group = groups.firstOrNull { it.id == provider } ?: return null
+        return group.models.firstOrNull { it.enabled && it.id == model }?.let {
+            it.name.ifBlank { it.id }
+        }
+    }
+
+    fun groupName(provider: String): String =
+        groups.firstOrNull { it.id == provider }?.name?.ifBlank { provider } ?: provider
+
+    /** 旧 ensureChatModelSelection 口径：选择必须落在库里真实存在的模型上。 */
+    fun effectiveSelection(provider: String?, model: String?): Pair<String, String>? {
+        if (provider != null && model != null && modelName(provider, model) != null) {
+            return provider to model
+        }
+        if (defaultProvider.isNotBlank() && defaultModel.isNotBlank() &&
+            modelName(defaultProvider, defaultModel) != null
+        ) {
+            return defaultProvider to defaultModel
+        }
+        return groups.firstNotNullOfOrNull { group ->
+            group.models.firstOrNull { it.enabled }?.let { group.id to it.id }
+        }
+    }
+}
+
+fun parseModels(root: JSONObject): ModelCatalog {
+    val groups = ArrayList<GuardModelGroup>()
+    root.optJSONArray("providers")?.let { arr ->
+        for (i in 0 until arr.length()) {
+            val g = arr.optJSONObject(i) ?: continue
+            val models = ArrayList<GuardModel>()
+            g.optJSONArray("models")?.let { ms ->
+                for (j in 0 until ms.length()) {
+                    val m = ms.optJSONObject(j) ?: continue
+                    models.add(
+                        GuardModel(
+                            id = m.optString("id"),
+                            name = m.optString("name").ifBlank { m.optString("id") },
+                            enabled = m.optBoolean("enabled"),
+                        ),
+                    )
+                }
+            }
+            groups.add(
+                GuardModelGroup(
+                    id = g.optString("id"),
+                    name = g.optString("name").ifBlank { g.optString("id") },
+                    models = models,
+                ),
+            )
+        }
+    }
+    val def = root.optJSONObject("default")
+    return ModelCatalog(
+        groups = groups,
+        defaultProvider = def?.optString("provider").orEmpty(),
+        defaultModel = def?.optString("model").orEmpty(),
+    )
+}
+
+/** 隧道流量（GET /api/v1/tunnel/overview）：首页隧道行只报已用/总量。 */
+data class TunnelUsage(
+    val ok: Boolean,
+    val usedGb: Double,
+    val limitGb: Double,
+    val message: String,
+)
+
+fun parseTunnel(root: JSONObject): TunnelUsage = TunnelUsage(
+    ok = root.optBoolean("ok"),
+    usedGb = root.optDouble("usedGb", 0.0),
+    limitGb = root.optDouble("limitGb", 0.0),
+    message = root.optString("message"),
+)

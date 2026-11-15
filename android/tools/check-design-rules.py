@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""构建前的设计闸门（机械可判，不听解释）。
+
+规则只有四条，全部是正则/清单比对，不依赖人评审：
+
+1. `app/**/ui/**` 里不许裸写颜色 `Color(0x…)`，只能取 `GuardColors`；
+2. `app/**/ui/**` 里不许裸写字号 `13.5.sp`，只能取 `GuardText` 或 `MaterialTheme.typography`；
+3. `ui/feature/**`、`ui/shell/**` 属于 Compose 区，不许 import `android.widget.*` / `android.view.View`
+   （需要原生 View 的东西留在 MainActivity 或自定义 View 层）；
+4. `components` 模块里每个公开 `@Composable` 必须在 `GuardCatalog.kt` 登记，
+   gallery 目录除外（那是组件库自己的展示页，不供页面引用）。
+
+为什么是这四条：AI 写界面最容易失控的三处就是自造颜色、自造字号、绕过共享组件；
+登记表强制"先入库再使用"，让组件库成为约束而不是装饰。
+"""
+import re
+import sys
+import pathlib
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+APP_SRC = ROOT / 'app/src/main/java'
+COMP = ROOT / 'components/src/main/java/com/lbzz/guard/components'
+
+# 设计系统本体：主题/字体/动效/token/登记表本身不要求登记（它们就是被页面引用的基础设施）
+DESIGN_SYSTEM_FILES = {
+    'GuardTheme.kt', 'GuardFonts.kt', 'GuardMotion.kt', 'GuardType.kt',
+    'GuardTokens.kt', 'GuardCatalog.kt',
+}
+
+COLOR = re.compile(r'Color\(0x[0-9A-Fa-f]{6,8}\)')
+FONT_SIZE = re.compile(r'\b\d+(?:\.\d+)?\.sp\b')
+errors = []
+
+
+def rel(path):
+    return path.relative_to(ROOT).as_posix()
+
+
+def check_app():
+    for path in sorted(APP_SRC.rglob('*.kt')):
+        text = path.read_text(encoding='utf-8')
+        in_ui = '/ui/' in rel(path)
+        compose_zone = '/ui/feature/' in rel(path) or '/ui/shell/' in rel(path)
+        for no, line in enumerate(text.splitlines(), 1):
+            code = line.split('//')[0]
+            if in_ui and COLOR.search(code):
+                errors.append(f'{rel(path)}:{no} 裸写颜色，改成 GuardColors.xxx')
+            if in_ui and FONT_SIZE.search(code):
+                errors.append(f'{rel(path)}:{no} 裸写字号，改成 GuardText.xxx 或 MaterialTheme.typography')
+            if compose_zone:
+                stripped = line.strip()
+                if stripped.startswith('import android.widget.') or stripped == 'import android.view.View':
+                    errors.append(f'{rel(path)}:{no} Compose 区引用原生控件，原生 View 留在旧层')
+
+
+def check_catalog():
+    catalog = (COMP / 'GuardCatalog.kt').read_text(encoding='utf-8')
+    for path in sorted(COMP.rglob('*.kt')):
+        if 'gallery' in path.parts or path.name in DESIGN_SYSTEM_FILES:
+            continue
+        lines = path.read_text(encoding='utf-8').splitlines()
+        for no, line in enumerate(lines):
+            if line.strip() != '@Composable':
+                continue
+            for probe in lines[no + 1:no + 4]:
+                match = re.match(r'\s*(private\s+)?fun\s+(\w+)\s*\(', probe)
+                if not match:
+                    continue
+                if match.group(1):
+                    break          # 私有 composable 不要求登记
+                name = match.group(2)
+                if f'"{name}"' not in catalog:
+                    errors.append(
+                        f'{rel(path)}:{no + 2} 组件 {name} 没在 GuardCatalog.kt 登记'
+                        f'（新组件先入库，页面才允许引用）')
+                break
+
+
+def main():
+    check_app()
+    check_catalog()
+    if errors:
+        print('设计闸门未通过：', file=sys.stderr)
+        for item in errors:
+            print(f'  - {item}', file=sys.stderr)
+        print('规则见 components/README.md 与 tools/check-design-rules.py 顶部说明。', file=sys.stderr)
+        return 1
+    print('设计闸门通过：颜色/字号/Compose 区/组件登记四项全过')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

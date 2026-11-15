@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 空态占位的中层内容：两个渐变点和一根输入光标，与 ic_empty_brackets 共用同一套坐标，
+     叠在一起就是完整图标主体。这一层始终保留原来的冰蓝→紫渐变，不跟着主题改色。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="127dp"
+    android:height="107dp"
+    android:viewportWidth="508"
+    android:viewportHeight="428">
+    <group
+        android:translateX="-258"
+        android:translateY="-278">
+        <path android:pathData="M402,492 a30,30 0 1 0 60,0 a30,30 0 1 0 -60,0 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="380"
+                    android:startY="430"
+                    android:endX="620"
+                    android:endY="550">
+                    <item android:offset="0" android:color="#7FDBFF" />
+                    <item android:offset="0.55" android:color="#5AA8FF" />
+                    <item android:offset="1" android:color="#8A6BFF" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path android:pathData="M482,492 a30,30 0 1 0 60,0 a30,30 0 1 0 -60,0 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="380"
+                    android:startY="430"
+                    android:endX="620"
+                    android:endY="550">
+                    <item android:offset="0" android:color="#7FDBFF" />
+                    <item android:offset="0.55" android:color="#5AA8FF" />
+                    <item android:offset="1" android:color="#8A6BFF" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path android:pathData="M591,442 H591 A13,13 0 0 1 604,455 V529 A13,13 0 0 1 591,542 H591 A13,13 0 0 1 578,529 V455 A13,13 0 0 1 591,442 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="380"
+                    android:startY="430"
+                    android:endX="620"
+                    android:endY="550">
+                    <item android:offset="0" android:color="#7FDBFF" />
+                    <item android:offset="0.55" android:color="#5AA8FF" />
+                    <item android:offset="1" android:color="#8A6BFF" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+</vector>

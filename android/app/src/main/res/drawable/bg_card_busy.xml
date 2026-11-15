@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 繁忙卡底：淡红填充（无红框），中性描边保持卡片同构 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <solid android:color="@color/red_soft"/>
+    
+    <corners android:radius="14dp"/>
+</shape>

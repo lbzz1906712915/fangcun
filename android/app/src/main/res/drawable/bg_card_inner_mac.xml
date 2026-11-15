@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 设备卡·本机：与 bg_card_inner 同构，描边用 accent（草稿 .card.mac） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <solid android:color="@color/card"/>
+    
+    <corners android:radius="12dp"/>
+</shape>

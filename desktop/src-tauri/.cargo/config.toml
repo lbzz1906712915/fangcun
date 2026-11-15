@@ -1,0 +1,10 @@
+# 走 rsproxy 镜像，官方源实测只有 ~100KB/s，装 Tauri 依赖要等半小时以上。
+# 这台机器的系统代理 127.0.0.1:7897 对 crates 反而更慢（14KB/s），所以不用代理，直接换镜像源。
+[source.crates-io]
+replace-with = "rsproxy-sparse"
+
+[source.rsproxy-sparse]
+registry = "sparse+https://rsproxy.cn/index/"
+
+[net]
+git-fetch-with-cli = true

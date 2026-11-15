@@ -1,0 +1,260 @@
+package com.lbzz.servicemanager.ui.data
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * 聊天域契约的端侧模型（守护侧实现见 guard/chat_contract.py）。
+ *
+ * 端上不再解析 opencode 的事件形状：守护已经把 `session.status` / `message.part.*`
+ * 归类成 `status|tool|message|question|permission|session|resync`，轮次与工具的动作名也在
+ * 那一侧算好。这里只做三件事——解析、在本地重建状态、把用户操作翻译成现有接口调用。
+ */
+
+data class ChatTool(
+    val id: String,
+    val name: String,
+    val detail: String,
+    val state: String,   // running | done | error
+)
+
+/** 待答提问（一个 requestID 可能带多个小问，先只取第一问 + 扁平选项集合）。 */
+data class ChatQuestion(
+    val requestId: String,
+    val text: String,
+    val options: List<String>,
+    val multiple: Boolean,
+)
+
+data class ChatEvent(
+    val type: String,
+    val seq: Long,
+    val sessionId: String,
+    val turnId: String,
+    val status: String,      // status 事件：busy|idle|retry|error
+    val error: String,
+    val reason: String,
+    val toolId: String,
+    val toolName: String,
+    val detail: String,
+    val partId: String,
+    val part: String,        // message 事件：text|reasoning
+    val delta: String,
+    val requestId: String,
+    val questions: List<ChatQuestion>,
+    val state: String,       // tool: running|done|error；message: start|delta；question: asked|...
+    val action: String,
+)
+
+fun parseChatEvent(root: JSONObject): ChatEvent? {
+    val type = root.optString("type")
+    if (type.isBlank()) return null
+    val requestId = root.optString("requestId")
+    return ChatEvent(
+        type = type,
+        seq = root.optLong("seq"),
+        sessionId = root.optString("sessionId"),
+        turnId = root.optString("turnId"),
+        status = root.optString("status"),
+        error = root.optString("error"),
+        reason = root.optString("reason"),
+        toolId = root.optString("toolId"),
+        toolName = root.optString("name"),
+        detail = root.optString("detail"),
+        partId = root.optString("partId"),
+        part = root.optString("part"),
+        delta = root.optString("delta"),
+        requestId = requestId,
+        questions = parseQuestionPayload(requestId, root.optJSONArray("questions")),
+        state = root.optString("state"),
+        action = root.optString("action"),
+    )
+}
+
+/** 引擎提问的形状：每题 {question|text, header, multiple, options:[{label,description}|"..."]}。 */
+private class Prompt(
+    val text: String,
+    val header: String,
+    val options: List<String>,
+    val multiple: Boolean,
+)
+
+private fun parsePrompts(arr: JSONArray?): List<Prompt> {
+    if (arr == null) return emptyList()
+    val out = ArrayList<Prompt>()
+    for (i in 0 until arr.length()) {
+        val q = arr.optJSONObject(i) ?: continue
+        val text = q.optString("question").ifBlank { q.optString("text") }
+        val options = ArrayList<String>()
+        q.optJSONArray("options")?.let { opts ->
+            for (j in 0 until opts.length()) {
+                val item = opts.opt(j)
+                when (item) {
+                    is JSONObject -> {
+                        val label = item.optString("label").ifBlank { item.optString("value") }
+                        if (label.isNotBlank()) options.add(label)
+                    }
+                    is String -> if (item.isNotBlank()) options.add(item)
+                }
+            }
+        }
+        if (text.isBlank() && options.isEmpty()) continue
+        out.add(Prompt(text, q.optString("header"), options, q.optBoolean("multiple")))
+    }
+    return out
+}
+
+/** 把"一个 requestID 下的多个小问"压成一条可渲染、可作答的提问。 */
+private fun parseQuestionPayload(requestId: String, arr: JSONArray?): List<ChatQuestion> {
+    val prompts = parsePrompts(arr)
+    if (requestId.isBlank() || prompts.isEmpty()) return emptyList()
+    val text = prompts.map { p ->
+        p.text.ifBlank { p.header }
+    }.filter { it.isNotBlank() }.joinToString("\n")
+    return listOf(
+        ChatQuestion(
+            requestId = requestId,
+            text = text.ifBlank { "AI 在等你确认" },
+            options = prompts.flatMap { it.options }.distinct(),
+            multiple = prompts.any { it.multiple },
+        ),
+    )
+}
+
+/** 历史里的待答提问：{sessionID, requestID, questions[]}。 */
+private fun parsePendingEntry(item: JSONObject): ChatQuestion? {
+    val requestId = item.optString("requestID").ifBlank { item.optString("requestId") }
+    return parseQuestionPayload(requestId, item.optJSONArray("questions")).firstOrNull()
+}
+
+/** 会话快照：守护侧此刻的真状态（打开页面/重连先取一次，再用事件流增量维护）。 */
+data class ChatSessionSnapshot(
+    val sessionId: String,
+    val turnId: String,
+    val status: String,
+    val tools: List<ChatTool>,
+)
+
+data class ChatSnapshot(
+    val seq: Long,
+    val sessions: List<ChatSessionSnapshot>,
+    val pending: List<ChatQuestion>,
+)
+
+fun parseChatSnapshot(data: JSONObject): ChatSnapshot {
+    val sessions = ArrayList<ChatSessionSnapshot>()
+    data.optJSONArray("sessions")?.let { arr ->
+        for (i in 0 until arr.length()) {
+            val s = arr.optJSONObject(i) ?: continue
+            val tools = ArrayList<ChatTool>()
+            s.optJSONArray("tools")?.let { ts ->
+                for (j in 0 until ts.length()) {
+                    val t = ts.optJSONObject(j) ?: continue
+                    tools.add(
+                        ChatTool(
+                            id = t.optString("toolId"),
+                            name = t.optString("name"),
+                            detail = t.optString("detail"),
+                            state = t.optString("state"),
+                        ),
+                    )
+                }
+            }
+            sessions.add(
+                ChatSessionSnapshot(
+                    sessionId = s.optString("sessionId"),
+                    turnId = s.optString("turnId"),
+                    status = s.optString("status"),
+                    tools = tools,
+                ),
+            )
+        }
+    }
+    val pending = ArrayList<ChatQuestion>()
+    data.optJSONArray("pending")?.let { arr ->
+        for (i in 0 until arr.length()) {
+            val p = arr.optJSONObject(i) ?: continue
+            parsePendingEntry(p)?.let { pending.add(it) }
+        }
+    }
+    return ChatSnapshot(data.optLong("seq"), sessions, pending)
+}
+
+/** 历史行：role 只有 user/assistant/thought/tool/error/note 这几种（守护侧已归一）。 */
+data class ChatHistoryLine(val role: String, val text: String)
+
+data class ChatHistory(
+    val lines: List<ChatHistoryLine>,
+    val total: Int,
+    val pending: List<ChatQuestion>,
+    val title: String,
+)
+
+fun parseHistory(data: JSONObject): ChatHistory {
+    val lines = ArrayList<ChatHistoryLine>()
+    data.optJSONArray("messages")?.let { arr ->
+        for (i in 0 until arr.length()) {
+            val m = arr.optJSONObject(i) ?: continue
+            val text = m.optString("text")
+            if (text.isBlank()) continue
+            lines.add(ChatHistoryLine(m.optString("role"), text))
+        }
+    }
+    val pending = ArrayList<ChatQuestion>()
+    data.optJSONArray("pendingQuestions")?.let { arr ->
+        for (i in 0 until arr.length()) {
+            val p = arr.optJSONObject(i) ?: continue
+            parsePendingEntry(p)?.let { pending.add(it) }
+        }
+    }
+    val title = data.optJSONObject("session")?.optString("name").orEmpty()
+    return ChatHistory(lines, data.optInt("totalMessages"), pending, title)
+}
+
+/** 聊天域接口的薄封装：所有路径都走管理面，鉴权头由 [GuardApi] 统一加。 */
+object ChatApi {
+    /** 事件流：`since` 给了就从守护的环形缓冲续传，太旧会先收到一条 resync。 */
+    fun events(since: Long?, onConnected: () -> Unit = {}): Flow<ChatEvent> = flow {
+        val query = if (since != null && since > 0) "?since=$since" else ""
+        GuardApi.sseLines("/api/v1/chat/events$query", onOpen = onConnected).collect { line ->
+            val event = runCatching { parseChatEvent(JSONObject(line)) }.getOrNull()
+            if (event != null) emit(event)
+        }
+    }.flowOn(Dispatchers.IO)
+
+    suspend fun snapshot(): ChatSnapshot = withContext(Dispatchers.IO) {
+        parseChatSnapshot(GuardApi.json("/api/v1/chat/snapshot").body())
+    }
+
+    suspend fun abort(sessionId: String) {
+        GuardApi.json("/api/v1/bridge/abort", "POST", JSONObject().put("sessionId", sessionId).toString())
+    }
+
+    suspend fun replyQuestion(requestId: String, answers: List<List<String>>) {
+        val arr = JSONArray()
+        answers.forEach { perQuestion ->
+            val inner = JSONArray()
+            perQuestion.forEach { inner.put(it) }
+            arr.put(inner)
+        }
+        GuardApi.json(
+            "/api/v1/bridge/question/reply", "POST",
+            JSONObject().put("requestID", requestId).put("answers", arr).toString(),
+        )
+    }
+
+    suspend fun rejectQuestion(requestId: String) {
+        GuardApi.json(
+            "/api/v1/bridge/question/reject", "POST",
+            JSONObject().put("requestID", requestId).toString(),
+        )
+    }
+}
+
+/** 信封拆包：管理面统一回 Envelope，data 才是业务体；老接口原样回时退回自身。 */
+fun JSONObject.body(): JSONObject = optJSONObject("data") ?: this

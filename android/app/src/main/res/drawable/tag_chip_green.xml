@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 空闲/在线徽标底：green_soft，与 tag_chip_red 同构（草稿 .tag） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/green_soft"/>
+    <corners android:radius="999dp"/>
+</shape>

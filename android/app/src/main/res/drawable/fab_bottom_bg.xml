@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 聊天页「滚到底部」浮标底：柔和实底圆，不再描边（全站无边框口径）。
+     略带透明，压在新消息上不遮字；阴影交给视图 elevation。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+    <solid android:color="#F21E1E1E" />
+</shape>

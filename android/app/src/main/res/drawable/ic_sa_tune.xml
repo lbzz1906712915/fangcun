@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 晨读语气调试：简约三条滑块（iconfont 简约设置/调音图标风格） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M4,7.4 L11,7.4 A2.2,2.2 0 0 1 15.4,7.4 L20,7.4 A1,1 0 0 1 20,9.2 L15.4,9.2 A2.2,2.2 0 0 1 11,9.2 L4,9.2 A1,1 0 0 1 4,7.4 Z"/>
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M4,14.8 L8.6,14.8 A2.2,2.2 0 0 1 13,14.8 L20,14.8 A1,1 0 0 1 20,16.6 L13,16.6 A2.2,2.2 0 0 1 8.6,16.6 L4,16.6 A1,1 0 0 1 4,14.8 Z"/>
+</vector>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 状态胶囊·停止/异常：red_soft 实底（草稿 .pill.stop） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <solid android:color="#26F06A75"/>
+    <corners android:radius="8dp"/>
+</shape>

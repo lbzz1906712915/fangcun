@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 聊天停止：红圈+红方块铺满整钮（2026-11-06 用户定）。
+     圈外沿=视口边（r10.4 + 半描边1.6 = 12），描边不再被视图裁掉 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M12 12m-10.4 0a10.4 10.4 0 1 0 20.8 0a10.4 10.4 0 1 0 -20.8 0"
+        android:strokeColor="@color/red"
+        android:strokeWidth="3.2" />
+    <path
+        android:pathData="M8.6 8.6h6.8v6.8h-6.8z"
+        android:fillColor="@color/red" />
+</vector>

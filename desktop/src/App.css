@@ -1,0 +1,1468 @@
+:root {
+  --bg: #fbfbfd;
+  --面板: #ffffff;
+  --侧栏: #f4f4f6;
+  --fg: #1c1c1e;
+  --弱: #8a8a8e;
+  --线: rgba(0, 0, 0, 0.09);
+  /* 需要看清的描边（选中标签等）：比 --线 实一档 */
+  --线-强: rgba(0, 0, 0, 0.16);
+  --选中: rgba(127, 127, 127, 0.16);
+  --主色: #0a84ff;
+  --错误: #d93a2b;
+  --气泡: #ececef;
+  --气泡字: #1c1c1e;
+
+  /* 动效：进入/消失用 --缓出（快起慢收），位置与开合用 --缓动 */
+  --缓出: cubic-bezier(0.23, 1, 0.32, 1);
+  --缓动: cubic-bezier(0.77, 0, 0.175, 1);
+
+  /* 目录图标：浅色＝浅灰配白 */
+  --夹-身: #e4e4e9;
+  --夹-盖: #ffffff;
+  --夹-边: rgba(0, 0, 0, 0.16);
+
+  /* 代码配色：取 OpenCode 桌面端 pierre-light 主题 */
+  --代码-底: #ffffff;
+  --代码-正文: #0a0a0a;
+  --代码-行高亮: #dfebff8c;
+  --代码-行号: #737373;
+  --代码-行号亮: #525252;
+  --代码-选区: #009fff2e;
+  --代码-光标: #009fff;
+  --代码-线: #e6e6e6;
+  --代码-注释: #737373;
+  --代码-字符串: #199f43;
+  --代码-数字: #1ca1c7;
+  --代码-常量: #d5a910;
+  --代码-变量: #d47628;
+  --代码-参数: #636363;
+  --代码-关键字: #d32a61;
+  --代码-函数: #693acf;
+  --代码-类型: #a631be;
+  --代码-标点: #636363;
+  --代码-运算: #08c0ef;
+  --代码-标签: #d5512f;
+  --代码-属性: #18a46c;
+  --代码-转义: #16a994;
+}
+
+/* 深色：由 JS 把解析后的主题写到 <html data-theme="dark">，跟随系统也走这里 */
+:root[data-theme="dark"] {
+    --bg: #161618;
+    --面板: #1c1c1f;
+    --侧栏: #141416;
+    --fg: #f2f2f7;
+    --弱: #8d8d92;
+    --线: rgba(255, 255, 255, 0.1);
+    --线-强: rgba(255, 255, 255, 0.28);
+    --选中: rgba(127, 127, 127, 0.24);
+    --错误: #ff6961;
+    --气泡: #2c2c31;
+    --气泡字: #ececf2;
+
+    /* 目录图标：深色＝深灰配黑 */
+    --夹-身: #3b3b42;
+    --夹-盖: #0d0d10;
+    --夹-边: rgba(255, 255, 255, 0.14);
+
+    /* 代码配色：取 OpenCode 桌面端 pierre-dark 主题 */
+    --代码-底: #0a0a0a;
+    --代码-正文: #fafafa;
+    --代码-行高亮: #19283c8c;
+    --代码-行号: #737373;
+    --代码-行号亮: #a3a3a3;
+    --代码-选区: #009fff4d;
+    --代码-光标: #009fff;
+    --代码-线: #1d1d1d;
+    --代码-注释: #737373;
+    --代码-字符串: #5ecc71;
+    --代码-数字: #68cdf2;
+    --代码-常量: #ffd452;
+    --代码-变量: #ffa359;
+    --代码-参数: #a3a3a3;
+    --代码-关键字: #ff678d;
+    --代码-函数: #9d6afb;
+    --代码-类型: #d568ea;
+    --代码-标点: #636363;
+    --代码-运算: #08c0ef;
+    --代码-标签: #ff855e;
+    --代码-属性: #60d199;
+    --代码-转义: #61d5c0;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: -apple-system, "PingFang SC", system-ui, sans-serif;
+  font-size: var(--字号, 13px);
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+/* ---------- 外壳 ---------- */
+
+.框 {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: var(--bg);
+}
+
+/* 顶栏：44px 高，左侧留出红绿灯位置（Overlay 标题栏）；拖动由 JS 调 startDragging */
+.顶栏 {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 44px;
+  padding: 0 12px 0 80px;
+  background: var(--侧栏);
+  border-bottom: 1px solid var(--线);
+}
+
+/* 品牌位现在是 App 图标本身，点它开设置 */
+.品牌钮 {
+  flex: 0 0 auto;
+  color: var(--fg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+
+.品牌钮:hover {
+  background: rgba(127, 127, 127, 0.14);
+}
+
+.方寸标 {
+  display: block;
+  border-radius: 7px;
+}
+
+/* 会话标签横向排布，多了就横向滚，不换行 */
+.会话条 {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 3px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.会话条::-webkit-scrollbar {
+  display: none;
+}
+
+.会话 {
+  flex: 0 0 auto;
+  max-width: 148px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 5px 4px 10px;
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--弱);
+  white-space: nowrap;
+  cursor: default;
+  user-select: none;
+  /* 新增的会话：轻轻淡入一次（位置补位另走 FLIP，见 App.tsx） */
+  animation: 签入 180ms var(--缓出);
+}
+
+@keyframes 签入 {
+  from {
+    opacity: 0;
+  }
+}
+
+.会话:hover {
+  color: var(--fg);
+  background: rgba(127, 127, 127, 0.12);
+}
+
+.会话.选中 {
+  color: var(--fg);
+  background: var(--面板);
+  box-shadow: 0 0 0 1px var(--线-强);
+  font-weight: 500;
+}
+
+/* 深色下每个标签都有一圈能看见的边：未选中的很淡，选中的实一档 */
+:root[data-theme="dark"] .会话 {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+/* 深色下标签底和顶栏只差一档，选中态再把底抬亮一点，1px 描边之外还有块面可认 */
+:root[data-theme="dark"] .会话.选中 {
+  background: #27272c;
+  box-shadow:
+    inset 0 0 0 1px var(--线-强),
+    0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+.会话名 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 正在跑的会话：标签前面的一颗呼吸点。
+   口径照移动端（ChipDot）：直径 6、周期 1.2s 线性往复，缩放 .72→1、透明度 .45→1 */
+.跑点 {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--fg);
+  animation: 跑点呼吸 1.2s linear infinite alternate;
+}
+
+@keyframes 跑点呼吸 {
+  from {
+    transform: scale(0.72);
+    opacity: 0.45;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+/* 关闭按钮：平时让位不显，鼠标一进会话标签就完整亮出来，标签宽度不跳 */
+.关闭 {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  color: var(--弱);
+  opacity: 0;
+  cursor: pointer;
+  transition:
+    opacity 0.1s ease,
+    background 0.1s ease,
+    color 0.1s ease;
+}
+
+.会话:hover .关闭,
+.会话:focus-within .关闭 {
+  opacity: 1;
+}
+
+.关闭:hover {
+  color: var(--fg);
+  background: rgba(127, 127, 127, 0.26);
+}
+
+.会话.新建 {
+  padding: 4px 10px;
+  font-size: 13px;
+  color: var(--弱);
+}
+
+.会话.新建.选中 {
+  color: var(--fg);
+}
+
+.加号 {
+  flex: 0 0 auto;
+  padding: 4px 9px;
+  border-radius: 7px;
+  font-size: 13px;
+  color: var(--弱);
+}
+
+.加号:hover {
+  color: var(--fg);
+  background: rgba(127, 127, 127, 0.12);
+}
+
+/* 顶栏右侧两个方形小钮：代码面板开关、窗口置顶，样式只写一次 */
+.代码钮,
+.固定钮 {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 26px;
+  border-radius: 7px;
+  color: var(--弱);
+}
+
+.代码钮:hover,
+.固定钮:hover {
+  color: var(--fg);
+  background: rgba(127, 127, 127, 0.12);
+}
+
+.代码钮.开 {
+  color: var(--fg);
+  background: var(--选中);
+}
+
+/* 置顶点亮时用主色，一眼看出窗口压在最前面 */
+.固定钮.开 {
+  color: var(--主色);
+  background: var(--选中);
+}
+
+/* 设置：macOS 菜单「方寸 → 设置…」和左上角图标记号，开的是同一个面板 */
+
+/* 设置面板：蒙层压住内容，卡片压在中间，跟手机端弹窗一个口径 */
+.设置蒙层 {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 88px;
+  background: rgba(0, 0, 0, 0.28);
+  animation: 蒙层入 140ms ease-out;
+}
+
+@keyframes 蒙层入 {
+  from {
+    opacity: 0;
+  }
+}
+
+.设置卡 {
+  width: min(360px, calc(100% - 32px));
+  background: var(--面板);
+  border: 1px solid var(--线);
+  border-radius: 14px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.26);
+  overflow: hidden;
+  animation: 卡片入 160ms cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+
+@keyframes 卡片入 {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.985);
+  }
+}
+
+.设置头 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--线);
+}
+
+.设置关 {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  color: var(--弱);
+}
+
+.设置关:hover {
+  color: var(--fg);
+  background: rgba(127, 127, 127, 0.14);
+}
+
+.设置组 {
+  padding: 6px 14px 16px;
+}
+
+.设置项 {
+  padding: 10px 0;
+}
+
+.设置名 {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 9px;
+  font-size: 13px;
+}
+
+.设置注 {
+  font-size: 11.5px;
+  color: var(--弱);
+}
+
+/* 字号滑块：轨道走中性灰，拇指跟前景同色，不引入主题色 */
+.滑杆 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.滑杆 input[type="range"] {
+  flex: 1;
+  min-width: 0;
+  height: 18px;
+  margin: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.滑杆 input[type="range"]::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 3px;
+  background: rgba(127, 127, 127, 0.35);
+}
+
+.滑杆 input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 13px;
+  height: 13px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background: var(--fg);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+
+.滑杆 input[type="range"]:focus-visible {
+  outline: 2px solid rgba(127, 127, 127, 0.45);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+.滑杆值 {
+  flex: 0 0 auto;
+  min-width: 18px;
+  text-align: right;
+  font-size: 12px;
+  color: var(--弱);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 三分段控件：选中的那段用主题色淡底，不抢视线 */
+.分段 {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--侧栏);
+  border: 1px solid var(--线);
+}
+
+.段 {
+  flex: 1;
+  padding: 6px 0;
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--弱);
+}
+
+.段:hover {
+  color: var(--fg);
+}
+
+.段.选 {
+  color: var(--fg);
+  background: var(--面板);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .设置蒙层,
+  .设置卡 {
+    animation: none;
+  }
+}
+
+/* 主体：聊天固定 400px，右边代码面板占了剩下宽度；收起代码面板时窗口一起收窄 */
+.主体 {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+/* 代码面板最宽只放聊天窗的两倍（800）：窗口再拉宽，正文也不会被拉成一行看不完 */
+.右.开 {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  max-width: 800px;
+  background: var(--面板);
+  border-left: 1px solid var(--线);
+  animation: 面板入 200ms var(--缓出);
+}
+
+/* 收起：先淡出再卸载，窗口同时在往回收（见 App.tsx 的 切代码） */
+.右.开.收 {
+  animation: 面板出 140ms ease-in forwards;
+  pointer-events: none;
+}
+
+@keyframes 面板入 {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes 面板出 {
+  to {
+    opacity: 0;
+  }
+}
+
+.左 {
+  flex: 0 0 400px;
+  width: 400px;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--面板);
+}
+
+.右 {
+  display: none;
+}
+
+.右.开 {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  background: var(--面板);
+  border-left: 1px solid var(--线);
+}
+
+/* ---------- 聊天 ---------- */
+
+.聊天 {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.消息区 {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px 14px 8px;
+  scroll-behavior: auto;
+}
+
+/* 错误条：靠边一行，别把正文挤走 */
+.错误 {
+  flex: 0 0 auto;
+  margin: 0 12px 6px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--错误) 12%, transparent);
+  color: var(--错误);
+  font-size: 11.5px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.错误.顶部 {
+  margin: 8px 12px 0;
+}
+
+.空态 {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--弱);
+  font-size: 12px;
+}
+
+.空态 > :first-child {
+  font-size: 13px;
+  color: var(--fg);
+}
+
+/* 没选文件：方寸标记居中占满预览区，不写说明文字 */
+.空态.空标 {
+  flex: 1;
+  min-height: 0;
+}
+
+.空态.空标 > svg {
+  color: var(--弱);
+  opacity: 0.75;
+}
+
+/* 大窗口下正文不铺满，读起来更顺 */
+.消息区 > .条 {
+  max-width: 780px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.条 {
+  margin: 0 0 16px;
+}
+
+/* 刚到达的那一条：从下方 6px 淡入。只给新到的尾巴加（见 ChatPane 的 新尾），
+   历史整页进来时不逐条跳，免得翻会话像放幻灯片 */
+.条.入 {
+  animation: 条入 200ms var(--缓出) both;
+}
+
+@keyframes 条入 {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.条.user {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.条.user .气泡 {
+  max-width: 78%;
+  padding: 8px 12px;
+  border-radius: 14px 14px 4px 14px;
+  background: var(--气泡);
+  color: var(--气泡字);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.条.tool,
+.条.system {
+  color: var(--弱);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  border-left: 2px solid var(--线);
+  padding-left: 10px;
+}
+
+.条.assistant {
+  word-break: break-word;
+}
+
+.条.assistant > :first-child {
+  margin-top: 0;
+}
+
+.条.assistant > :last-child {
+  margin-bottom: 0;
+}
+
+.条.assistant p {
+  margin: 0 0 10px;
+}
+
+.条.assistant h1,
+.条.assistant h2,
+.条.assistant h3 {
+  font-size: calc(var(--字号, 13px) + 1px);
+  margin: 16px 0 8px;
+}
+
+.条.assistant ul,
+.条.assistant ol {
+  margin: 0 0 10px;
+  padding-left: 20px;
+}
+
+.条.assistant table {
+  border-collapse: collapse;
+  margin: 0 0 10px;
+  font-size: 12px;
+  display: block;
+  overflow-x: auto;
+}
+
+.条.assistant th,
+.条.assistant td {
+  border: 1px solid var(--线);
+  padding: 4px 8px;
+  text-align: left;
+}
+
+.条.assistant a {
+  color: var(--主色);
+}
+
+.条.assistant code {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: calc(var(--字号, 13px) - 1px);
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(127, 127, 127, 0.16);
+}
+
+.条.assistant pre {
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  overflow-x: auto;
+  background: var(--代码-底);
+  border: 1px solid var(--线);
+  color: var(--代码-正文);
+}
+
+.条.assistant pre code {
+  padding: 0;
+  background: none;
+  color: inherit;
+  font-size: calc(var(--字号, 13px) - 1px);
+  line-height: 1.6;
+}
+
+.条.assistant blockquote {
+  margin: 0 0 10px;
+  padding-left: 10px;
+  border-left: 3px solid var(--线);
+  color: var(--弱);
+}
+
+.在跑 {
+  max-width: 780px;
+  margin: 0 auto;
+  color: var(--弱);
+  font-size: 12px;
+  padding: 2px 0 10px;
+  animation: 在跑入 220ms var(--缓出);
+}
+
+@keyframes 在跑入 {
+  from {
+    opacity: 0;
+  }
+}
+
+.输入区 {
+  flex: 0 0 auto;
+  padding: 8px 12px 12px;
+}
+
+/* 输入框：圆角容器包住正文与底部工具行，聚焦时描边微亮 */
+.编辑框 {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--线);
+  border-radius: 14px;
+  background: var(--面板);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.编辑框:focus-within {
+  border-color: rgba(127, 127, 127, 0.5);
+  box-shadow: 0 0 0 3px rgba(127, 127, 127, 0.12);
+}
+
+.编辑框 textarea {
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 1.5;
+  min-height: 44px;
+  max-height: 158px;
+  padding: 10px 12px 2px;
+}
+
+.编辑框 textarea::placeholder {
+  color: var(--弱);
+}
+
+.工具行 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 8px;
+}
+
+.左件 {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.选模型 {
+  position: relative;
+  min-width: 0;
+}
+
+.芯片 {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  max-width: 100%;
+  padding: 0 8px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  color: var(--弱);
+  background: rgba(127, 127, 127, 0.09);
+  white-space: nowrap;
+}
+
+.芯片:hover {
+  color: var(--fg);
+  background: rgba(127, 127, 127, 0.16);
+}
+
+.芯片 .名字 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.芯片 .箭头 {
+  flex: 0 0 auto;
+  opacity: 0.7;
+}
+
+.芯片.亮 {
+  color: var(--fg);
+  background: var(--选中);
+}
+
+/* 往上弹的菜单：模型清单 / 模式清单共用 */
+.菜单 {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  z-index: 30;
+  width: 248px;
+  max-height: 300px;
+  overflow-y: auto;
+  padding: 4px;
+  border-radius: 12px;
+  border: 1px solid var(--线);
+  background: var(--面板);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+  /* 从输入框底边长出来：起点贴住触发按钮，缩放幅度小，快进快出 */
+  transform-origin: bottom left;
+  animation: 菜单入 140ms var(--缓出);
+}
+
+@keyframes 菜单入 {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(2px);
+  }
+}
+
+.菜单组 {
+  padding: 7px 8px 4px;
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  color: var(--弱);
+  text-transform: uppercase;
+}
+
+.菜单项 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.菜单项:hover {
+  background: rgba(127, 127, 127, 0.12);
+}
+
+.菜单项.选中 {
+  color: var(--fg);
+}
+
+.菜单项 .项名 {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.菜单项 .项注 {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--弱);
+}
+
+.发送 {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--fg);
+  color: var(--面板);
+  transition: background 0.14s ease, color 0.14s ease, transform 0.12s ease;
+}
+
+.发送:not(:disabled):active {
+  transform: scale(0.94);
+}
+
+.发送:disabled {
+  background: rgba(127, 127, 127, 0.14);
+  color: var(--弱);
+  cursor: default;
+}
+
+/* 生成中：同一个位置换成停止（浅灰底 + 细描边 + 小方块） */
+.发送.停 {
+  background: rgba(127, 127, 127, 0.16);
+  color: var(--fg);
+  box-shadow: inset 0 0 0 1px var(--线);
+}
+
+.发送.停:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* ---------- 代码 ---------- */
+
+.代码 {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+/* 左：目录树（可以缩，最窄 168；预览区优先保宽度） */
+.树 {
+  flex: 0 1 256px;
+  width: 256px;
+  min-width: 168px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  border-right: 1px solid var(--线);
+}
+
+.树头 {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 8px 8px 7px 11px;
+  border-bottom: 1px solid var(--线);
+}
+
+/* 目录上方只有一排根签（Tab），刷新贴在这排右边 */
+/* 未保存/保存中的小圆点，贴在刷新左边 */
+.脏点 {
+  flex: 0 0 auto;
+  width: 5px;
+  height: 5px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--弱);
+}
+
+.脏点.存 {
+  animation: 存中呼吸 1s ease-in-out infinite;
+}
+
+@keyframes 存中呼吸 {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+.刷新 {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: var(--弱);
+  font-size: 12px;
+  line-height: 1;
+  padding: 3px 5px;
+  border-radius: 5px;
+}
+
+.刷新:hover {
+  color: var(--fg);
+  background: rgba(127, 127, 127, 0.14);
+}
+
+.根签 {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 3px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.根签::-webkit-scrollbar {
+  display: none;
+}
+
+.根签 button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.根签 button {
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  color: var(--弱);
+}
+
+.根签 button:hover {
+  color: var(--fg);
+  background: rgba(127, 127, 127, 0.12);
+}
+
+.根签 button.选 {
+  color: var(--fg);
+  background: var(--选中);
+}
+
+.树体 {
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior-x: contain;
+  padding: 4px 6px 12px;
+}
+
+/* 目录的子树：0fr↔1fr 做高度过渡，不测高、中途打断也不跳。
+   宽度跟着最长的一行（max-content），这样外层横向滑动还在，
+   长文件名不会被 overflow:hidden 裁掉 */
+.枝体 {
+  display: grid;
+  grid-template-rows: 0fr;
+  width: max-content;
+  min-width: 100%;
+  opacity: 0;
+  transition:
+    grid-template-rows 200ms var(--缓出),
+    opacity 160ms ease;
+}
+
+.枝体.开 {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.枝内 {
+  overflow: hidden;
+  min-height: 0;
+  width: max-content;
+  min-width: 100%;
+}
+
+.行 {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: max-content;
+  min-width: 100%;
+  height: 24px;
+  padding-right: 8px;
+  border-radius: 5px;
+  font-size: calc(var(--字号, 13px) - 0.5px);
+  text-align: left;
+}
+
+.行:hover {
+  background: rgba(127, 127, 127, 0.12);
+}
+
+.行.选中 {
+  background: var(--选中);
+}
+
+.行.选中 .名 {
+  font-weight: 500;
+}
+
+.行 .名 {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.行 .尺寸 {
+  flex: 0 0 auto;
+  color: var(--弱);
+  font-size: 10.5px;
+}
+
+.箭头 {
+  flex: 0 0 auto;
+  color: var(--弱);
+  transition: transform 180ms var(--缓出);
+}
+
+.箭头.开 {
+  transform: rotate(90deg);
+}
+
+.占位 {
+  flex: 0 0 auto;
+  width: 10px;
+}
+
+.图标 {
+  flex: 0 0 auto;
+  color: var(--弱);
+}
+
+/* 文件图标按格式上色（颜色都取代码主题的 token 色，深浅自动跟） */
+.图标.码 {
+  color: var(--代码-函数);
+}
+
+.图标.样式 {
+  color: var(--代码-标签);
+}
+
+.图标.数据 {
+  color: var(--代码-常量);
+}
+
+.图标.图片 {
+  color: var(--代码-字符串);
+}
+
+.树空 {
+  color: var(--弱);
+  font-size: 11.5px;
+  padding: 10px 8px;
+}
+
+/* 右：代码内容 */
+.阅读 {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  background: var(--面板);
+}
+
+
+/* 编辑器 + Markdown 预览共用的容器：预览盖在编辑器上面，编辑器实例不销毁 */
+.码区 {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 预览/源码切换：只出现在 Markdown 文件上，浮在右上角 */
+.预览钮 {
+  position: absolute;
+  top: 8px;
+  right: 12px;
+  z-index: 3;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--弱);
+  background: var(--面板);
+  box-shadow: inset 0 0 0 1px var(--线);
+}
+
+.预览钮:hover {
+  color: var(--fg);
+}
+
+.md预览 {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: auto;
+  padding: 20px 24px 48px;
+  background: var(--面板);
+}
+
+/* 复用聊天正文的排版，只是把行宽收窄一点，像一篇文档 */
+.md预览 .条.assistant {
+  max-width: 720px;
+  margin: 0 auto 0;
+}
+
+.编辑器 {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--代码-底);
+}
+
+.编辑器 .cm-editor {
+  height: 100%;
+  font-size: var(--代码字号, 12px);
+}
+
+.编辑器 .cm-editor.cm-focused {
+  outline: none;
+}
+
+.编辑器 .cm-scroller {
+  padding: 6px 0 12px;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  line-height: 1.62;
+}
+
+.编辑器 .cm-content {
+  padding-bottom: 20px;
+}
+
+.浮标 {
+  position: absolute;
+  right: 18px;
+  bottom: 14px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: rgba(127, 127, 127, 0.18);
+  color: var(--弱);
+  font-size: 11px;
+}
+
+.淡 {
+  color: var(--弱);
+  font-size: 11.5px;
+  opacity: 0.75;
+}
+
+/* ---------- 执行过程（照手机端方寸：头部只报工具数，展开才是卡片） ---------- */
+
+.过程 {
+  display: flex;
+  flex-direction: column;
+  margin: 2px 0 8px;
+}
+
+/* 正文把过程切成两段时，两段之间留点空，别看着粘成一块 */
+.过程 + .过程 {
+  margin-top: 8px;
+}
+
+.过程头 {
+  align-self: flex-start;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 26px;
+  padding: 0 2px 0 0;
+  color: var(--弱);
+  font-size: 13px;
+  border-radius: 6px;
+}
+
+.过程头:hover {
+  color: var(--fg);
+}
+
+.过程数字 {
+  font-variant-numeric: tabular-nums;
+}
+
+.尖角 {
+  transition: transform 220ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+.过程.展开中 .尖角 {
+  transform: rotate(90deg);
+}
+
+/* 收起=0fr、展开=1fr：高度动画不依赖测量，中途打断也不跳 */
+.过程身 {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 260ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 200ms ease;
+}
+
+.过程.展开中 .过程身 {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.过程裁 {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.过程内 {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 6px;
+  padding: 8px 10px;
+  background: var(--侧栏);
+  border: 1px solid var(--线);
+  border-radius: 10px;
+}
+
+.过程行 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12.5px;
+}
+
+.过程.展开中 .过程行 {
+  animation: 过行入 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.过程行.跑 {
+  animation: 过行呼吸 1.7s ease-in-out 300ms infinite;
+}
+
+.过程图标 {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  color: var(--弱);
+}
+
+.过程名 {
+  flex: 0 0 auto;
+  color: var(--fg);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.过程细节 {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--弱);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@keyframes 过行入 {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes 过行呼吸 {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .过程身,
+  .尖角 {
+    transition: none;
+  }
+
+  .过程.展开中 .过程行 {
+    animation: none;
+  }
+
+  .过程行.跑 {
+    animation: none;
+    opacity: 1;
+  }
+}
+
+/* 消息里的文件路径：行内代码一样的样子，点一下在代码面板打开 */
+.条.assistant .文件链 {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: calc(var(--字号, 13px) - 1px);
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(127, 127, 127, 0.16);
+  color: var(--fg);
+  border-bottom: 1px solid transparent;
+}
+
+.条.assistant .文件链:hover {
+  color: var(--主色);
+  border-bottom-color: currentColor;
+}
+
+/* 系统开了「减弱动态效果」：全部动画与位移一律关掉，只留最终状态 */
+@media (prefers-reduced-motion: reduce) {
+  .会话,
+  .条.入,
+  .在跑,
+  .右.开,
+  .右.开.收,
+  .菜单,
+  .跑点 {
+    animation: none;
+  }
+
+  .枝体 {
+    transition: none;
+  }
+
+  .箭头 {
+    transition: none;
+  }
+}

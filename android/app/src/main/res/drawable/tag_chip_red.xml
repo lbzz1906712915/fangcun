@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 繁忙徽标底：红字底色，与 tag_chip 同构 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#33F06A75"/>
+    <corners android:radius="999dp"/>
+</shape>

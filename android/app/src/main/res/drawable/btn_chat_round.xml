@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 发送 / 停止共用的圆钮底（2026-11-13 用户定：扁平、简约、暗色）：
+     近黑实心圆、无渐变无发光，按压只把底色提亮一档——不跟界面其它发光元素抢注意力。 -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_pressed="true">
+        <shape android:shape="oval">
+            <solid android:color="#262626" />
+        </shape>
+    </item>
+    <item android:state_enabled="false">
+        <shape android:shape="oval">
+            <solid android:color="#141414" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="oval">
+            <solid android:color="#1A1A1A" />
+        </shape>
+    </item>
+</selector>

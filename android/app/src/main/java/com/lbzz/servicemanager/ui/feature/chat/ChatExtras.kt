@@ -1,0 +1,308 @@
+package com.lbzz.servicemanager.ui.feature.chat
+
+import android.content.ContentResolver
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.provider.OpenableColumns
+import com.lbzz.servicemanager.ui.data.ChatHistoryLine
+import com.lbzz.servicemanager.ui.data.ChatQuestion
+import com.lbzz.servicemanager.ui.data.parseHistory
+import com.lbzz.servicemanager.ui.data.GuardApi
+import com.lbzz.servicemanager.ui.data.body
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * 聊天页在「聊天域契约」之外还需要的几件事。
+ *
+ * ChatContract 只覆盖事件流/快照/历史/提问；旧聊天页用到的会话清单元数据、
+ * 附件上传、分支/压缩/删除和模型偏好读，都放在这里，不改公共契约。
+ */
+
+/** 会话清单里的一条：契约之外还要水位（contextPct）与子会话标记。 */
+data class ChatSessionMeta(
+    val id: String,
+    val title: String,
+    val updatedAt: String,
+    val messageCount: Int,
+    /** 上下文用量百分比；守护没登记模型窗口时没有这个字段。 */
+    val contextPct: Int?,
+    val sub: Boolean,
+)
+
+data class ChatSessions(
+    val list: List<ChatSessionMeta>,
+    /** 压缩入口的用量阈值（守护回包默认 10，用户 2026-11-11 定：超阈值才放出压缩）。 */
+    val compactThreshold: Int,
+)
+
+/** 一页历史：守护按 rounds=N&roundPage=k 切片，older 是切片前还剩的条数。 */
+data class ChatHistoryPage(
+    val lines: List<ChatHistoryLine>,
+    val total: Int,
+    val pending: List<ChatQuestion>,
+    val title: String,
+    /** 这一页之前还剩多少条（>0 才能「加载更早」）。 */
+    val older: Int,
+    val hasMore: Boolean,
+)
+
+/** 本机已备好、等待上传的附件（上传成功后 macPath 才是电脑侧路径）。 */
+data class PreparedAttachment(
+    val file: File,
+    val displayName: String,
+    val looksImage: Boolean,
+)
+
+object ChatExtras {
+    private const val MAX_UPLOAD_BYTES = 128L * 1024 * 1024
+
+    suspend fun sessions(limit: Int = 50): ChatSessions = withContext(Dispatchers.IO) {
+        val data = GuardApi.json("/api/v1/bridge/sessions?limit=$limit").body()
+        val out = ArrayList<ChatSessionMeta>()
+        data.optJSONArray("sessions")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val s = arr.optJSONObject(i) ?: continue
+                val id = s.optString("id")
+                if (id.isBlank()) continue
+                out.add(
+                    ChatSessionMeta(
+                        id = id,
+                        title = s.optString("name").ifBlank { id },
+                        updatedAt = s.optString("updatedAt"),
+                        messageCount = s.optInt("messageCount"),
+                        contextPct = if (s.has("contextPct")) s.optInt("contextPct") else null,
+                        sub = s.optBoolean("sub"),
+                    ),
+                )
+            }
+        }
+        return@withContext ChatSessions(out, data.optInt("compactThreshold", 10))
+    }
+
+    /**
+     * 一页会话历史：旧聊天页「只看最近三轮 + 加载更早」的同一接口。
+     *
+     * page=0 是最近 [rounds] 轮；page>=1 每次往前翻一页。`older` 是切片前还剩的条数，
+     * 端上据此决定顶部「加载更早（还有 N 条）」是否要露。
+     */
+    suspend fun historyPage(
+        sessionId: String,
+        page: Int,
+        rounds: Int = 3,
+        keepRunning: Boolean = false,
+    ): ChatHistoryPage = withContext(Dispatchers.IO) {
+        val id = java.net.URLEncoder.encode(sessionId, "UTF-8")
+        val keep = if (keepRunning) "&keepRunning=1" else ""
+        val url = "/api/v1/bridge/session?id=$id&rounds=$rounds&roundPage=$page$keep"
+        val data = GuardApi.json(url, readTimeoutMs = 12000).body()
+        val base = parseHistory(data)
+        ChatHistoryPage(
+            lines = base.lines,
+            total = base.total,
+            pending = base.pending,
+            title = base.title,
+            older = data.optInt("olderMessages"),
+            hasMore = data.optBoolean("hasMore"),
+        )
+    }
+
+    /** 发消息：附件挂 `files[{uri,name}]`，模型按本地选择带上（守护翻成 Bridge 侧 provider）。 */
+    suspend fun prompt(
+        text: String,
+        sessionId: String?,
+        files: List<ChatAttachment>,
+        provider: String?,
+        model: String?,
+    ): String {
+        val body = JSONObject().put("text", text)
+        if (!sessionId.isNullOrBlank()) body.put("sessionId", sessionId)
+        if (files.isNotEmpty()) {
+            val arr = JSONArray()
+            files.forEach { item ->
+                val path = item.macPath ?: return@forEach
+                arr.put(JSONObject().put("uri", "file://$path").put("name", item.name))
+            }
+            if (arr.length() > 0) body.put("files", arr)
+        }
+        if (!provider.isNullOrBlank() && !model.isNullOrBlank()) {
+            body.put("provider", provider)
+            body.put("model", model)
+        }
+        val data = GuardApi.json("/api/v1/bridge/prompt", "POST", body.toString(), 15000).body()
+        return data.optString("sessionId")
+    }
+
+    suspend fun deleteSession(id: String) {
+        GuardApi.json(
+            "/api/v1/bridge/session/delete", "POST",
+            JSONObject().put("id", id).toString(), 15000,
+        )
+    }
+
+    /** 分支：serve 原生分身，回新会话 id。 */
+    suspend fun forkSession(id: String): String {
+        val data = GuardApi.json(
+            "/api/v1/bridge/session/fork", "POST",
+            JSONObject().put("id", id).toString(), 20000,
+        ).body()
+        return data.optString("sessionID")
+    }
+
+    /** 主动压缩：回包只代表受理，完成与否以会话事件为准。 */
+    suspend fun compactSession(id: String): Boolean {
+        val data = GuardApi.json(
+            "/api/v1/bridge/compact", "POST",
+            JSONObject().put("id", id).toString(), 20000,
+        ).body()
+        return data.optBoolean("ok", true)
+    }
+
+    /** 应答权限框：once=允许一次 / always=总是允许 / reject=拒绝；终态以事件流为准。 */
+    suspend fun permissionReply(sessionId: String, permissionId: String, response: String) {
+        GuardApi.json(
+            "/api/v1/bridge/permission/reply", "POST",
+            JSONObject()
+                .put("sessionId", sessionId)
+                .put("permissionID", permissionId)
+                .put("response", response)
+                .toString(),
+            15000,
+        )
+    }
+
+    /** 本地模型选择（与「模型」页同一个 prefs）。 */
+    fun readModel(context: Context): Pair<String, String>? {
+        val prefs = context.getSharedPreferences("chat_model", Context.MODE_PRIVATE)
+        val provider = prefs.getString("provider", null)?.takeIf { it.isNotBlank() } ?: return null
+        val model = prefs.getString("model", null)?.takeIf { it.isNotBlank() } ?: return null
+        return provider to model
+    }
+
+    /** 内容选择器回的 Uri 先落本机缓存；引擎不收的图（HEIC/AVIF）重编码成 JPEG 92。 */
+    suspend fun prepare(context: Context, uri: Uri, wantImage: Boolean): PreparedAttachment =
+        withContext(Dispatchers.IO) {
+            val resolver = context.contentResolver
+            val type = resolver.getType(uri)
+            val display = displayName(resolver, uri)
+                ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+                ?: "附件"
+            val supportedImage = type in setOf("image/jpeg", "image/png", "image/gif", "image/webp")
+            val looksImage = wantImage || type?.startsWith("image/") == true
+            val stamp = SimpleDateFormat("HHmmssSSS", Locale.US).format(Date())
+            val safeName = display.replace('/', '_').replace('\\', '_')
+            val out = if (looksImage && !supportedImage) {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                    throw IllegalStateException("这张图解码不了")
+                }
+                var sample = 1
+                while (bounds.outWidth / sample > 2000 || bounds.outHeight / sample > 2000) sample *= 2
+                val bitmap = resolver.openInputStream(uri)?.use { input ->
+                    BitmapFactory.decodeStream(
+                        input, null, BitmapFactory.Options().apply { inSampleSize = sample },
+                    )
+                } ?: throw IllegalStateException("这张图解码不了")
+                File(context.cacheDir, "attach-$stamp.jpg").also { file ->
+                    file.outputStream().use { output ->
+                        bitmap.compress(Bitmap.CompressFormat.JPEG, 92, output)
+                    }
+                    bitmap.recycle()
+                }
+            } else {
+                File(context.cacheDir, "attach-$stamp-$safeName").also { file ->
+                    resolver.openInputStream(uri)?.use { input ->
+                        file.outputStream().use { output -> input.copyTo(output, 8192) }
+                    } ?: throw IllegalStateException("读不到这个文件")
+                }
+            }
+            PreparedAttachment(out, display, looksImage)
+        }
+
+    fun tooLarge(file: File): Boolean = file.length() > MAX_UPLOAD_BYTES
+
+    /** 上传名加毫秒戳：同一秒分享同名文件时守护侧不会互相覆盖。 */
+    fun uploadName(display: String): String {
+        val stem = display.substringBeforeLast('.')
+        val dot = display.substringAfterLast('.', "")
+            .takeIf { it.isNotBlank() }?.let { ".$it" }.orEmpty()
+        val stamp = SimpleDateFormat("HHmmssSSS", Locale.US).format(Date())
+        return "$stem-$stamp$dot"
+    }
+
+    /** 历史气泡与发送气泡同款附件标记：一行一个 `[附件 名字]`。 */
+    fun attachTag(name: String): String = "[附件 $name]"
+
+    /** 把 `[附件 名字]` 行从正文里拆出来（旧版 splitAttTags 的同一口径）。 */
+    fun splitAttachTags(text: String): Pair<String, List<String>> {
+        if (!text.contains("[附件 ")) return text to emptyList()
+        val body = StringBuilder()
+        val names = ArrayList<String>()
+        for (line in text.split("\n")) {
+            val trimmed = line.trim()
+            if (trimmed.startsWith("[附件 ") && trimmed.endsWith("]") && trimmed.length > 6) {
+                names.add(trimmed.removePrefix("[附件 ").removeSuffix("]"))
+            } else {
+                body.append(line).append('\n')
+            }
+        }
+        return body.toString().trimEnd('\n') to names
+    }
+
+    /**
+     * 引擎报错 → 端上大白话（旧聊天页同一口径）。
+     *
+     * 实时流的 status=error 带的是原始报文（守护只在历史里做友好化），
+     * 这里兜住两类最常见的：供应商网关转发失败、地区被拒；其余折成"本轮异常中断：…"，
+     * 报文里的 JSON 只取 message，不把整串英文甩给用户。
+     */
+    fun errorText(raw: String): String {
+        val text = extractMessage(raw).trim()
+        if (text.isBlank()) return "本轮异常中断"
+        val upstream = raw.contains("Upstream", true) || text.contains("Upstream", true)
+        if (upstream && text.contains("unsupported_country_region_territory", true)) {
+            return "模型服务商的中转出口被对方按地区拒收了（重试多半没用），换一个模型更实际"
+        }
+        if (upstream) return "模型服务商那边临时出错了，稍后再试一次；反复出现就换个模型"
+        return if (text.length > 220) "本轮异常中断：${text.take(220)}…" else "本轮异常中断：$text"
+    }
+
+    /** 被打断的终错（引擎会给 aborted / Step interrupted）：不甩原文，落「已打断」标记。 */
+    fun isAbortError(raw: String): Boolean {
+        val s = raw.lowercase(Locale.US)
+        return "aborted" in s || "step interrupted" in s || "messageaborted" in s
+    }
+
+    private fun extractMessage(raw: String): String {
+        val brace = raw.indexOf('{')
+        if (brace >= 0) {
+            val json = runCatching { JSONObject(raw.substring(brace)) }.getOrNull()
+            if (json != null) {
+                val fromData = json.optJSONObject("data")?.optString("message").orEmpty()
+                val direct = json.optString("message")
+                val text = fromData.ifBlank { direct }
+                if (text.isNotBlank()) return text
+            }
+        }
+        return raw
+    }
+
+    private fun displayName(resolver: ContentResolver, uri: Uri): String? = runCatching {
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst() && !cursor.isNull(0)) {
+                cursor.getString(0)?.takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+        }
+    }.getOrNull()
+}

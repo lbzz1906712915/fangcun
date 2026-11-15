@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 等待回答的会话圆点（2026-11-08 用户定黄色）：与 dot_running 同形不同色，静态不呼吸 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+    <solid android:color="@color/amber"/>
+</shape>
