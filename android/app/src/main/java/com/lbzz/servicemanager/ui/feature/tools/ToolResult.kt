@@ -17,10 +17,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import com.lbzz.guard.components.GuardColors
-import com.lbzz.guard.components.GuardSpace
-import com.lbzz.guard.components.PillButton
-import com.lbzz.guard.components.PillTone
+import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.components.FathomButton
+import com.lbzz.guard.components.FathomButtonTone
 import com.lbzz.servicemanager.ui.data.GuardApi
 
 /**
@@ -104,36 +104,36 @@ fun ToolResultList(
 
     Column(modifier.fillMaxWidth()) {
         val (text, color) = when (result) {
-            is ToolResultState.Busy -> "执行中…（可能要等一会儿）" to GuardColors.White
-            is ToolResultState.Failed -> "✗ 失败：${result.message}" to GuardColors.Red
+            is ToolResultState.Busy -> "执行中…（可能要等一会儿）" to FathomColors.White
+            is ToolResultState.Failed -> "✗ 失败：${result.message}" to FathomColors.Red
             is ToolResultState.Done -> {
                 val seconds = result.seconds?.let { " · ${it}s" }.orEmpty()
-                "✓ 完成$seconds" to GuardColors.Green
+                "✓ 完成$seconds" to FathomColors.Green
             }
-            ToolResultState.Idle -> "" to GuardColors.White
+            ToolResultState.Idle -> "" to FathomColors.White
         }
         Text(
             text = text,
             style = MaterialTheme.typography.bodyMedium,
             color = color,
-            modifier = Modifier.padding(top = GuardSpace.lg),
+            modifier = Modifier.padding(top = FathomSpace.lg),
         )
         if (result is ToolResultState.Done && result.audioUrl.isNotEmpty()) {
             Row(
-                Modifier.fillMaxWidth().padding(top = GuardSpace.md),
-                horizontalArrangement = Arrangement.spacedBy(GuardSpace.sm),
+                Modifier.fillMaxWidth().padding(top = FathomSpace.md),
+                horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm),
             ) {
-                PillButton(
+                FathomButton(
                     text = playLabel,
                     onClick = { playAudio(result.audioUrl) },
                     modifier = Modifier.weight(1f),
-                    tone = PillTone.Primary,
+                    tone = FathomButtonTone.Primary,
                 )
-                PillButton(
+                FathomButton(
                     text = "⏹ 停止",
                     onClick = { stopAudio() },
                     modifier = Modifier.weight(1f),
-                    tone = PillTone.Ghost,
+                    tone = FathomButtonTone.Ghost,
                 )
             }
         }

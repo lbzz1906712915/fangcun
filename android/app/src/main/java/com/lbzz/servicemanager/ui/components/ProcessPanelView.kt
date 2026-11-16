@@ -14,10 +14,10 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.compose.ui.graphics.toArgb
 import com.lbzz.guard.components.WorkingOrbView
-import com.lbzz.guard.components.GuardFonts
-import com.lbzz.guard.components.GuardColors
-import com.lbzz.guard.components.GuardDuration
-import com.lbzz.guard.components.GuardText
+import com.lbzz.guard.components.FathomFonts
+import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomDuration
+import com.lbzz.guard.components.FathomText
 import com.lbzz.servicemanager.R
 
 /**
@@ -154,7 +154,7 @@ class ProcessPanelView @JvmOverloads constructor(
         chevron.apply {
             setImageResource(R.drawable.ic_arrow_down)
             imageTintList = android.content.res.ColorStateList.valueOf(
-                GuardColors.MutedDim.toArgb(),
+                FathomColors.MutedDim.toArgb(),
             )
             rotation = -90f
             alpha = 0.85f
@@ -170,7 +170,7 @@ class ProcessPanelView @JvmOverloads constructor(
         card.background = android.graphics.drawable.GradientDrawable().apply {
             shape = android.graphics.drawable.GradientDrawable.RECTANGLE
             cornerRadius = dp(14).toFloat()
-            setColor(GuardColors.CardInner.toArgb())
+            setColor(FathomColors.CardInner.toArgb())
         }
         card.setPadding(dp(12), dp(6), dp(12), dp(6))
         card.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, 0)
@@ -223,9 +223,9 @@ class ProcessPanelView @JvmOverloads constructor(
     }
 
     private fun styleHeader(tv: TextView) {
-        tv.textSize = GuardText.caption
-        tv.setTextColor(GuardColors.Muted.toArgb())
-        tv.letterSpacing = GuardText.trackingTight
+        tv.textSize = FathomText.caption
+        tv.setTextColor(FathomColors.Muted.toArgb())
+        tv.letterSpacing = FathomText.trackingTight
         tv.maxLines = 1
     }
 
@@ -242,7 +242,7 @@ class ProcessPanelView @JvmOverloads constructor(
         headerNum.alpha = 0f
         headerNum.translationY = if (rising) h else -h
         val anim = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = GuardDuration.fade.toLong()
+            duration = FathomDuration.fade.toLong()
             interpolator = DecelerateInterpolator(1.6f)
             addUpdateListener {
                 val p = it.animatedFraction
@@ -350,22 +350,22 @@ class ProcessPanelView @JvmOverloads constructor(
         }
         val icon = ImageView(context).apply {
             imageTintList = android.content.res.ColorStateList.valueOf(
-                GuardColors.MutedDim.toArgb(),
+                FathomColors.MutedDim.toArgb(),
             )
             layoutParams = LayoutParams(dp(15), dp(15)).apply { marginEnd = dp(9) }
         }
         val name = TextView(context).apply {
             // 工具名与聊天正文同字号，只靠白色 + Medium 区别于参数行（旧版 14sp 半粗，比聊天正文显大）
-            textSize = GuardText.body
-            setTextColor(GuardColors.White.toArgb())
-            setTypeface(GuardFonts.sans)
-            letterSpacing = GuardText.trackingTight
+            textSize = FathomText.body
+            setTextColor(FathomColors.White.toArgb())
+            setTypeface(FathomFonts.sans)
+            letterSpacing = FathomText.trackingTight
             maxLines = 1
         }
         val detail = TextView(context).apply {
-            textSize = GuardText.caption
-            setTextColor(GuardColors.Muted.toArgb())
-            letterSpacing = GuardText.trackingTight
+            textSize = FathomText.caption
+            setTextColor(FathomColors.Muted.toArgb())
+            letterSpacing = FathomText.trackingTight
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
             layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)

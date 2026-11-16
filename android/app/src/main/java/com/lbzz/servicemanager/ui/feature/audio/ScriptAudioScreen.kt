@@ -52,10 +52,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.lbzz.guard.components.GuardColors
-import com.lbzz.guard.components.GuardFonts
-import com.lbzz.guard.components.GuardRadius
-import com.lbzz.guard.components.GuardSpace
+import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomFonts
+import com.lbzz.guard.components.FathomRadius
+import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.LoadingBlock
 import com.lbzz.servicemanager.R
 import com.lbzz.servicemanager.ui.components.GuardSubPage
@@ -215,7 +215,7 @@ fun ScriptAudioScreen(
             scope.launch { load() }
         },
     ) {
-        Column(Modifier.fillMaxSize().padding(horizontal = GuardSpace.pageEdge)) {
+        Column(Modifier.fillMaxSize().padding(horizontal = FathomSpace.pageEdge)) {
             ToneCard(
                 tone = current?.tone.orEmpty(),
                 enabled = current != null,
@@ -225,9 +225,9 @@ fun ScriptAudioScreen(
             loadError?.let { message ->
                 Text(
                     text = message,
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = GuardFonts.Mono),
-                    color = GuardColors.Red,
-                    modifier = Modifier.padding(top = GuardSpace.xs),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
+                    color = FathomColors.Red,
+                    modifier = Modifier.padding(top = FathomSpace.xs),
                 )
             }
 
@@ -275,7 +275,7 @@ fun ScriptAudioScreen(
                         "批量合成中：第 ${job.current} 句（已完成 ${job.done}/${job.total}）· 点击取消"
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = GuardColors.Amber,
+                    color = FathomColors.Amber,
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable(enabled = !job.stop) {
@@ -288,7 +288,7 @@ fun ScriptAudioScreen(
                                 load()
                             }
                         }
-                        .padding(top = GuardSpace.sm, bottom = GuardSpace.xxs),
+                        .padding(top = FathomSpace.sm, bottom = FathomSpace.xxs),
                 )
             }
 
@@ -296,8 +296,8 @@ fun ScriptAudioScreen(
                 Text(
                     text = message,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (noticeError) GuardColors.Red else GuardColors.Accent,
-                    modifier = Modifier.padding(top = GuardSpace.xxs, bottom = GuardSpace.xs),
+                    color = if (noticeError) FathomColors.Red else FathomColors.Accent,
+                    modifier = Modifier.padding(top = FathomSpace.xxs, bottom = FathomSpace.xs),
                 )
             }
 
@@ -306,16 +306,16 @@ fun ScriptAudioScreen(
                 current == null -> SubPageHint(loadError ?: "读取失败")
                 else -> LazyColumn(
                     Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(top = GuardSpace.sm, bottom = GuardSpace.xxl),
-                    verticalArrangement = Arrangement.spacedBy(GuardSpace.xxs),
+                    contentPadding = PaddingValues(top = FathomSpace.sm, bottom = FathomSpace.xxl),
+                    verticalArrangement = Arrangement.spacedBy(FathomSpace.xxs),
                 ) {
                     if (current.sentences.isEmpty()) {
                         item {
                             Text(
                                 text = "还没有文案：在守护侧导入朗读稿后即可逐句合成",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = GuardColors.Muted,
-                                modifier = Modifier.padding(top = GuardSpace.md),
+                                color = FathomColors.Muted,
+                                modifier = Modifier.padding(top = FathomSpace.md),
                             )
                         }
                     }
@@ -343,19 +343,19 @@ fun ScriptAudioScreen(
                             Row(
                                 Modifier
                                     .fillMaxWidth()
-                                    .padding(top = GuardSpace.sm)
-                                    .clip(RoundedCornerShape(GuardRadius.row))
-                                    .background(GuardColors.PanelDark)
+                                    .padding(top = FathomSpace.sm)
+                                    .clip(RoundedCornerShape(FathomRadius.row))
+                                    .background(FathomColors.PanelDark)
                                     .clickable(role = Role.Button) {
                                         inserting = current.sentences.last().id
                                     }
-                                    .padding(vertical = GuardSpace.lg),
+                                    .padding(vertical = FathomSpace.lg),
                                 horizontalArrangement = Arrangement.Center,
                             ) {
                                 Text(
                                     text = "＋ 在末尾插入文案",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = GuardColors.Accent,
+                                    color = FathomColors.Accent,
                                 )
                             }
                         }
@@ -482,31 +482,31 @@ private fun ToneCard(tone: String, enabled: Boolean, onOpen: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(top = GuardSpace.sm)
-            .clip(RoundedCornerShape(GuardRadius.row))
-            .background(GuardColors.CardInner)
-            .padding(GuardSpace.lg),
+            .padding(top = FathomSpace.sm)
+            .clip(RoundedCornerShape(FathomRadius.row))
+            .background(FathomColors.CardInner)
+            .padding(FathomSpace.lg),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
             Text(
                 text = "总体基调 · 每一句都生效",
                 style = MaterialTheme.typography.labelSmall,
-                color = GuardColors.MutedDim,
+                color = FathomColors.MutedDim,
             )
             Text(
                 text = tone.ifBlank { "未设置 · 点右侧设置" },
                 style = MaterialTheme.typography.bodySmall,
-                color = GuardColors.White,
+                color = FathomColors.White,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = GuardSpace.xxs),
+                modifier = Modifier.padding(top = FathomSpace.xxs),
             )
         }
-        Spacer(Modifier.width(GuardSpace.md))
+        Spacer(Modifier.width(FathomSpace.md))
         QuietIcon(
             painter = painterResource(R.drawable.ic_sa_tune),
-            tint = GuardColors.FgSoft,
+            tint = FathomColors.FgSoft,
             description = "设置总体基调",
             onClick = onOpen,
             enabled = enabled,
@@ -527,31 +527,31 @@ private fun PlayerBar(
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(top = GuardSpace.sm)
-            .clip(RoundedCornerShape(GuardRadius.row))
-            .background(GuardColors.CardInner)
-            .padding(GuardSpace.lg),
+            .padding(top = FathomSpace.sm)
+            .clip(RoundedCornerShape(FathomRadius.row))
+            .background(FathomColors.CardInner)
+            .padding(FathomSpace.lg),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             Modifier
                 .size(44.dp)
                 .clip(CircleShape)
-                .background(GuardColors.Accent)
+                .background(FathomColors.Accent)
                 .clickable(role = Role.Button, onClick = onPlayPause),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 painter = painterResource(if (playing) R.drawable.ic_sa_pause else R.drawable.ic_sa_play),
                 contentDescription = if (playing) "暂停" else "播放",
-                tint = GuardColors.AccentInk,
+                tint = FathomColors.AccentInk,
                 modifier = Modifier.size(22.dp),
             )
         }
         Text(
             text = time,
-            style = MaterialTheme.typography.labelMedium.copy(fontFamily = GuardFonts.Mono),
-            color = GuardColors.Muted,
+            style = MaterialTheme.typography.labelMedium.copy(fontFamily = FathomFonts.Mono),
+            color = FathomColors.Muted,
             textAlign = TextAlign.Center,
             maxLines = 1,
             modifier = Modifier.weight(1f),
@@ -559,20 +559,20 @@ private fun PlayerBar(
         if (showFill) {
             QuietIcon(
                 painter = painterResource(R.drawable.ic_sa_regen),
-                tint = GuardColors.FgSoft,
+                tint = FathomColors.FgSoft,
                 description = "补齐缺句",
                 onClick = onFill,
                 boxSize = 40.dp,
-                leadingGap = GuardSpace.sm,
+                leadingGap = FathomSpace.sm,
             )
         }
         QuietIcon(
             painter = painterResource(R.drawable.ic_sa_export),
-            tint = GuardColors.FgSoft,
+            tint = FathomColors.FgSoft,
             description = "导出整轨",
             onClick = onExport,
             boxSize = 40.dp,
-            leadingGap = GuardSpace.sm,
+            leadingGap = FathomSpace.sm,
         )
     }
 }
@@ -593,18 +593,18 @@ private fun SentenceRow(
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(GuardRadius.row))
-            .background(if (highlighted) GuardColors.AccentSoft else Color.Transparent)
+            .clip(RoundedCornerShape(FathomRadius.row))
+            .background(if (highlighted) FathomColors.AccentSoft else Color.Transparent)
             .clickable(role = Role.Button, onClick = onPlay)
-            .padding(horizontal = GuardSpace.md, vertical = GuardSpace.md),
+            .padding(horizontal = FathomSpace.md, vertical = FathomSpace.md),
     ) {
         Text(
             text = sentence.text,
             style = MaterialTheme.typography.bodyMedium,
-            color = GuardColors.White,
+            color = FathomColors.White,
         )
         Row(
-            Modifier.padding(top = GuardSpace.xs),
+            Modifier.padding(top = FathomSpace.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -615,39 +615,39 @@ private fun SentenceRow(
                     else -> "未合成 · 第 ${sentence.id} 句"
                 },
                 style = MaterialTheme.typography.labelSmall,
-                color = if (sentence.status == "failed" && !synthesizing) GuardColors.Amber else GuardColors.MutedDim,
+                color = if (sentence.status == "failed" && !synthesizing) FathomColors.Amber else FathomColors.MutedDim,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
             QuietIcon(
                 painter = painterResource(R.drawable.ic_sa_regen),
-                tint = if (sentence.status == "ready") GuardColors.Accent else GuardColors.Muted,
+                tint = if (sentence.status == "ready") FathomColors.Accent else FathomColors.Muted,
                 description = "合成这一句",
                 onClick = onGenerate,
                 enabled = !synthesizing,
             )
             QuietIcon(
                 painter = painterResource(R.drawable.ic_sa_tune),
-                tint = GuardColors.Muted,
+                tint = FathomColors.Muted,
                 description = "语气调试",
                 onClick = onTune,
             )
             QuietIcon(
                 painter = painterResource(R.drawable.ic_sa_edit),
-                tint = GuardColors.Muted,
+                tint = FathomColors.Muted,
                 description = "编辑文案",
                 onClick = onEdit,
             )
             QuietIcon(
                 painter = painterResource(R.drawable.ic_sa_add),
-                tint = GuardColors.Muted,
+                tint = FathomColors.Muted,
                 description = "插入文案",
                 onClick = onInsert,
             )
             QuietIcon(
                 painter = painterResource(R.drawable.ic_sa_delete),
-                tint = GuardColors.Red,
+                tint = FathomColors.Red,
                 description = "删除这一句",
                 onClick = onDelete,
             )
@@ -664,14 +664,14 @@ private fun QuietIcon(
     onClick: () -> Unit,
     enabled: Boolean = true,
     boxSize: Dp = 30.dp,
-    leadingGap: Dp = GuardSpace.xs,
+    leadingGap: Dp = FathomSpace.xs,
 ) {
     Box(
         Modifier
             .padding(start = leadingGap)
             .size(boxSize)
-            .clip(RoundedCornerShape(GuardRadius.row))
-            .background(GuardColors.PanelDark)
+            .clip(RoundedCornerShape(FathomRadius.row))
+            .background(FathomColors.PanelDark)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -707,50 +707,50 @@ private fun ToneDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = GuardColors.Card,
-        title = { Text("总体基调", style = MaterialTheme.typography.titleMedium, color = GuardColors.White) },
+        containerColor = FathomColors.Card,
+        title = { Text("总体基调", style = MaterialTheme.typography.titleMedium, color = FathomColors.White) },
         text = {
             Column {
                 Text(
                     text = "音色（整篇统一，只在顶部选这一处；下面的句子不再单独改音色）",
                     style = MaterialTheme.typography.labelSmall,
-                    color = GuardColors.MutedDim,
+                    color = FathomColors.MutedDim,
                 )
                 VoicePicker(voices = voices, selected = picked, onSelect = { picked = it })
                 Text(
                     text = "总体基调：只保留你输入并保存的这一句（存在守护侧），合成时拼在每句语气前面，对每一句都生效",
                     style = MaterialTheme.typography.labelSmall,
-                    color = GuardColors.MutedDim,
-                    modifier = Modifier.padding(top = GuardSpace.md),
+                    color = FathomColors.MutedDim,
+                    modifier = Modifier.padding(top = FathomSpace.md),
                 )
                 SaTextField(
                     value = text,
                     onValueChange = { text = it },
-                    modifier = Modifier.padding(top = GuardSpace.xs),
+                    modifier = Modifier.padding(top = FathomSpace.xs),
                     placeholder = "例如：平稳、克制，像在播早间新闻",
                 )
                 error?.let {
                     Text(
                         text = it,
                         style = MaterialTheme.typography.labelSmall,
-                        color = GuardColors.Red,
-                        modifier = Modifier.padding(top = GuardSpace.xs),
+                        color = FathomColors.Red,
+                        modifier = Modifier.padding(top = FathomSpace.xs),
                     )
                 }
             }
         },
         confirmButton = {
             TextButton(onClick = { submit(true) }) {
-                Text("保存并重生成全部", color = GuardColors.Accent)
+                Text("保存并重生成全部", color = FathomColors.Accent)
             }
         },
         dismissButton = {
             Row {
                 TextButton(onClick = { submit(false) }) {
-                    Text("仅保存", color = GuardColors.Muted)
+                    Text("仅保存", color = FathomColors.Muted)
                 }
                 TextButton(onClick = onDismiss) {
-                    Text("取消", color = GuardColors.Muted)
+                    Text("取消", color = FathomColors.Muted)
                 }
             }
         },
@@ -774,32 +774,32 @@ private fun TuneDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = GuardColors.Card,
-        title = { Text("语气调试", style = MaterialTheme.typography.titleMedium, color = GuardColors.White) },
+        containerColor = FathomColors.Card,
+        title = { Text("语气调试", style = MaterialTheme.typography.titleMedium, color = FathomColors.White) },
         text = {
             Column {
                 Text(
                     text = "第 ${sentence.id} 句：${sentence.text}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = GuardColors.White,
+                    color = FathomColors.White,
                 )
                 Text(
                     text = "语气指令",
                     style = MaterialTheme.typography.labelSmall,
-                    color = GuardColors.MutedDim,
-                    modifier = Modifier.padding(top = GuardSpace.md),
+                    color = FathomColors.MutedDim,
+                    modifier = Modifier.padding(top = FathomSpace.md),
                 )
                 SaTextField(
                     value = instruct,
                     onValueChange = { instruct = it },
-                    modifier = Modifier.padding(top = GuardSpace.xs),
+                    modifier = Modifier.padding(top = FathomSpace.xs),
                     placeholder = "例如：语速稍慢，语气笃定",
                 )
                 Text(
                     text = "语速 ${fmtSpeed(0.5 + step * 0.1)}",
-                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = GuardFonts.Mono),
-                    color = GuardColors.White,
-                    modifier = Modifier.padding(top = GuardSpace.md),
+                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = FathomFonts.Mono),
+                    color = FathomColors.White,
+                    modifier = Modifier.padding(top = FathomSpace.md),
                 )
                 Slider(
                     value = step.toFloat(),
@@ -807,17 +807,17 @@ private fun TuneDialog(
                     valueRange = 0f..15f,
                     steps = 14,
                     colors = SliderDefaults.colors(
-                        thumbColor = GuardColors.Accent,
-                        activeTrackColor = GuardColors.Accent,
-                        inactiveTrackColor = GuardColors.Track,
+                        thumbColor = FathomColors.Accent,
+                        activeTrackColor = FathomColors.Accent,
+                        inactiveTrackColor = FathomColors.Track,
                     ),
                 )
                 error?.let {
                     Text(
                         text = it,
                         style = MaterialTheme.typography.labelSmall,
-                        color = GuardColors.Red,
-                        modifier = Modifier.padding(top = GuardSpace.xs),
+                        color = FathomColors.Red,
+                        modifier = Modifier.padding(top = FathomSpace.xs),
                     )
                 }
             }
@@ -830,11 +830,11 @@ private fun TuneDialog(
                     onSynth(instruct.trim(), 0.5 + step * 0.1)
                 }
             }) {
-                Text("按此语气合成", color = GuardColors.Accent)
+                Text("按此语气合成", color = FathomColors.Accent)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("关闭", color = GuardColors.Muted) }
+            TextButton(onClick = onDismiss) { Text("关闭", color = FathomColors.Muted) }
         },
     )
 }
@@ -852,23 +852,23 @@ private fun EditTextDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = GuardColors.Card,
-        title = { Text("编辑文案", style = MaterialTheme.typography.titleMedium, color = GuardColors.White) },
+        containerColor = FathomColors.Card,
+        title = { Text("编辑文案", style = MaterialTheme.typography.titleMedium, color = FathomColors.White) },
         text = {
             Column {
                 Text(
                     text = "编辑第 ${sentence.id} 句文案",
                     style = MaterialTheme.typography.labelSmall,
-                    color = GuardColors.MutedDim,
-                    modifier = Modifier.padding(bottom = GuardSpace.sm),
+                    color = FathomColors.MutedDim,
+                    modifier = Modifier.padding(bottom = FathomSpace.sm),
                 )
                 SaTextField(value = text, onValueChange = { text = it })
                 error?.let {
                     Text(
                         text = it,
                         style = MaterialTheme.typography.labelSmall,
-                        color = GuardColors.Red,
-                        modifier = Modifier.padding(top = GuardSpace.xs),
+                        color = FathomColors.Red,
+                        modifier = Modifier.padding(top = FathomSpace.xs),
                     )
                 }
             }
@@ -882,11 +882,11 @@ private fun EditTextDialog(
                     else -> onSave(trimmed)
                 }
             }) {
-                Text("保存并重生成", color = GuardColors.Accent)
+                Text("保存并重生成", color = FathomColors.Accent)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消", color = GuardColors.Muted) }
+            TextButton(onClick = onDismiss) { Text("取消", color = FathomColors.Muted) }
         },
     )
 }
@@ -904,15 +904,15 @@ private fun InsertDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = GuardColors.Card,
-        title = { Text("插入文案", style = MaterialTheme.typography.titleMedium, color = GuardColors.White) },
+        containerColor = FathomColors.Card,
+        title = { Text("插入文案", style = MaterialTheme.typography.titleMedium, color = FathomColors.White) },
         text = {
             Column {
                 Text(
                     text = "插入到$position",
                     style = MaterialTheme.typography.labelSmall,
-                    color = GuardColors.MutedDim,
-                    modifier = Modifier.padding(bottom = GuardSpace.sm),
+                    color = FathomColors.MutedDim,
+                    modifier = Modifier.padding(bottom = FathomSpace.sm),
                 )
                 SaTextField(
                     value = text,
@@ -923,8 +923,8 @@ private fun InsertDialog(
                     Text(
                         text = it,
                         style = MaterialTheme.typography.labelSmall,
-                        color = GuardColors.Red,
-                        modifier = Modifier.padding(top = GuardSpace.xs),
+                        color = FathomColors.Red,
+                        modifier = Modifier.padding(top = FathomSpace.xs),
                     )
                 }
             }
@@ -934,11 +934,11 @@ private fun InsertDialog(
                 val trimmed = text.trim()
                 if (trimmed.isEmpty()) error = "先写要插入的文案" else onInsert(trimmed)
             }) {
-                Text("插入", color = GuardColors.Accent)
+                Text("插入", color = FathomColors.Accent)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消", color = GuardColors.Muted) }
+            TextButton(onClick = onDismiss) { Text("取消", color = FathomColors.Muted) }
         },
     )
 }
@@ -952,20 +952,20 @@ private fun DeleteDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = GuardColors.Card,
-        title = { Text("删除第 ${sentence.id} 句", style = MaterialTheme.typography.titleMedium, color = GuardColors.White) },
+        containerColor = FathomColors.Card,
+        title = { Text("删除第 ${sentence.id} 句", style = MaterialTheme.typography.titleMedium, color = FathomColors.White) },
         text = {
             Text(
                 text = sentence.text + "\n\n删除后靠后的句子会自动向上补位。",
                 style = MaterialTheme.typography.bodySmall,
-                color = GuardColors.FgSoft,
+                color = FathomColors.FgSoft,
             )
         },
         confirmButton = {
-            TextButton(onClick = onDelete) { Text("删除", color = GuardColors.Red) }
+            TextButton(onClick = onDelete) { Text("删除", color = FathomColors.Red) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消", color = GuardColors.Muted) }
+            TextButton(onClick = onDismiss) { Text("取消", color = FathomColors.Muted) }
         },
     )
 }
@@ -986,22 +986,22 @@ private fun VoicePicker(
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(top = GuardSpace.xs)
-                .clip(RoundedCornerShape(GuardRadius.row))
-                .background(GuardColors.PanelDark)
+                .padding(top = FathomSpace.xs)
+                .clip(RoundedCornerShape(FathomRadius.row))
+                .background(FathomColors.PanelDark)
                 .clickable(enabled = voices.isNotEmpty(), role = Role.Button) { open = true }
-                .padding(horizontal = GuardSpace.md, vertical = GuardSpace.sm),
+                .padding(horizontal = FathomSpace.md, vertical = FathomSpace.sm),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.bodySmall,
-                color = GuardColors.White,
+                color = FathomColors.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            Text("▾", style = MaterialTheme.typography.bodySmall, color = GuardColors.Muted)
+            Text("▾", style = MaterialTheme.typography.bodySmall, color = FathomColors.Muted)
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             voices.forEach { (key, name) ->
@@ -1010,7 +1010,7 @@ private fun VoicePicker(
                         Text(
                             text = "$key · $name",
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (key == selected) GuardColors.Accent else GuardColors.White,
+                            color = if (key == selected) FathomColors.Accent else FathomColors.White,
                         )
                     },
                     onClick = {
@@ -1035,15 +1035,15 @@ private fun SaTextField(
     Box(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(GuardRadius.row))
-            .background(GuardColors.PanelDark)
-            .padding(horizontal = GuardSpace.md, vertical = GuardSpace.md),
+            .clip(RoundedCornerShape(FathomRadius.row))
+            .background(FathomColors.PanelDark)
+            .padding(horizontal = FathomSpace.md, vertical = FathomSpace.md),
     ) {
         BasicTextField(
             value = value,
             onValueChange = onValueChange,
-            textStyle = MaterialTheme.typography.bodyMedium.copy(color = GuardColors.White),
-            cursorBrush = SolidColor(GuardColors.Accent),
+            textStyle = MaterialTheme.typography.bodyMedium.copy(color = FathomColors.White),
+            cursorBrush = SolidColor(FathomColors.Accent),
             minLines = minLines,
             decorationBox = { inner ->
                 Box {
@@ -1051,7 +1051,7 @@ private fun SaTextField(
                         Text(
                             text = placeholder,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = GuardColors.MutedDim,
+                            color = FathomColors.MutedDim,
                         )
                     }
                     inner()

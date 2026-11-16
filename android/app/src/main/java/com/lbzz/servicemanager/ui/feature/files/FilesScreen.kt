@@ -71,10 +71,10 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-import com.lbzz.guard.components.GuardColors
-import com.lbzz.guard.components.GuardFonts
-import com.lbzz.guard.components.GuardRadius
-import com.lbzz.guard.components.GuardSpace
+import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomFonts
+import com.lbzz.guard.components.FathomRadius
+import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.LoadingBlock
 import com.lbzz.guard.components.LoadingHint
 import com.lbzz.servicemanager.R
@@ -128,7 +128,7 @@ fun FilesScreen(
     var roots by remember { mutableStateOf<List<FileRoot>>(emptyList()) }
     var rows by remember { mutableStateOf<List<FileRow>>(emptyList()) }
     var summary by remember { mutableStateOf("正在读取…") }
-    var summaryTone by remember { mutableStateOf(GuardColors.MutedDim) }
+    var summaryTone by remember { mutableStateOf(FathomColors.MutedDim) }
     var loading by remember { mutableStateOf(true) }
     var refreshing by remember { mutableStateOf(false) }
     var loadedOnce by remember { mutableStateOf(false) }
@@ -161,14 +161,14 @@ fun FilesScreen(
     suspend fun load(target: String) {
         selected.clear()
         summary = "正在读取…"
-        summaryTone = GuardColors.Muted
+        summaryTone = FathomColors.Muted
         loading = true
         try {
             val query = if (target.isEmpty()) "" else "&path=" + enc(target)
             val data = GuardApi.json("/api/v1/files?hidden=${if (showHidden) 1 else 0}$query")
             if (!data.optBoolean("ok")) {
                 summary = data.optString("message", "读取失败")
-                summaryTone = GuardColors.Red
+                summaryTone = FathomColors.Red
             } else {
                 path = data.optString("path")
                 home = data.optString("home")
@@ -176,7 +176,7 @@ fun FilesScreen(
                 roots = parseRoots(data.optJSONArray("roots"))
                 rows = parseRows(data.optJSONArray("entries"))
                 summary = buildSummary(rows.size, data, showHidden)
-                summaryTone = GuardColors.Muted
+                summaryTone = FathomColors.Muted
                 if (rows.isNotEmpty()) {
                     // 只登记“下次布局从这里开始”，不等首帧：页面还没被测量时 scrollToItem 会一直挂起，
                     // 把 loading 卡在 true（中间转圈永不消失的根因）。
@@ -186,7 +186,7 @@ fun FilesScreen(
             }
         } catch (e: Exception) {
             summary = "读取失败：${e.message ?: "网络错误"}"
-            summaryTone = GuardColors.Red
+            summaryTone = FathomColors.Red
         } finally {
             // 取消、异常、正常返回都复位，加载态不许靠调用方收尾
             loading = false
@@ -198,7 +198,7 @@ fun FilesScreen(
     /** 发一次写请求；成功返回 null（调用方自行刷新），失败把原因写回摘要行（与旧 mutate 同口径）。 */
     suspend fun mutate(api: String, body: String): String? {
         summary = "正在处理…"
-        summaryTone = GuardColors.Muted
+        summaryTone = FathomColors.Muted
         return try {
             val data = GuardApi.json(api, "POST", body)
             if (!data.optBoolean("ok", true)) throw IllegalStateException(data.optString("message", "处理失败"))
@@ -206,7 +206,7 @@ fun FilesScreen(
         } catch (e: Exception) {
             val msg = e.message ?: "处理失败"
             summary = "失败：$msg"
-            summaryTone = GuardColors.Red
+            summaryTone = FathomColors.Red
             msg
         }
     }
@@ -286,7 +286,7 @@ fun FilesScreen(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(start = GuardSpace.pageEdge, top = GuardSpace.xxs, end = GuardSpace.pageEdge),
+                        .padding(start = FathomSpace.pageEdge, top = FathomSpace.xxs, end = FathomSpace.pageEdge),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (loading) {
@@ -295,39 +295,39 @@ fun FilesScreen(
                     } else {
                         Text(
                             text = summary,
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = GuardFonts.Mono),
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
                             color = summaryTone,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
                     }
-                    Spacer(Modifier.width(GuardSpace.md))
+                    Spacer(Modifier.width(FathomSpace.md))
                     IconChip(
                         icon = if (showHidden) R.drawable.ic_eye else R.drawable.ic_eye_off,
                         description = if (showHidden) "隐藏隐藏文件" else "显示隐藏文件",
-                        tint = if (showHidden) GuardColors.Green else GuardColors.Muted,
+                        tint = if (showHidden) FathomColors.Green else FathomColors.Muted,
                         onClick = {
                             showHidden = !showHidden
                             prefs.edit().putBoolean("show_hidden", showHidden).apply()
                             scope.launch { load(path) }
                         },
                     )
-                    Spacer(Modifier.width(GuardSpace.md))
+                    Spacer(Modifier.width(FathomSpace.md))
                     IconChip(
                         icon = R.drawable.ic_sort,
                         description = if (sortByName) "当前按名称排序，点击切换为时间排序" else "当前按时间排序，点击切换为名称排序",
-                        tint = if (sortByName) GuardColors.Green else GuardColors.Accent,
+                        tint = if (sortByName) FathomColors.Green else FathomColors.Accent,
                         onClick = {
                             sortByName = !sortByName
                             prefs.edit().putBoolean("sort_by_name", sortByName).apply()
                         },
                     )
-                    Spacer(Modifier.width(GuardSpace.md))
+                    Spacer(Modifier.width(FathomSpace.md))
                     IconChip(
                         icon = if (grid) R.drawable.ic_layout_grid else R.drawable.ic_layout_list,
                         description = if (grid) "切换到列表布局" else "切换到网格布局",
-                        tint = GuardColors.Accent,
+                        tint = FathomColors.Accent,
                         onClick = { grid = !grid },
                     )
                 }
@@ -336,7 +336,7 @@ fun FilesScreen(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(start = GuardSpace.pageEdge, top = GuardSpace.lg, end = GuardSpace.pageEdge),
+                        .padding(start = FathomSpace.pageEdge, top = FathomSpace.lg, end = FathomSpace.pageEdge),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     val up = parent
@@ -344,16 +344,16 @@ fun FilesScreen(
                         IconChip(
                             icon = R.drawable.ic_arrow_up,
                             description = "回到上级目录",
-                            tint = GuardColors.Muted,
+                            tint = FathomColors.Muted,
                             onClick = { scope.launch { load(up) } },
                         )
-                        Spacer(Modifier.width(GuardSpace.md))
+                        Spacer(Modifier.width(FathomSpace.md))
                     }
                     Row(
                         Modifier
                             .weight(1f)
                             .horizontalScroll(rootScroll),
-                        horizontalArrangement = Arrangement.spacedBy(GuardSpace.md),
+                        horizontalArrangement = Arrangement.spacedBy(FathomSpace.md),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         roots.forEach { root ->
@@ -371,9 +371,9 @@ fun FilesScreen(
                         .weight(1f)
                         .fillMaxWidth()
                         .padding(
-                            start = GuardSpace.pageEdge,
-                            top = GuardSpace.lg,
-                            end = GuardSpace.pageEdge,
+                            start = FathomSpace.pageEdge,
+                            top = FathomSpace.lg,
+                            end = FathomSpace.pageEdge,
                         ),
                 ) {
                     val bottomInset = pathBarHeight + 6.dp
@@ -459,9 +459,9 @@ fun FilesScreen(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(
-                        start = GuardSpace.pageEdge,
-                        end = GuardSpace.pageEdge,
-                        bottom = GuardSpace.md,
+                        start = FathomSpace.pageEdge,
+                        end = FathomSpace.pageEdge,
+                        bottom = FathomSpace.md,
                     )
                     .onSizeChanged { pathBarHeight = with(density) { it.height.toDp() } },
             )
@@ -545,8 +545,8 @@ fun FilesScreen(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(
-                            start = GuardSpace.xl,
-                            end = GuardSpace.xl,
+                            start = FathomSpace.xl,
+                            end = FathomSpace.xl,
                             bottom = pathBarHeight + 18.dp,
                         ),
                 )
@@ -558,18 +558,18 @@ fun FilesScreen(
                     Modifier
                         .align(Alignment.BottomCenter)
                         .padding(
-                            start = GuardSpace.xxl,
-                            end = GuardSpace.xxl,
+                            start = FathomSpace.xxl,
+                            end = FathomSpace.xxl,
                             bottom = pathBarHeight + 18.dp + if (selecting) 52.dp else 0.dp,
                         )
-                        .clip(RoundedCornerShape(GuardRadius.pill))
-                        .background(GuardColors.Panel)
-                        .padding(horizontal = GuardSpace.xl, vertical = GuardSpace.md),
+                        .clip(RoundedCornerShape(FathomRadius.pill))
+                        .background(FathomColors.Panel)
+                        .padding(horizontal = FathomSpace.xl, vertical = FathomSpace.md),
                 ) {
                     Text(
                         text = message,
                         style = MaterialTheme.typography.bodySmall,
-                        color = GuardColors.FgSoft,
+                        color = FathomColors.FgSoft,
                         textAlign = TextAlign.Center,
                     )
                 }
@@ -604,7 +604,7 @@ fun FilesScreen(
                 Text(
                     text = "删除 ${deleting.size} 项？",
                     style = MaterialTheme.typography.titleMedium,
-                    color = GuardColors.White,
+                    color = FathomColors.White,
                 )
             },
             confirmButton = {
@@ -621,12 +621,12 @@ fun FilesScreen(
                         load(path)
                         if (failed.isNotEmpty()) notice = "删除失败：${failed.joinToString("、")}"
                     }
-                }) { Text("删除", color = GuardColors.Red) }
+                }) { Text("删除", color = FathomColors.Red) }
             },
             dismissButton = {
-                TextButton(onClick = { deleteTargets = null }) { Text("取消", color = GuardColors.Muted) }
+                TextButton(onClick = { deleteTargets = null }) { Text("取消", color = FathomColors.Muted) }
             },
-            containerColor = GuardColors.Card,
+            containerColor = FathomColors.Card,
         )
     }
 
@@ -678,8 +678,8 @@ fun FilesScreen(
             title = {
                 Text(
                     text = entryText.first,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = GuardFonts.Mono),
-                    color = GuardColors.White,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FathomFonts.Mono),
+                    color = FathomColors.White,
                 )
             },
             text = {
@@ -691,14 +691,14 @@ fun FilesScreen(
                     Text(
                         text = entryText.second,
                         style = MaterialTheme.typography.bodySmall,
-                        color = GuardColors.FgSoft,
+                        color = FathomColors.FgSoft,
                     )
                 }
             },
             confirmButton = {
-                TextButton(onClick = { zipEntryText = null }) { Text("关闭", color = GuardColors.Muted) }
+                TextButton(onClick = { zipEntryText = null }) { Text("关闭", color = FathomColors.Muted) }
             },
-            containerColor = GuardColors.Card,
+            containerColor = FathomColors.Card,
         )
     }
 }
@@ -840,13 +840,13 @@ private fun IconChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     size: Dp = 28.dp,
-    padding: Dp = GuardSpace.sm,
+    padding: Dp = FathomSpace.sm,
 ) {
     Box(
         modifier
             .size(size)
-            .clip(RoundedCornerShape(GuardSpace.md))
-            .background(GuardColors.CardInner)
+            .clip(RoundedCornerShape(FathomSpace.md))
+            .background(FathomColors.CardInner)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -865,16 +865,16 @@ private fun RootChip(name: String, on: Boolean, onClick: () -> Unit) {
         Modifier
             // 字号可调：胶囊只给最小高度，放大字号时跟着长，不裁字
             .heightIn(min = 28.dp)
-            .clip(RoundedCornerShape(GuardRadius.pill))
-            .background(if (on) GuardColors.Accent else GuardColors.Panel)
+            .clip(RoundedCornerShape(FathomRadius.pill))
+            .background(if (on) FathomColors.Accent else FathomColors.Panel)
             .clickable(onClick = onClick)
-            .padding(horizontal = GuardSpace.lg, vertical = GuardSpace.xxs),
+            .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.xxs),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = name,
             style = MaterialTheme.typography.bodySmall,
-            color = if (on) GuardColors.AccentInk else GuardColors.Muted,
+            color = if (on) FathomColors.AccentInk else FathomColors.Muted,
             maxLines = 1,
         )
     }
@@ -885,15 +885,15 @@ private fun CheckBoxMark(checked: Boolean) {
     Box(
         Modifier
             .size(18.dp)
-            .clip(RoundedCornerShape(GuardSpace.xs))
-            .background(if (checked) GuardColors.Accent else GuardColors.Track),
+            .clip(RoundedCornerShape(FathomSpace.xs))
+            .background(if (checked) FathomColors.Accent else FathomColors.Track),
         contentAlignment = Alignment.Center,
     ) {
         if (checked) {
             Text(
                 text = "✓",
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                color = GuardColors.AccentInk,
+                color = FathomColors.AccentInk,
             )
         }
     }
@@ -911,10 +911,10 @@ private fun FileListRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(GuardRadius.row))
-            .background(if (checked) GuardColors.Track else Color.Transparent)
+            .clip(RoundedCornerShape(FathomRadius.row))
+            .background(if (checked) FathomColors.Track else Color.Transparent)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = GuardSpace.xs, vertical = 10.dp),
+            .padding(horizontal = FathomSpace.xs, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (selecting) {
@@ -924,8 +924,8 @@ private fun FileListRow(
         Icon(
             painter = painterResource(row.icon),
             contentDescription = null,
-            tint = GuardColors.Muted,
-            modifier = Modifier.size(GuardSpace.xxl),
+            tint = FathomColors.Muted,
+            modifier = Modifier.size(FathomSpace.xxl),
         )
         Column(
             Modifier
@@ -935,22 +935,22 @@ private fun FileListRow(
             Text(
                 text = row.name,
                 style = MaterialTheme.typography.bodySmall,
-                color = GuardColors.White,
+                color = FathomColors.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = row.meta,
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = GuardFonts.Mono),
-                color = GuardColors.MutedDim,
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
+                color = FathomColors.MutedDim,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = GuardSpace.xxs),
+                modifier = Modifier.padding(top = FathomSpace.xxs),
             )
         }
         Box(
             Modifier
-                .padding(start = GuardSpace.md)
+                .padding(start = FathomSpace.md)
                 .size(14.dp),
             contentAlignment = Alignment.Center,
         ) {
@@ -958,7 +958,7 @@ private fun FileListRow(
                 Icon(
                     painter = painterResource(R.drawable.ic_chevron_right),
                     contentDescription = null,
-                    tint = GuardColors.MutedDim,
+                    tint = FathomColors.MutedDim,
                     modifier = Modifier.size(14.dp),
                 )
             }
@@ -978,8 +978,8 @@ private fun FileCell(
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(GuardRadius.pill))
-            .background(if (checked) GuardColors.Track else GuardColors.Card)
+            .clip(RoundedCornerShape(FathomRadius.pill))
+            .background(if (checked) FathomColors.Track else FathomColors.Card)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -990,21 +990,21 @@ private fun FileCell(
         Icon(
             painter = painterResource(row.icon),
             contentDescription = null,
-            tint = GuardColors.FgSoft,
+            tint = FathomColors.FgSoft,
             modifier = Modifier
-                .padding(top = GuardSpace.sm)
+                .padding(top = FathomSpace.sm)
                 .size(22.dp),
         )
         Text(
             text = row.name,
             style = MaterialTheme.typography.labelSmall,
-            color = GuardColors.White,
+            color = FathomColors.White,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = GuardSpace.sm),
+                .padding(top = FathomSpace.sm),
         )
     }
 }
@@ -1022,9 +1022,9 @@ private fun PathBar(
     Row(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(GuardRadius.row))
-            .background(GuardColors.CardInner)
-            .padding(horizontal = GuardSpace.sm)
+            .clip(RoundedCornerShape(FathomRadius.row))
+            .background(FathomColors.CardInner)
+            .padding(horizontal = FathomSpace.sm)
             .horizontalScroll(scroll),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1032,23 +1032,23 @@ private fun PathBar(
             if (index > 0) {
                 Text(
                     text = "/",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = GuardFonts.Mono),
-                    color = GuardColors.Border,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
+                    color = FathomColors.Border,
                     modifier = Modifier.padding(horizontal = 1.dp),
                 )
             }
             Box(
                 Modifier
                     .heightIn(min = 32.dp)
-                    .clip(RoundedCornerShape(GuardSpace.sm))
+                    .clip(RoundedCornerShape(FathomSpace.sm))
                     .clickable(onClick = { onJump(node.second) })
                     .padding(horizontal = 7.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = node.first,
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = GuardFonts.Mono),
-                    color = if (index == nodes.lastIndex) GuardColors.FgSoft else GuardColors.Muted,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
+                    color = if (index == nodes.lastIndex) FathomColors.FgSoft else FathomColors.Muted,
                     maxLines = 1,
                 )
             }
@@ -1071,41 +1071,41 @@ private fun EditBar(
     Row(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(GuardRadius.pill))
-            .background(GuardColors.Panel.copy(alpha = 0.95f))
-            .padding(horizontal = 14.dp, vertical = GuardSpace.sm),
+            .clip(RoundedCornerShape(FathomRadius.pill))
+            .background(FathomColors.Panel.copy(alpha = 0.95f))
+            .padding(horizontal = 14.dp, vertical = FathomSpace.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = "已选 $count 项",
             style = MaterialTheme.typography.labelMedium.copy(
-                fontFamily = GuardFonts.Mono,
+                fontFamily = FathomFonts.Mono,
                 fontWeight = FontWeight.Bold,
             ),
-            color = GuardColors.FgSoft,
+            color = FathomColors.FgSoft,
             maxLines = 1,
         )
         Spacer(Modifier.weight(1f))
         IconChip(
             icon = R.drawable.ic_check_square,
             description = "全选",
-            tint = GuardColors.FgSoft,
+            tint = FathomColors.FgSoft,
             onClick = onSelectAll,
             size = 32.dp,
             padding = 7.dp,
         )
-        EditChip(R.drawable.ic_quote, "引用到聊天", GuardColors.Accent, onRefer)
-        EditChip(R.drawable.ic_pencil, "重命名", GuardColors.Accent, onRename)
-        EditChip(R.drawable.ic_share, "分享", GuardColors.Accent, onShare)
-        EditChip(R.drawable.ic_download, "下载到手机", GuardColors.Accent, onDownload)
-        EditChip(R.drawable.ic_archive, "压缩", GuardColors.Accent, onCompress)
-        EditChip(R.drawable.ic_trash, "删除", GuardColors.Red, onDelete)
+        EditChip(R.drawable.ic_quote, "引用到聊天", FathomColors.Accent, onRefer)
+        EditChip(R.drawable.ic_pencil, "重命名", FathomColors.Accent, onRename)
+        EditChip(R.drawable.ic_share, "分享", FathomColors.Accent, onShare)
+        EditChip(R.drawable.ic_download, "下载到手机", FathomColors.Accent, onDownload)
+        EditChip(R.drawable.ic_archive, "压缩", FathomColors.Accent, onCompress)
+        EditChip(R.drawable.ic_trash, "删除", FathomColors.Red, onDelete)
     }
 }
 
 @Composable
 private fun EditChip(icon: Int, description: String, tint: Color, onClick: () -> Unit) {
-    Spacer(Modifier.width(GuardSpace.sm))
+    Spacer(Modifier.width(FathomSpace.sm))
     IconChip(
         icon = icon,
         description = description,
@@ -1126,7 +1126,7 @@ private fun RenameDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Text("重命名", style = MaterialTheme.typography.titleMedium, color = GuardColors.White)
+            Text("重命名", style = MaterialTheme.typography.titleMedium, color = FathomColors.White)
         },
         text = {
             BasicTextField(
@@ -1134,25 +1134,25 @@ private fun RenameDialog(
                 onValueChange = { name = it },
                 singleLine = true,
                 textStyle = MaterialTheme.typography.bodyMedium.copy(
-                    color = GuardColors.White,
-                    fontFamily = GuardFonts.Mono,
+                    color = FathomColors.White,
+                    fontFamily = FathomFonts.Mono,
                 ),
-                cursorBrush = SolidColor(GuardColors.Accent),
+                cursorBrush = SolidColor(FathomColors.Accent),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(GuardRadius.row))
-                    .background(GuardColors.CardInner)
-                    .padding(horizontal = GuardSpace.lg, vertical = 10.dp),
+                    .clip(RoundedCornerShape(FathomRadius.row))
+                    .background(FathomColors.CardInner)
+                    .padding(horizontal = FathomSpace.lg, vertical = 10.dp),
             )
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(name.trim()) }) { Text("确定", color = GuardColors.Accent) }
+            TextButton(onClick = { onConfirm(name.trim()) }) { Text("确定", color = FathomColors.Accent) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消", color = GuardColors.Muted) }
+            TextButton(onClick = onDismiss) { Text("取消", color = FathomColors.Muted) }
         },
-        containerColor = GuardColors.Card,
+        containerColor = FathomColors.Card,
     )
 }
 
@@ -1173,7 +1173,7 @@ private fun ZipLevelDialog(
             Text(
                 text = if (prefix.isEmpty()) zipName else "$zipName · ${prefix.trimEnd('/').substringAfterLast('/')}",
                 style = MaterialTheme.typography.bodyMedium,
-                color = GuardColors.White,
+                color = FathomColors.White,
             )
         },
         text = {
@@ -1183,16 +1183,16 @@ private fun ZipLevelDialog(
                     .verticalScroll(rememberScrollState()),
             ) {
                 if (prefix.isNotEmpty()) {
-                    ZipLine("↑ 上一级", GuardColors.Muted, onUp)
+                    ZipLine("↑ 上一级", FathomColors.Muted, onUp)
                 }
-                dirs.forEach { dir -> ZipLine("▸ $dir/", GuardColors.FgSoft) { onDir(dir) } }
+                dirs.forEach { dir -> ZipLine("▸ $dir/", FathomColors.FgSoft) { onDir(dir) } }
                 files.forEach { file ->
-                    ZipLine("${file.name}  ${file.sizeText}", GuardColors.FgSoft) { onFile(file) }
+                    ZipLine("${file.name}  ${file.sizeText}", FathomColors.FgSoft) { onFile(file) }
                 }
             }
         },
         confirmButton = {},
-        containerColor = GuardColors.Card,
+        containerColor = FathomColors.Card,
     )
 }
 
@@ -1200,15 +1200,15 @@ private fun ZipLevelDialog(
 private fun ZipLine(text: String, color: Color, onClick: () -> Unit) {
     Text(
         text = text,
-        style = MaterialTheme.typography.bodySmall.copy(fontFamily = GuardFonts.Mono),
+        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FathomFonts.Mono),
         color = color,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(GuardSpace.sm))
+            .clip(RoundedCornerShape(FathomSpace.sm))
             .clickable(onClick = onClick)
-            .padding(vertical = GuardSpace.md, horizontal = GuardSpace.xs),
+            .padding(vertical = FathomSpace.md, horizontal = FathomSpace.xs),
     )
 }
 

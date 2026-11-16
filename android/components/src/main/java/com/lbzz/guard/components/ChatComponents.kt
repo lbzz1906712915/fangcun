@@ -40,7 +40,7 @@ fun MessageBubble(text: String, mine: Boolean, modifier: Modifier = Modifier) {
         Text(
             text,
             style = MaterialTheme.typography.bodyMedium,
-            color = GuardColors.FgSoft,
+            color = FathomColors.FgSoft,
             modifier = modifier.fillMaxWidth(),
         )
         return
@@ -53,10 +53,10 @@ fun MessageBubble(text: String, mine: Boolean, modifier: Modifier = Modifier) {
             Box(
                 Modifier
                     .widthIn(max = maxBubbleWidth)
-                    .background(GuardColors.Card, RoundedCornerShape(GuardRadius.card))
-                    .padding(horizontal = GuardSpace.lg, vertical = GuardSpace.md),
+                    .background(FathomColors.Card, RoundedCornerShape(FathomRadius.card))
+                    .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md),
             ) {
-                Text(text, style = MaterialTheme.typography.bodyMedium, color = GuardColors.White)
+                Text(text, style = MaterialTheme.typography.bodyMedium, color = FathomColors.White)
             }
         }
     }
@@ -73,26 +73,26 @@ fun ToolLine(
     val running = state == "running"
     val error = state == "error"
     Row(
-        modifier.fillMaxWidth().padding(vertical = GuardSpace.xxs),
+        modifier.fillMaxWidth().padding(vertical = FathomSpace.xxs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (running) {
-            WorkingOrb(Modifier.size(GuardSpace.xl), running = true)
+            WorkingOrb(Modifier.size(FathomSpace.xl), running = true)
         } else {
             Box(
                 Modifier
-                    .size(GuardSpace.sm)
+                    .size(FathomSpace.sm)
                     .background(
-                        if (error) GuardColors.Red else GuardColors.MutedDim,
-                        RoundedCornerShape(GuardRadius.full),
+                        if (error) FathomColors.Red else FathomColors.MutedDim,
+                        RoundedCornerShape(FathomRadius.full),
                     ),
             )
         }
-        Spacer(Modifier.width(GuardSpace.md))
+        Spacer(Modifier.width(FathomSpace.md))
         Text(
             if (detail.isBlank()) title else "$title · $detail",
             style = MaterialTheme.typography.bodySmall,
-            color = if (error) GuardColors.Red else GuardColors.Muted,
+            color = if (error) FathomColors.Red else FathomColors.Muted,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
@@ -105,7 +105,7 @@ fun EmptyHint(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
         style = MaterialTheme.typography.bodySmall,
-        color = GuardColors.MutedDim,
+        color = FathomColors.MutedDim,
         textAlign = TextAlign.Center,
         modifier = modifier.fillMaxWidth(),
     )
@@ -123,36 +123,36 @@ fun Composer(
     placeholder: String = "发消息…",
 ) {
     Row(
-        modifier.fillMaxWidth().padding(horizontal = GuardSpace.pageEdge, vertical = GuardSpace.md),
+        modifier.fillMaxWidth().padding(horizontal = FathomSpace.pageEdge, vertical = FathomSpace.md),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             Modifier
                 .weight(1f)
-                .background(GuardColors.Card, RoundedCornerShape(GuardRadius.pill))
-                .padding(horizontal = GuardSpace.lg, vertical = GuardSpace.lg),
+                .background(FathomColors.Card, RoundedCornerShape(FathomRadius.pill))
+                .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.lg),
         ) {
             if (text.isEmpty()) {
                 Text(
                     placeholder,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = GuardColors.MutedDim,
+                    color = FathomColors.MutedDim,
                 )
             }
             BasicTextField(
                 value = text,
                 onValueChange = onText,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(color = GuardColors.White),
-                cursorBrush = SolidColor(GuardColors.Accent),
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = FathomColors.White),
+                cursorBrush = SolidColor(FathomColors.Accent),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-        Spacer(Modifier.width(GuardSpace.md))
+        Spacer(Modifier.width(FathomSpace.md))
         if (busy) {
-            PillButton("打断", onClick = onStop, tone = PillTone.Danger)
+            FathomButton("打断", onClick = onStop, tone = FathomButtonTone.Danger)
         } else {
-            PillButton("发送", onClick = onSend, tone = PillTone.Primary)
+            FathomButton("发送", onClick = onSend, tone = FathomButtonTone.Primary)
         }
     }
 }

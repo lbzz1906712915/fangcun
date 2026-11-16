@@ -1,4 +1,4 @@
-package com.lbzz.servicemanager.ui.feature.docs
+package com.lbzz.componentlibrary.docs
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -21,10 +21,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.lbzz.guard.components.GuardColors
-import com.lbzz.guard.components.GuardFonts
-import com.lbzz.guard.components.GuardRadius
-import com.lbzz.guard.components.GuardSpace
+import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomFonts
+import com.lbzz.guard.components.FathomRadius
+import com.lbzz.guard.components.FathomSpace
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -37,6 +37,12 @@ import org.json.JSONObject
  */
 
 internal data class ApiModule(val name: String, val routes: List<ApiRoute>)
+
+/**
+ * 从搜索结果点开接口时要定位的那一条：模块名 + 方法 + 路径。
+ * 与菜单「接口」页同一个页面、同一份正文（`/api/v1/api-docs/md`），不是搜索片段。
+ */
+internal data class ApiTarget(val module: String, val method: String, val path: String)
 
 internal data class ApiRoute(
     val method: String,
@@ -98,10 +104,10 @@ internal fun ApiCallsDialog(route: ApiRoute, onDismiss: () -> Unit) {
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(route.key, style = MaterialTheme.typography.bodyMedium.copy(fontFamily = GuardFonts.Mono), color = GuardColors.White) },
-        text = { Text(body, style = MaterialTheme.typography.bodySmall, color = GuardColors.FgSoft) },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭", color = GuardColors.Accent) } },
-        containerColor = GuardColors.Card,
+        title = { Text(route.key, style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FathomFonts.Mono), color = FathomColors.White) },
+        text = { Text(body, style = MaterialTheme.typography.bodyMedium, color = FathomColors.FgSoft) },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭", color = FathomColors.Accent) } },
+        containerColor = FathomColors.Card,
     )
 }
 
@@ -113,22 +119,22 @@ internal fun HeatDot(heat: Float) {
             .clip(CircleShape)
             .background(heatColor(heat)),
     )
-    Spacer(Modifier.width(GuardSpace.sm))
+    Spacer(Modifier.width(FathomSpace.sm))
 }
 
 @Composable
 internal fun MethodBadge(method: String) {
     val (bg, fg) = when (method) {
-        "GET" -> GuardColors.Accent to GuardColors.AccentInk
-        "POST" -> GuardColors.Green to GuardColors.GreenInk
-        "DELETE", "PUT", "PATCH" -> GuardColors.Red to GuardColors.RedSoft
-        else -> GuardColors.Muted to GuardColors.Bg
+        "GET" -> FathomColors.Accent to FathomColors.AccentInk
+        "POST" -> FathomColors.Green to FathomColors.GreenInk
+        "DELETE", "PUT", "PATCH" -> FathomColors.Red to FathomColors.RedSoft
+        else -> FathomColors.Muted to FathomColors.Bg
     }
     Box(
         Modifier
             .clip(RoundedCornerShape(5.dp))
             .background(bg)
-            .padding(horizontal = GuardSpace.sm, vertical = 2.dp),
+            .padding(horizontal = FathomSpace.sm, vertical = 2.dp),
     ) {
         Text(
             text = method,
@@ -153,12 +159,12 @@ private val heatNames = arrayOf("冰点", "过冷", "微冷", "微热", "过热"
 internal fun heatLabel(heat: Float): String = heatNames[heatLevel(heat)]
 
 internal fun heatColor(heat: Float): Color = when (heatLevel(heat)) {
-    0 -> GuardColors.HeatIce
-    1 -> GuardColors.HeatCold
-    2 -> GuardColors.HeatCool
-    3 -> GuardColors.HeatWarm
-    4 -> GuardColors.HeatHot
-    else -> GuardColors.HeatBoil
+    0 -> FathomColors.HeatIce
+    1 -> FathomColors.HeatCold
+    2 -> FathomColors.HeatCool
+    3 -> FathomColors.HeatWarm
+    4 -> FathomColors.HeatHot
+    else -> FathomColors.HeatBoil
 }
 
 internal fun copyToClipboard(context: Context, text: String) {

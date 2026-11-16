@@ -28,13 +28,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
-import com.lbzz.guard.components.GuardColors
-import com.lbzz.guard.components.GuardFonts
-import com.lbzz.guard.components.GuardRadius
-import com.lbzz.guard.components.GuardSpace
+import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomFonts
+import com.lbzz.guard.components.FathomRadius
+import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.LoadingBlock
-import com.lbzz.guard.components.PillButton
-import com.lbzz.guard.components.PillTone
+import com.lbzz.guard.components.FathomButton
+import com.lbzz.guard.components.FathomButtonTone
 import com.lbzz.servicemanager.ui.components.GuardSubPage
 import com.lbzz.servicemanager.ui.components.SubPageHint
 import com.lbzz.servicemanager.ui.components.SubPageStrip
@@ -93,15 +93,15 @@ fun MacProcessesScreen(
         onRefresh = { refreshing = true; scope.launch { load() } },
         subHeader = {
             SubPageStrip {
-                PillButton(
+                FathomButton(
                     text = "程序",
                     onClick = { mode = MacMode.Apps },
-                    tone = if (mode == MacMode.Apps) PillTone.Secondary else PillTone.Ghost,
+                    tone = if (mode == MacMode.Apps) FathomButtonTone.Secondary else FathomButtonTone.Ghost,
                 )
-                PillButton(
+                FathomButton(
                     text = "进程",
                     onClick = { mode = MacMode.Procs },
-                    tone = if (mode == MacMode.Procs) PillTone.Secondary else PillTone.Ghost,
+                    tone = if (mode == MacMode.Procs) FathomButtonTone.Secondary else FathomButtonTone.Ghost,
                 )
             }
         },
@@ -118,19 +118,19 @@ fun MacProcessesScreen(
             LazyColumn(
                 Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
-                    start = GuardSpace.pageEdge,
-                    top = GuardSpace.xs,
-                    end = GuardSpace.pageEdge,
-                    bottom = GuardSpace.xxl,
+                    start = FathomSpace.pageEdge,
+                    top = FathomSpace.xs,
+                    end = FathomSpace.pageEdge,
+                    bottom = FathomSpace.xxl,
                 ),
-                verticalArrangement = Arrangement.spacedBy(GuardSpace.sm),
+                verticalArrangement = Arrangement.spacedBy(FathomSpace.sm),
             ) {
                 item {
                     Text(
                         text = caption,
                         style = MaterialTheme.typography.bodySmall,
-                        color = GuardColors.Muted,
-                        modifier = Modifier.padding(bottom = GuardSpace.xs),
+                        color = FathomColors.Muted,
+                        modifier = Modifier.padding(bottom = FathomSpace.xs),
                     )
                 }
                 if (rows.isEmpty()) {
@@ -147,8 +147,8 @@ fun MacProcessesScreen(
     if (target != null) {
         AlertDialog(
             onDismissRequest = { pendingClose = null },
-            title = { Text("关闭后台程序？", color = GuardColors.White) },
-            text = { Text("关闭「${target.name}」可能导致未保存内容丢失。", color = GuardColors.FgSoft) },
+            title = { Text("关闭后台程序？", color = FathomColors.White) },
+            text = { Text("关闭「${target.name}」可能导致未保存内容丢失。", color = FathomColors.FgSoft) },
             confirmButton = {
                 TextButton(onClick = {
                     pendingClose = null
@@ -162,12 +162,12 @@ fun MacProcessesScreen(
                         }
                         load()
                     }
-                }) { Text("确认关闭", color = GuardColors.Red) }
+                }) { Text("确认关闭", color = FathomColors.Red) }
             },
             dismissButton = {
-                TextButton(onClick = { pendingClose = null }) { Text("取消", color = GuardColors.Muted) }
+                TextButton(onClick = { pendingClose = null }) { Text("取消", color = FathomColors.Muted) }
             },
-            containerColor = GuardColors.Card,
+            containerColor = FathomColors.Card,
         )
     }
 }
@@ -209,40 +209,40 @@ private fun ProcessRow(proc: MacProc, onClose: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .background(GuardColors.CardInner, RoundedCornerShape(GuardRadius.row))
-            .padding(horizontal = GuardSpace.lg, vertical = GuardSpace.md),
+            .background(FathomColors.CardInner, RoundedCornerShape(FathomRadius.row))
+            .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
             Text(
                 text = proc.name,
                 style = MaterialTheme.typography.bodyMedium,
-                color = GuardColors.White,
+                color = FathomColors.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = proc.detail,
-                style = MaterialTheme.typography.bodySmall.copy(fontFamily = GuardFonts.Mono),
-                color = GuardColors.MutedDim,
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FathomFonts.Mono),
+                color = FathomColors.MutedDim,
             )
         }
-        Spacer(Modifier.width(GuardSpace.md))
+        Spacer(Modifier.width(FathomSpace.md))
         Column(horizontalAlignment = Alignment.End) {
             Text(
                 text = if (proc.usage > 0) "占用 ${proc.usage}%" else "CPU ${proc.cpu}%",
-                style = MaterialTheme.typography.bodySmall.copy(fontFamily = GuardFonts.Mono),
-                color = GuardColors.Accent,
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FathomFonts.Mono),
+                color = FathomColors.Accent,
             )
             Text(
                 text = "内存 ${proc.memory}%",
-                style = MaterialTheme.typography.bodySmall.copy(fontFamily = GuardFonts.Mono),
-                color = GuardColors.Muted,
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FathomFonts.Mono),
+                color = FathomColors.Muted,
             )
         }
-        Spacer(Modifier.width(GuardSpace.md))
+        Spacer(Modifier.width(FathomSpace.md))
         Box {
-            PillButton(text = "关闭", onClick = onClose, tone = PillTone.Danger)
+            FathomButton(text = "关闭", onClick = onClose, tone = FathomButtonTone.Danger)
         }
     }
 }

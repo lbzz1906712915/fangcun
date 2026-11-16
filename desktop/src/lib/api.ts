@@ -1,11 +1,14 @@
 /**
  * 方寸后端客户端。
- * 全部请求走本机 8888：回环管理面免校验，但文件接口强制校验 X-Android-ID 白名单。
+ * 基址来自设置里选中的那台守护（见 lib/后端.ts）：默认本机 8888，
+ * 也可以指到家里 Mac 的局域网地址或公网隧道。回环管理面免校验，
+ * 但非回环来源要过 X-Android-ID 白名单。
  */
 
 import { 报 } from "./诊断";
+import { 当前地址, 是本机 } from "./后端";
 
-export const BASE = "http://127.0.0.1:8888";
+export const BASE = 当前地址();
 
 /** 设备标识：默认取白名单里的一台，可通过 localStorage 覆盖。 */
 export const DEVICE =
@@ -268,12 +271,13 @@ export const api = {
 
   /**
    * 整篇覆盖回原文件。
-   * 原生窗口走 Rust 命令直接落盘：/api/v1/files/write 强制要 X-Android-ID 头，
-   * 而 WebView 加自定义头会触发跨站预检，预检不认这个头，保存必然被拒。
-   * 浏览器预览（无 Tauri）才退回 HTTP 接口。
+   * 连的是本机守护、原生窗口：走 Rust 命令直接落盘（/api/v1/files/write 要 X-Android-ID
+   * 头，WebView 加自定义头会触发跨站预检，预检不认这个头，保存必然被拒）。
+   * 连的是远端守护时文件根本不在本机磁盘上，只能走后端接口——此时由 Rust 侧 HTTP 客户端发，
+   * 不经过 WebView 的预检闸门，自定义头能带过去。
    */
   async write(path: string, content: string): Promise<void> {
-    if (原生()) {
+    if (原生() && 是本机()) {
       const { invoke } = await import("@tauri-apps/api/core");
       await invoke("write_text_file", { path, content });
       return;

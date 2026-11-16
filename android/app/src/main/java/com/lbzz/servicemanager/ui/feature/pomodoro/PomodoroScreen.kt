@@ -54,14 +54,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import com.lbzz.guard.components.GuardCard
-import com.lbzz.guard.components.GuardColors
-import com.lbzz.guard.components.GuardFonts
-import com.lbzz.guard.components.GuardRadius
-import com.lbzz.guard.components.GuardSpace
-import com.lbzz.guard.components.GuardText
-import com.lbzz.guard.components.PillButton
-import com.lbzz.guard.components.PillTone
+import com.lbzz.guard.components.FathomCard
+import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomFonts
+import com.lbzz.guard.components.FathomRadius
+import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.components.FathomText
+import com.lbzz.guard.components.FathomButton
+import com.lbzz.guard.components.FathomButtonTone
 import com.lbzz.guard.components.SectionLabel
 import com.lbzz.servicemanager.PomodoroService
 import com.lbzz.servicemanager.ui.components.GuardSubPage
@@ -79,8 +79,8 @@ import kotlinx.coroutines.delay
  * - 「今日」完成数与专注分钟、底部口径说明都按原页。
  *
  * 与旧页的差异只有三处（都不影响行为）：环、输入框改用 Compose 自绘/自管焦点；
- * 阶段胶囊与状态胶囊取 GuardColors 语义色（旧页 red_ink 这类无 token 的偏色不再单列）；
- * 开始/暂停/重置/跳过统一用共享 PillButton（四态里没有"安静+强调文字"，跳过按 Ghost 处理）。
+ * 阶段胶囊与状态胶囊取 FathomColors 语义色（旧页 red_ink 这类无 token 的偏色不再单列）；
+ * 开始/暂停/重置/跳过统一用共享 FathomButton（四态里没有"安静+强调文字"，跳过按 Ghost 处理）。
  */
 @Composable
 fun PomodoroScreen(
@@ -220,9 +220,9 @@ fun PomodoroScreen(
         else -> "未启动"
     }
     val stateColor = when {
-        ui.running -> GuardColors.Green
-        ui.remainingSec in 1 until ui.phaseTotalSec -> GuardColors.Amber
-        else -> GuardColors.Muted
+        ui.running -> FathomColors.Green
+        ui.remainingSec in 1 until ui.phaseTotalSec -> FathomColors.Amber
+        else -> FathomColors.Muted
     }
     val startLabel = when {
         ui.running -> "运行中"
@@ -244,11 +244,11 @@ fun PomodoroScreen(
         if (msg != null) {
             Text(
                 text = msg,
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = GuardFonts.Mono),
-                color = GuardColors.Red,
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
+                color = FathomColors.Red,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = GuardSpace.pageEdge, top = GuardSpace.sm, end = GuardSpace.pageEdge),
+                    .padding(start = FathomSpace.pageEdge, top = FathomSpace.sm, end = FathomSpace.pageEdge),
             )
         }
         Column(
@@ -256,14 +256,14 @@ fun PomodoroScreen(
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(
-                    start = GuardSpace.pageEdge,
-                    top = GuardSpace.md,
-                    end = GuardSpace.pageEdge,
-                    bottom = GuardSpace.xxl,
+                    start = FathomSpace.pageEdge,
+                    top = FathomSpace.md,
+                    end = FathomSpace.pageEdge,
+                    bottom = FathomSpace.xxl,
                 ),
         ) {
             // 计时环 + 阶段胶囊 + 周期 + 运行小徽章
-            GuardCard(Modifier.fillMaxWidth()) {
+            FathomCard(Modifier.fillMaxWidth()) {
                 Column(
                     Modifier
                         .fillMaxWidth()
@@ -285,11 +285,11 @@ fun PomodoroScreen(
                         PhasePill(ui.phase)
                         Text(
                             text = ui.cycleText(),
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = GuardFonts.Mono),
-                            color = GuardColors.Muted,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
+                            color = FathomColors.Muted,
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(start = GuardSpace.md),
+                                .padding(start = FathomSpace.md),
                         )
                         RunningChip(
                             when {
@@ -303,13 +303,13 @@ fun PomodoroScreen(
             }
 
             // 时长配置（分钟）：工作 / 短休 / 长休 + 几个一长休
-            SectionLabel("时长（分钟）", Modifier.padding(top = GuardSpace.lg))
-            GuardCard(Modifier.fillMaxWidth()) {
+            SectionLabel("时长（分钟）", Modifier.padding(top = FathomSpace.lg))
+            FathomCard(Modifier.fillMaxWidth()) {
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(GuardSpace.lg),
-                    horizontalArrangement = Arrangement.spacedBy(GuardSpace.md),
+                        .padding(FathomSpace.lg),
+                    horizontalArrangement = Arrangement.spacedBy(FathomSpace.md),
                 ) {
                     DurationField(
                         label = "工作",
@@ -355,47 +355,47 @@ fun PomodoroScreen(
                 Modifier
                     .fillMaxWidth()
                     .padding(top = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(GuardSpace.md),
+                horizontalArrangement = Arrangement.spacedBy(FathomSpace.md),
             ) {
-                PillButton(
+                FathomButton(
                     text = startLabel,
                     onClick = { onStartClicked() },
                     modifier = Modifier
                         .weight(1.2f)
                         .heightIn(min = 44.dp),
-                    tone = PillTone.Primary,
+                    tone = FathomButtonTone.Primary,
                     enabled = !ui.running,
                 )
-                PillButton(
+                FathomButton(
                     text = "暂停",
                     onClick = { serviceRef.value?.pauseFromActivity() },
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 44.dp),
-                    tone = PillTone.Ghost,
+                    tone = FathomButtonTone.Ghost,
                     enabled = ui.running,
                 )
-                PillButton(
+                FathomButton(
                     text = "重置",
                     onClick = { serviceRef.value?.resetFromActivity() },
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 44.dp),
-                    tone = PillTone.Ghost,
+                    tone = FathomButtonTone.Ghost,
                 )
-                PillButton(
+                FathomButton(
                     text = "跳过",
                     onClick = { serviceRef.value?.skipFromActivity() },
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 44.dp),
-                    tone = PillTone.Ghost,
+                    tone = FathomButtonTone.Ghost,
                 )
             }
 
             // 今日统计：完成番茄 + 专注分钟
-            SectionLabel("今日", Modifier.padding(top = GuardSpace.xxl))
-            GuardCard(Modifier.fillMaxWidth()) {
+            SectionLabel("今日", Modifier.padding(top = FathomSpace.xxl))
+            FathomCard(Modifier.fillMaxWidth()) {
                 Row(Modifier.fillMaxWidth().padding(14.dp)) {
                     TodayStat("完成番茄", ui.todayDone, Modifier.weight(1f))
                     TodayStat("专注分钟", ui.todayMinutes, Modifier.weight(1f))
@@ -403,14 +403,14 @@ fun PomodoroScreen(
             }
 
             // 口径说明
-            SectionLabel("口径", Modifier.padding(top = GuardSpace.xxl))
-            GuardCard(Modifier.fillMaxWidth()) {
+            SectionLabel("口径", Modifier.padding(top = FathomSpace.xxl))
+            FathomCard(Modifier.fillMaxWidth()) {
                 Text(
                     text = "计时走前台服务：退到后台或锁屏，通知栏始终显示剩余时间与阶段；" +
                         "时间到会发一条带系统默认闹铃与振动的通知，同时屏幕内也会响铃振动。" +
                         "开始需要通知权限（Android 13+）。",
                     style = MaterialTheme.typography.bodySmall,
-                    color = GuardColors.MutedDim,
+                    color = FathomColors.MutedDim,
                     modifier = Modifier.padding(14.dp),
                 )
             }
@@ -459,15 +459,15 @@ private fun focusAfter(hasFocus: Boolean, index: Int, current: Int): Int =
     if (hasFocus) index else if (current == index) -1 else current
 
 private fun PomodoroService.Phase.color(): Color = when (this) {
-    PomodoroService.Phase.WORK -> GuardColors.Red
-    PomodoroService.Phase.SHORT -> GuardColors.Green
-    PomodoroService.Phase.LONG -> GuardColors.Purple
+    PomodoroService.Phase.WORK -> FathomColors.Red
+    PomodoroService.Phase.SHORT -> FathomColors.Green
+    PomodoroService.Phase.LONG -> FathomColors.Purple
 }
 
 private fun PomodoroService.Phase.softColor(): Color = when (this) {
-    PomodoroService.Phase.WORK -> GuardColors.RedSoft
-    PomodoroService.Phase.SHORT -> GuardColors.GreenSoft
-    PomodoroService.Phase.LONG -> GuardColors.PurpleSoft
+    PomodoroService.Phase.WORK -> FathomColors.RedSoft
+    PomodoroService.Phase.SHORT -> FathomColors.GreenSoft
+    PomodoroService.Phase.LONG -> FathomColors.PurpleSoft
 }
 
 private fun PomodoroService.Phase.label(): String = when (this) {
@@ -491,7 +491,7 @@ private fun PomodoroUi.cycleText(): String = when (phase) {
 // ---- 页面局部组件 ----
 
 /** 环心大数字：旧 PomodoroRingView 按环径 0.22 算（220dp 环≈45sp），这里从标题 token 往上推同档。 */
-private val RingClockSize = GuardText.page * 3f
+private val RingClockSize = FathomText.page * 3f
 private val RingClockLine = RingClockSize * 1.15f
 
 /** 计时环：底环 + 已完成弧（阶段色，圆头）+ 环心 MM:SS 与阶段副标。 */
@@ -505,7 +505,7 @@ private fun PomodoroRing(progress: Float, clock: String, sub: String, valueColor
             val topLeft = Offset((size.width - side) / 2f, (size.height - side) / 2f)
             val ringSize = Size(side, side)
             drawArc(
-                color = GuardColors.Track,
+                color = FathomColors.Track,
                 startAngle = -90f,
                 sweepAngle = 360f,
                 useCenter = false,
@@ -531,15 +531,15 @@ private fun PomodoroRing(progress: Float, clock: String, sub: String, valueColor
                 style = MaterialTheme.typography.headlineSmall.copy(
                     fontSize = RingClockSize.sp,
                     lineHeight = RingClockLine.sp,
-                    fontFamily = GuardFonts.Mono,
+                    fontFamily = FathomFonts.Mono,
                     fontWeight = FontWeight.Bold,
                 ),
-                color = GuardColors.White,
+                color = FathomColors.White,
             )
             Text(
                 text = sub,
-                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = GuardFonts.Mono),
-                color = GuardColors.Muted,
+                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FathomFonts.Mono),
+                color = FathomColors.Muted,
             )
         }
     }
@@ -550,14 +550,14 @@ private fun PomodoroRing(progress: Float, clock: String, sub: String, valueColor
 private fun StateChip(label: String, color: Color) {
     Box(
         Modifier
-            .clip(RoundedCornerShape(GuardRadius.row))
-            .background(GuardColors.AccentSoft)
-            .padding(horizontal = GuardSpace.md, vertical = GuardSpace.xs),
+            .clip(RoundedCornerShape(FathomRadius.row))
+            .background(FathomColors.AccentSoft)
+            .padding(horizontal = FathomSpace.md, vertical = FathomSpace.xs),
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(
-                fontFamily = GuardFonts.Mono,
+                fontFamily = FathomFonts.Mono,
                 fontWeight = FontWeight.Bold,
             ),
             color = color,
@@ -570,14 +570,14 @@ private fun StateChip(label: String, color: Color) {
 private fun PhasePill(phase: PomodoroService.Phase) {
     Box(
         Modifier
-            .clip(RoundedCornerShape(GuardRadius.row))
+            .clip(RoundedCornerShape(FathomRadius.row))
             .background(phase.softColor())
-            .padding(horizontal = 10.dp, vertical = GuardSpace.xs),
+            .padding(horizontal = 10.dp, vertical = FathomSpace.xs),
     ) {
         Text(
             text = phase.label(),
             style = MaterialTheme.typography.labelSmall.copy(
-                fontFamily = GuardFonts.Mono,
+                fontFamily = FathomFonts.Mono,
                 fontWeight = FontWeight.Bold,
             ),
             color = phase.color(),
@@ -590,17 +590,17 @@ private fun PhasePill(phase: PomodoroService.Phase) {
 private fun RunningChip(label: String) {
     Box(
         Modifier
-            .clip(RoundedCornerShape(GuardRadius.row))
-            .background(GuardColors.Muted.copy(alpha = 0.12f))
-            .padding(horizontal = GuardSpace.md, vertical = 3.dp),
+            .clip(RoundedCornerShape(FathomRadius.row))
+            .background(FathomColors.Muted.copy(alpha = 0.12f))
+            .padding(horizontal = FathomSpace.md, vertical = 3.dp),
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(
-                fontFamily = GuardFonts.Mono,
+                fontFamily = FathomFonts.Mono,
                 fontWeight = FontWeight.Bold,
             ),
-            color = GuardColors.Muted,
+            color = FathomColors.Muted,
         )
     }
 }
@@ -617,36 +617,36 @@ private fun DurationField(
     modifier: Modifier = Modifier,
 ) {
     val numberStyle = MaterialTheme.typography.bodyMedium.copy(
-        fontFamily = GuardFonts.Mono,
+        fontFamily = FathomFonts.Mono,
         fontWeight = FontWeight.Bold,
-        color = GuardColors.White,
+        color = FathomColors.White,
         textAlign = TextAlign.Center,
     )
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = GuardColors.MutedDim,
+            color = FathomColors.MutedDim,
             maxLines = 1,
         )
         Box(
             Modifier
                 .fillMaxWidth()
-                .padding(top = GuardSpace.xs),
+                .padding(top = FathomSpace.xs),
             contentAlignment = Alignment.Center,
         ) {
             Box(
                 Modifier
                     .fillMaxWidth()
                     .height(40.dp)
-                    .clip(RoundedCornerShape(GuardRadius.row))
-                    .background(GuardColors.PanelDark),
+                    .clip(RoundedCornerShape(FathomRadius.row))
+                    .background(FathomColors.PanelDark),
             )
             if (value.isEmpty()) {
                 Text(
                     text = hint,
                     style = numberStyle,
-                    color = GuardColors.MutedDim,
+                    color = FathomColors.MutedDim,
                 )
             }
             BasicTextField(
@@ -654,11 +654,11 @@ private fun DurationField(
                 onValueChange = { onValue(it.filter { c -> c.isDigit() }) },
                 singleLine = true,
                 textStyle = numberStyle,
-                cursorBrush = SolidColor(GuardColors.Accent),
+                cursorBrush = SolidColor(FathomColors.Accent),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = imeAction),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = GuardSpace.sm)
+                    .padding(horizontal = FathomSpace.sm)
                     .onFocusChanged { onFocus(it.isFocused) },
             )
         }
@@ -672,16 +672,16 @@ private fun TodayStat(label: String, value: Int, modifier: Modifier = Modifier) 
         Text(
             text = value.toString(),
             style = MaterialTheme.typography.headlineSmall.copy(
-                fontFamily = GuardFonts.Mono,
+                fontFamily = FathomFonts.Mono,
                 fontWeight = FontWeight.Bold,
             ),
-            color = GuardColors.White,
+            color = FathomColors.White,
         )
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = GuardColors.MutedDim,
-            modifier = Modifier.padding(top = GuardSpace.xxs),
+            color = FathomColors.MutedDim,
+            modifier = Modifier.padding(top = FathomSpace.xxs),
         )
     }
 }

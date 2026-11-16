@@ -1,0 +1,30 @@
+package com.lbzz.servicemanager.ui.shell
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.lbzz.servicemanager.ui.feature.chat.ChatSessionMeta
+
+/**
+ * 会话清单的跨页真源：聊天页写、抽屉读。
+ *
+ * 抽屉挂在 [GuardApp] 上（聊天页与工具页共用），清单与运行状态仍在聊天页里取，
+ * 这里只做搬运：聊天页每帧同步一份，抽屉按住状态高亮、点条目回聊天页。
+ * 压缩/分支/删除要动聊天页里的状态，所以动作由聊天页注册回来，抽屉只负责触发。
+ */
+object ChatAgenda {
+    var sessions by mutableStateOf<List<ChatSessionMeta>>(emptyList())
+    var currentId by mutableStateOf<String?>(null)
+    var running by mutableStateOf<Set<String>>(emptySet())
+    var waiting by mutableStateOf<Map<String, Set<String>>>(emptyMap())
+    var compacting by mutableStateOf<Set<String>>(emptySet())
+    var error by mutableStateOf<String?>(null)
+
+    /** 抽屉点了条目："" 表示新建会话，其余是会话 id；聊天页消费后清空。 */
+    var openRequest by mutableStateOf<String?>(null)
+
+    /** 聊天页注册的动作。 */
+    var compact: (ChatSessionMeta) -> Unit = {}
+    var fork: (ChatSessionMeta) -> Unit = {}
+    var remove: (ChatSessionMeta) -> Unit = {}
+}

@@ -23,9 +23,12 @@ data class ChatTool(
     val state: String,   // running | done | error
 )
 
-/** 待答提问（一个 requestID 可能带多个小问，先只取第一问 + 扁平选项集合）。 */
+/** 待答提问：一道题一条（同一 requestID 下多题按顺序各占一条，答案也按顺序回传）。 */
 data class ChatQuestion(
     val requestId: String,
+    /** 题目小标题（引擎的 header），可以空。 */
+    val header: String,
+    /** 问题正文；引擎只给了标题时退化成标题。 */
     val text: String,
     val options: List<String>,
     val multiple: Boolean,
@@ -90,6 +93,7 @@ private fun parsePrompts(arr: JSONArray?): List<Prompt> {
     for (i in 0 until arr.length()) {
         val q = arr.optJSONObject(i) ?: continue
         val text = q.optString("question").ifBlank { q.optString("text") }
+        val header = q.optString("header")
         val options = ArrayList<String>()
         q.optJSONArray("options")?.let { opts ->
             for (j in 0 until opts.length()) {
@@ -103,27 +107,25 @@ private fun parsePrompts(arr: JSONArray?): List<Prompt> {
                 }
             }
         }
-        if (text.isBlank() && options.isEmpty()) continue
-        out.add(Prompt(text, q.optString("header"), options, q.optBoolean("multiple")))
+        if (text.isBlank() && header.isBlank() && options.isEmpty()) continue
+        out.add(Prompt(text, header, options, q.optBoolean("multiple")))
     }
     return out
 }
 
-/** 把"一个 requestID 下的多个小问"压成一条可渲染、可作答的提问。 */
+/** 把"一个 requestID 下的多个小问"逐题展开：每题一条，选项不能跨题混在一起。 */
 private fun parseQuestionPayload(requestId: String, arr: JSONArray?): List<ChatQuestion> {
     val prompts = parsePrompts(arr)
     if (requestId.isBlank() || prompts.isEmpty()) return emptyList()
-    val text = prompts.map { p ->
-        p.text.ifBlank { p.header }
-    }.filter { it.isNotBlank() }.joinToString("\n")
-    return listOf(
+    return prompts.map { p ->
         ChatQuestion(
             requestId = requestId,
-            text = text.ifBlank { "AI 在等你确认" },
-            options = prompts.flatMap { it.options }.distinct(),
-            multiple = prompts.any { it.multiple },
-        ),
-    )
+            header = p.header.trim(),
+            text = p.text.ifBlank { p.header }.ifBlank { "AI 在等你确认" }.trim(),
+            options = p.options.distinct(),
+            multiple = p.multiple,
+        )
+    }
 }
 
 /** 历史里的待答提问：{sessionID, requestID, questions[]}。 */

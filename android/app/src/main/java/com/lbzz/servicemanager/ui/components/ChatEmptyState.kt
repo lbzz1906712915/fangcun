@@ -18,8 +18,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.lbzz.guard.components.GuardColors
-import com.lbzz.guard.components.GuardSpace
+import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomSpace
 
 /** 空态开场的虚焦半径：只在冷启动第一回从虚到清，之后一直清晰。 */
 private const val MARK_BLUR_DP = 18f
@@ -45,7 +45,7 @@ fun ChatEmptyState(modifier: Modifier = Modifier) {
     Column(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = GuardSpace.pageEdge),
+            .padding(horizontal = FathomSpace.pageEdge),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -53,11 +53,11 @@ fun ChatEmptyState(modifier: Modifier = Modifier) {
             modifier = Modifier.size(width = 120.dp, height = 101.dp),
             blurRadius = blur.value.dp,
         )
-        Spacer(Modifier.height(GuardSpace.xl))
+        Spacer(Modifier.height(FathomSpace.xl))
         Text(
             text = "「方寸之窗，万象所藏」",
             style = MaterialTheme.typography.bodySmall,
-            color = GuardColors.Muted,
+            color = FathomColors.Muted,
         )
     }
 }

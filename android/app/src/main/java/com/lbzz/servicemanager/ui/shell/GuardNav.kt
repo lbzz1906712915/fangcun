@@ -20,19 +20,17 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
-import com.lbzz.guard.components.GuardColors
-import com.lbzz.guard.components.GuardSpace
+import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.LoadingBlock
 import com.lbzz.servicemanager.ui.data.GuardApi
 import com.lbzz.servicemanager.ui.data.GuardTool
 import com.lbzz.servicemanager.ui.data.parseTools
 import com.lbzz.servicemanager.ui.feature.audio.ScriptAudioScreen
 import com.lbzz.servicemanager.ui.feature.browser.BrowserScreen
-import com.lbzz.servicemanager.ui.feature.docs.DocumentsScreen
 import com.lbzz.servicemanager.ui.feature.extensions.ExtensionsScreen
 import com.lbzz.servicemanager.ui.feature.extensions.H5Screen
 import com.lbzz.servicemanager.ui.feature.files.FilesScreen
-import com.lbzz.servicemanager.ui.feature.library.ComponentLibraryScreen
 import com.lbzz.servicemanager.ui.feature.logs.LogsScreen
 import com.lbzz.servicemanager.ui.feature.mac.MacProcessesScreen
 import com.lbzz.servicemanager.ui.feature.pomodoro.PomodoroScreen
@@ -94,7 +92,13 @@ val LocalGuardNav = staticCompositionLocalOf<GuardNavState> {
     error("GuardNavState 未提供：子页面必须挂在 GuardApp 里")
 }
 
-/** 子页面容器：整页盖在 pager 上，进栈从右侧滑入，出栈向右滑出（与旧外壳 260~300ms 的观感一致）。 */
+/**
+ * 子页面容器：挂在首页那一侧（pager 第 2 页里面），随整页一起滑进滑出，
+ * 不再盖住聊天页。进栈从右侧滑入，出栈向右滑出（与旧外壳 260~300ms 的观感一致）。
+ *
+ * 这样两块页面互不清场（2026-11-15 用户定）：滑到聊天页时子页面留在组合里，
+ * 滑回首页还是原来那一页、原来的滚动位置；回聊天页不需要清栈。
+ */
 @Composable
 fun GuardNavHost(nav: GuardNavState, modifier: Modifier = Modifier) {
     AnimatedVisibility(
@@ -104,7 +108,7 @@ fun GuardNavHost(nav: GuardNavState, modifier: Modifier = Modifier) {
         exit = slideOutHorizontally(animationSpec = tween(240)) { it },
     ) {
         val route = nav.top ?: return@AnimatedVisibility
-        Box(Modifier.fillMaxSize().background(GuardColors.Bg)) {
+        Box(Modifier.fillMaxSize().background(FathomColors.Bg)) {
             GuardScreenHost(route, onBack = { nav.pop() })
         }
     }
@@ -122,14 +126,6 @@ private fun GuardScreenHost(route: Route, onBack: () -> Unit) {
     val nav = LocalGuardNav.current
     when {
         route.id == "mac_processes" -> MacProcessesScreen(onBack = onBack)
-        // 首页核心坞的「文档」按钮带 id=api_docs（清单口径沿用旧名），落到统一文档页：
-        // 接口只是第一个板块，其余板块与「组件库」都在这里。纯接口清单只是其中一个板块。
-        route.id == "api_docs" || route.id == "documents" -> DocumentsScreen(onBack = onBack)
-        route.id.startsWith("api_docs_module:") ->
-            DocumentsScreen(onBack = onBack, initialModule = route.id.substringAfter(':'))
-        route.id.startsWith("components") ->
-            ComponentLibraryScreen(docId = route.id.substringAfter(':', "组件库"), onBack = onBack)
-
         // ---- 首页卡片与核心坞 ----
         route.id == "files" -> FilesScreen(onBack = onBack)
         route.id == "quota" || route.id == "models" -> ModelsScreen(onBack = onBack)
@@ -232,9 +228,9 @@ private fun ToolRoute(route: Route, onBack: () -> Unit) {
                 Text(
                     text = error.orEmpty(),
                     style = MaterialTheme.typography.bodySmall,
-                    color = GuardColors.Red,
+                    color = FathomColors.Red,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = GuardSpace.pageEdge),
+                    modifier = Modifier.padding(horizontal = FathomSpace.pageEdge),
                 )
             }
         }
@@ -268,9 +264,9 @@ private fun PendingScreen(route: Route, onBack: () -> Unit) {
             Text(
                 text = "工具清单里没有「${route.title}」（id=${route.id.removePrefix("tool:")}），页面打不开",
                 style = MaterialTheme.typography.bodySmall,
-                color = GuardColors.Muted,
+                color = FathomColors.Muted,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = GuardSpace.pageEdge),
+                modifier = Modifier.padding(horizontal = FathomSpace.pageEdge),
             )
         }
     }

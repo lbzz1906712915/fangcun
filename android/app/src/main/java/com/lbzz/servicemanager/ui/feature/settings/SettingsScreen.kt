@@ -1,16 +1,13 @@
 package com.lbzz.servicemanager.ui.feature.settings
 
 import android.Manifest
-import android.app.role.RoleManager
-import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
-import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,8 +16,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -32,23 +29,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import com.lbzz.guard.components.GuardCard
-import com.lbzz.guard.components.GuardNoticeHost
-import com.lbzz.guard.components.GuardNoticeState
-import com.lbzz.guard.components.GuardColors
-import com.lbzz.guard.components.GuardSlider
-import com.lbzz.guard.components.GuardSpace
-import com.lbzz.guard.components.GuardSwitchRow
-import com.lbzz.guard.components.PillButton
-import com.lbzz.guard.components.PillTone
-import com.lbzz.guard.components.rememberGuardNotice
+import com.lbzz.guard.components.FathomCard
+import com.lbzz.guard.components.FathomNoticeHost
+import com.lbzz.guard.components.FathomNoticeState
+import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomRadius
+import com.lbzz.guard.components.FathomSlider
+import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.components.rememberFathomNotice
 import com.lbzz.servicemanager.ui.components.GuardSubPage
 import com.lbzz.servicemanager.ui.components.findActivity
 import com.lbzz.servicemanager.ui.shell.GuardSettings
+import com.lbzz.servicemanager.ui.shell.ThemeMode
 import com.lbzz.servicemanager.update.UpdateCenter
 import com.lbzz.servicemanager.update.UpdateState
 import kotlin.math.abs
@@ -62,9 +60,9 @@ private fun quantizeFontScale(value: Float): Float {
 }
 
 /**
- * 设置页（工具页右上角齿轮进入）。
+ * 设置页（抽屉底部的「设置」进入）。
  *
- * 「显示」里两项：深色模式开关、字体大小滑条，都改完立即生效并持久化。
+ * 「显示」里两项：主题三档（跟随 / 浅色 / 深色）、字体大小滑条，都改完立即生效并持久化。
  * 两者都要重建 Activity 才真正落地（主题影响原生 View/WebView 的取色，
  * 字号是资源级配置），重建后外壳会把用户送回这一页。滑条拖动时只更新预览数字，
  * 松手才提交并重建——边拖边重建会打断手势。
@@ -77,7 +75,7 @@ fun SettingsScreen(
     insetTop: Boolean = true,
 ) {
     val scale = GuardSettings.fontScale
-    val dark = GuardSettings.dark
+    val theme = GuardSettings.themeMode
     val context = LocalContext.current
     // 拖动中的预览值；null 表示没在拖，显示已落盘的字号
     var preview by remember { mutableStateOf<Float?>(null) }
@@ -88,57 +86,52 @@ fun SettingsScreen(
         GuardSettings.requestReopenSettings()
         context.findActivity()?.recreate()
     }
-    fun setDark(value: Boolean) {
-        if (value == dark) return
-        GuardSettings.updateDark(value)
+    fun pickTheme(value: ThemeMode) {
+        if (value == theme) return
+        GuardSettings.updateThemeMode(value)
         GuardSettings.requestReopenSettings()
         context.findActivity()?.recreate()
     }
     // 检查更新的结果走屏幕下侧的提示条，不弹系统 Toast、也不占页面版面
-    val notice = rememberGuardNotice()
+    val notice = rememberFathomNotice()
     GuardSubPage(title = "设置", onBack = onBack, modifier = modifier, insetTop = insetTop) {
         Box(Modifier.fillMaxSize()) {
             Column(
                 Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = GuardSpace.pageEdge),
+                    .padding(horizontal = FathomSpace.pageEdge),
             ) {
-                Spacer(Modifier.height(GuardSpace.md))
-                GuardCard {
-                    GuardSwitchRow(
-                        title = "深色模式",
-                        checked = dark,
-                        onCheckedChange = { setDark(it) },
-                        titleStyle = MaterialTheme.typography.bodyMedium,
-                    )
+                Spacer(Modifier.height(FathomSpace.md))
+                FathomCard {
+                    ThemeRow(selected = theme, onSelect = ::pickTheme)
                     Box(
                         Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = GuardSpace.lg)
+                            .padding(horizontal = FathomSpace.lg)
                             .height(1.dp)
-                            .background(GuardColors.Border),
+                            .background(FathomColors.Border),
                     )
                     Column(
                         Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = GuardSpace.lg, vertical = GuardSpace.md),
+                            .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md),
                     ) {
                         val shown = preview ?: scale
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 "字体大小",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = GuardColors.White,
+                                color = FathomColors.White,
                                 modifier = Modifier.weight(1f),
                             )
                             Text(
                                 "${(shown * 100).roundToInt()}%",
                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = GuardColors.AccentHi,
+                                color = FathomColors.AccentHi,
                             )
                         }
-                        GuardSlider(
+                        FathomSlider(
                             value = shown,
                             onValueChange = { preview = quantizeFontScale(it) },
                             valueRange = GuardSettings.MIN_FONT_SCALE..GuardSettings.MAX_FONT_SCALE,
@@ -149,14 +142,20 @@ fun SettingsScreen(
                             },
                         )
                     }
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = FathomSpace.lg)
+                            .height(1.dp)
+                            .background(FathomColors.Border),
+                    )
+                    AutoCompactRow()
                 }
-                Spacer(Modifier.height(GuardSpace.md))
-                DefaultBrowserCard()
-                Spacer(Modifier.height(GuardSpace.md))
+                Spacer(Modifier.height(FathomSpace.md))
                 UpdateCard(notice)
-                Spacer(Modifier.height(GuardSpace.xxxl))
+                Spacer(Modifier.height(FathomSpace.xxxl))
             }
-            GuardNoticeHost(
+            FathomNoticeHost(
                 state = notice,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
@@ -164,102 +163,91 @@ fun SettingsScreen(
     }
 }
 
-/** 浏览器角色：能不能判、判成什么，就这三种答案，不猜。 */
-private enum class BrowserRoleState { Default, NotDefault, Unknown }
-
-/** 当前这台机器上方寸是不是系统默认浏览器。 */
-private fun browserRoleState(context: Context): BrowserRoleState {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        val roles = context.getSystemService(RoleManager::class.java)
-        if (roles != null && roles.isRoleAvailable(RoleManager.ROLE_BROWSER)) {
-            return if (roles.isRoleHeld(RoleManager.ROLE_BROWSER)) {
-                BrowserRoleState.Default
-            } else {
-                BrowserRoleState.NotDefault
-            }
-        }
-    }
-    // 老系统与不走 RoleManager 的定制 ROM：只能问系统「https 链接默认交给谁」。
-    // Android 11+ 有包可见性过滤，问不出来就如实说"不确定"，不假报未设置。
-    val probe = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com"))
-    val resolved = runCatching {
-        context.packageManager.resolveActivity(probe, PackageManager.MATCH_DEFAULT_ONLY)
-    }.getOrNull() ?: return BrowserRoleState.Unknown
-    return if (resolved.activityInfo?.packageName == context.packageName) {
-        BrowserRoleState.Default
-    } else {
-        BrowserRoleState.NotDefault
-    }
-}
-
-/**
- * 「默认浏览器」卡片。
- *
- * 系统只在 App 声明了 http/https + BROWSABLE（见 AndroidManifest 的 VIEW 过滤器）之后，
- * 才把方寸列进「默认应用 · 浏览器」；这里给一个直达入口：能走 RoleManager 就弹系统的
- * 「设为默认浏览器」，走不通就退回系统「默认应用」设置页，让用户在那里选。
- * 设定之后任何 App 里点链接都直接进内置浏览页，返回就退回原来那个 App。
- */
+/** 主题三档：跟随系统 / 浅色 / 深色，一排等宽；选中项用强调浅底。 */
 @Composable
-private fun DefaultBrowserCard() {
-    val context = LocalContext.current
-    var state by remember { mutableStateOf(browserRoleState(context)) }
-    val launcher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult(),
-    ) { state = browserRoleState(context) }
-
-    fun openSettings() {
-        val role = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            context.getSystemService(RoleManager::class.java)
-        } else {
-            null
-        }
-        // 已经是默认了就别再弹「设为默认」，直接去默认应用页看当前选择
-        val intent = if (state == BrowserRoleState.NotDefault && role != null &&
-            role.isRoleAvailable(RoleManager.ROLE_BROWSER)
+private fun ThemeRow(selected: ThemeMode, onSelect: (ThemeMode) -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md),
+    ) {
+        Text(
+            "主题",
+            style = MaterialTheme.typography.bodyMedium,
+            color = FathomColors.White,
+        )
+        Spacer(Modifier.height(FathomSpace.sm))
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm),
         ) {
-            role.createRequestRoleIntent(RoleManager.ROLE_BROWSER)
-        } else {
-            Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
-        }
-        val ok = runCatching { launcher.launch(intent) }.isSuccess ||
-            runCatching { launcher.launch(Intent(Settings.ACTION_SETTINGS)) }.isSuccess
-        if (!ok) state = browserRoleState(context)
-    }
-
-    val hint = when (state) {
-        BrowserRoleState.Default -> "已是系统默认浏览器：任何 App 里点链接都进这里"
-        BrowserRoleState.NotDefault -> "还不是默认：设完之后点链接不再问「用什么打开」"
-        BrowserRoleState.Unknown -> "去系统的「默认应用 · 浏览器」里选方寸"
-    }
-
-    GuardCard {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = GuardSpace.lg, vertical = GuardSpace.md),
-        ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "默认浏览器",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = GuardColors.White,
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(hint, style = MaterialTheme.typography.bodySmall, color = GuardColors.Muted)
-                }
-                Spacer(Modifier.size(GuardSpace.md))
-                PillButton(
-                    text = if (state == BrowserRoleState.Default) "去查看" else "去设置",
-                    onClick = { openSettings() },
-                    tone = PillTone.Primary,
-                    textStyle = MaterialTheme.typography.bodyMedium,
+            ThemeMode.entries.forEach { mode ->
+                val active = mode == selected
+                Text(
+                    text = mode.label,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (active) FathomColors.AccentHi else FathomColors.FgSoft,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(FathomRadius.row))
+                        .background(if (active) FathomColors.AccentSoft else FathomColors.CardInner)
+                        .clickable { onSelect(mode) }
+                        .padding(vertical = FathomSpace.sm),
                 )
             }
         }
     }
 }
+
+/** 自动压缩阀值：5% 一格，拖动只改预览，松手落盘；不用重建 Activity。 */
+@Composable
+private fun AutoCompactRow() {
+    val saved = GuardSettings.autoCompact
+    var preview by remember { mutableStateOf<Int?>(null) }
+    val shown = preview ?: saved
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "自动压缩阀值",
+                style = MaterialTheme.typography.bodyMedium,
+                color = FathomColors.White,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                "$shown%",
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = FathomColors.AccentHi,
+            )
+        }
+        Text(
+            "上下文占用到线就自动压缩",
+            style = MaterialTheme.typography.bodySmall,
+            color = FathomColors.Muted,
+        )
+        FathomSlider(
+            value = shown.toFloat(),
+            onValueChange = {
+                preview = ((it / 5f).roundToInt() * 5).coerceIn(
+                    GuardSettings.MIN_AUTO_COMPACT,
+                    GuardSettings.MAX_AUTO_COMPACT,
+                )
+            },
+            valueRange = GuardSettings.MIN_AUTO_COMPACT.toFloat()..GuardSettings.MAX_AUTO_COMPACT.toFloat(),
+            onValueChangeFinished = {
+                val committed = preview
+                preview = null
+                if (committed != null) GuardSettings.updateAutoCompact(committed)
+            },
+        )
+    }
+}
+
+/** 浏览器角色判断与「默认浏览器」卡片已移除（2026-11-16 用户定）：设置页不再摆这一项。 */
 
 /**
  * 「版本 + 检查更新」卡片：只有一行，左边「版本」、右边版本号，整张卡点一下就检查。
@@ -269,7 +257,7 @@ private fun DefaultBrowserCard() {
  * 已下载好再点卡片就交给系统安装器（后台时只能点通知，Android 10 起后台不许启动 Activity）。
  */
 @Composable
-private fun UpdateCard(notice: GuardNoticeState) {
+private fun UpdateCard(notice: FathomNoticeState) {
     val context = LocalContext.current
     val state = UpdateCenter.state
     // 装机版本只取一次：安装新包会整个进程重启，没必要每帧读 PackageManager
@@ -319,23 +307,23 @@ private fun UpdateCard(notice: GuardNoticeState) {
         if (message != null) notice.show(message)
     }
 
-    GuardCard(onClick = ::activate) {
+    FathomCard(onClick = ::activate) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = GuardSpace.lg, vertical = GuardSpace.md),
+                .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 "版本",
                 style = MaterialTheme.typography.bodyMedium,
-                color = GuardColors.White,
+                color = FathomColors.White,
                 modifier = Modifier.weight(1f),
             )
             Text(
                 versionName,
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = GuardColors.AccentHi,
+                color = FathomColors.AccentHi,
             )
         }
     }

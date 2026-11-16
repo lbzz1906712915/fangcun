@@ -13,7 +13,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.lbzz.guard.components.GuardColors
+import com.lbzz.guard.components.FathomColors
 import com.lbzz.servicemanager.R
 
 /**
@@ -38,7 +38,7 @@ fun AppMark(
             } else {
                 bracketBase
             },
-            colorFilter = if (light) ColorFilter.tint(GuardColors.White) else null,
+            colorFilter = if (light) ColorFilter.tint(FathomColors.White) else null,
         )
         Image(
             painter = painterResource(R.drawable.ic_empty_inner),

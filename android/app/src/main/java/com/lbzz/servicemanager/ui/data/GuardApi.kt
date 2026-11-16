@@ -312,7 +312,7 @@ data class GuardOption(
  * 控件按 [type] 自动生成（select / slider / text / textarea），缺省按 text 处理——
  * 与旧外壳 `showToolForm` 的分支口径一致。
  */
-data class GuardParam(
+data class FathomParam(
     val key: String,
     val label: String,
     val type: String,
@@ -346,7 +346,7 @@ data class GuardTool(
     /** 服务端工具的执行端点；App 页面入口/h5/分组入口没有。 */
     val endpoint: JsonEndpoint? = null,
     /** 表单参数声明；无参数工具为空（旧外壳直接执行）。 */
-    val params: List<GuardParam> = emptyList(),
+    val params: List<FathomParam> = emptyList(),
 )
 
 fun parseTools(root: JSONObject): List<GuardTool> {
@@ -382,9 +382,9 @@ fun parseTools(root: JSONObject): List<GuardTool> {
     return out
 }
 
-private fun JSONArray?.toParamList(): List<GuardParam> {
+private fun JSONArray?.toParamList(): List<FathomParam> {
     if (this == null) return emptyList()
-    val out = ArrayList<GuardParam>(length())
+    val out = ArrayList<FathomParam>(length())
     for (i in 0 until length()) {
         val p = optJSONObject(i) ?: continue
         // 旧外壳读 key；兼容声明里写 name 的条目
@@ -398,7 +398,7 @@ private fun JSONArray?.toParamList(): List<GuardParam> {
             }
         }
         out.add(
-            GuardParam(
+            FathomParam(
                 key = key,
                 label = p.optString("label").ifBlank { key },
                 type = p.optString("type").ifBlank { "text" },

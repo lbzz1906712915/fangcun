@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 文档正文与接口清单由守护在局域网/隧道上只读提供，明文 HTTP -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application
+        android:theme="@style/GalleryTheme"
+        android:allowBackup="false"
+        android:label="开发文档"
+        android:usesCleartextTraffic="true"
+        android:icon="@drawable/ic_launcher">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:label="开发文档"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

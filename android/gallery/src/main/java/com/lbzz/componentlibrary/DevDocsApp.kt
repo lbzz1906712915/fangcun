@@ -1,0 +1,372 @@
+package com.lbzz.componentlibrary
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
+import com.lbzz.componentlibrary.docs.ApiDocsScreen
+import com.lbzz.componentlibrary.docs.ApiTarget
+import com.lbzz.componentlibrary.docs.DocsAddressScreen
+import com.lbzz.componentlibrary.docs.DocsApi
+import com.lbzz.componentlibrary.docs.DocsFont
+import com.lbzz.componentlibrary.docs.DocsFontScreen
+import com.lbzz.componentlibrary.docs.DocsSettingsScreen
+import com.lbzz.componentlibrary.docs.DocSearchState
+import com.lbzz.componentlibrary.docs.DocSearchScreen
+import com.lbzz.componentlibrary.docs.DocSnippetScreen
+import com.lbzz.componentlibrary.docs.DocSnippetState
+import com.lbzz.guard.components.FathomCatalog
+import com.lbzz.componentlibrary.docs.DocsTheme
+import com.lbzz.componentlibrary.docs.DocsUiState
+import com.lbzz.componentlibrary.docs.MdDocScreen
+import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomDrawer
+import com.lbzz.guard.components.FathomDrawerFooterAlign
+import com.lbzz.guard.components.FathomDrawerItem
+import com.lbzz.guard.components.FathomDrawerSide
+import com.lbzz.guard.components.FathomDrawerWidth
+import com.lbzz.guard.components.FathomSpace
+import org.json.JSONArray
+
+/** 侧边栏里的一份 md 文档（来自 `/api/v1/documents`，组件库那一份已排除）。 */
+private data class DocEntry(val id: String, val title: String)
+
+/** 板块：搜索（首页）/ 某份文档 / 组件库 / 接口 / 字体。 */
+private sealed interface DevSection {
+    data object Home : DevSection
+    data class Doc(
+        val id: String,
+        val title: String,
+        val anchor: String?,
+        val sectionOnly: Boolean,
+    ) : DevSection
+    data object Library : DevSection
+    /** 搜索命中的那一段（记忆/技能/接口/工具/文档）：只渲染这一段，不取整份文件。 */
+    data object Snippet : DevSection
+    /** 菜单里的那个组件（真样品 + 参数 + 用法），从搜索结果命中组件时进来。 */
+    data class Component(val name: String) : DevSection
+    /** 接口页；target 非空时是搜索点进来的那条接口，进去直接定位。 */
+    data class Api(val target: ApiTarget?) : DevSection
+    data object Font : DevSection
+}
+
+/** 组件库是一页（菜单里的那个组件库），不是文档：清单里只有服务端给的 md 板块。 */
+private const val PICK_LIBRARY = "library"
+
+private const val PICK_API = "api"
+private const val PICK_FONT = "font"
+
+/** 搜索命中段那一页（不是侧边栏项：只有从搜索结果点进来才会到）。 */
+private const val PICK_SNIPPET = "snippet"
+
+/** 清单还没取回来时先用这一份兜底，保证侧边栏第一项始终有内容。 */
+private val FallbackDoc = DocEntry("开发规范", "开发规范")
+
+/**
+ * 开发文档 App 的根页面：**首页只有搜索框**（侧边栏第一项也叫「搜索」），全局搜文档按段命中；
+ * 侧边栏直达单份文档、组件库、接口与字体，最下方脚栏是设置图标（地址 / 主题 / 字号）。
+ *
+ * 搜索结果点一条只打开命中的那一段（顶栏「全文」再摊开整份），侧边栏进来是整份文档；
+ * 板块与命中段存在 `rememberSaveable` 里，转屏不丢。
+ * 接口地址从端上偏好读（没设置时跟着自动选中的那一档），正文里的 `{{base}}` 由各页渲染时替换，
+ * 所以换域名只改设置、不重装。
+ */
+@Composable
+fun DevDocsApp(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+
+    var docs by remember { mutableStateOf<List<DocEntry>?>(null) }
+    var picked by rememberSaveable { mutableStateOf("") }
+    // 首页搜索的词与命中放在根页面持有：进文档再返回，列表原样还在（清空只由输入框驱动）
+    val search = rememberSaveable(saver = DocSearchState.saver()) { DocSearchState() }
+    // 命中的那一段：记忆/技能/接口/工具/文档都进这一页，只渲染这一段
+    val snippet = rememberSaveable(saver = DocSnippetState.saver()) { DocSnippetState() }
+    // 从搜索结果点进来时要定位的那一段；从侧边栏进文档时清空
+    var anchor by rememberSaveable { mutableStateOf<String?>(null) }
+    // 搜索点进来只看这一段（顶栏留「全文」），侧边栏进来是整份文档
+    var sectionOnly by rememberSaveable { mutableStateOf(false) }
+    // 从搜索结果点进某个组件时记组件名：走组件页，不走组件库那份 md
+    var componentName by rememberSaveable { mutableStateOf<String?>(null) }
+    // 搜索命中接口要定位的那条：模块 / 方法 / 路径分开存，转屏不丢；侧边栏进「接口」时清空
+    var apiModule by rememberSaveable { mutableStateOf("") }
+    var apiMethod by rememberSaveable { mutableStateOf("") }
+    var apiPath by rememberSaveable { mutableStateOf("") }
+    var drawer by remember { mutableStateOf(false) }
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    var addressOpen by rememberSaveable { mutableStateOf(false) }
+    var configured by remember { mutableStateOf(DocsApi.configuredBase(context)) }
+    var base by remember { mutableStateOf(DocsApi.displayBase(context)) }
+
+    // 文档清单决定侧边栏有哪些文档项；接口不可达时按兜底项展示，不挡住组件库与接口
+    LaunchedEffect(Unit) {
+        runCatching { DocsApi.json("/api/v1/documents") }
+            .onSuccess { obj ->
+                val arr = obj.optJSONArray("sections") ?: JSONArray()
+                val list = buildList {
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optJSONObject(i) ?: continue
+                        val id = item.optString("id").trim()
+                        // 只跳过空 id：服务端列出来的每一份都必须出现在侧边栏，
+                        // 要换入口就在下面给 picked 换目标页，不许在这里 continue 掉
+                        if (id.isEmpty()) continue
+                        add(DocEntry(id, item.optString("title").trim().ifEmpty { id }))
+                    }
+                }
+                docs = list
+            }
+            .onFailure {
+                docs = emptyList()
+            }
+    }
+
+    val entries = docs?.takeIf { it.isNotEmpty() } ?: listOf(FallbackDoc)
+    val pickedComponent = componentName?.let { FathomCatalog.entry(it) }
+    val apiTarget = if (apiModule.isNotBlank() && apiMethod.isNotBlank() && apiPath.isNotBlank()) {
+        ApiTarget(apiModule, apiMethod, apiPath)
+    } else {
+        null
+    }
+    val section: DevSection = if (pickedComponent != null) {
+        DevSection.Component(pickedComponent.name)
+    } else when (picked) {
+        "" -> DevSection.Home
+        PICK_LIBRARY -> DevSection.Library
+        PICK_API -> DevSection.Api(apiTarget)
+        PICK_FONT -> DevSection.Font
+        PICK_SNIPPET -> DevSection.Snippet
+        else -> {
+            val doc = entries.firstOrNull { it.id == picked }
+            if (doc == null) DevSection.Home else DevSection.Doc(doc.id, doc.title, anchor, sectionOnly)
+        }
+    }
+
+    // 文档页/组件页按返回退到首页（列表与输入框都还在），不用先开侧边栏再点「搜索」
+    BackHandler(
+        enabled = (picked.isNotEmpty() || componentName != null) && !drawer && !settingsOpen && !addressOpen,
+    ) {
+        picked = ""
+        componentName = null
+    }
+    BackHandler(enabled = addressOpen) { addressOpen = false }
+    BackHandler(enabled = settingsOpen && !addressOpen) { settingsOpen = false }
+    BackHandler(enabled = drawer && !settingsOpen) { drawer = false }
+
+    Box(modifier.fillMaxSize().background(FathomColors.Bg)) {
+        when (val now = section) {
+            DevSection.Home -> DocSearchScreen(
+                state = search,
+                base = base,
+                onMenu = { drawer = true },
+                onOpen = { hit ->
+                    // 命中组件直接进组件页（真样品 + 参数 + 用法）
+                    val entry = hit.component
+                    val api = hit.apiTarget
+                    when {
+                        entry != null -> componentName = entry.name
+                        // 接口命中进菜单里那一页接口文档，定位到这条接口（同一份正文，不截断）
+                        api != null -> {
+                            apiModule = api.module
+                            apiMethod = api.method
+                            apiPath = api.path
+                            picked = PICK_API
+                        }
+                        // 文档命中回文档页只看那一段，顶栏留「全文」
+                        hit.docId.isNotBlank() && hit.subtitle.isNotBlank() &&
+                            entries.any { it.id == hit.docId } -> {
+                            anchor = hit.subtitle
+                            sectionOnly = true
+                            picked = hit.docId
+                        }
+                        // 记忆/技能/接口/工具没有整篇可摊：只渲染命中的这一段
+                        else -> {
+                            snippet.load(hit)
+                            picked = PICK_SNIPPET
+                        }
+                    }
+                },
+            )
+
+            is DevSection.Doc -> MdDocScreen(
+                id = now.id,
+                title = now.title,
+                base = base,
+                anchor = now.anchor,
+                sectionOnly = now.sectionOnly,
+                onOpenFull = { sectionOnly = false },
+                onMenu = { drawer = true },
+            )
+
+            DevSection.Library -> ComponentLibraryApp(onMenu = { drawer = true })
+
+            is DevSection.Component -> {
+                // 组件名来自登记表，解析不到就什么都不渲染（section 决议时已拦下）
+                FathomCatalog.entry(now.name)?.let { entry ->
+                    ComponentDetailScreen(
+                        entry = entry,
+                        onBack = { componentName = null },
+                        onMenu = { drawer = true },
+                    )
+                }
+            }
+
+            DevSection.Snippet -> DocSnippetScreen(
+                state = snippet,
+                base = base,
+                onMenu = { drawer = true },
+            )
+
+            is DevSection.Api -> ApiDocsScreen(
+                base = base,
+                onMenu = { drawer = true },
+                target = now.target,
+            )
+            DevSection.Font -> DocsFontScreen(onMenu = { drawer = true })
+        }
+
+        when {
+            // 设置分两页：设置首页（地址 / 主题 / 字号）→ 接口地址页
+            addressOpen -> Box(Modifier.fillMaxSize().background(FathomColors.Bg)) {
+                DocsAddressScreen(
+                    configured = configured,
+                    effective = base,
+                    onBack = { addressOpen = false },
+                    onSaved = { value ->
+                        configured = value
+                        base = DocsApi.displayBase(context)
+                    },
+                )
+            }
+
+            settingsOpen -> Box(Modifier.fillMaxSize().background(FathomColors.Bg)) {
+                DocsSettingsScreen(
+                    configured = configured,
+                    effective = base,
+                    theme = DocsUiState.theme,
+                    font = DocsUiState.font,
+                    onBack = { settingsOpen = false },
+                    onOpenAddress = { addressOpen = true },
+                    onTheme = { DocsUiState.setTheme(context, it) },
+                    onFont = { DocsUiState.setFont(context, it) },
+                )
+            }
+        }
+
+        // 侧边栏：与方寸 App 同一套 FathomDrawer——宽度走 FathomDrawerWidth，
+        // 最下方整条脚栏（含内边距）都是「设置」的点击区，footer 里只摆图标
+        FathomDrawer(
+            visible = drawer,
+            onDismiss = { drawer = false },
+            side = FathomDrawerSide.Start,
+            width = FathomDrawerWidth.of(LocalConfiguration.current.screenWidthDp.dp),
+            footerAlign = FathomDrawerFooterAlign.Center,
+            onFooterClick = {
+                drawer = false
+                addressOpen = false
+                settingsOpen = true
+            },
+            content = {
+                DevDrawerContent(
+                    entries = entries,
+                    picked = picked,
+                    onPick = { key ->
+                        anchor = null
+                        sectionOnly = false
+                        componentName = null
+                        // 侧边栏进「接口」看总览；搜索定位要的下次点命中再带上
+                        apiModule = ""
+                        apiMethod = ""
+                        apiPath = ""
+                        picked = key
+                        drawer = false
+                    },
+                )
+            },
+            footer = {
+                // 点击区在整条脚栏上（FathomDrawer.onFooterClick），这里只摆图标
+                Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_settings),
+                        contentDescription = "设置",
+                        tint = FathomColors.FgSoft,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            },
+        )
+    }
+}
+
+/** 侧边栏内容：搜索（首页）+ 服务端列出的全部文档 + 组件库 + 接口 + 字体（不画标题）。 */
+@Composable
+private fun DevDrawerContent(
+    entries: List<DocEntry>,
+    picked: String,
+    onPick: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val activeDoc = entries.firstOrNull { it.id == picked }?.id
+    LazyColumn(
+        modifier.fillMaxSize(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+            horizontal = FathomSpace.sm,
+            vertical = FathomSpace.sm,
+        ),
+        verticalArrangement = Arrangement.spacedBy(FathomSpace.xxs),
+    ) {
+        item {
+            FathomDrawerItem(
+                text = "搜索",
+                selected = picked == "",
+                onClick = { onPick("") },
+            )
+        }
+        items(entries, key = { it.id }) { entry ->
+            FathomDrawerItem(
+                text = entry.title,
+                selected = picked != PICK_LIBRARY && picked != PICK_API && picked != PICK_FONT && entry.id == activeDoc,
+                onClick = { onPick(entry.id) },
+            )
+        }
+        item {
+            FathomDrawerItem(
+                text = "组件库",
+                selected = picked == PICK_LIBRARY,
+                onClick = { onPick(PICK_LIBRARY) },
+            )
+        }
+        item {
+            FathomDrawerItem(
+                text = "接口",
+                selected = picked == PICK_API,
+                onClick = { onPick(PICK_API) },
+            )
+        }
+        item {
+            FathomDrawerItem(
+                text = "字体",
+                selected = picked == PICK_FONT,
+                onClick = { onPick(PICK_FONT) },
+            )
+        }
+    }
+}

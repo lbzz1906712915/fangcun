@@ -1,6 +1,7 @@
 package com.lbzz.guard.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,11 +10,14 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -22,21 +26,33 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.LinkInteractionListener
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
+import com.lbzz.guard.components.gallery.FathomSamples
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /**
  * 精简 Markdown 渲染（Compose 侧唯一入口）。
  *
  * 只支持文档页真用到的语法：标题 / 段落 / 列表 / 引用 / 代码块 / 表格，行内 `**粗体**`、`` `代码` ``、
- * `[文字](链接)`（只显示文字并染色，不跳转——文档里的 file:// 路径在手机上没有目标）。
+ * `[文字](链接)`，以及裸写的十六进制 `#83C9F4`（配色表要直接看见颜色，不是读一串编码）。链接染色；宿主传了 [onLink] 就能点（聊天页与阅读页传法见各自调用处），
+ * 不传则只显示文字——渲染器不认识"文件在哪里"，落点归宿主。
  * 不做通用解析器：需要新语法先看文档里有没有，没有就改文档，别让渲染器长成第二个 Markwon。
  */
 @Composable
@@ -44,7 +60,12 @@ fun MarkdownView(
     markdown: String,
     modifier: Modifier = Modifier,
     /**
-     * 标题定位回调（2026-11-15）：文档站的左栏导航要「点标题滚到那一段」，
+     * 链接点击回调：参数是链接原文（`file:///…`、`https://…`、接口路径都可能是）。
+     * 为空时链接不可点，与文档页里"只是引用文字"的用法一致。
+     */
+    onLink: ((String) -> Unit)? = null,
+    /**
+     * 标题定位回调：文档页的导航栏要「点标题滚到那一段」，
      * 排版时把每个标题在滚动内容里的纵向位置报给调用方（key 是标题原文，与解析出的 block.text 一致）。
      * 只报位置、不做滚动；滚动归宿主页，它自己拿 ScrollState。
      */
@@ -53,22 +74,23 @@ fun MarkdownView(
     val blocks = incrementalBlocks(markdown)
     Column(
         modifier,
-        verticalArrangement = Arrangement.spacedBy(GuardSpace.md),
+        verticalArrangement = Arrangement.spacedBy(FathomSpace.md),
     ) {
         blocks.forEach { block ->
             when (block) {
                 is MdBlock.Heading -> {
                     val report = onHeadingOffset
-                    Text(
-                        text = MdCache.inlineOf(block.text),
+                    MdText(
+                        markdown = block.text,
                         style = when (block.level) {
                             1 -> MaterialTheme.typography.titleLarge
                             2 -> MaterialTheme.typography.titleMedium
                             else -> MaterialTheme.typography.titleSmall
                         },
-                        color = if (block.level <= 2) GuardColors.White else GuardColors.FgSoft,
+                        color = if (block.level <= 2) FathomColors.White else FathomColors.FgSoft,
+                        onLink = onLink,
                         modifier = Modifier
-                            .padding(top = if (block.level == 1) GuardSpace.xs else GuardSpace.sm)
+                            .padding(top = if (block.level == 1) FathomSpace.xs else FathomSpace.sm)
                             .then(
                                 if (report == null) Modifier
                                 else Modifier.onGloballyPositioned {
@@ -78,21 +100,23 @@ fun MarkdownView(
                     )
                 }
 
-                is MdBlock.Paragraph -> Text(
-                    text = MdCache.inlineOf(block.text),
+                is MdBlock.Paragraph -> MdText(
+                    markdown = block.text,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = GuardColors.FgSoft,
+                    color = FathomColors.FgSoft,
+                    onLink = onLink,
                 )
 
-                is MdBlock.Bullets -> Column(verticalArrangement = Arrangement.spacedBy(GuardSpace.xs)) {
+                is MdBlock.Bullets -> Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.xs)) {
                     block.items.forEach { item ->
                         Row(Modifier.fillMaxWidth()) {
-                            Text("·", style = MaterialTheme.typography.bodyMedium, color = GuardColors.MutedDim)
-                            Spacer(Modifier.width(GuardSpace.sm))
-                            Text(
-                                text = MdCache.inlineOf(item),
+                            Text("·", style = MaterialTheme.typography.bodyMedium, color = FathomColors.MutedDim)
+                            Spacer(Modifier.width(FathomSpace.sm))
+                            MdText(
+                                markdown = item,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = GuardColors.FgSoft,
+                                color = FathomColors.FgSoft,
+                                onLink = onLink,
                                 modifier = Modifier.weight(1f),
                             )
                         }
@@ -101,18 +125,19 @@ fun MarkdownView(
 
                 is MdBlock.Quote -> Row(
                     Modifier.fillMaxWidth().height(IntrinsicSize.Min),
-                    horizontalArrangement = Arrangement.spacedBy(GuardSpace.md),
+                    horizontalArrangement = Arrangement.spacedBy(FathomSpace.md),
                 ) {
                     Box(
                         Modifier
                             .width(2.dp)
                             .fillMaxHeight()
-                            .background(GuardColors.Border),
+                            .background(FathomColors.Border),
                     )
-                    Text(
-                        text = MdCache.inlineOf(block.text),
+                    MdText(
+                        markdown = block.text,
                         style = MaterialTheme.typography.bodySmall,
-                        color = GuardColors.Muted,
+                        color = FathomColors.Muted,
+                        onLink = onLink,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -120,10 +145,87 @@ fun MarkdownView(
                 is MdBlock.Code -> MdCodeBlock(block.code)
 
                 is MdBlock.Table -> MdTable(block)
+
+                is MdBlock.Sample -> {
+                    val sample = FathomSamples[block.key]
+                    if (sample != null) sample()
+                    else Text(
+                        text = "@@${block.key}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = FathomColors.Muted,
+                    )
+                }
             }
         }
     }
 }
+
+/**
+ * 一段行内正文：宿主给了 [onLink] 就把链接挂成可点，否则就是普通 [Text]。
+ *
+ * 可点版本是从缓存好的 [MdInline] 拷一份再补 LinkAnnotation——不重跑行内解析，
+ * 流式正文每帧只多一次线性拷贝。链接外观沿用原来的强调色，不另加下划线（与桌面端一致）。
+ */
+@Composable
+private fun MdText(
+    markdown: String,
+    style: TextStyle,
+    color: Color,
+    modifier: Modifier = Modifier,
+    onLink: ((String) -> Unit)? = null,
+) {
+    val parsed = MdCache.inlineOf(markdown)
+    val shown = remember(parsed, onLink) {
+        if (onLink == null || parsed.links.isEmpty()) parsed.text
+        else AnnotatedString.Builder(parsed.text).apply {
+            parsed.links.forEach { link ->
+                addLink(
+                    LinkAnnotation.Clickable(
+                        tag = link.url,
+                        styles = MdLinkStyles,
+                        linkInteractionListener = LinkInteractionListener { onLink(link.url) },
+                    ),
+                    link.start,
+                    link.end,
+                )
+            }
+        }.toAnnotatedString()
+    }
+    if (parsed.swatches.isEmpty()) {
+        Text(text = shown, style = style, color = color, modifier = modifier)
+        return
+    }
+    Text(
+        text = shown,
+        style = style,
+        color = color,
+        modifier = modifier,
+        inlineContent = remember(parsed) {
+            buildMap {
+                parsed.swatches.forEachIndexed { i, hex -> put("sw$i", swatchContent(hex)) }
+            }
+        },
+    )
+}
+
+/** 色块占位：14sp 见方、圆角、细边——浅色底上也要看得出边界。 */
+private fun swatchContent(hex: String): InlineTextContent = InlineTextContent(
+    Placeholder(width = 14.sp, height = 14.sp, placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter),
+) { SwatchDot(Color(0xFF000000L or hex.toLong(16))) }
+
+@Composable
+private fun SwatchDot(color: Color) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .padding(vertical = 1.5.dp)
+            .clip(RoundedCornerShape(3.dp))
+            .background(color)
+            .border(1.dp, FathomColors.Border, RoundedCornerShape(3.dp)),
+    )
+}
+
+private val MdLinkStyles = TextLinkStyles(style = SpanStyle(color = FathomColors.Accent))
 
 /** 代码块：等宽、横向可滑、可长按选字复制。md 正文与数据块共用这一份，不各写一套。 */
 @Composable
@@ -132,14 +234,14 @@ internal fun MdCodeBlock(code: String) {
     SelectionContainer {
         Text(
             text = code,
-            style = MaterialTheme.typography.bodySmall.copy(fontFamily = GuardFonts.Mono),
-            color = GuardColors.AccentHi,
+            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FathomFonts.Mono),
+            color = FathomColors.AccentHi,
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(GuardRadius.row))
-                .background(GuardColors.PanelDark)
+                .clip(RoundedCornerShape(FathomRadius.row))
+                .background(FathomColors.PanelDark)
                 .horizontalScroll(hScroll)
-                .padding(horizontal = GuardSpace.lg, vertical = GuardSpace.md),
+                .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md),
         )
     }
 }
@@ -148,42 +250,86 @@ internal fun MdCodeBlock(code: String) {
 @Composable
 internal fun MdTable(table: MdBlock.Table) {
     val scroll = rememberScrollState()
+    val widths = remember(table) { columnWidths(table) }
+    val shape = RoundedCornerShape(FathomRadius.row)
     Box(
         Modifier
             .fillMaxWidth()
-            .background(GuardColors.PanelDark, RoundedCornerShape(GuardRadius.row))
+            .clip(shape)
+            .background(FathomColors.PanelDark)
+            .border(1.dp, FathomColors.Border, shape)
             .horizontalScroll(scroll),
     ) {
-        Column(Modifier.padding(vertical = GuardSpace.xs)) {
-            Row(Modifier.padding(horizontal = GuardSpace.md)) {
-                table.header.forEach { cell -> MdCell(cell, header = true) }
-            }
-            table.rows.forEach { row ->
-                Row(Modifier.padding(horizontal = GuardSpace.md)) {
-                    row.forEach { cell -> MdCell(cell, header = false) }
-                }
+        Column {
+            // 列宽取这一列所有单元格的最大值：同一列各行列宽一致，表格才成格
+            MdRow(table.header, widths, header = true, last = table.rows.isEmpty())
+            table.rows.forEachIndexed { index, row ->
+                MdRow(row, widths, header = false, last = index == table.rows.lastIndex)
             }
         }
     }
 }
 
 @Composable
-private fun MdCell(text: String, header: Boolean) {
-    Text(
-        text = MdCache.inlineOf(text),
+private fun MdRow(cells: List<String>, widths: List<Dp>, header: Boolean, last: Boolean) {
+    // 格线画在整行容器上，不画在单元格上：格子里内容换行时同一行各格高度不等，
+    // 线跟着格子走就会一段高一段低、竖线断在格子底边——表格看起来就散了。
+    // 画在行上按行高拉通，竖线位置由列宽累加得到，行高再由最高的那格决定。
+    val line = FathomColors.Border
+    Row(
+        Modifier.drawBehind {
+            val stroke = 1.dp.toPx()
+            val half = stroke / 2
+            var x = 0f
+            widths.forEachIndexed { index, width ->
+                x += width.toPx()
+                if (index < widths.lastIndex) {
+                    drawLine(line, Offset(x - half, 0f), Offset(x - half, size.height), stroke)
+                }
+            }
+            if (!last) {
+                drawLine(line, Offset(0f, size.height - half), Offset(size.width, size.height - half), stroke)
+            }
+        },
+    ) {
+        widths.forEachIndexed { index, width ->
+            MdCell(text = cells.getOrNull(index).orEmpty(), width = width, header = header)
+        }
+    }
+}
+
+@Composable
+private fun MdCell(text: String, width: Dp, header: Boolean) {
+    // 单元格也走同一条行内渲染：配色表的格子要出真色块，不是一行十六进制文字。
+    // 宽度定死、行内换行；内容短于同行最高格时顶部对齐，格线由所在行统一画。
+    MdText(
+        markdown = text,
         style = MaterialTheme.typography.bodySmall,
-        color = if (header) GuardColors.Muted else GuardColors.FgSoft,
+        color = if (header) FathomColors.Muted else FathomColors.FgSoft,
         modifier = Modifier
-            .width(cellWidth(text))
-            .padding(horizontal = GuardSpace.sm, vertical = GuardSpace.xs),
+            .width(width)
+            .padding(horizontal = FathomSpace.sm, vertical = FathomSpace.xs),
     )
+}
+
+/** 每列宽度：表头与各行的同一列取最大估计宽度（上下限与 [cellWidth] 一致）。 */
+private fun columnWidths(table: MdBlock.Table): List<Dp> {
+    val columns = maxOf(table.header.size, table.rows.maxOfOrNull { it.size } ?: 0)
+    return (0 until columns).map { index ->
+        val cells = buildList {
+            table.header.getOrNull(index)?.let { add(it) }
+            table.rows.forEach { row -> row.getOrNull(index)?.let { add(it) } }
+        }
+        cells.maxOfOrNull { cellWidth(it) } ?: 72.dp
+    }
 }
 
 /** 单元格宽度粗估：中文按 12dp/字、西文按 7dp/字，最短 72dp、最长 260dp，超出换行不撑破表格。 */
 private fun cellWidth(cell: String): Dp {
     var total = 0
-    for (ch in cell) total += if (ch.code > 127) 12 else 7
-    return total.coerceIn(72, 260).dp
+    // 汉字按 13dp、西文按 7dp 估宽，再留两侧内边距：估窄了正文就会在格子里挤成细条。
+    for (ch in cell.replace(SWATCH_TOKEN, "  ")) total += if (ch.code > 127) 13 else 7
+    return (total.dp + FathomSpace.sm * 2).coerceIn(72.dp, 280.dp)
 }
 
 internal sealed interface MdBlock {
@@ -193,7 +339,21 @@ internal sealed interface MdBlock {
     data class Quote(val text: String) : MdBlock
     data class Code(val code: String) : MdBlock
     data class Table(val header: List<String>, val rows: List<List<String>>) : MdBlock
+
+    /** 一行 `@@组件名`：就地摆一个真组件样品，文档里因此能直接看见 UI。 */
+    data class Sample(val key: String) : MdBlock
 }
+
+/** 行内解析结果：拼好的正文 + 其中哪些区间是链接（区间按 [text] 的下标算，渲染时直接挂 LinkAnnotation）。 */
+internal class MdInline(
+    val text: AnnotatedString,
+    val links: List<MdLink>,
+    /** 正文里的色块，按出现顺序排：第 i 个占位符 id 是 `sw{i}`，值是不带 `#` 的六位十六进制。 */
+    val swatches: List<String> = emptyList(),
+)
+
+/** 一个可点区间：`[文字](链接)` 里的「文字」在正文中的范围，以及它的目标。 */
+internal class MdLink(val url: String, val start: Int, val end: Int)
 
 /**
  * 解析结果缓存：块级只解析一次，行内只拼装一次。
@@ -209,8 +369,8 @@ private object MdCache {
     private const val MAX_INLINE = 240
     private const val MAX_BLOCK = 120
 
-    private val inline = object : LinkedHashMap<String, AnnotatedString>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, AnnotatedString>?): Boolean =
+    private val inline = object : LinkedHashMap<String, MdInline>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, MdInline>?): Boolean =
             size > MAX_INLINE
     }
 
@@ -219,7 +379,7 @@ private object MdCache {
             size > MAX_BLOCK
     }
 
-    fun inlineOf(text: String): AnnotatedString {
+    fun inlineOf(text: String): MdInline {
         synchronized(inline) { inline[text] }?.let { return it }
         return inlineMarkdown(text).also { parsed -> synchronized(inline) { inline[text] = parsed } }
     }
@@ -266,6 +426,7 @@ fun prewarmMarkdown(markdown: String) {
             is MdBlock.Bullets -> block.items.forEach { MdCache.inlineOf(it) }
             is MdBlock.Quote -> MdCache.inlineOf(block.text)
             is MdBlock.Code -> Unit
+            is MdBlock.Sample -> Unit
             is MdBlock.Table -> {
                 block.header.forEach { MdCache.inlineOf(it) }
                 block.rows.forEach { row -> row.forEach { MdCache.inlineOf(it) } }
@@ -327,6 +488,11 @@ private fun parseMarkdown(src: String): List<MdBlock> {
                 out.add(MdBlock.Table(header, rows))
             }
 
+            trimmed.startsWith(SAMPLE_PREFIX) -> {
+                out.add(MdBlock.Sample(trimmed.removePrefix(SAMPLE_PREFIX).trim()))
+                i++
+            }
+
             trimmed.startsWith("- ") || trimmed.startsWith("* ") -> {
                 val items = ArrayList<String>()
                 while (i < lines.size) {
@@ -351,7 +517,8 @@ private fun parseMarkdown(src: String): List<MdBlock> {
                 while (i < lines.size) {
                     val t = lines[i].trim()
                     if (t.isEmpty() || t.startsWith("#") || t.startsWith("|") || t.startsWith("```") ||
-                        t.startsWith("- ") || t.startsWith("* ") || t.startsWith(">")
+                        t.startsWith("- ") || t.startsWith("* ") || t.startsWith(">") ||
+                        t.startsWith(SAMPLE_PREFIX)
                     ) break
                     if (buf.isNotEmpty()) buf.append(' ')
                     buf.append(t); i++
@@ -367,41 +534,99 @@ private fun parseMarkdown(src: String): List<MdBlock> {
 private fun splitRow(line: String): List<String> =
     line.trim().removePrefix("|").removeSuffix("|").split("|").map { it.trim() }
 
-/** 行内语法：`**粗体**`、`` `代码` ``、`[文字](链接)`。 */
-private fun inlineMarkdown(text: String): AnnotatedString = buildAnnotatedString {
-    var i = 0
-    while (i < text.length) {
-        when {
-            text.startsWith("**", i) -> {
-                val end = text.indexOf("**", i + 2)
-                if (end > 0) {
-                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = GuardColors.White)) {
-                        append(text.substring(i + 2, end))
-                    }
-                    i = end + 2
-                } else { append(text[i]); i++ }
-            }
+/** 行内语法：`**粗体**`、`` `代码` ``、`[文字](链接)`、裸 `#RRGGBB` 色块；链接的区间记下来给点击用。 */
+private fun inlineMarkdown(text: String): MdInline {
+    val links = ArrayList<MdLink>(2)
+    val swatches = ArrayList<String>(2)
+    val built = buildAnnotatedString {
+        var i = 0
+        while (i < text.length) {
+            when {
+                text.startsWith("**", i) -> {
+                    val end = text.indexOf("**", i + 2)
+                    if (end > 0) {
+                        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = FathomColors.White)) {
+                            append(text.substring(i + 2, end))
+                        }
+                        i = end + 2
+                    } else { append(text[i]); i++ }
+                }
 
-            text[i] == '`' -> {
-                val end = text.indexOf('`', i + 1)
-                if (end > 0) {
-                    withStyle(SpanStyle(fontFamily = GuardFonts.Mono, color = GuardColors.AccentHi)) {
-                        append(text.substring(i + 1, end))
-                    }
-                    i = end + 1
-                } else { append(text[i]); i++ }
-            }
+                text[i] == '`' -> {
+                    val end = text.indexOf('`', i + 1)
+                    if (end > 0) {
+                        val code = text.substring(i + 1, end)
+                        val start = length
+                        withStyle(SpanStyle(fontFamily = FathomFonts.Mono, color = FathomColors.AccentHi)) {
+                            append(code)
+                        }
+                        // 反引号里的绝对路径也当链接：回答里常把产物写成 `~/AI/output/x.md`，
+                        // 用户点它就是"打开这份文件"，和 Markdown 链接同一个落点。
+                        if (looksLikePath(code)) {
+                            links.add(MdLink(code, start, start + code.length))
+                        }
+                        i = end + 1
+                    } else { append(text[i]); i++ }
+                }
 
-            text[i] == '[' -> {
-                val mid = text.indexOf("](", i)
-                val end = if (mid > 0) text.indexOf(')', mid) else -1
-                if (mid > 0 && end > 0) {
-                    withStyle(SpanStyle(color = GuardColors.Accent)) { append(text.substring(i + 1, mid)) }
-                    i = end + 1
-                } else { append(text[i]); i++ }
-            }
+                swatchHexAt(text, i) != null -> {
+                    swatches.add(swatchHexAt(text, i)!!)
+                    appendInlineContent(id = "sw${swatches.size - 1}", alternateText = "■")
+                    i += 7
+                }
 
-            else -> { append(text[i]); i++ }
+                text[i] == '[' -> {
+                    val mid = text.indexOf("](", i)
+                    val end = if (mid > 0) text.indexOf(')', mid) else -1
+                    if (mid > 0 && end > 0) {
+                        val label = text.substring(i + 1, mid)
+                        val url = text.substring(mid + 2, end).trim()
+                        val start = length
+                        withStyle(SpanStyle(color = FathomColors.Accent)) { append(label) }
+                        if (url.isNotEmpty()) links.add(MdLink(url, start, start + label.length))
+                        i = end + 1
+                    } else { append(text[i]); i++ }
+                }
+
+                else -> { append(text[i]); i++ }
+            }
         }
     }
+    return MdInline(built, links, swatches)
+}
+
+/** 组件样品标记：整行 `@@组件名`，名字得在 [FathomSamples] 里登记过，否则按原文显示。 */
+private const val SAMPLE_PREFIX = "@@"
+
+/** 色块：正文里裸写的 `#RRGGBB` 就地画成色块。只认六位十六进制、前后不沾字母数字，写错按原文显示。 */
+private val HEX6 = Regex("^[0-9A-Fa-f]{6}$")
+
+
+/** 位置 `index` 上是不是一个裸的 `#RRGGBB`；是就回六位十六进制本身。 */
+private fun swatchHexAt(text: String, index: Int): String? {
+    if (index + 7 > text.length) return null
+    val hex = text.substring(index + 1, index + 7)
+    if (!HEX6.matches(hex)) return null
+    val before = text.getOrNull(index - 1)
+    if (before != null && (before.isLetterOrDigit() || before == '#')) return null
+    val after = text.getOrNull(index + 7)
+    if (after != null && after.isLetterOrDigit()) return null
+    return hex
+}
+
+/** 整个色块（`#RRGGBB`），量宽度时按两个西文字符算。 */
+private val SWATCH_TOKEN = Regex("(?<![0-9A-Za-z#])#[0-9A-Fa-f]{6}(?![0-9A-Za-z])")
+
+/**
+ * 反引号里像不像一个文件路径：只认绝对路径（`/…`）与家目录路径（`~/…`）。
+ *
+ * 相对路径不认——回答里的 `components/.../X.kt` 是给人看的省略写法，落到哪台机器、哪个根目录
+ * 说不准，点了只会打开一个不存在的文件。命令、URL、`/v1/…` 接口路径同样排除。
+ */
+private fun looksLikePath(code: String): Boolean {
+    if (code.length !in 3..220) return false
+    if (code.any { it.isWhitespace() }) return false
+    if (code.startsWith("/v1/") || code.startsWith("/api/")) return false
+    if ('?' in code || '#' in code) return false
+    return code.startsWith("/") || code.startsWith("~/")
 }

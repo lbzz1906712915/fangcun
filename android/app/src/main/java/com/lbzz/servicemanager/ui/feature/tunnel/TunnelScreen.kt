@@ -35,12 +35,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.lbzz.guard.components.GuardBar
-import com.lbzz.guard.components.GuardCard
-import com.lbzz.guard.components.GuardColors
-import com.lbzz.guard.components.GuardFonts
-import com.lbzz.guard.components.GuardRadius
-import com.lbzz.guard.components.GuardSpace
+import com.lbzz.guard.components.FathomBar
+import com.lbzz.guard.components.FathomCard
+import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomFonts
+import com.lbzz.guard.components.FathomRadius
+import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.SectionLabel
 import com.lbzz.servicemanager.ui.components.GuardSubPage
 import com.lbzz.servicemanager.ui.data.GuardApi
@@ -169,23 +169,23 @@ fun TunnelScreen(
                 else -> "读取中…"
             }
             val stateColor = when {
-                checkinBusy -> GuardColors.Muted
-                view != null -> if (view!!.signed) GuardColors.Green else GuardColors.Red
-                else -> GuardColors.Muted
+                checkinBusy -> FathomColors.Muted
+                view != null -> if (view!!.signed) FathomColors.Green else FathomColors.Red
+                else -> FathomColors.Muted
             }
             val stateBg = when {
-                checkinBusy -> GuardColors.AccentSoft
-                view != null -> if (view!!.signed) GuardColors.GreenSoft else GuardColors.RedSoft
-                else -> GuardColors.AccentSoft
+                checkinBusy -> FathomColors.AccentSoft
+                view != null -> if (view!!.signed) FathomColors.GreenSoft else FathomColors.RedSoft
+                else -> FathomColors.AccentSoft
             }
 
             LazyColumn(
                 Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
-                    start = GuardSpace.pageEdge,
-                    top = GuardSpace.lg,
-                    end = GuardSpace.pageEdge,
-                    bottom = GuardSpace.md,
+                    start = FathomSpace.pageEdge,
+                    top = FathomSpace.lg,
+                    end = FathomSpace.pageEdge,
+                    bottom = FathomSpace.md,
                 ),
             ) {
                 item {
@@ -202,12 +202,12 @@ fun TunnelScreen(
                         onLatency = { measureLatency() },
                     )
                 }
-                item { SectionLabel("通道", Modifier.padding(top = GuardSpace.lg)) }
+                item { SectionLabel("通道", Modifier.padding(top = FathomSpace.lg)) }
                 // 旧实现：通道列表为空时列表位置什么都不画，这里照旧不编空态文案
                 itemsIndexed(channels.chunked(columns)) { _, line ->
-                    Row(Modifier.fillMaxWidth().padding(bottom = GuardSpace.md)) {
+                    Row(Modifier.fillMaxWidth().padding(bottom = FathomSpace.md)) {
                         for (i in 0 until columns) {
-                            if (i > 0) Spacer(Modifier.width(GuardSpace.md))
+                            if (i > 0) Spacer(Modifier.width(FathomSpace.md))
                             val channel = line.getOrNull(i)
                             if (channel != null) {
                                 TunnelChannelCard(channel, Modifier.weight(1f))
@@ -217,7 +217,7 @@ fun TunnelScreen(
                         }
                     }
                 }
-                item { SectionLabel("官方按天流量", Modifier.padding(top = GuardSpace.lg)) }
+                item { SectionLabel("官方按天流量", Modifier.padding(top = FathomSpace.lg)) }
                 item {
                     TrafficCard(
                         today = view?.today ?: "--",
@@ -231,9 +231,9 @@ fun TunnelScreen(
                     item {
                         Text(
                             text = detail,
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = GuardFonts.Mono),
-                            color = GuardColors.Amber,
-                            modifier = Modifier.padding(start = GuardSpace.xs, top = GuardSpace.md),
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
+                            color = FathomColors.Amber,
+                            modifier = Modifier.padding(start = FathomSpace.xs, top = FathomSpace.md),
                         )
                     }
                 }
@@ -256,16 +256,16 @@ private fun SignCard(
     onCheckin: () -> Unit,
     onLatency: () -> Unit,
 ) {
-    GuardCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(GuardSpace.lg)) {
+    FathomCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(FathomSpace.lg)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = remaining,
                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = GuardColors.White,
+                    color = FathomColors.White,
                     modifier = Modifier.weight(1f),
                 )
-                Spacer(Modifier.width(GuardSpace.md))
+                Spacer(Modifier.width(FathomSpace.md))
                 StatusChip(
                     text = stateText,
                     color = stateColor,
@@ -278,7 +278,7 @@ private fun SignCard(
                 Text(
                     text = giftDetail,
                     style = MaterialTheme.typography.labelSmall,
-                    color = GuardColors.MutedDim,
+                    color = FathomColors.MutedDim,
                     modifier = Modifier.padding(top = 3.dp),
                 )
             }
@@ -286,15 +286,15 @@ private fun SignCard(
                 Modifier
                     .padding(top = 10.dp)
                     .clip(RoundedCornerShape(9.dp))
-                    .background(GuardColors.CardInner)
-                    .border(1.dp, GuardColors.Border, RoundedCornerShape(9.dp))
+                    .background(FathomColors.CardInner)
+                    .border(1.dp, FathomColors.Border, RoundedCornerShape(9.dp))
                     .clickable(enabled = latencyEnabled, role = Role.Button) { onLatency() }
-                    .padding(horizontal = 10.dp, vertical = GuardSpace.sm),
+                    .padding(horizontal = 10.dp, vertical = FathomSpace.sm),
             ) {
                 Text(
                     text = latency,
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = GuardFonts.Mono),
-                    color = GuardColors.Accent,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
+                    color = FathomColors.Accent,
                 )
             }
         }
@@ -314,39 +314,39 @@ private fun TunnelChannelCard(channel: TunnelChannel, modifier: Modifier = Modif
         else -> channel.status
     }
     val color = when {
-        online -> GuardColors.Green
-        unknown -> GuardColors.Muted
-        else -> GuardColors.Red
+        online -> FathomColors.Green
+        unknown -> FathomColors.Muted
+        else -> FathomColors.Red
     }
     val background = when {
-        online -> GuardColors.GreenSoft
-        unknown -> GuardColors.AccentSoft
-        else -> GuardColors.RedSoft
+        online -> FathomColors.GreenSoft
+        unknown -> FathomColors.AccentSoft
+        else -> FathomColors.RedSoft
     }
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(GuardRadius.card))
-            .background(GuardColors.Card)
-            .padding(horizontal = GuardSpace.lg, vertical = GuardSpace.lg),
+            .clip(RoundedCornerShape(FathomRadius.card))
+            .background(FathomColors.Card)
+            .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.lg),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
             Text(
                 text = channel.name,
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = GuardColors.White,
+                color = FathomColors.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = "远端 :${channel.remotePort}",
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = GuardFonts.Mono),
-                color = GuardColors.MutedDim,
-                modifier = Modifier.padding(top = GuardSpace.xxs),
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
+                color = FathomColors.MutedDim,
+                modifier = Modifier.padding(top = FathomSpace.xxs),
             )
         }
-        Spacer(Modifier.width(GuardSpace.md))
+        Spacer(Modifier.width(FathomSpace.md))
         StatusChip(text = label, color = color, background = background)
     }
 }
@@ -354,8 +354,8 @@ private fun TunnelChannelCard(channel: TunnelChannel, modifier: Modifier = Modif
 /** 官方按天流量：2×2 指标格，最后一格是本月额度条 + 百分比。 */
 @Composable
 private fun TrafficCard(today: String, week: String, month: String, percent: Int?) {
-    GuardCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(GuardSpace.lg)) {
+    FathomCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(FathomSpace.lg)) {
             Row {
                 MetricBox("今天", today, Modifier.weight(1f))
                 Spacer(Modifier.width(10.dp))
@@ -374,24 +374,24 @@ private fun TrafficCard(today: String, week: String, month: String, percent: Int
 private fun MetricBox(label: String, value: String, modifier: Modifier = Modifier) {
     Column(
         modifier
-            .clip(RoundedCornerShape(GuardRadius.row))
-            .background(GuardColors.CardInner)
-            .padding(GuardSpace.lg),
+            .clip(RoundedCornerShape(FathomRadius.row))
+            .background(FathomColors.CardInner)
+            .padding(FathomSpace.lg),
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall.copy(fontFamily = GuardFonts.Mono),
-            color = GuardColors.MutedDim,
+            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
+            color = FathomColors.MutedDim,
         )
         Text(
             text = value,
             style = MaterialTheme.typography.titleLarge.copy(
-                fontFamily = GuardFonts.Mono,
+                fontFamily = FathomFonts.Mono,
                 fontWeight = FontWeight.SemiBold,
             ),
-            color = GuardColors.White,
+            color = FathomColors.White,
             maxLines = 1,
-            modifier = Modifier.padding(top = GuardSpace.xxs),
+            modifier = Modifier.padding(top = FathomSpace.xxs),
         )
     }
 }
@@ -400,29 +400,29 @@ private fun MetricBox(label: String, value: String, modifier: Modifier = Modifie
 private fun QuotaBox(percent: Int?, modifier: Modifier = Modifier) {
     Column(
         modifier
-            .clip(RoundedCornerShape(GuardRadius.row))
-            .background(GuardColors.CardInner)
-            .padding(GuardSpace.lg),
+            .clip(RoundedCornerShape(FathomRadius.row))
+            .background(FathomColors.CardInner)
+            .padding(FathomSpace.lg),
     ) {
         Text(
             text = "本月额度",
-            style = MaterialTheme.typography.labelSmall.copy(fontFamily = GuardFonts.Mono),
-            color = GuardColors.MutedDim,
+            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
+            color = FathomColors.MutedDim,
         )
         Row(
-            Modifier.fillMaxWidth().padding(top = GuardSpace.xxs),
+            Modifier.fillMaxWidth().padding(top = FathomSpace.xxs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            GuardBar(progress = (percent ?: 0) / 100f, modifier = Modifier.weight(1f))
+            FathomBar(progress = (percent ?: 0) / 100f, modifier = Modifier.weight(1f))
             Text(
                 text = if (percent != null) "$percent%" else "--%",
                 style = MaterialTheme.typography.titleLarge.copy(
-                    fontFamily = GuardFonts.Mono,
+                    fontFamily = FathomFonts.Mono,
                     fontWeight = FontWeight.SemiBold,
                 ),
-                color = GuardColors.White,
+                color = FathomColors.White,
                 maxLines = 1,
-                modifier = Modifier.padding(start = GuardSpace.md),
+                modifier = Modifier.padding(start = FathomSpace.md),
             )
         }
     }
@@ -444,12 +444,12 @@ private fun StatusChip(
             .background(background)
             .then(if (onClick != null) Modifier.clickable(role = Role.Button) { onClick() } else Modifier)
             .then(if (onClick != null && hint != null) Modifier.semantics { contentDescription = hint } else Modifier)
-            .padding(horizontal = GuardSpace.md, vertical = 3.dp),
+            .padding(horizontal = FathomSpace.md, vertical = 3.dp),
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall.copy(
-                fontFamily = GuardFonts.Mono,
+                fontFamily = FathomFonts.Mono,
                 fontWeight = FontWeight.SemiBold,
             ),
             color = color,

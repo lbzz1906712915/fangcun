@@ -18,10 +18,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.lifecycleScope
-import com.lbzz.guard.components.GuardColors
-import com.lbzz.guard.components.GuardFonts
-import com.lbzz.guard.components.GuardTheme
-import com.lbzz.guard.components.GuardThemeState
+import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomFonts
+import com.lbzz.guard.components.FathomTheme
+import com.lbzz.guard.components.FathomThemeState
 import com.lbzz.servicemanager.NetAnnouncer
 import com.lbzz.servicemanager.ui.data.GuardApi
 import com.lbzz.servicemanager.ui.shell.GuardApp
@@ -67,12 +67,12 @@ class GuardComposeActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         GuardApi.init(applicationContext)
-        GuardFonts.init(applicationContext)
+        FathomFonts.init(applicationContext)
         NetAnnouncer.start(applicationContext)
         // 状态栏/导航栏图标颜色跟着主题走：深色底用浅色图标（SystemBarStyle.dark），
         // 浅色底用深色图标（SystemBarStyle.light）。enableEdgeToEdge() 的 auto 只跟系统
-        // 深浅色，不认 App 内开关，所以必须显式指定；换主题要重建 Activity 才生效。
-        val barStyle = if (GuardThemeState.dark) {
+        // 深浅色，不认 App 里「浅色/深色」的固定档，所以必须显式指定；换主题要重建 Activity 才生效。
+        val barStyle = if (FathomThemeState.dark) {
             SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         } else {
             SystemBarStyle.light(
@@ -82,10 +82,10 @@ class GuardComposeActivity : ComponentActivity() {
         }
         enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
         // 窗口底色也随主题：Compose 首帧前的那一瞬、页面转场露出的底色都是它
-        window.setBackgroundDrawable(ColorDrawable(GuardColors.Bg.toArgb()))
+        window.setBackgroundDrawable(ColorDrawable(FathomColors.Bg.toArgb()))
         setContent {
-            GuardTheme {
-                Box(Modifier.fillMaxSize().background(GuardColors.Bg)) {
+            FathomTheme {
+                Box(Modifier.fillMaxSize().background(FathomColors.Bg)) {
                     GuardApp()
                 }
             }

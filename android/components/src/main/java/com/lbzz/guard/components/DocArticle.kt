@@ -63,16 +63,16 @@ fun DocArticle(
     blocks: List<DocBlock> = emptyList(),
     onHeadingOffset: ((text: String, y: Int) -> Unit)? = null,
 ) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(GuardSpace.md)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(FathomSpace.md)) {
         if (header != null) header()
         MarkdownView(markdown = markdown, onHeadingOffset = onHeadingOffset)
         blocks.forEach { block ->
-            Column(verticalArrangement = Arrangement.spacedBy(GuardSpace.xs)) {
+            Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.xs)) {
                 Text(
                     text = block.title,
                     style = MaterialTheme.typography.titleSmall,
-                    color = GuardColors.FgSoft,
-                    modifier = Modifier.padding(top = GuardSpace.sm),
+                    color = FathomColors.FgSoft,
+                    modifier = Modifier.padding(top = FathomSpace.sm),
                 )
                 when (block) {
                     is DocBlock.Keys -> DocKeyRows(block.rows)
@@ -89,34 +89,34 @@ private fun DocKeyRows(rows: List<DocKeyValue>) {
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(GuardRadius.row))
-            .background(GuardColors.PanelDark)
-            .padding(vertical = GuardSpace.xs),
+            .clip(RoundedCornerShape(FathomRadius.row))
+            .background(FathomColors.PanelDark)
+            .padding(vertical = FathomSpace.xs),
     ) {
         rows.forEach { row ->
             Row(
                 Modifier
                     .fillMaxWidth()
                     .then(if (row.onClick == null) Modifier else Modifier.clickable(onClick = row.onClick))
-                    .padding(horizontal = GuardSpace.lg, vertical = GuardSpace.sm),
+                    .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.sm),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = row.label,
                     style = MaterialTheme.typography.labelSmall,
-                    color = GuardColors.MutedDim,
+                    color = FathomColors.MutedDim,
                     modifier = Modifier.width(96.dp),
                 )
-                Spacer(Modifier.width(GuardSpace.sm))
+                Spacer(Modifier.width(FathomSpace.sm))
                 Text(
                     text = row.value,
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = GuardFonts.Mono),
-                    color = if (row.onClick == null) GuardColors.FgSoft else GuardColors.Accent,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
+                    color = if (row.onClick == null) FathomColors.FgSoft else FathomColors.Accent,
                     modifier = Modifier.weight(1f),
                 )
                 if (row.onClick != null) {
-                    Spacer(Modifier.width(GuardSpace.xs))
-                    Text("›", style = MaterialTheme.typography.labelSmall, color = GuardColors.Muted)
+                    Spacer(Modifier.width(FathomSpace.xs))
+                    Text("›", style = MaterialTheme.typography.labelSmall, color = FathomColors.Muted)
                 }
             }
         }

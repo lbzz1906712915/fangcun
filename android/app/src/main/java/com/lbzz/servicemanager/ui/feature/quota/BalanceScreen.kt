@@ -37,13 +37,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.lbzz.guard.components.GuardBreakpoint
-import com.lbzz.guard.components.GuardBar
+import com.lbzz.guard.components.FathomBreakpoint
+import com.lbzz.guard.components.FathomBar
 import com.lbzz.guard.components.AnimatedNumber
-import com.lbzz.guard.components.GuardColors
-import com.lbzz.guard.components.GuardFonts
-import com.lbzz.guard.components.GuardRadius
-import com.lbzz.guard.components.GuardSpace
+import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomFonts
+import com.lbzz.guard.components.FathomRadius
+import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.LoadingHint
 import com.lbzz.guard.components.Motion
 import com.lbzz.servicemanager.QuotaDirect
@@ -74,7 +74,7 @@ private val QuotaOrder = listOf("bai", "opencode-go", "cmd")
 /** 额度密钥的内存缓存（旧 quotaCreds）：冷启动后第一次进页面取一次，之后各家直连。 */
 private var quotaCreds: JSONObject? = null
 
-private val InnerShape = RoundedCornerShape(GuardRadius.row)
+private val InnerShape = RoundedCornerShape(FathomRadius.row)
 
 @Composable
 fun BalanceScreen(
@@ -199,34 +199,34 @@ fun BalanceScreen(
     ) {
         Text(
             text = message,
-            style = MaterialTheme.typography.labelSmall.copy(fontFamily = GuardFonts.Mono),
-            color = GuardColors.MutedDim,
+            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
+            color = FathomColors.MutedDim,
             modifier = Modifier.padding(
-                start = GuardSpace.pageEdge + GuardSpace.xs,
-                top = GuardSpace.xs,
-                end = GuardSpace.pageEdge,
-                bottom = GuardSpace.xxs,
+                start = FathomSpace.pageEdge + FathomSpace.xs,
+                top = FathomSpace.xs,
+                end = FathomSpace.pageEdge,
+                bottom = FathomSpace.xxs,
             ),
         )
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
             // 列数随宽度走（2026-11-15 用户定）：手机单列，平板三段并排各占一列。
             // 三段内容短，不需要懒加载；整页一个滚动容器即可。
-            val wide = maxWidth >= GuardBreakpoint.tablet
+            val wide = maxWidth >= FathomBreakpoint.tablet
             Column(
                 Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .padding(
-                        start = GuardSpace.pageEdge,
-                        top = GuardSpace.xxs,
-                        end = GuardSpace.pageEdge,
-                        bottom = GuardSpace.xl,
+                        start = FathomSpace.pageEdge,
+                        top = FathomSpace.xxs,
+                        end = FathomSpace.pageEdge,
+                        bottom = FathomSpace.xl,
                     ),
             ) {
                 if (wide) {
                     Row(
                         Modifier.fillMaxWidth().widthIn(max = TabletMaxWidth),
-                        horizontalArrangement = Arrangement.spacedBy(GuardSpace.lg),
+                        horizontalArrangement = Arrangement.spacedBy(FathomSpace.lg),
                         verticalAlignment = Alignment.Top,
                     ) {
                         rows.forEach { row ->
@@ -272,7 +272,7 @@ private fun QuotaSection(row: QuotaRow, last: Boolean) {
         QuotaHeader(row)
         when (val body = row.body) {
             QuotaBody.Skeleton -> {
-                Spacer(Modifier.height(GuardSpace.lg))
+                Spacer(Modifier.height(FathomSpace.lg))
                 LoadingHint("正在读取额度…")
             }
             is QuotaBody.Bai -> {
@@ -296,16 +296,16 @@ private fun QuotaHeader(row: QuotaRow) {
         Text(
             text = row.name,
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-            color = GuardColors.White,
+            color = FathomColors.White,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        Spacer(Modifier.width(GuardSpace.md))
+        Spacer(Modifier.width(FathomSpace.md))
         val (pillText, pillColor, pillBg) = when (row.pill) {
-            QuotaPill.Loading -> Triple("读取中…", GuardColors.Muted, GuardColors.Muted.copy(alpha = 0.13f))
-            QuotaPill.Ok -> Triple("正常", GuardColors.Green, GuardColors.GreenSoft)
-            QuotaPill.Fail -> Triple("不可用", GuardColors.Red, GuardColors.RedSoft)
+            QuotaPill.Loading -> Triple("读取中…", FathomColors.Muted, FathomColors.Muted.copy(alpha = 0.13f))
+            QuotaPill.Ok -> Triple("正常", FathomColors.Green, FathomColors.GreenSoft)
+            QuotaPill.Fail -> Triple("不可用", FathomColors.Red, FathomColors.RedSoft)
         }
         StatusPill(pillText, pillColor, pillBg)
     }
@@ -314,15 +314,15 @@ private fun QuotaHeader(row: QuotaRow) {
 /** 段与段之间：留白 + 发丝线。 */
 @Composable
 private fun SectionGap() {
-    Spacer(Modifier.height(GuardSpace.sm))
-    Box(Modifier.fillMaxWidth().height(Hairline).background(GuardColors.Border))
-    Spacer(Modifier.height(GuardSpace.sm))
+    Spacer(Modifier.height(FathomSpace.sm))
+    Box(Modifier.fillMaxWidth().height(Hairline).background(FathomColors.Border))
+    Spacer(Modifier.height(FathomSpace.sm))
 }
 
 /** 行与行之间：同一条线，淡一档。 */
 @Composable
 private fun RowGap() {
-    Box(Modifier.fillMaxWidth().height(Hairline).background(GuardColors.BorderSoft))
+    Box(Modifier.fillMaxWidth().height(Hairline).background(FathomColors.BorderSoft))
 }
 
 /**
@@ -333,12 +333,12 @@ private fun RowGap() {
 @Composable
 private fun MeterRow(label: String, percent: Int?, note: String = "", value: String? = null) {
     val missing = percent == null && value == null
-    Column(Modifier.fillMaxWidth().padding(vertical = GuardSpace.xs)) {
+    Column(Modifier.fillMaxWidth().padding(vertical = FathomSpace.xs)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.bodyMedium,
-                color = GuardColors.Muted,
+                color = FathomColors.Muted,
                 maxLines = 1,
                 modifier = Modifier.weight(1f),
             )
@@ -346,25 +346,25 @@ private fun MeterRow(label: String, percent: Int?, note: String = "", value: Str
                 Text(
                     text = note,
                     style = MaterialTheme.typography.labelSmall,
-                    color = GuardColors.MutedDim,
+                    color = FathomColors.MutedDim,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
         }
         Row(
-            Modifier.fillMaxWidth().padding(top = GuardSpace.xxs),
+            Modifier.fillMaxWidth().padding(top = FathomSpace.xxs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            GuardBar(progress = (percent ?: 0) / 100f, modifier = Modifier.weight(1f))
-            Spacer(Modifier.width(GuardSpace.md))
+            FathomBar(progress = (percent ?: 0) / 100f, modifier = Modifier.weight(1f))
+            Spacer(Modifier.width(FathomSpace.md))
             Text(
                 text = value ?: percent?.let { "$it%" } ?: "--",
                 style = MaterialTheme.typography.bodyMedium.copy(
-                    fontFamily = GuardFonts.Mono,
+                    fontFamily = FathomFonts.Mono,
                     fontWeight = FontWeight.Bold,
                 ),
-                color = if (missing) GuardColors.Muted else GuardColors.FgSoft,
+                color = if (missing) FathomColors.Muted else FathomColors.FgSoft,
                 textAlign = TextAlign.End,
                 maxLines = 1,
                 modifier = Modifier.width(PercentColumn),
@@ -392,7 +392,7 @@ private fun SubscriptionsBlock(body: QuotaBody.Subscriptions) {
         Text(
             text = body.message.ifBlank { "用量读取失败" },
             style = MaterialTheme.typography.labelSmall,
-            color = GuardColors.Red,
+            color = FathomColors.Red,
         )
         return
     }
@@ -427,7 +427,7 @@ private fun WindowsBlock(body: QuotaBody.Windows) {
         Text(
             text = body.message.ifBlank { "用量读取失败" },
             style = MaterialTheme.typography.labelSmall,
-            color = if (body.ok) GuardColors.Muted else GuardColors.Red,
+            color = if (body.ok) FathomColors.Muted else FathomColors.Red,
         )
         return
     }
@@ -446,12 +446,12 @@ private fun StatusPill(text: String, color: Color, background: Color) {
         Modifier
             .clip(InnerShape)
             .background(background)
-            .padding(horizontal = GuardSpace.md, vertical = GuardSpace.xxs),
+            .padding(horizontal = FathomSpace.md, vertical = FathomSpace.xxs),
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall.copy(
-                fontFamily = GuardFonts.Mono,
+                fontFamily = FathomFonts.Mono,
                 fontWeight = FontWeight.Bold,
             ),
             color = color,

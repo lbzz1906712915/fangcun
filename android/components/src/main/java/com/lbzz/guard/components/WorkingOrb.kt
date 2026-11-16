@@ -12,6 +12,7 @@ import android.view.View
 import android.view.animation.AnimationUtils
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlin.math.PI
 import kotlin.math.hypot
@@ -69,6 +70,12 @@ class WorkingOrbView @JvmOverloads constructor(
     /** 用户侧冰蓝 / 代理侧薄荷绿（对应着色器 USER_BASE / AGENT_BASE）。 */
     private val userBase = intArrayOf(153, 230, 250)
     private val agentBase = intArrayOf(112, 232, 173)
+
+    /** 浅色模式下整球单色黑：冰蓝与薄荷在浅底上发灰，看不出"在干活"。 */
+    private fun mono(): IntArray {
+        val argb = FathomColors.White.toArgb()
+        return intArrayOf((argb shr 16) and 0xFF, (argb shr 8) and 0xFF, argb and 0xFF)
+    }
 
     /** 停止钮的红（对应 colors.xml 的 red / red_ink，另配一档更暗的起点色）。 */
     private val stopBase = intArrayOf(240, 106, 117)
@@ -198,7 +205,7 @@ class WorkingOrbView @JvmOverloads constructor(
         // 1. 球心辉光（shader 缓存：只有尺寸/强度/模式变了才重建）
         val lum = brightnessFor(mode) * intensity
         val tint = tintFor(mode)
-        val gk = "${w}x${h}:${(lum * 20).toInt()}:${mode.ordinal}"
+        val gk = "${w}x${h}:${(lum * 20).toInt()}:${mode.ordinal}:${FathomThemeState.dark}"
         if (glowKey != gk) {
             glowKey = gk
             glowShader = RadialGradient(
@@ -268,7 +275,7 @@ class WorkingOrbView @JvmOverloads constructor(
 
         // 3. 边光：斜向渐变，只在球缘内侧
         if (lum > 0.05f) {
-            val rk = "${w}x${h}:${(lum * 20).toInt()}:${mode.ordinal}"
+            val rk = "${w}x${h}:${(lum * 20).toInt()}:${mode.ordinal}:${FathomThemeState.dark}"
             if (rimKey != rk) {
                 rimKey = rk
                 val a = (86 * lum).toInt()
@@ -284,6 +291,9 @@ class WorkingOrbView @JvmOverloads constructor(
             canvas.drawCircle(cx, cy, radius - rimPaint.strokeWidth / 2f, rimPaint)
         }
     }
+
+    /** 浅色模式除停止钮外一律单色黑；停止的红是语义色，不跟主题改。 */
+    private fun isMono(m: Mode): Boolean = m != Mode.Stop && !FathomThemeState.dark
 
     /** 每个状态的节奏（秒/圈）：思考慢、执行快、等待缓。 */
     private fun periodFor(m: Mode): Float = when (m) {
@@ -302,21 +312,21 @@ class WorkingOrbView @JvmOverloads constructor(
     }
 
     /** 主色调：思考偏中性灰蓝、执行偏代理薄荷、等待偏用户冰蓝（对着色器两端色的取舍）。 */
-    private fun tintFor(m: Mode): IntArray = when (m) {
+    private fun tintFor(m: Mode): IntArray = if (isMono(m)) mono() else when (m) {
         Mode.Thinking -> intArrayOf(150, 190, 210)
         Mode.Working -> agentBase
         Mode.Waiting -> userBase
         Mode.Stop -> stopBase
     }
 
-    private fun fromTint(m: Mode): IntArray = when (m) {
+    private fun fromTint(m: Mode): IntArray = if (isMono(m)) mono() else when (m) {
         Mode.Thinking -> intArrayOf(140, 170, 190)
         Mode.Working -> userBase
         Mode.Waiting -> userBase
         Mode.Stop -> stopDim
     }
 
-    private fun toTint(m: Mode): IntArray = when (m) {
+    private fun toTint(m: Mode): IntArray = if (isMono(m)) mono() else when (m) {
         Mode.Thinking -> intArrayOf(160, 200, 210)
         Mode.Working -> agentBase
         Mode.Waiting -> agentBase
@@ -343,6 +353,10 @@ class WorkingOrbView @JvmOverloads constructor(
 
     /** P 高时偏代理侧薄荷，低时偏用户侧冰蓝（对应着色器 neutral→accent 混色）。 */
     private fun colorAt(power: Float): Int {
+        if (isMono(mode)) {
+            val m = mono()
+            return Color.rgb(m[0], m[1], m[2])
+        }
         val t = power.coerceIn(0f, 1f)
         val from = when (mode) {
             Mode.Thinking -> intArrayOf(140, 170, 190)

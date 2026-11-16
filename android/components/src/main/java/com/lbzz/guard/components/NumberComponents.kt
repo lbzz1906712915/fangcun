@@ -29,7 +29,7 @@ import androidx.compose.ui.text.style.TextAlign
  * 连续在变的量（倒计时秒数、进度条填充）不要套，那本来就在动，再叠一层只剩模糊。
  *
  * 方向按数值判定：变大向下滚（新值从下方进），变小向上滚；非数字文本（「--」「读取中…」）
- * 一律按"新内容从下方进"处理。时长取 [GuardDuration.fade]，和全局淡入同档，不做慢动作。
+ * 一律按"新内容从下方进"处理。时长取 [FathomDuration.fade]，和全局淡入同档，不做慢动作。
  */
 @Composable
 fun AnimatedNumber(
@@ -38,7 +38,7 @@ fun AnimatedNumber(
     prefix: String = "",
     suffix: String = "",
     style: TextStyle = MaterialTheme.typography.titleSmall,
-    color: Color = GuardColors.White,
+    color: Color = FathomColors.White,
     maxLines: Int = 1,
     textAlign: TextAlign? = null,
 ) {
@@ -53,8 +53,8 @@ fun AnimatedNumber(
             targetState = value,
             transitionSpec = {
                 val rising = isRising(initialState, targetState)
-                val spec = tween<Float>(GuardDuration.fade)
-                val offset = tween<androidx.compose.ui.unit.IntOffset>(GuardDuration.fade)
+                val spec = tween<Float>(FathomDuration.fade)
+                val offset = tween<androidx.compose.ui.unit.IntOffset>(FathomDuration.fade)
                 (
                     slideInVertically(offset) { height -> if (rising) height else -height } +
                         fadeIn(spec)

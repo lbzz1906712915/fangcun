@@ -73,17 +73,18 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.lbzz.guard.components.GuardColors
-import com.lbzz.guard.components.GuardFonts
-import com.lbzz.guard.components.GuardRadius
-import com.lbzz.guard.components.GuardSpace
-import com.lbzz.guard.components.GuardText
+import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomFonts
+import com.lbzz.guard.components.FathomRadius
+import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.components.FathomText
 import com.lbzz.guard.components.LoadingBlock
-import com.lbzz.guard.components.PillButton
-import com.lbzz.guard.components.PillTone
+import com.lbzz.guard.components.FathomButton
+import com.lbzz.guard.components.FathomButtonTone
 import com.lbzz.servicemanager.ControlLink
 import com.lbzz.servicemanager.PdfPageView
 import com.lbzz.servicemanager.ui.components.GuardSubPage
+import com.lbzz.servicemanager.ui.shell.rememberLinkOpener
 import com.lbzz.guard.components.MarkdownView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -162,17 +163,17 @@ fun ReaderScreen(
         actions = {
             if (mode == ReaderMode.Document && body != null) {
                 if (!editing) {
-                    PillButton(
+                    FathomButton(
                         text = "编辑",
                         onClick = {
                             draft = TextFieldValue(body.text, TextRange(body.text.length))
                             notice = null
                             editing = true
                         },
-                        tone = PillTone.Primary,
+                        tone = FathomButtonTone.Primary,
                     )
                 } else {
-                    PillButton(
+                    FathomButton(
                         text = if (saving) "…" else "保存",
                         enabled = !saving,
                         onClick = {
@@ -199,7 +200,7 @@ fun ReaderScreen(
                                 }
                             }
                         },
-                        tone = PillTone.Secondary,
+                        tone = FathomButtonTone.Secondary,
                     )
                 }
             }
@@ -210,11 +211,11 @@ fun ReaderScreen(
                 Text(
                     text = it,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (noticeIsError) GuardColors.Red else GuardColors.Green,
+                    color = if (noticeIsError) FathomColors.Red else FathomColors.Green,
                     modifier = Modifier.padding(
-                        start = GuardSpace.pageEdge,
-                        top = GuardSpace.xs,
-                        end = GuardSpace.pageEdge,
+                        start = FathomSpace.pageEdge,
+                        top = FathomSpace.xs,
+                        end = FathomSpace.pageEdge,
                     ),
                 )
             }
@@ -223,7 +224,7 @@ fun ReaderScreen(
                     ReaderMode.Audio -> AudioPane(
                         path = path,
                         name = name,
-                        modifier = Modifier.fillMaxSize().padding(top = GuardSpace.md),
+                        modifier = Modifier.fillMaxSize().padding(top = FathomSpace.md),
                     )
                     ReaderMode.Image -> ImagePane(path = path, modifier = Modifier.fillMaxSize())
                     ReaderMode.Svg -> SvgPane(path = path, modifier = Modifier.fillMaxSize())
@@ -240,7 +241,7 @@ fun ReaderScreen(
                                 onValueChange = { draft = it },
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(top = GuardSpace.lg, bottom = GuardSpace.xxl),
+                                    .padding(top = FathomSpace.lg, bottom = FathomSpace.xxl),
                             )
                         } else {
                             ReadingPane(
@@ -248,7 +249,7 @@ fun ReaderScreen(
                                 scroll = readingScroll,
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(top = GuardSpace.md, bottom = GuardSpace.xxl),
+                                    .padding(top = FathomSpace.md, bottom = FathomSpace.xxl),
                             )
                         }
                     }
@@ -316,6 +317,8 @@ private suspend fun loadDocument(context: Context, path: String): DocResult {
 /** 文本/网页正文区：等宽、可选中、1.8 倍行距（旧 reader_text 是 10.5sp mono + 1.75 行距）。 */
 @Composable
 private fun ReadingPane(body: DocState.Body, scroll: ScrollState, modifier: Modifier) {
+    // 文档里的链接同样可点：跳到另一份文档、或退出去打开站外链接
+    val openLink = rememberLinkOpener()
     when {
         body.html -> WebPane(
             mime = "text/html",
@@ -325,21 +328,21 @@ private fun ReadingPane(body: DocState.Body, scroll: ScrollState, modifier: Modi
         )
         body.markdown -> Column(
             modifier
-                .background(GuardColors.CardInner, RoundedCornerShape(GuardRadius.row))
+                .background(FathomColors.CardInner, RoundedCornerShape(FathomRadius.row))
                 .verticalScroll(scroll)
-                .padding(GuardSpace.lg),
+                .padding(FathomSpace.lg),
         ) {
-            MarkdownView(body.text)
+            MarkdownView(body.text, onLink = openLink)
         }
         else -> SelectionContainer {
             Text(
                 text = body.text,
                 style = readerTextStyle(),
-                color = GuardColors.FgSoft,
+                color = FathomColors.FgSoft,
                 modifier = modifier
-                    .background(GuardColors.CardInner, RoundedCornerShape(GuardRadius.row))
+                    .background(FathomColors.CardInner, RoundedCornerShape(FathomRadius.row))
                     .verticalScroll(scroll)
-                    .padding(GuardSpace.lg),
+                    .padding(FathomSpace.lg),
             )
         }
     }
@@ -361,15 +364,15 @@ private fun EditorPane(
     }
     Box(
         modifier
-            .background(GuardColors.CardInner, RoundedCornerShape(GuardRadius.row))
+            .background(FathomColors.CardInner, RoundedCornerShape(FathomRadius.row))
             .verticalScroll(rememberScrollState())
-            .padding(GuardSpace.lg),
+            .padding(FathomSpace.lg),
     ) {
         BasicTextField(
             value = value,
             onValueChange = onValueChange,
-            textStyle = readerTextStyle().copy(color = GuardColors.FgSoft),
-            cursorBrush = SolidColor(GuardColors.Accent),
+            textStyle = readerTextStyle().copy(color = FathomColors.FgSoft),
+            cursorBrush = SolidColor(FathomColors.Accent),
             modifier = Modifier
                 .fillMaxWidth()
                 .focusRequester(focus)
@@ -380,9 +383,9 @@ private fun EditorPane(
 
 @Composable
 private fun readerTextStyle() = MaterialTheme.typography.bodySmall.copy(
-    fontFamily = GuardFonts.Mono,
-    fontSize = GuardText.micro.sp,
-    lineHeight = GuardText.micro.sp * 1.8f,
+    fontFamily = FathomFonts.Mono,
+    fontSize = FathomText.micro.sp,
+    lineHeight = FathomText.micro.sp * 1.8f,
 )
 
 /** HTML 与 SVG 共用的 WebView 壳：配置照旧页（JS 按用途开关，文件/内容访问一律关）。 */
@@ -393,7 +396,7 @@ private fun WebPane(mime: String, data: String, javaScript: Boolean, modifier: M
         modifier = modifier.fillMaxSize(),
         factory = { ctx ->
             WebView(ctx).apply {
-                setBackgroundColor(GuardColors.Bg.toArgb())
+                setBackgroundColor(FathomColors.Bg.toArgb())
                 settings.javaScriptEnabled = javaScript
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
@@ -486,40 +489,40 @@ private fun AudioPane(path: String, name: String, modifier: Modifier) {
 
     Column(
         modifier.padding(
-            start = GuardSpace.pageEdge,
-            end = GuardSpace.pageEdge,
-            bottom = GuardSpace.xxl,
+            start = FathomSpace.pageEdge,
+            end = FathomSpace.pageEdge,
+            bottom = FathomSpace.xxl,
         ),
     ) {
         Column(
             Modifier
                 .fillMaxWidth()
-                .background(GuardColors.CardInner, RoundedCornerShape(GuardRadius.row))
+                .background(FathomColors.CardInner, RoundedCornerShape(FathomRadius.row))
                 .padding(
-                    start = GuardSpace.lg,
-                    end = GuardSpace.lg,
-                    top = GuardSpace.lg,
-                    bottom = GuardSpace.md,
+                    start = FathomSpace.lg,
+                    end = FathomSpace.lg,
+                    top = FathomSpace.lg,
+                    bottom = FathomSpace.md,
                 ),
         ) {
             Text(
                 text = name,
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = GuardColors.FgSoft,
+                color = FathomColors.FgSoft,
                 maxLines = 2,
                 overflow = TextOverflow.MiddleEllipsis,
             )
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(top = GuardSpace.lg),
+                    .padding(top = FathomSpace.lg),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
                     Modifier
                         .size(44.dp)
-                        .clip(RoundedCornerShape(GuardRadius.full))
-                        .background(GuardColors.Panel)
+                        .clip(RoundedCornerShape(FathomRadius.full))
+                        .background(FathomColors.Panel)
                         .clickable(role = Role.Button) {
                             runCatching {
                                 if (player.isPlaying) {
@@ -537,14 +540,14 @@ private fun AudioPane(path: String, name: String, modifier: Modifier) {
                     Text(
                         text = if (playing) "❚❚" else "▶",
                         style = MaterialTheme.typography.labelLarge,
-                        color = GuardColors.Accent,
+                        color = FathomColors.Accent,
                     )
                 }
                 Text(
                     text = if (status.isNotBlank()) status else "${fmtMs(position)} / ${fmtMs(duration)}",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = GuardFonts.Mono),
-                    color = GuardColors.Muted,
-                    modifier = Modifier.padding(start = GuardSpace.lg),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
+                    color = FathomColors.Muted,
+                    modifier = Modifier.padding(start = FathomSpace.lg),
                 )
             }
             Slider(
@@ -557,11 +560,11 @@ private fun AudioPane(path: String, name: String, modifier: Modifier) {
                 onValueChangeFinished = { scrubbing = false },
                 valueRange = 0f..duration.coerceAtLeast(1).toFloat(),
                 colors = SliderDefaults.colors(
-                    thumbColor = GuardColors.Accent,
-                    activeTrackColor = GuardColors.Accent,
-                    inactiveTrackColor = GuardColors.Track,
+                    thumbColor = FathomColors.Accent,
+                    activeTrackColor = FathomColors.Accent,
+                    inactiveTrackColor = FathomColors.Track,
                 ),
-                modifier = Modifier.fillMaxWidth().padding(top = GuardSpace.sm),
+                modifier = Modifier.fillMaxWidth().padding(top = FathomSpace.sm),
             )
         }
     }
@@ -695,7 +698,7 @@ private fun ZoomableImage(bitmap: Bitmap, modifier: Modifier) {
 @Composable
 private fun PdfPane(state: DocState.Pdf, modifier: Modifier) {
     AndroidView(
-        modifier = modifier.background(GuardColors.Bg),
+        modifier = modifier.background(FathomColors.Bg),
         factory = { ctx ->
             PdfPageView(ctx).apply {
                 setSource(
@@ -738,9 +741,9 @@ private fun FailureHint(message: String, modifier: Modifier = Modifier) {
         Text(
             text = message,
             style = MaterialTheme.typography.bodySmall,
-            color = GuardColors.Red,
+            color = FathomColors.Red,
             textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = GuardSpace.pageEdge),
+            modifier = Modifier.padding(horizontal = FathomSpace.pageEdge),
         )
     }
 }

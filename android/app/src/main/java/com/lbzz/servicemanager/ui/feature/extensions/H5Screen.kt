@@ -72,10 +72,10 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.lbzz.guard.components.GuardColors
-import com.lbzz.guard.components.GuardRadius
-import com.lbzz.guard.components.GuardSpace
-import com.lbzz.guard.components.GuardText
+import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomRadius
+import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.components.FathomText
 import com.lbzz.servicemanager.ControlLink
 import com.lbzz.servicemanager.FrameEncoder
 import com.lbzz.servicemanager.H5ToolService
@@ -220,7 +220,7 @@ private fun H5Container(
     Column(
         modifier
             .fillMaxSize()
-            .background(GuardColors.Bg)
+            .background(FathomColors.Bg)
             .let { if (insetTop) it.statusBarsPadding() else it },
     ) {
         // 全屏只藏本页页头，WebView 自动吃满整屏；系统状态栏不藏
@@ -241,7 +241,7 @@ private fun H5Container(
                         settings.cacheMode = WebSettings.LOAD_NO_CACHE
                         // TTS 连播等：上一句 ended 后自动起播，不逼用户每句再点
                         settings.mediaPlaybackRequiresUserGesture = false
-                        setBackgroundColor(GuardColors.Bg.toArgb())
+                        setBackgroundColor(FathomColors.Bg.toArgb())
                         addJavascriptInterface(bridge, "GuardNative")
                         webViewClient = object : WebViewClient() {
                             override fun shouldOverrideUrlLoading(
@@ -282,13 +282,13 @@ private fun H5Container(
                 Text(
                     text = message,
                     style = MaterialTheme.typography.bodySmall,
-                    color = GuardColors.White,
+                    color = FathomColors.White,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(GuardSpace.xl)
-                        .clip(RoundedCornerShape(GuardRadius.pill))
-                        .background(GuardColors.Panel)
-                        .padding(horizontal = GuardSpace.xl, vertical = GuardSpace.md),
+                        .padding(FathomSpace.xl)
+                        .clip(RoundedCornerShape(FathomRadius.pill))
+                        .background(FathomColors.Panel)
+                        .padding(horizontal = FathomSpace.xl, vertical = FathomSpace.md),
                 )
             }
         }
@@ -307,10 +307,10 @@ private fun H5Header(title: String, onBack: () -> Unit, onFullscreen: () -> Unit
         Modifier
             .fillMaxWidth()
             .padding(
-                start = GuardSpace.pageEdge,
-                top = GuardSpace.xs,
-                end = GuardSpace.pageEdge,
-                bottom = GuardSpace.xxs,
+                start = FathomSpace.pageEdge,
+                top = FathomSpace.xs,
+                end = FathomSpace.pageEdge,
+                bottom = FathomSpace.xxs,
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -318,8 +318,8 @@ private fun H5Header(title: String, onBack: () -> Unit, onFullscreen: () -> Unit
             Modifier
                 // 字号可调：给最小尺寸，字号放大时 chip 跟着长，别把「‹」裁掉
                 .defaultMinSize(minWidth = 28.dp, minHeight = 28.dp)
-                .clip(RoundedCornerShape(GuardRadius.row))
-                .background(GuardColors.Panel)
+                .clip(RoundedCornerShape(FathomRadius.row))
+                .background(FathomColors.Panel)
                 .clickable(role = Role.Button) { onBack() }
                 .semantics { contentDescription = "返回" },
             contentAlignment = Alignment.Center,
@@ -327,34 +327,34 @@ private fun H5Header(title: String, onBack: () -> Unit, onFullscreen: () -> Unit
             Text(
                 text = "‹",
                 style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-                color = GuardColors.FgSoft,
+                color = FathomColors.FgSoft,
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
             )
         }
-        Spacer(Modifier.width(GuardSpace.md))
+        Spacer(Modifier.width(FathomSpace.md))
         Text(
             text = title,
             style = MaterialTheme.typography.bodyLarge.copy(
                 fontWeight = FontWeight.SemiBold,
-                fontSize = GuardText.page.sp,
+                fontSize = FathomText.page.sp,
             ),
-            color = GuardColors.White,
+            color = FathomColors.White,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
         Box(
             Modifier
-                .clip(RoundedCornerShape(GuardRadius.row))
+                .clip(RoundedCornerShape(FathomRadius.row))
                 .clickable(role = Role.Button) { onFullscreen() }
                 .semantics { contentDescription = "全屏" }
-                .padding(GuardSpace.md),
+                .padding(FathomSpace.md),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 painter = painterResource(R.drawable.ic_fullscreen),
                 contentDescription = null,
-                tint = GuardColors.Muted,
+                tint = FathomColors.Muted,
                 modifier = Modifier.size(24.dp),
             )
         }

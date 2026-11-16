@@ -7,6 +7,16 @@ import { 存主题, 读主题, type 主题模式 } from "./lib/主题";
 import 方寸标 from "./components/方寸标";
 import 滑杆 from "./components/滑杆";
 import {
+  读列表,
+  读当前,
+  加后端,
+  删后端,
+  切后端,
+  规范化,
+  本机地址,
+  type 后端,
+} from "./lib/后端";
+import {
   存字号,
   读字号,
   字号最小,
@@ -77,6 +87,10 @@ export default function App() {
   const [代码字号, set代码字号] = useState(() => 读代码字号());
   /** 窗口置顶：图标高亮，窗口压在别的窗口前面 */
   const [置顶, set置顶] = useState(() => 读置顶());
+  /** 后端（守护）：可以有多台，选中的这台决定所有请求打给谁 */
+  const [后端们, set后端们] = useState<后端[]>(() => 读列表());
+  const [在连, set在连] = useState<后端>(() => 读当前());
+  const [后端输入, set后端输入] = useState("");
   const 是全屏 = useRef(false);
 
   /**
@@ -142,6 +156,24 @@ export default function App() {
     set置顶(下个);
     localStorage.setItem(置顶键, 下个 ? "1" : "0");
     void 用置顶(下个);
+  };
+
+  /** 加一台并立刻连过去：地址写错了就在输入框旁边标红，不静默吞掉。 */
+  const 加并连 = () => {
+    const 新 = 加后端(后端输入);
+    if (!新) return;
+    set后端输入("");
+    set后端们(读列表());
+    切后端(新.地址);
+  };
+
+  /** 删掉一台：删的正是当前这台就回到本机，界面重载一次。 */
+  const 删这台 = (址: string) => {
+    const 是当前 = 址 === 在连.地址;
+    删后端(址);
+    set后端们(读列表());
+    set在连(读当前());
+    if (是当前) location.reload();
   };
 
   // 启动时按存盘状态补一次：窗口新建出来默认是不置顶的
@@ -561,6 +593,74 @@ export default function App() {
                 最大={代码字号最大}
                 onChange={换代码字号}
               />
+            </div>
+
+            <div className="设置组">
+              <div className="设置项">
+                <div className="设置名">
+                  后端
+                  <span className="设置注">连哪台守护；点一下立刻切过去，界面重连一次</span>
+                </div>
+
+                <div className="后端列">
+                  {后端们.map((b) => (
+                    <div
+                      key={b.地址}
+                      className={b.地址 === 在连.地址 ? "后端行 选" : "后端行"}
+                    >
+                      <button
+                        className="后端名"
+                        onClick={() => 切后端(b.地址)}
+                        title={b.地址}
+                      >
+                        <span className="名">{b.名}</span>
+                        <span className="址">{b.地址}</span>
+                      </button>
+                      {b.地址 !== 本机地址 && (
+                        <button
+                          className="后端删"
+                          onClick={() => 删这台(b.地址)}
+                          title="从列表里删掉"
+                        >
+                          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                            <path
+                              d="M1.6 1.6 8.4 8.4M8.4 1.6 1.6 8.4"
+                              stroke="currentColor"
+                              strokeWidth="1.6"
+                              strokeLinecap="round"
+                            />
+                          </svg>
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                <form
+                  className="后端加"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    加并连();
+                  }}
+                >
+                  <input
+                    className="后端输"
+                    value={后端输入}
+                    onChange={(e) => set后端输入(e.target.value)}
+                    placeholder="192.168.1.65:8888"
+                    spellCheck={false}
+                    aria-label="后端地址"
+                  />
+                  <button
+                    type="submit"
+                    className="后端存"
+                    disabled={!规范化(后端输入)}
+                    title="加进列表并连过去"
+                  >
+                    添加
+                  </button>
+                </form>
+              </div>
             </div>
           </div>
         </div>

@@ -89,10 +89,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.lbzz.guard.components.GuardColors
-import com.lbzz.guard.components.GuardDuration
-import com.lbzz.guard.components.GuardRadius
-import com.lbzz.guard.components.GuardSpace
+import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomDuration
+import com.lbzz.guard.components.FathomRadius
+import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.Haptics
 import com.lbzz.guard.components.LoadingHint
 import com.lbzz.servicemanager.R
@@ -291,7 +291,7 @@ fun BrowserScreen(
         Column(
             modifier
                 .fillMaxSize()
-                .background(GuardColors.Bg)
+                .background(FathomColors.Bg)
                 .let { if (insetTop) it.statusBarsPadding() else it },
         ) {
             AddressStrip(
@@ -328,7 +328,7 @@ fun BrowserScreen(
                     Box(
                         Modifier
                             .fillMaxSize()
-                            .background(GuardColors.Bg),
+                            .background(FathomColors.Bg),
                         contentAlignment = Alignment.Center,
                     ) {
                         LoadingHint(
@@ -339,7 +339,7 @@ fun BrowserScreen(
                 // 加载条：2dp 细线贴内容区最上沿，只表示"在动"
                 val loaderAlpha by animateFloatAsState(
                     targetValue = if (loading) 1f else 0f,
-                    animationSpec = tween(GuardDuration.fade),
+                    animationSpec = tween(FathomDuration.fade),
                     label = "browserLoader",
                 )
                 if (loaderAlpha > 0f) {
@@ -348,7 +348,7 @@ fun BrowserScreen(
                             .fillMaxWidth()
                             .height(2.dp)
                             .alpha(loaderAlpha),
-                        color = GuardColors.Accent,
+                        color = FathomColors.Accent,
                         trackColor = Color.Transparent,
                         strokeCap = StrokeCap.Butt,
                         gapSize = 0.dp,
@@ -359,11 +359,11 @@ fun BrowserScreen(
                     Text(
                         text = why,
                         style = MaterialTheme.typography.bodySmall,
-                        color = GuardColors.Muted,
+                        color = FathomColors.Muted,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(GuardColors.Bg)
-                            .padding(horizontal = GuardSpace.xxl, vertical = GuardSpace.xxl),
+                            .background(FathomColors.Bg)
+                            .padding(horizontal = FathomSpace.xxl, vertical = FathomSpace.xxl),
                     )
                 }
             }
@@ -429,18 +429,18 @@ fun BrowserScreen(
     if (deletingBookmark != null) {
         AlertDialog(
             onDismissRequest = { deleting = null },
-            title = { Text("删除书签「${deletingBookmark.title}」？", color = GuardColors.White) },
-            text = { Text(deletingBookmark.url, color = GuardColors.Muted) },
+            title = { Text("删除书签「${deletingBookmark.title}」？", color = FathomColors.White) },
+            text = { Text(deletingBookmark.url, color = FathomColors.Muted) },
             confirmButton = {
                 TextButton(onClick = {
                     deleting = null
                     scope.launch { deleteBookmark(deletingBookmark) }
-                }) { Text("删除", color = GuardColors.Red) }
+                }) { Text("删除", color = FathomColors.Red) }
             },
             dismissButton = {
-                TextButton(onClick = { deleting = null }) { Text("取消", color = GuardColors.Muted) }
+                TextButton(onClick = { deleting = null }) { Text("取消", color = FathomColors.Muted) }
             },
-            containerColor = GuardColors.Card,
+            containerColor = FathomColors.Card,
         )
     }
 
@@ -452,26 +452,26 @@ fun BrowserScreen(
                 loginFound = null
                 session.cancelSavePrompt()
             },
-            title = { Text("保存 ${login.host} 的登录密码？", color = GuardColors.White) },
+            title = { Text("保存 ${login.host} 的登录密码？", color = FathomColors.White) },
             text = {
                 Text(
                     if (login.account.isNotBlank()) "账号：${login.account}" else "这条密码会存进密钥库，换设备也能用。",
-                    color = GuardColors.FgSoft,
+                    color = FathomColors.FgSoft,
                 )
             },
             confirmButton = {
                 TextButton(onClick = {
                     loginFound = null
                     session.saveLogin(login)
-                }) { Text("保存", color = GuardColors.Accent) }
+                }) { Text("保存", color = FathomColors.Accent) }
             },
             dismissButton = {
                 TextButton(onClick = {
                     loginFound = null
                     session.cancelSavePrompt()
-                }) { Text("不保存", color = GuardColors.Muted) }
+                }) { Text("不保存", color = FathomColors.Muted) }
             },
-            containerColor = GuardColors.Card,
+            containerColor = FathomColors.Card,
         )
     }
 
@@ -482,7 +482,7 @@ fun BrowserScreen(
             onDismissRequest = { popupWeb = null },
             properties = DialogProperties(usePlatformDefaultWidth = false),
         ) {
-            Box(Modifier.fillMaxSize().background(GuardColors.Bg)) {
+            Box(Modifier.fillMaxSize().background(FathomColors.Bg)) {
                 // 弹层被摘下来（关闭 / 退页）时统一销毁，避免留下一个还在跑的网页
                 AndroidView(
                     factory = { popup },
@@ -492,17 +492,17 @@ fun BrowserScreen(
                 Box(
                     Modifier
                         .align(Alignment.TopEnd)
-                        .padding(GuardSpace.sm)
+                        .padding(FathomSpace.sm)
                         .size(36.dp)
-                        .clip(RoundedCornerShape(GuardRadius.row))
-                        .background(GuardColors.Card)
+                        .clip(RoundedCornerShape(FathomRadius.row))
+                        .background(FathomColors.Card)
                         .clickable(role = Role.Button) { popupWeb = null },
                     contentAlignment = Alignment.Center,
                 ) {
                     Image(
                         painter = painterResource(R.drawable.ic_close),
                         contentDescription = "关闭",
-                        colorFilter = ColorFilter.tint(GuardColors.FgSoft),
+                        colorFilter = ColorFilter.tint(FathomColors.FgSoft),
                         modifier = Modifier.size(18.dp),
                     )
                 }
@@ -527,7 +527,7 @@ private fun AddressStrip(
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = GuardSpace.md, vertical = GuardSpace.xs),
+                .padding(horizontal = FathomSpace.md, vertical = FathomSpace.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (onBackHome != null) GlyphButton(R.drawable.ic_back, "书签首页", onBackHome)
@@ -535,8 +535,8 @@ private fun AddressStrip(
                 value = value,
                 onValueChange = onValueChange,
                 singleLine = true,
-                textStyle = MaterialTheme.typography.bodySmall.copy(color = GuardColors.White),
-                cursorBrush = SolidColor(GuardColors.Accent),
+                textStyle = MaterialTheme.typography.bodySmall.copy(color = FathomColors.White),
+                cursorBrush = SolidColor(FathomColors.Accent),
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Uri,
                     imeAction = ImeAction.Go,
@@ -544,7 +544,7 @@ private fun AddressStrip(
                 keyboardActions = KeyboardActions(onGo = { onGo() }),
                 modifier = Modifier
                     .weight(1f)
-                    .padding(horizontal = GuardSpace.sm)
+                    .padding(horizontal = FathomSpace.sm)
                     .onFocusChanged { onFocus(it.isFocused) }
                     // 有些输入法不吃 IME_ACTION_GO：回车键也当"前往"
                     .onPreviewKeyEvent { event ->
@@ -558,15 +558,15 @@ private fun AddressStrip(
                     Box(
                         Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(GuardRadius.row))
-                            .background(GuardColors.PanelDark)
-                            .padding(horizontal = GuardSpace.md, vertical = GuardSpace.md),
+                            .clip(RoundedCornerShape(FathomRadius.row))
+                            .background(FathomColors.PanelDark)
+                            .padding(horizontal = FathomSpace.md, vertical = FathomSpace.md),
                     ) {
                         if (value.text.isEmpty()) {
                             Text(
                                 text = "输入网址或搜索内容",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = GuardColors.MutedDim,
+                                color = FathomColors.MutedDim,
                             )
                         }
                         inner()
@@ -580,11 +580,11 @@ private fun AddressStrip(
             Text(
                 text = notice,
                 style = MaterialTheme.typography.labelMedium,
-                color = GuardColors.Accent,
+                color = FathomColors.Accent,
                 modifier = Modifier.padding(
-                    start = GuardSpace.xxl,
-                    end = GuardSpace.xxl,
-                    bottom = GuardSpace.xs,
+                    start = FathomSpace.xxl,
+                    end = FathomSpace.xxl,
+                    bottom = FathomSpace.xs,
                 ),
             )
         }
@@ -596,16 +596,16 @@ private fun AddressStrip(
 private fun GlyphButton(iconRes: Int, desc: String, onClick: () -> Unit) {
     Box(
         Modifier
-            .padding(start = GuardSpace.xs)
+            .padding(start = FathomSpace.xs)
             .size(34.dp)
-            .clip(RoundedCornerShape(GuardRadius.row))
+            .clip(RoundedCornerShape(FathomRadius.row))
             .clickable(role = Role.Button) { onClick() },
         contentAlignment = Alignment.Center,
     ) {
         Image(
             painter = painterResource(iconRes),
             contentDescription = desc,
-            colorFilter = ColorFilter.tint(GuardColors.FgSoft),
+            colorFilter = ColorFilter.tint(FathomColors.FgSoft),
             modifier = Modifier.size(20.dp),
         )
     }
@@ -627,9 +627,9 @@ private fun BookmarkList(
             LoadingHint(
                 "正在读取书签…",
                 Modifier.padding(
-                    start = GuardSpace.lg + GuardSpace.xs,
-                    top = GuardSpace.lg,
-                    end = GuardSpace.lg + GuardSpace.xs,
+                    start = FathomSpace.lg + FathomSpace.xs,
+                    top = FathomSpace.lg,
+                    end = FathomSpace.lg + FathomSpace.xs,
                 ),
             )
             return@BoxWithConstraints
@@ -643,11 +643,11 @@ private fun BookmarkList(
             Text(
                 text = hint,
                 style = MaterialTheme.typography.bodySmall,
-                color = GuardColors.MutedDim,
+                color = FathomColors.MutedDim,
                 modifier = Modifier.padding(
-                    start = GuardSpace.lg + GuardSpace.xs,
-                    top = GuardSpace.lg,
-                    end = GuardSpace.lg + GuardSpace.xs,
+                    start = FathomSpace.lg + FathomSpace.xs,
+                    top = FathomSpace.lg,
+                    end = FathomSpace.lg + FathomSpace.xs,
                 ),
             )
             return@BoxWithConstraints
@@ -656,13 +656,13 @@ private fun BookmarkList(
             columns = GridCells.Fixed(cols),
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                start = if (wide) GuardSpace.lg + GuardSpace.xs else GuardSpace.lg,
-                top = GuardSpace.md,
-                end = if (wide) GuardSpace.lg + GuardSpace.xs else GuardSpace.lg,
-                bottom = GuardSpace.lg,
+                start = if (wide) FathomSpace.lg + FathomSpace.xs else FathomSpace.lg,
+                top = FathomSpace.md,
+                end = if (wide) FathomSpace.lg + FathomSpace.xs else FathomSpace.lg,
+                bottom = FathomSpace.lg,
             ),
-            verticalArrangement = Arrangement.spacedBy(if (wide) GuardSpace.xs else GuardSpace.sm),
-            horizontalArrangement = Arrangement.spacedBy(if (wide) GuardSpace.xs else GuardSpace.sm),
+            verticalArrangement = Arrangement.spacedBy(if (wide) FathomSpace.xs else FathomSpace.sm),
+            horizontalArrangement = Arrangement.spacedBy(if (wide) FathomSpace.xs else FathomSpace.sm),
         ) {
             items(bookmarks, key = { it.id.ifBlank { it.url } }) { bookmark ->
                 BookmarkCell(
@@ -688,8 +688,8 @@ private fun BookmarkCell(
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(GuardRadius.pill))
-            .background(GuardColors.Card)
+            .clip(RoundedCornerShape(FathomRadius.pill))
+            .background(FathomColors.Card)
             .combinedClickable(
                 onClick = {
                     Haptics.tap(view)
@@ -704,24 +704,24 @@ private fun BookmarkCell(
                 if (wide) Modifier.heightIn(min = 64.dp) else Modifier,
             )
             .padding(
-                horizontal = if (wide) GuardSpace.lg else GuardSpace.lg + GuardSpace.xs,
-                vertical = if (wide) GuardSpace.md else GuardSpace.sm + GuardSpace.xxs,
+                horizontal = if (wide) FathomSpace.lg else FathomSpace.lg + FathomSpace.xs,
+                vertical = if (wide) FathomSpace.md else FathomSpace.sm + FathomSpace.xxs,
             ),
     ) {
         Text(
             text = bookmark.title,
             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-            color = GuardColors.White,
+            color = FathomColors.White,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
         Text(
             text = bookmark.host,
             style = MaterialTheme.typography.labelSmall,
-            color = GuardColors.MutedDim,
+            color = FathomColors.MutedDim,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = GuardSpace.xxs),
+            modifier = Modifier.padding(top = FathomSpace.xxs),
         )
     }
 }
@@ -737,29 +737,29 @@ private fun BookmarkEditDialog(
     var title by remember(bookmark.id) { mutableStateOf(bookmark.title) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("编辑书签", color = GuardColors.White) },
+        title = { Text("编辑书签", color = FathomColors.White) },
         text = {
             Column {
                 BasicTextField(
                     value = title,
                     onValueChange = { title = it },
                     singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = GuardColors.White),
-                    cursorBrush = SolidColor(GuardColors.Accent),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = FathomColors.White),
+                    cursorBrush = SolidColor(FathomColors.Accent),
                     modifier = Modifier.fillMaxWidth(),
                     decorationBox = { inner ->
                         Box(
                             Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(GuardRadius.row))
-                                .background(GuardColors.PanelDark)
-                                .padding(horizontal = GuardSpace.md, vertical = GuardSpace.md),
+                                .clip(RoundedCornerShape(FathomRadius.row))
+                                .background(FathomColors.PanelDark)
+                                .padding(horizontal = FathomSpace.md, vertical = FathomSpace.md),
                         ) {
                             if (title.isEmpty()) {
                                 Text(
                                     text = "书签名称",
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = GuardColors.MutedDim,
+                                    color = FathomColors.MutedDim,
                                 )
                             }
                             inner()
@@ -769,25 +769,25 @@ private fun BookmarkEditDialog(
                 Text(
                     text = bookmark.url,
                     style = MaterialTheme.typography.labelSmall,
-                    color = GuardColors.MutedDim,
+                    color = FathomColors.MutedDim,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = GuardSpace.sm),
+                    modifier = Modifier.padding(top = FathomSpace.sm),
                 )
             }
         },
         confirmButton = {
             TextButton(onClick = { onSave(title.trim().ifBlank { bookmark.host }) }) {
-                Text("保存", color = GuardColors.Accent)
+                Text("保存", color = FathomColors.Accent)
             }
         },
         dismissButton = {
             Row {
-                TextButton(onClick = onDelete) { Text("删除", color = GuardColors.Red) }
-                TextButton(onClick = onDismiss) { Text("取消", color = GuardColors.Muted) }
+                TextButton(onClick = onDelete) { Text("删除", color = FathomColors.Red) }
+                TextButton(onClick = onDismiss) { Text("取消", color = FathomColors.Muted) }
             }
         },
-        containerColor = GuardColors.Card,
+        containerColor = FathomColors.Card,
     )
 }
 
@@ -992,7 +992,7 @@ private class BrowserSession(
             userAgentString = "Mozilla/5.0 (Linux; Android " + Build.VERSION.RELEASE +
                 "; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
         }
-        w.setBackgroundColor(GuardColors.Bg.toArgb())
+        w.setBackgroundColor(FathomColors.Bg.toArgb())
         if (Build.VERSION.SDK_INT >= 29) {
             try {
                 w.settings.forceDark = WebSettings.FORCE_DARK_ON

@@ -43,11 +43,11 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.sp
-import com.lbzz.guard.components.GuardColors
-import com.lbzz.guard.components.GuardFonts
-import com.lbzz.guard.components.GuardRadius
-import com.lbzz.guard.components.GuardSpace
-import com.lbzz.guard.components.GuardText
+import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomFonts
+import com.lbzz.guard.components.FathomRadius
+import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.components.FathomText
 import com.lbzz.guard.components.LoadingBlock
 import com.lbzz.guard.components.LoadingHint
 import com.lbzz.servicemanager.ui.components.GuardSubPage
@@ -92,7 +92,7 @@ fun LogsScreen(
     val buffer = remember(port) { LogBuffer() }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    val slackPx = with(LocalDensity.current) { GuardSpace.huge.toPx() }
+    val slackPx = with(LocalDensity.current) { FathomSpace.huge.toPx() }
     var dict by remember { mutableStateOf(PathDict()) }
     var pillRunning by remember(serviceId) { mutableStateOf(running) }
     var busy by remember { mutableStateOf(false) }
@@ -245,10 +245,10 @@ fun LogsScreen(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
-                    start = GuardSpace.pageEdge,
-                    top = GuardSpace.xs,
-                    end = GuardSpace.pageEdge,
-                    bottom = GuardSpace.md,
+                    start = FathomSpace.pageEdge,
+                    top = FathomSpace.xs,
+                    end = FathomSpace.pageEdge,
+                    bottom = FathomSpace.md,
                 ),
             ) {
                 items(buffer.entries, key = { it.key }) { entry ->
@@ -264,15 +264,15 @@ private fun StatePill(running: Boolean) {
     Text(
         text = if (running) "运行中" else "已停止",
         style = MaterialTheme.typography.labelSmall.copy(
-            fontFamily = GuardFonts.Mono,
+            fontFamily = FathomFonts.Mono,
             fontWeight = FontWeight.SemiBold,
-            fontSize = GuardText.micro.sp,
+            fontSize = FathomText.micro.sp,
         ),
-        color = if (running) GuardColors.Green else GuardColors.Red,
+        color = if (running) FathomColors.Green else FathomColors.Red,
         modifier = Modifier
-            .clip(RoundedCornerShape(GuardRadius.pill))
-            .background(if (running) GuardColors.GreenSoft else GuardColors.RedSoft)
-            .padding(horizontal = GuardSpace.md, vertical = GuardSpace.xs),
+            .clip(RoundedCornerShape(FathomRadius.pill))
+            .background(if (running) FathomColors.GreenSoft else FathomColors.RedSoft)
+            .padding(horizontal = FathomSpace.md, vertical = FathomSpace.xs),
     )
 }
 
@@ -281,18 +281,18 @@ private fun StatePill(running: Boolean) {
 private fun LogRow(entry: LogEntry, port: Int, dict: PathDict) {
     val style = remember(entry.raw, entry.detail, dict) { decodeLog(entry.raw, entry.detail, dict) }
     val label = remember(style) { styleTypeLabel(style) }
-    Column(Modifier.fillMaxWidth().padding(bottom = GuardSpace.xxs)) {
+    Column(Modifier.fillMaxWidth().padding(bottom = FathomSpace.xxs)) {
         Row(
             Modifier
                 .fillMaxWidth()
                 .height(IntrinsicSize.Min)
                 .then(if (entry.detail != null) Modifier.clickable { entry.expanded = !entry.expanded } else Modifier),
         ) {
-            Box(Modifier.width(GuardSpace.xxs).fillMaxHeight().background(GuardColors.Border))
+            Box(Modifier.width(FathomSpace.xxs).fillMaxHeight().background(FathomColors.Border))
             Row(
                 Modifier
                     .weight(1f)
-                    .padding(start = GuardSpace.lg, top = GuardSpace.md, bottom = GuardSpace.md),
+                    .padding(start = FathomSpace.lg, top = FathomSpace.md, bottom = FathomSpace.md),
                 verticalAlignment = Alignment.Top,
             ) {
                 Text(
@@ -301,7 +301,7 @@ private fun LogRow(entry: LogEntry, port: Int, dict: PathDict) {
                     color = style.kindColor,
                     maxLines = 1,
                     softWrap = false,
-                    modifier = Modifier.widthIn(min = GuardSpace.huge).padding(end = GuardSpace.md),
+                    modifier = Modifier.widthIn(min = FathomSpace.huge).padding(end = FathomSpace.md),
                 )
                 Text(
                     text = style.message,
@@ -312,9 +312,9 @@ private fun LogRow(entry: LogEntry, port: Int, dict: PathDict) {
                 Text(
                     text = style.time,
                     style = monoLabelStyle(),
-                    color = GuardColors.MutedDim,
+                    color = FathomColors.MutedDim,
                     maxLines = 1,
-                    modifier = Modifier.padding(start = GuardSpace.md),
+                    modifier = Modifier.padding(start = FathomSpace.md),
                 )
             }
         }
@@ -351,16 +351,16 @@ private fun DetailPanel(entry: LogEntry, port: Int) {
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(top = GuardSpace.sm)
-            .clip(RoundedCornerShape(GuardRadius.row))
-            .background(GuardColors.CardInner)
-            .padding(horizontal = GuardSpace.lg, vertical = GuardSpace.lg),
+            .padding(top = FathomSpace.sm)
+            .clip(RoundedCornerShape(FathomRadius.row))
+            .background(FathomColors.CardInner)
+            .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.lg),
     ) {
         when (val fetch = entry.fetch) {
             null, DetailFetch.Loading ->
                 LoadingHint("正在加载日志详情…")
             is DetailFetch.Failed ->
-                Text(fetch.message, style = detailStyle(), color = GuardColors.Muted)
+                Text(fetch.message, style = detailStyle(), color = FathomColors.Muted)
             is DetailFetch.Loaded -> {
                 ViaLine(fetch.detail)
                 DetailField("输入", fetch.detail.opt("in"))
@@ -382,18 +382,18 @@ private fun ViaLine(detail: JSONObject) {
         else -> via
     }.let { if (src != null) "$src · $it" else it }
     val color = when (via) {
-        "tunnel" -> GuardColors.Amber
-        "lan" -> GuardColors.Green
-        else -> GuardColors.Muted
+        "tunnel" -> FathomColors.Amber
+        "lan" -> FathomColors.Green
+        else -> FathomColors.Muted
     }
     Text(
         text = buildAnnotatedString {
-            withStyle(SpanStyle(color = GuardColors.Muted)) { append("接口类型") }
+            withStyle(SpanStyle(color = FathomColors.Muted)) { append("接口类型") }
             append(" · ")
             withStyle(SpanStyle(color = color)) { append(label) }
         },
         style = detailStyle(),
-        modifier = Modifier.padding(horizontal = GuardSpace.sm, vertical = GuardSpace.xs),
+        modifier = Modifier.padding(horizontal = FathomSpace.sm, vertical = FathomSpace.xs),
     )
 }
 
@@ -403,15 +403,15 @@ private fun DetailField(title: String, value: Any?) {
     Text(
         text = title,
         style = detailStyle().copy(fontWeight = FontWeight.SemiBold),
-        color = GuardColors.Muted,
-        modifier = Modifier.padding(horizontal = GuardSpace.sm, vertical = GuardSpace.xs),
+        color = FathomColors.Muted,
+        modifier = Modifier.padding(horizontal = FathomSpace.sm, vertical = FathomSpace.xs),
     )
     if (value == null || (value is JSONObject && value.length() == 0)) {
         Text(
             text = "（无）",
             style = detailStyle(),
-            color = GuardColors.Muted,
-            modifier = Modifier.padding(start = GuardSpace.lg, bottom = GuardSpace.sm),
+            color = FathomColors.Muted,
+            modifier = Modifier.padding(start = FathomSpace.lg, bottom = FathomSpace.sm),
         )
         return
     }
@@ -421,7 +421,7 @@ private fun DetailField(title: String, value: Any?) {
 /** 详情树的一个节点：对象/数组可折叠（默认只展开最外层），叶行按类型染色。 */
 @Composable
 private fun DetailNode(key: String, value: Any?, depth: Int) {
-    val indent = GuardSpace.sm + GuardSpace.lg * depth.toFloat()
+    val indent = FathomSpace.sm + FathomSpace.lg * depth.toFloat()
     val container = value is JSONObject || value is JSONArray
     if (container) {
         val size = if (value is JSONObject) value.length() else (value as JSONArray).length()
@@ -430,8 +430,8 @@ private fun DetailNode(key: String, value: Any?, depth: Int) {
             Text(
                 text = "$summary （空）",
                 style = detailStyle(),
-                color = GuardColors.Muted,
-                modifier = Modifier.padding(start = indent, top = GuardSpace.xxs, end = GuardSpace.sm),
+                color = FathomColors.Muted,
+                modifier = Modifier.padding(start = indent, top = FathomSpace.xxs, end = FathomSpace.sm),
             )
             return
         }
@@ -439,11 +439,11 @@ private fun DetailNode(key: String, value: Any?, depth: Int) {
         Text(
             text = (if (open) "▾ " else "▸ ") + summary,
             style = detailStyle(),
-            color = GuardColors.Accent,
+            color = FathomColors.Accent,
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable { open = !open }
-                .padding(start = indent, top = GuardSpace.xxs, end = GuardSpace.sm),
+                .padding(start = indent, top = FathomSpace.xxs, end = FathomSpace.sm),
         )
         if (open) {
             if (value is JSONObject) {
@@ -467,16 +467,16 @@ private fun DetailNode(key: String, value: Any?, depth: Int) {
         else -> "$key  ${detailValueText(value)}"
     }
     val color = when {
-        key == "_truncated" && value == true -> GuardColors.Amber
-        key == "_text" -> GuardColors.White
-        key == "_hint" -> GuardColors.Muted
+        key == "_truncated" && value == true -> FathomColors.Amber
+        key == "_text" -> FathomColors.White
+        key == "_hint" -> FathomColors.Muted
         else -> detailColor(value)
     }
     Text(
         text = text,
         style = detailStyle(),
         color = color,
-        modifier = Modifier.padding(start = indent, top = GuardSpace.xxs, end = GuardSpace.sm),
+        modifier = Modifier.padding(start = indent, top = FathomSpace.xxs, end = FathomSpace.sm),
     )
 }
 
@@ -485,23 +485,23 @@ private fun DetailNode(key: String, value: Any?, depth: Int) {
 @Composable
 private fun monoLabelStyle(): TextStyle =
     MaterialTheme.typography.labelSmall.copy(
-        fontFamily = GuardFonts.Mono,
-        fontSize = GuardText.micro.sp,
+        fontFamily = FathomFonts.Mono,
+        fontSize = FathomText.micro.sp,
     )
 
 @Composable
 private fun detailStyle(): TextStyle =
     MaterialTheme.typography.labelSmall.copy(
-        fontFamily = GuardFonts.Mono,
-        fontSize = GuardText.caption.sp,
+        fontFamily = FathomFonts.Mono,
+        fontSize = FathomText.caption.sp,
     )
 
 private fun detailColor(value: Any?): Color = when {
-    value == null -> GuardColors.Muted
-    value is Boolean -> GuardColors.Amber
-    value is Number -> GuardColors.Purple
-    value is String -> GuardColors.Green
-    else -> GuardColors.White
+    value == null -> FathomColors.Muted
+    value is Boolean -> FathomColors.Amber
+    value is Number -> FathomColors.Purple
+    value is String -> FathomColors.Green
+    else -> FathomColors.White
 }
 
 private fun detailValueText(value: Any?): String = when {
@@ -552,16 +552,16 @@ private fun decodeLog(raw: String, detail: JSONObject?, dict: PathDict): LogStyl
         else -> "信息"
     }
     val kindColor = when (kind) {
-        "GET" -> GuardColors.Green
-        "POST" -> GuardColors.Accent
-        "PUT", "PATCH" -> GuardColors.Amber
-        "DELETE" -> GuardColors.Red
-        "OPTIONS", "HEAD" -> GuardColors.Muted
-        "错误" -> GuardColors.Red
-        "警告" -> GuardColors.Amber
-        "守护" -> GuardColors.Purple
-        "连接" -> GuardColors.Green
-        else -> GuardColors.Muted
+        "GET" -> FathomColors.Green
+        "POST" -> FathomColors.Accent
+        "PUT", "PATCH" -> FathomColors.Amber
+        "DELETE" -> FathomColors.Red
+        "OPTIONS", "HEAD" -> FathomColors.Muted
+        "错误" -> FathomColors.Red
+        "警告" -> FathomColors.Amber
+        "守护" -> FathomColors.Purple
+        "连接" -> FathomColors.Green
+        else -> FathomColors.Muted
     }
     // 来源通道：局域网=绿、隧道=琥珀、本机=灰；调用来源设备拼在通道前（老记录无 via/src 不标）
     val via = detail?.optString("via")
@@ -573,9 +573,9 @@ private fun decodeLog(raw: String, detail: JSONObject?, dict: PathDict): LogStyl
         else -> null
     }?.let { if (src != null) "$src · $it" else it }
     val viaColor = when (via) {
-        "tunnel" -> GuardColors.Amber
-        "lan" -> GuardColors.Green
-        "local" -> GuardColors.Muted
+        "tunnel" -> FathomColors.Amber
+        "lan" -> FathomColors.Green
+        "local" -> FathomColors.Muted
         else -> null
     }
     val cleaned = if (endpoint == null) {
@@ -586,9 +586,9 @@ private fun decodeLog(raw: String, detail: JSONObject?, dict: PathDict): LogStyl
     }
     val message = cleaned.removePrefix("[错误] ").removePrefix("[警告] ").trim()
     val messageColor = when (kind) {
-        "错误" -> GuardColors.Red
-        "警告" -> GuardColors.Amber
-        else -> GuardColors.FgSoft
+        "错误" -> FathomColors.Red
+        "警告" -> FathomColors.Amber
+        else -> FathomColors.FgSoft
     }
     return LogStyle(
         time = formatTimestamp(instant),

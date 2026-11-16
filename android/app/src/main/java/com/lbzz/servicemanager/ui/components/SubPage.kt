@@ -28,11 +28,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.lbzz.guard.components.GuardColors
-import com.lbzz.guard.components.GuardPullRefresh
-import com.lbzz.guard.components.GuardRadius
-import com.lbzz.guard.components.GuardSpace
-import com.lbzz.guard.components.GuardText
+import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomPullRefresh
+import com.lbzz.guard.components.FathomRadius
+import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.components.FathomText
 
 /**
  * 子页面骨架（迁移期唯一入口）：页头返回 + 标题，下面一整块内容区。
@@ -62,14 +62,14 @@ fun GuardSubPage(
 ) {
     val shell = modifier
         .fillMaxSize()
-        .background(GuardColors.Bg)
+        .background(FathomColors.Bg)
         .let { if (insetTop) it.statusBarsPadding() else it }
     if (onRefresh == null) {
         Column(shell) {
             SubPageBody(title, onBack, actions, subHeader, content)
         }
     } else {
-        GuardPullRefresh(refreshing = refreshing, onRefresh = onRefresh, modifier = shell) {
+        FathomPullRefresh(refreshing = refreshing, onRefresh = onRefresh, modifier = shell) {
             Column(Modifier.fillMaxSize()) {
                 SubPageBody(title, onBack, actions, subHeader, content)
             }
@@ -90,22 +90,22 @@ private fun ColumnScope.SubPageBody(
         Modifier
             .fillMaxWidth()
             .padding(
-                start = GuardSpace.pageEdge,
-                top = GuardSpace.xs,
-                end = GuardSpace.pageEdge,
-                bottom = GuardSpace.xxs,
+                start = FathomSpace.pageEdge,
+                top = FathomSpace.xs,
+                end = FathomSpace.pageEdge,
+                bottom = FathomSpace.xxs,
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         BackChip(onBack)
-        Spacer(Modifier.width(GuardSpace.md))
+        Spacer(Modifier.width(FathomSpace.md))
         Text(
             text = title,
             style = MaterialTheme.typography.bodyLarge.copy(
                 fontWeight = FontWeight.SemiBold,
-                fontSize = GuardText.page.sp,
+                fontSize = FathomText.page.sp,
             ),
-            color = GuardColors.White,
+            color = FathomColors.White,
             modifier = Modifier.weight(1f),
         )
         if (actions != null) Row(verticalAlignment = Alignment.CenterVertically) { actions() }
@@ -120,8 +120,8 @@ private fun BackChip(onBack: () -> Unit) {
         Modifier
             // 字号可调：给最小尺寸，字号放大时 chip 跟着长，别把「‹」裁掉
             .defaultMinSize(minWidth = 28.dp, minHeight = 28.dp)
-            .clip(RoundedCornerShape(GuardRadius.row))
-            .background(GuardColors.Panel)
+            .clip(RoundedCornerShape(FathomRadius.row))
+            .background(FathomColors.Panel)
             .clickable(role = Role.Button) { onBack() }
             .semantics { contentDescription = "返回" },
         contentAlignment = Alignment.Center,
@@ -130,7 +130,7 @@ private fun BackChip(onBack: () -> Unit) {
         Text(
             text = "‹",
             style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-            color = GuardColors.FgSoft,
+            color = FathomColors.FgSoft,
             modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
         )
     }
@@ -142,8 +142,8 @@ fun SubPageStrip(content: @Composable RowScope.() -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(start = GuardSpace.xl, top = GuardSpace.xxs, end = GuardSpace.xl, bottom = GuardSpace.sm),
-        horizontalArrangement = Arrangement.spacedBy(GuardSpace.sm),
+            .padding(start = FathomSpace.xl, top = FathomSpace.xxs, end = FathomSpace.xl, bottom = FathomSpace.sm),
+        horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm),
         verticalAlignment = Alignment.CenterVertically,
         content = content,
     )
@@ -153,6 +153,6 @@ fun SubPageStrip(content: @Composable RowScope.() -> Unit) {
 @Composable
 fun SubPageHint(text: String) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(text = text, style = MaterialTheme.typography.bodySmall, color = GuardColors.Muted)
+        Text(text = text, style = MaterialTheme.typography.bodySmall, color = FathomColors.Muted)
     }
 }

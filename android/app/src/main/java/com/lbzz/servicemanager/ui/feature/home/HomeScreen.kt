@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -69,7 +68,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -78,24 +76,23 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import com.lbzz.guard.components.GuardBar
-import com.lbzz.guard.components.GuardBreakpoint
+import com.lbzz.guard.components.FathomBar
+import com.lbzz.guard.components.FathomBreakpoint
 import com.lbzz.guard.components.AnimatedNumber
-import com.lbzz.guard.components.GuardCard
-import com.lbzz.guard.components.GuardColors
-import com.lbzz.guard.components.GuardPullRefresh
-import com.lbzz.guard.components.GuardRadius
-import com.lbzz.guard.components.GuardSpace
-import com.lbzz.guard.components.GuardToggleSwitch
+import com.lbzz.guard.components.FathomCard
+import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomPullRefresh
+import com.lbzz.guard.components.FathomRadius
+import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.components.FathomToggleSwitch
 import com.lbzz.guard.components.Haptics
 import com.lbzz.guard.components.ScrollPause
 import com.lbzz.guard.components.LoadingBlock
 import com.lbzz.guard.components.LoadingHint
-import com.lbzz.guard.components.PillButton
-import com.lbzz.guard.components.PillTone
+import com.lbzz.guard.components.FathomButton
+import com.lbzz.guard.components.FathomButtonTone
 import com.lbzz.servicemanager.QuotaDirect
 import com.lbzz.servicemanager.R
-import com.lbzz.servicemanager.ui.components.AppMark
 import com.lbzz.servicemanager.ui.data.GuardApi
 import com.lbzz.servicemanager.ui.data.GuardDevice
 import com.lbzz.servicemanager.ui.data.GuardService
@@ -121,7 +118,7 @@ import kotlin.coroutines.resume
 /**
  * 首页（Compose 版，对应旧 page_services）。
  *
- * 形态与旧首页一致：设备（Mac 指标 + 平板/手机）→ 核心坞 → 模型/余额组 → 扩展入口 → 服务整体，
+ * 形态与旧首页一致：设备（Mac 指标 + 平板/手机）→ 工具坞（核心功能 + h5 扩展）→ 模型/余额组 → 服务整体，
  * 末尾是清单驱动的常用工具宫格。卡片顺序存端上偏好（home_order），长按进编辑态可拖动换序。
  *
  * 数据全部来自守护：/status、/api/v1/tools、/api/v1/models、/api/v1/tunnel/overview、
@@ -134,7 +131,6 @@ private val homeDefaultOrder = listOf(
     HomeSlot("device_section", 1),
     HomeSlot("core_tools_dock", 1),
     HomeSlot("model_balance_group", 2),
-    HomeSlot("h5_tools_entry", 2),
     HomeSlot("service_list", 3),
 )
 
@@ -274,7 +270,6 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
     var toolsError by remember { mutableStateOf<String?>(null) }
     var catalog by remember { mutableStateOf<ModelCatalog?>(null) }
     var tunnel by remember { mutableStateOf<TunnelUsage?>(null) }
-    var h5Bytes by remember { mutableStateOf<Long?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var refreshing by remember { mutableStateOf(false) }
     var busyServices by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -320,15 +315,6 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
     suspend fun loadTunnel() {
         runCatching { withContext(Dispatchers.IO) { parseTunnel(GuardApi.json("/api/v1/tunnel/overview")) } }
             .onSuccess { tunnel = it }
-    }
-
-    suspend fun loadH5Bytes() {
-        h5Bytes = withContext(Dispatchers.IO) {
-            var sum = 0L
-            val root = java.io.File(context.filesDir, "h5")
-            if (root.isDirectory) root.walkTopDown().forEach { if (it.isFile) sum += it.length() }
-            sum
-        }
     }
 
     /** 当前聊天用的模型：端上偏好优先，库里没这个模型时按旧 ensureChatModelSelection 的口径回退。 */
@@ -410,7 +396,6 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
                 launch { loadStatus() }
                 launch { loadTools() }
                 launch { loadModels() }
-                launch { loadH5Bytes() }
                 // 隧道用量只在服务卡展开时取（收起着看不见，白占一次接口）
                 if ("service_list" !in collapsed) launch { loadTunnel() }
             }
@@ -458,7 +443,6 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
         } else if (wasCovered) {
             wasCovered = false
             loadModels()
-            loadH5Bytes()
             readBalance(force = true)
         }
     }
@@ -584,6 +568,7 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
                 tools = tools,
                 error = toolsError,
                 onOpen = { nav.push(Route(it.id, it.name)) },
+                onManageExtensions = { nav.push(Route("extensions", "扩展")) },
             )
             "model_balance_group" -> ModelBalanceCard(
                 catalog = catalog,
@@ -591,11 +576,6 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
                 balance = balance,
                 onOpenModels = { nav.push(Route("quota", "模型")) },
                 onOpenBalance = { nav.push(Route("balance", "余额")) },
-            )
-            "h5_tools_entry" -> H5EntryCard(
-                tools = tools,
-                bytes = h5Bytes,
-                onClick = { nav.push(Route("extensions", "扩展")) },
             )
             "service_list" -> ServiceSectionCard(
                 snapshot = snapshot,
@@ -615,16 +595,16 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
         }
     }
 
-    GuardPullRefresh(
+    FathomPullRefresh(
         refreshing = refreshing,
         onRefresh = { if (!editing) scope.launch { refreshAll() } },
         modifier = modifier.fillMaxSize().statusBarsPadding(),
     ) {
         Column(Modifier.fillMaxSize()) {
-            HomeHeader(editing = editing, onDone = { editing = false }, onSettings = { nav.push(Route("settings", "设置")) })
+            HomeHeader(editing = editing, onDone = { editing = false })
             message?.let { HomeMessage(it) }
             BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
-                val threeCol = maxWidth >= GuardBreakpoint.threeColumn
+                val threeCol = maxWidth >= FathomBreakpoint.threeColumn
                 Column(
                     Modifier
                         .fillMaxSize()
@@ -734,48 +714,27 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
 }
 
 /**
- * 工具页顶栏：不放标题与副标题（2026-11-14 用户定，卡片自己说话），
- * 左上角是 App 图标主体当标识，右上角只留一个齿轮进设置；编辑态换成「完成」，退出排序。
+ * 工具页顶栏：只在编辑态出现，右侧一枚「完成」退出排序。
+ *
+ * 常态不留顶栏：抽屉入口只在聊天页，工具页不再放 App 图标与侧边栏开关（2026-11-16 用户定），
+ * 卡片自己说话，省下这一条高度给内容。
  */
 @Composable
-private fun HomeHeader(editing: Boolean, onDone: () -> Unit, onSettings: () -> Unit) {
+private fun HomeHeader(editing: Boolean, onDone: () -> Unit) {
+    if (!editing) return
     Row(
         Modifier
             .fillMaxWidth()
             .padding(
                 start = HomeEdge,
-                top = GuardSpace.xs,
+                top = FathomSpace.xs,
                 end = HomeEdge,
-                bottom = GuardSpace.xxs,
+                bottom = FathomSpace.xxs,
             ),
+        horizontalArrangement = Arrangement.End,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AppMark(
-            modifier = Modifier
-                .height(22.dp)
-                .aspectRatio(508f / 428f),
-        )
-        Spacer(Modifier.weight(1f))
-        if (editing) {
-            PillButton(text = "完成", onClick = onDone, tone = PillTone.Ghost)
-        } else {
-            Box(
-                Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(GuardRadius.pill))
-                    .background(GuardColors.Panel)
-                    .clickable(role = Role.Button, onClick = onSettings)
-                    .semantics { contentDescription = "设置" },
-                contentAlignment = Alignment.Center,
-            ) {
-                Image(
-                    painter = painterResource(R.drawable.ic_settings),
-                    contentDescription = null,
-                    modifier = Modifier.size(19.dp),
-                    colorFilter = ColorFilter.tint(GuardColors.FgSoft),
-                )
-            }
-        }
+        FathomButton(text = "完成", onClick = onDone, tone = FathomButtonTone.Ghost)
     }
 }
 
@@ -784,7 +743,7 @@ private fun HomeMessage(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.labelSmall,
-        color = GuardColors.Red,
+        color = FathomColors.Red,
         modifier = Modifier.fillMaxWidth().padding(horizontal = HomeEdge, vertical = 2.dp),
     )
 }
@@ -883,7 +842,7 @@ private fun DeviceSectionCard(
     val devices = snapshot?.devices
     val mac = devices?.firstOrNull { it.key == "mac" }
     val rows = devices?.filter { it.key != "mac" }.orEmpty()
-    GuardCard(Modifier.animateContentSize()) {
+    FathomCard(Modifier.animateContentSize()) {
         Row(
             Modifier
                 .fillMaxWidth()
@@ -894,15 +853,15 @@ private fun DeviceSectionCard(
             Text(
                 "设备",
                 style = MaterialTheme.typography.titleSmall,
-                color = GuardColors.White,
+                color = FathomColors.White,
                 modifier = Modifier.weight(1f),
             )
-            Text(deviceSummary(devices), style = MaterialTheme.typography.labelSmall, color = GuardColors.MutedDim)
+            Text(deviceSummary(devices), style = MaterialTheme.typography.labelSmall, color = FathomColors.MutedDim)
             Spacer(Modifier.width(6.dp))
             Text(
                 if (collapsed) "展开" else "收起",
                 style = MaterialTheme.typography.labelSmall,
-                color = GuardColors.Accent,
+                color = FathomColors.Accent,
             )
         }
         if (!collapsed) {
@@ -952,7 +911,7 @@ private fun DeviceSectionCard(
                     Text(
                         if (error != null) "设备读取失败：$error" else "没有设备",
                         style = MaterialTheme.typography.labelSmall,
-                        color = GuardColors.MutedDim,
+                        color = FathomColors.MutedDim,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
                     )
                 }
@@ -975,8 +934,8 @@ private fun MetricBox(
 ) {
     Column(
         modifier
-            .clip(RoundedCornerShape(GuardRadius.row))
-            .background(GuardColors.CardInner)
+            .clip(RoundedCornerShape(FathomRadius.row))
+            .background(FathomColors.CardInner)
             .padding(9.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -984,12 +943,12 @@ private fun MetricBox(
                 painter = painterResource(icon),
                 contentDescription = null,
                 modifier = Modifier.size(14.dp),
-                colorFilter = ColorFilter.tint(GuardColors.MutedDim),
+                colorFilter = ColorFilter.tint(FathomColors.MutedDim),
             )
             Text(
                 label,
                 style = MaterialTheme.typography.labelSmall,
-                color = GuardColors.MutedDim,
+                color = FathomColors.MutedDim,
                 modifier = Modifier.padding(start = 5.dp),
             )
             Spacer(Modifier.weight(1f))
@@ -1000,9 +959,9 @@ private fun MetricBox(
         }
         Spacer(Modifier.height(7.dp))
         if (bar) {
-            GuardBar(((value ?: 0.0) / 100.0).toFloat().coerceIn(0f, 1f))
+            FathomBar(((value ?: 0.0) / 100.0).toFloat().coerceIn(0f, 1f))
         } else {
-            Spacer(Modifier.height(GuardSpace.sm))
+            Spacer(Modifier.height(FathomSpace.sm))
         }
     }
 }
@@ -1051,7 +1010,7 @@ private fun DeviceRow(
             painter = painterResource(if (device.key == "phone") R.drawable.ic_phone else R.drawable.ic_tablet),
             contentDescription = null,
             modifier = Modifier.size(18.dp),
-            colorFilter = ColorFilter.tint(GuardColors.Muted),
+            colorFilter = ColorFilter.tint(FathomColors.Muted),
         )
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
@@ -1059,30 +1018,30 @@ private fun DeviceRow(
                 Text(
                     device.name.ifBlank { device.key },
                     style = MaterialTheme.typography.titleSmall,
-                    color = GuardColors.White,
+                    color = FathomColors.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (device.self) {
-                    TagPill("本机", GuardColors.GreenSoft, GuardColors.Green, Modifier.padding(start = 6.dp))
+                    TagPill("本机", FathomColors.GreenSoft, FathomColors.Green, Modifier.padding(start = 6.dp))
                 }
                 if (device.discovered == false) {
-                    TagPill("未调试", GuardColors.AmberSoft, GuardColors.Amber, Modifier.padding(start = 6.dp))
+                    TagPill("未调试", FathomColors.AmberSoft, FathomColors.Amber, Modifier.padding(start = 6.dp))
                 }
             }
             Text(
                 detail,
                 style = MaterialTheme.typography.labelSmall,
-                color = GuardColors.MutedDim,
+                color = FathomColors.MutedDim,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
         Spacer(Modifier.width(8.dp))
         if (device.discovered == null) {
-            Text("读取中…", style = MaterialTheme.typography.labelSmall, color = GuardColors.MutedDim)
+            Text("读取中…", style = MaterialTheme.typography.labelSmall, color = FathomColors.MutedDim)
         } else {
-            GuardToggleSwitch(
+            FathomToggleSwitch(
                 checked = !device.busy,
                 onCheckedChange = { onBusy(device, it) },
                 enabled = true,
@@ -1109,7 +1068,7 @@ private fun ServiceSectionCard(
     val services = snapshot?.services.orEmpty()
     val running = services.count { it.running }
     val pct = ((running + 1) * 100) / (services.size + 1)
-    GuardCard(Modifier.animateContentSize()) {
+    FathomCard(Modifier.animateContentSize()) {
         Row(
             Modifier
                 .fillMaxWidth()
@@ -1120,19 +1079,19 @@ private fun ServiceSectionCard(
             Text(
                 "服务",
                 style = MaterialTheme.typography.titleSmall,
-                color = GuardColors.White,
+                color = FathomColors.White,
                 modifier = Modifier.weight(1f),
             )
             AnimatedNumber(
                 value = if (snapshot == null) "读取中…" else "$pct% 运行中",
                 style = MaterialTheme.typography.labelSmall,
-                color = GuardColors.MutedDim,
+                color = FathomColors.MutedDim,
             )
             Spacer(Modifier.width(6.dp))
             Text(
                 if (collapsed) "展开" else "收起",
                 style = MaterialTheme.typography.labelSmall,
-                color = GuardColors.Accent,
+                color = FathomColors.Accent,
             )
         }
         if (!collapsed) {
@@ -1186,32 +1145,32 @@ private fun DaemonRow(
                 .width(3.dp)
                 .height(30.dp)
                 .clip(RoundedCornerShape(2.dp))
-                .background(GuardColors.Green),
+                .background(FathomColors.Green),
         )
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("守护", style = MaterialTheme.typography.titleSmall, color = GuardColors.White)
+                Text("守护", style = MaterialTheme.typography.titleSmall, color = FathomColors.White)
                 Text(
                     "8888",
                     style = MaterialTheme.typography.labelSmall,
-                    color = GuardColors.MutedDim,
+                    color = FathomColors.MutedDim,
                     modifier = Modifier.padding(start = 6.dp),
                 )
-                TagPill("运行中", GuardColors.GreenSoft, GuardColors.Green, Modifier.padding(start = 6.dp))
+                TagPill("运行中", FathomColors.GreenSoft, FathomColors.Green, Modifier.padding(start = 6.dp))
             }
             Text(
                 "v${snapshot.version}",
                 style = MaterialTheme.typography.labelSmall,
-                color = GuardColors.MutedDim,
+                color = FathomColors.MutedDim,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
         Spacer(Modifier.width(8.dp))
         when (val auto = snapshot.autoRelaunch) {
-            null -> Text("读取中…", style = MaterialTheme.typography.labelSmall, color = GuardColors.MutedDim)
-            else -> GuardToggleSwitch(
+            null -> Text("读取中…", style = MaterialTheme.typography.labelSmall, color = FathomColors.MutedDim)
+            else -> FathomToggleSwitch(
                 checked = auto,
                 onCheckedChange = onAutoRelaunch,
                 enabled = !autoRelaunchBusy,
@@ -1233,8 +1192,8 @@ private fun ServiceRow(
 ) {
     val isTunnel = service.id == "tunnel"
     val statusText = if (service.running) "运行中" else "已停止"
-    val statusColor = if (service.running) GuardColors.Green else GuardColors.Red
-    val statusBg = if (service.running) GuardColors.GreenSoft else GuardColors.RedSoft
+    val statusColor = if (service.running) FathomColors.Green else FathomColors.Red
+    val statusBg = if (service.running) FathomColors.GreenSoft else FathomColors.RedSoft
     val detail = tunnelDetail ?: serviceDetail(service)
     Row(
         Modifier
@@ -1251,7 +1210,7 @@ private fun ServiceRow(
                 .width(3.dp)
                 .height(30.dp)
                 .clip(RoundedCornerShape(2.dp))
-                .background(if (service.running) GuardColors.Green else GuardColors.Red),
+                .background(if (service.running) FathomColors.Green else FathomColors.Red),
         )
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
@@ -1259,14 +1218,14 @@ private fun ServiceRow(
                 Text(
                     service.name.ifBlank { service.id },
                     style = MaterialTheme.typography.titleSmall,
-                    color = GuardColors.White,
+                    color = FathomColors.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     if (isTunnel) "88FRP" else serviceTag(service),
                     style = MaterialTheme.typography.labelSmall,
-                    color = GuardColors.MutedDim,
+                    color = FathomColors.MutedDim,
                     modifier = Modifier.padding(start = 6.dp),
                     maxLines = 1,
                 )
@@ -1274,7 +1233,7 @@ private fun ServiceRow(
             Text(
                 detail,
                 style = MaterialTheme.typography.labelSmall,
-                color = GuardColors.MutedDim,
+                color = FathomColors.MutedDim,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1286,23 +1245,33 @@ private fun ServiceRow(
         val showSwitch = !isTunnel && autoRelaunch == false
         if (showSwitch) {
             Spacer(Modifier.width(6.dp))
-            GuardToggleSwitch(
+            FathomToggleSwitch(
                 checked = service.running,
                 onCheckedChange = onToggle,
                 enabled = !busy,
             )
         } else if (!isTunnel && autoRelaunch == null) {
             Spacer(Modifier.width(6.dp))
-            Text("读取中…", style = MaterialTheme.typography.labelSmall, color = GuardColors.MutedDim)
+            Text("读取中…", style = MaterialTheme.typography.labelSmall, color = FathomColors.MutedDim)
         }
     }
 }
 
-/** 核心坞：清单 core=true 的条目按 dockRow 分行，一排最多四格。 */
+/**
+ * 工具坞：清单 core=true 的核心条目按 dockRow 分行、一排最多四格；
+ * 扩展工具不在坞里逐个摆，只留一格「扩展」跟在核心条目最后一排（末排满则另起一排），
+ * 点它直接进扩展页——那里看列表、下载/更新/移除。
+ */
 @Composable
-private fun CoreDockCard(tools: List<GuardTool>?, error: String?, onOpen: (GuardTool) -> Unit) {
+private fun CoreDockCard(
+    tools: List<GuardTool>?,
+    error: String?,
+    onOpen: (GuardTool) -> Unit,
+    onManageExtensions: () -> Unit,
+) {
     val core = tools?.filter { it.core }.orEmpty().sortedBy { it.dockRow }
-    GuardCard {
+    val hasH5 = tools?.any { it.h5.isNotBlank() } == true
+    FathomCard {
         Column(Modifier.padding(horizontal = 6.dp, vertical = 10.dp)) {
             when {
                 tools == null -> if (error != null) {
@@ -1316,16 +1285,36 @@ private fun CoreDockCard(tools: List<GuardTool>?, error: String?, onOpen: (Guard
                         LoadingHint("正在读取核心功能…")
                     }
                 }
-                core.isEmpty() -> CoreHint("清单里没有核心功能")
+                core.isEmpty() && !hasH5 -> CoreHint("清单里没有核心功能")
                 else -> {
-                    val rows = core.groupBy { it.dockRow }.toSortedMap()
-                    rows.values.forEachIndexed { index, items ->
+                    val rows = core.groupBy { it.dockRow }.toSortedMap().values.toList()
+                    rows.forEachIndexed { index, items ->
                         if (index > 0) Spacer(Modifier.height(10.dp))
+                        // 扩展只占一格，跟在最后一排后面；末排已满就自己另起一排
+                        val extHere = hasH5 && index == rows.lastIndex && items.size < 4
                         Row(Modifier.fillMaxWidth()) {
                             items.forEach { tool ->
-                                CoreCell(tool, Modifier.weight(1f)) { onOpen(tool) }
+                                CoreCell(tool.name, toolIconRes(tool.icon), Modifier.weight(1f)) {
+                                    onOpen(tool)
+                                }
                             }
-                            repeat(4 - items.size) { Spacer(Modifier.weight(1f)) }
+                            if (extHere) {
+                                CoreCell("扩展", R.drawable.ic_tools_extension, Modifier.weight(1f)) {
+                                    onManageExtensions()
+                                }
+                            }
+                            repeat(4 - items.size - if (extHere) 1 else 0) {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                    if (hasH5 && (rows.isEmpty() || rows.last().size == 4)) {
+                        if (rows.isNotEmpty()) Spacer(Modifier.height(10.dp))
+                        Row(Modifier.fillMaxWidth()) {
+                            CoreCell("扩展", R.drawable.ic_tools_extension, Modifier.weight(1f)) {
+                                onManageExtensions()
+                            }
+                            repeat(3) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }
@@ -1339,17 +1328,17 @@ private fun CoreHint(text: String) {
     Text(
         text,
         style = MaterialTheme.typography.labelSmall,
-        color = GuardColors.MutedDim,
+        color = FathomColors.MutedDim,
         textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
     )
 }
 
 @Composable
-private fun CoreCell(tool: GuardTool, modifier: Modifier, onClick: () -> Unit) {
+private fun CoreCell(name: String, iconRes: Int, modifier: Modifier, onClick: () -> Unit) {
     Column(
         modifier
-            .clip(RoundedCornerShape(GuardRadius.row))
+            .clip(RoundedCornerShape(FathomRadius.row))
             .clickable { onClick() }
             .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1357,21 +1346,21 @@ private fun CoreCell(tool: GuardTool, modifier: Modifier, onClick: () -> Unit) {
         Box(
             Modifier
                 .size(42.dp)
-                .clip(RoundedCornerShape(GuardRadius.row))
-                .background(GuardColors.CardInner),
+                .clip(RoundedCornerShape(FathomRadius.row))
+                .background(FathomColors.CardInner),
             contentAlignment = Alignment.Center,
         ) {
             Image(
-                painter = painterResource(toolIconRes(tool.icon)),
-                contentDescription = tool.name,
+                painter = painterResource(iconRes),
+                contentDescription = name,
                 modifier = Modifier.size(22.dp),
-                colorFilter = ColorFilter.tint(GuardColors.Accent),
+                colorFilter = ColorFilter.tint(FathomColors.Accent),
             )
         }
         Text(
-            tool.name,
+            name,
             style = MaterialTheme.typography.labelSmall,
-            color = GuardColors.FgSoft,
+            color = FathomColors.FgSoft,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 6.dp),
@@ -1395,12 +1384,12 @@ private fun ModelBalanceCard(
         modelName != null -> modelName
         else -> "未选择"
     }
-    GuardCard {
+    FathomCard {
         Column(Modifier.padding(6.dp)) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(GuardRadius.row))
+                    .clip(RoundedCornerShape(FathomRadius.row))
                     .clickable { onOpenModels() }
                     .padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1408,15 +1397,15 @@ private fun ModelBalanceCard(
                 Box(
                     Modifier
                         .size(32.dp)
-                        .clip(RoundedCornerShape(GuardRadius.row))
-                        .background(GuardColors.CardInner),
+                        .clip(RoundedCornerShape(FathomRadius.row))
+                        .background(FathomColors.CardInner),
                     contentAlignment = Alignment.Center,
                 ) {
                     Image(
                         painter = painterResource(R.drawable.ic_tools_model),
                         contentDescription = null,
                         modifier = Modifier.size(18.dp),
-                        colorFilter = ColorFilter.tint(GuardColors.Accent),
+                        colorFilter = ColorFilter.tint(FathomColors.Accent),
                     )
                 }
                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
@@ -1426,14 +1415,14 @@ private fun ModelBalanceCard(
                         Text(
                             name,
                             style = MaterialTheme.typography.titleSmall,
-                            color = if (modelName != null) GuardColors.White else GuardColors.Muted,
+                            color = if (modelName != null) FathomColors.White else FathomColors.Muted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
                             modelEntrySub(catalog, provider),
                             style = MaterialTheme.typography.labelSmall,
-                            color = GuardColors.MutedDim,
+                            color = FathomColors.MutedDim,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -1443,7 +1432,7 @@ private fun ModelBalanceCard(
                     painter = painterResource(R.drawable.ic_chevron_right),
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
-                    colorFilter = ColorFilter.tint(GuardColors.MutedDim),
+                    colorFilter = ColorFilter.tint(FathomColors.MutedDim),
                 )
             }
             HomeDivider(Modifier.padding(horizontal = 8.dp))
@@ -1451,20 +1440,14 @@ private fun ModelBalanceCard(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(GuardRadius.row))
+                    .clip(RoundedCornerShape(FathomRadius.row))
                     .clickable { onOpenBalance() }
                     .padding(horizontal = 12.dp, vertical = 11.dp)
                     .semantics { contentDescription = "查看余额" },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                // 余额行不摆箭头（2026-11-16 用户定）：数字自己说话，整块点开余额页
                 Column(Modifier.weight(1f)) { BalanceBody(balance) }
-                Spacer(Modifier.width(6.dp))
-                Image(
-                    painter = painterResource(R.drawable.ic_chevron_right),
-                    contentDescription = null,
-                    modifier = Modifier.size(13.dp),
-                    colorFilter = ColorFilter.tint(GuardColors.MutedDim),
-                )
             }
         }
     }
@@ -1520,7 +1503,7 @@ private fun BalanceNote(text: String, red: Boolean = false) {
     Text(
         text,
         style = MaterialTheme.typography.labelSmall,
-        color = if (red) GuardColors.Red else GuardColors.Muted,
+        color = if (red) FathomColors.Red else FathomColors.Muted,
         maxLines = 2,
     )
 }
@@ -1543,68 +1526,24 @@ private fun BalanceBarRow(label: String, pct: Int?) {
         Text(
             label,
             style = MaterialTheme.typography.labelSmall,
-            color = GuardColors.MutedDim,
+            color = FathomColors.MutedDim,
             modifier = Modifier.widthIn(min = 48.dp),
         )
-        GuardBar(((pct ?: 0) / 100f).coerceIn(0f, 1f), Modifier.weight(1f))
+        FathomBar(((pct ?: 0) / 100f).coerceIn(0f, 1f), Modifier.weight(1f))
         AnimatedNumber(
             value = if (pct == null) "--" else "$pct%",
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-            color = GuardColors.FgSoft,
+            color = FathomColors.FgSoft,
             textAlign = TextAlign.End,
             modifier = Modifier.widthIn(min = 40.dp).padding(start = 8.dp),
         )
     }
 }
 
-/** 「扩展」入口卡：工具数与本机已占体积。 */
-@Composable
-private fun H5EntryCard(tools: List<GuardTool>?, bytes: Long?, onClick: () -> Unit) {
-    val count = tools?.count { it.h5.isNotBlank() }
-    val sub = if (tools == null) "正在读取工具清单…" else "${count ?: 0} 个 · 本机已占 ${fmtBytes(bytes ?: 0L)}"
-    GuardCard(onClick = onClick) {
-        Row(
-            Modifier.fillMaxWidth().padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(GuardRadius.row))
-                    .background(GuardColors.CardInner),
-                contentAlignment = Alignment.Center,
-            ) {
-                Image(
-                    painter = painterResource(R.drawable.ic_tools_docs),
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                    colorFilter = ColorFilter.tint(GuardColors.Accent),
-                )
-            }
-            Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                Text("扩展", style = MaterialTheme.typography.titleSmall, color = GuardColors.White)
-                Text(
-                    sub,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = GuardColors.MutedDim,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Image(
-                painter = painterResource(R.drawable.ic_chevron_right),
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-                colorFilter = ColorFilter.tint(GuardColors.MutedDim),
-            )
-        }
-    }
-}
-
 /** 工具页左右边距：顶栏、提示行、卡片列、区块标题共用这一条，第一列才和上面的图标齐平。 */
 private val HomeEdge = 14.dp
 
-/** 常用工具宫格：清单驱动，排除核心坞 / 扩展 / 分组 / 模型长条 / 入口卡。 */
+/** 常用工具宫格：清单驱动，排除工具坞（核心 + h5 扩展）/ 分组 / 模型长条 / 入口卡。 */
 @Composable
 private fun ToolsSection(
     tools: List<GuardTool>?,
@@ -1617,12 +1556,12 @@ private fun ToolsSection(
             !it.homeCard && !it.homeEntry && it.client != "quota"
     }.orEmpty()
     if (tools != null && grid.isEmpty()) return
-    // 清单没到之前不画「扩展」标题：标题 + 一行「正在读取」会让人以为这一块本身出了问题
+    // 清单没到之前不画标题：标题 + 一行「正在读取」会让人以为这一块本身出了问题
     if (tools != null) {
         Text(
-            "扩展",
+            "常用工具",
             style = MaterialTheme.typography.titleSmall,
-            color = GuardColors.White,
+            color = FathomColors.White,
             modifier = Modifier.padding(top = 18.dp, bottom = 7.dp),
         )
     }
@@ -1631,7 +1570,7 @@ private fun ToolsSection(
             Text(
                 "工具清单读取失败：$error",
                 style = MaterialTheme.typography.labelSmall,
-                color = GuardColors.Red,
+                color = FathomColors.Red,
                 modifier = Modifier.padding(vertical = 6.dp),
             )
         } else {
@@ -1652,7 +1591,7 @@ private fun ToolsSection(
 
 @Composable
 private fun ToolCard(tool: GuardTool, modifier: Modifier, onClick: () -> Unit) {
-    GuardCard(modifier.defaultMinSize(minHeight = 84.dp), onClick = onClick) {
+    FathomCard(modifier.defaultMinSize(minHeight = 84.dp), onClick = onClick) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1661,13 +1600,13 @@ private fun ToolCard(tool: GuardTool, modifier: Modifier, onClick: () -> Unit) {
                 painter = painterResource(toolIconRes(tool.icon)),
                 contentDescription = tool.name,
                 modifier = Modifier.size(36.dp),
-                colorFilter = ColorFilter.tint(GuardColors.Accent),
+                colorFilter = ColorFilter.tint(FathomColors.Accent),
             )
             Column(Modifier.weight(1f).padding(start = 10.dp)) {
                 Text(
                     tool.name,
                     style = MaterialTheme.typography.titleSmall,
-                    color = GuardColors.White,
+                    color = FathomColors.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1675,7 +1614,7 @@ private fun ToolCard(tool: GuardTool, modifier: Modifier, onClick: () -> Unit) {
                     Text(
                         tool.description,
                         style = MaterialTheme.typography.labelSmall,
-                        color = GuardColors.MutedDim,
+                        color = FathomColors.MutedDim,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 4.dp),
@@ -1701,13 +1640,6 @@ private fun fmtMetric(value: Double?, unit: String): String {
     if (value == null) return "不可用"
     val text = if (value == value.toLong().toDouble()) value.toLong().toString() else String.format("%.1f", value)
     return text + unit
-}
-
-/** 本机已占体积：与旧页 fmtBytes 同口径（MB → KB → B）。 */
-private fun fmtBytes(bytes: Long): String = when {
-    bytes >= 1024L * 1024L -> String.format("%.1fMB", bytes / 1024.0 / 1024.0)
-    bytes >= 1024L -> String.format("%.0fKB", bytes / 1024.0)
-    else -> "${bytes}B"
 }
 
 /** 服务副行：优先守护下发的 detail，其次「进程 · 生命周期」，内置服写明归属。 */
@@ -1761,7 +1693,7 @@ private fun TagPill(text: String, bg: Color, fg: Color, modifier: Modifier = Mod
         color = fg,
         maxLines = 1,
         modifier = modifier
-            .clip(RoundedCornerShape(GuardRadius.pill))
+            .clip(RoundedCornerShape(FathomRadius.pill))
             .background(bg)
             .padding(horizontal = 7.dp, vertical = 1.dp),
     )
@@ -1770,7 +1702,7 @@ private fun TagPill(text: String, bg: Color, fg: Color, modifier: Modifier = Mod
 /** 卡内 1dp 分隔线。 */
 @Composable
 private fun HomeDivider(modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxWidth().height(1.dp).background(GuardColors.Border))
+    Box(modifier.fillMaxWidth().height(1.dp).background(FathomColors.Border))
 }
 
 /** 工具图标：清单只给名字，按 ic_tools_<icon> 找本地矢量图，找不到退回文档图标。 */

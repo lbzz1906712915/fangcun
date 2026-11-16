@@ -47,11 +47,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.lbzz.guard.components.GuardColors
-import com.lbzz.guard.components.GuardToggleSwitch
-import com.lbzz.guard.components.GuardFonts
-import com.lbzz.guard.components.GuardRadius
-import com.lbzz.guard.components.GuardSpace
+import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomToggleSwitch
+import com.lbzz.guard.components.FathomFonts
+import com.lbzz.guard.components.FathomRadius
+import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.LoadingBlock
 import com.lbzz.servicemanager.ui.components.GuardSubPage
 import com.lbzz.servicemanager.ui.components.SubPageHint
@@ -202,20 +202,20 @@ fun ScheduleScreen(
                         columns = GridCells.Fixed(columns),
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
-                            start = GuardSpace.pageEdge,
-                            top = GuardSpace.xs,
-                            end = GuardSpace.pageEdge,
-                            bottom = GuardSpace.xxl,
+                            start = FathomSpace.pageEdge,
+                            top = FathomSpace.xs,
+                            end = FathomSpace.pageEdge,
+                            bottom = FathomSpace.xxl,
                         ),
-                        horizontalArrangement = Arrangement.spacedBy(GuardSpace.lg),
-                        verticalArrangement = Arrangement.spacedBy(GuardSpace.lg),
+                        horizontalArrangement = Arrangement.spacedBy(FathomSpace.lg),
+                        verticalArrangement = Arrangement.spacedBy(FathomSpace.lg),
                     ) {
                         if (error != null) {
                             item(span = { GridItemSpan(maxLineSpan) }) {
                                 Text(
                                     text = "定时任务加载失败：$error",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = GuardFonts.Mono),
-                                    color = GuardColors.Red,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
+                                    color = FathomColors.Red,
                                 )
                             }
                         }
@@ -224,7 +224,7 @@ fun ScheduleScreen(
                                 Text(
                                     text = "守护里没有排班任务",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = GuardColors.Muted,
+                                    color = FathomColors.Muted,
                                 )
                             }
                         }
@@ -351,9 +351,7 @@ private fun parseScheduleDetail(o: JSONObject): ScheduleDetail {
         sb.append("\n最近 ").append(stats.optInt("kept")).append(" 次：成功 ").append(stats.optInt("ok"))
             .append(" · 失败 ").append(stats.optInt("fail"))
     }
-    // 记忆提炼这类任务还带自己的专用会话：没有流水时至少知道该去哪看后续
-    val scratch = t.optJSONObject("detail")?.optString("scratchSessionId").orEmpty()
-    if (scratch.isNotBlank()) sb.append("\n提炼会话：").append(scratch)
+    // 只留排班与流水；卡片上的结论由任务本体的 lastResult 说（记忆提炼写「落档 N 条记忆」）
 
     val raw = o.optJSONArray("runs") ?: JSONArray()
     val runs = ArrayList<ScheduleRun>(raw.length())
@@ -412,8 +410,8 @@ private fun ScheduleCard(
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(GuardRadius.pill))
-            .background(GuardColors.Card)
+            .clip(RoundedCornerShape(FathomRadius.pill))
+            .background(FathomColors.Card)
             .clickable(role = Role.Button, onClick = onOpenDetail)
             .padding(14.dp),
     ) {
@@ -423,21 +421,21 @@ private fun ScheduleCard(
                     // 卡片标题最多 8 个字（2026-10-30 用户要求），弹窗与提示里仍用全名
                     text = if (task.name.length > 8) task.name.take(8) + "…" else task.name,
                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = GuardColors.White,
+                    color = FathomColors.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (task.tag.isNotBlank()) {
-                    Spacer(Modifier.width(GuardSpace.md))
-                    Pill(task.tag, GuardColors.Muted, bold = false)
+                    Spacer(Modifier.width(FathomSpace.md))
+                    Pill(task.tag, FathomColors.Muted, bold = false)
                 }
                 if (task.ai) {
-                    Spacer(Modifier.width(GuardSpace.sm))
-                    Pill("AI", GuardColors.Accent, bold = true)
+                    Spacer(Modifier.width(FathomSpace.sm))
+                    Pill("AI", FathomColors.Accent, bold = true)
                 }
             }
-            Spacer(Modifier.width(GuardSpace.md))
-            GuardToggleSwitch(
+            Spacer(Modifier.width(FathomSpace.md))
+            FathomToggleSwitch(
                 checked = task.enabled,
                 onCheckedChange = { if (!enabledBusy) onToggle(it) },
                 enabled = !enabledBusy,
@@ -448,43 +446,43 @@ private fun ScheduleCard(
             Text(
                 text = task.purpose,
                 style = MaterialTheme.typography.labelSmall,
-                color = GuardColors.FgSoft,
+                color = FathomColors.FgSoft,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = GuardSpace.sm),
+                modifier = Modifier.padding(top = FathomSpace.sm),
             )
         }
 
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(top = GuardSpace.lg)
+                .padding(top = FathomSpace.lg)
                 .clip(RoundedCornerShape(9.dp))
-                .background(GuardColors.CardInner)
-                .padding(start = GuardSpace.lg, end = GuardSpace.md, top = GuardSpace.md, bottom = GuardSpace.md),
+                .background(FathomColors.CardInner)
+                .padding(start = FathomSpace.lg, end = FathomSpace.md, top = FathomSpace.md, bottom = FathomSpace.md),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = task.time,
-                style = MaterialTheme.typography.titleLarge.copy(fontFamily = GuardFonts.Mono),
-                color = if (task.enabled) GuardColors.White else GuardColors.White.copy(alpha = 0.45f),
+                style = MaterialTheme.typography.titleLarge.copy(fontFamily = FathomFonts.Mono),
+                color = if (task.enabled) FathomColors.White else FathomColors.White.copy(alpha = 0.45f),
                 maxLines = 1,
             )
             Text(
                 text = nextText(task),
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = GuardFonts.Mono),
-                color = GuardColors.Muted,
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
+                color = FathomColors.Muted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .weight(1f)
-                    .padding(start = GuardSpace.lg),
+                    .padding(start = FathomSpace.lg),
             )
             if (task.timeEditable) {
-                Spacer(Modifier.width(GuardSpace.md))
+                Spacer(Modifier.width(FathomSpace.md))
                 GlyphChip(glyph = "✎", sizeDp = 28, onClick = onEditTime)
             }
-            Spacer(Modifier.width(GuardSpace.md))
+            Spacer(Modifier.width(FathomSpace.md))
             GlyphChip(
                 glyph = "▶",
                 sizeDp = 34,
@@ -495,22 +493,22 @@ private fun ScheduleCard(
 
         Text(
             text = lastText(task),
-            style = MaterialTheme.typography.labelSmall.copy(fontFamily = GuardFonts.Mono),
+            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
             color = when {
-                task.lastRunAt <= 0L -> GuardColors.MutedDim
-                task.lastOk -> GuardColors.Green
-                else -> GuardColors.Amber
+                task.lastRunAt <= 0L -> FathomColors.MutedDim
+                task.lastOk -> FathomColors.Green
+                else -> FathomColors.Amber
             },
-            modifier = Modifier.padding(top = GuardSpace.md),
+            modifier = Modifier.padding(top = FathomSpace.md),
         )
         if (task.lastResult.isNotBlank()) {
             Text(
                 text = task.lastResult,
                 style = MaterialTheme.typography.labelSmall,
-                color = if (task.lastRunAt <= 0L || task.lastOk) GuardColors.MutedDim else GuardColors.Amber,
+                color = if (task.lastRunAt <= 0L || task.lastOk) FathomColors.MutedDim else FathomColors.Amber,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = GuardSpace.xxs),
+                modifier = Modifier.padding(top = FathomSpace.xxs),
             )
         }
     }
@@ -520,8 +518,8 @@ private fun ScheduleCard(
 private fun Pill(text: String, color: Color, bold: Boolean) {
     Box(
         Modifier
-            .clip(RoundedCornerShape(GuardRadius.pill))
-            .background(GuardColors.GreenSoft)
+            .clip(RoundedCornerShape(FathomRadius.pill))
+            .background(FathomColors.GreenSoft)
             .padding(horizontal = 7.dp, vertical = 1.dp),
     ) {
         Text(
@@ -549,14 +547,14 @@ private fun GlyphChip(
             .size(sizeDp.dp)
             .graphicsLayer { alpha = if (busy) 0.45f else 1f }
             .clip(RoundedCornerShape(9.dp))
-            .background(GuardColors.Panel)
+            .background(FathomColors.Panel)
             .clickable(enabled = !busy, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = glyph,
             style = MaterialTheme.typography.labelMedium,
-            color = GuardColors.Accent,
+            color = FathomColors.Accent,
         )
     }
 }
@@ -565,12 +563,12 @@ private fun GlyphChip(
 private fun NoticeBar(text: String, modifier: Modifier = Modifier) {
     Box(
         modifier
-            .padding(horizontal = GuardSpace.pageEdge, vertical = GuardSpace.lg)
-            .clip(RoundedCornerShape(GuardRadius.pill))
-            .background(GuardColors.Panel)
-            .padding(horizontal = GuardSpace.xl, vertical = GuardSpace.md),
+            .padding(horizontal = FathomSpace.pageEdge, vertical = FathomSpace.lg)
+            .clip(RoundedCornerShape(FathomRadius.pill))
+            .background(FathomColors.Panel)
+            .padding(horizontal = FathomSpace.xl, vertical = FathomSpace.md),
     ) {
-        Text(text, style = MaterialTheme.typography.labelSmall, color = GuardColors.FgSoft)
+        Text(text, style = MaterialTheme.typography.labelSmall, color = FathomColors.FgSoft)
     }
 }
 
@@ -592,13 +590,13 @@ private fun ScheduleDetailDialog(task: ScheduleTask, onDismiss: () -> Unit) {
     val loaded = detail
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = GuardColors.Panel,
-        shape = RoundedCornerShape(GuardRadius.card),
+        containerColor = FathomColors.Panel,
+        shape = RoundedCornerShape(FathomRadius.card),
         title = {
             Text(
                 text = task.name,
                 style = MaterialTheme.typography.titleLarge,
-                color = GuardColors.White,
+                color = FathomColors.White,
             )
         },
         text = {
@@ -611,45 +609,45 @@ private fun ScheduleDetailDialog(task: ScheduleTask, onDismiss: () -> Unit) {
                 Text(
                     text = stateText,
                     style = MaterialTheme.typography.bodySmall,
-                    color = GuardColors.Muted,
+                    color = FathomColors.Muted,
                 )
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .padding(top = GuardSpace.lg)
+                        .padding(top = FathomSpace.lg)
                         .height(1.dp)
-                        .background(GuardColors.Border),
+                        .background(FathomColors.Border),
                 )
                 if (loaded != null) {
                     if (loaded.runs.isEmpty()) {
                         Text(
                             text = "这台守护还没留它的运行记录：刚登记、刚被删除过，或还没到点。可点「立即运行」试一次。",
                             style = MaterialTheme.typography.bodySmall,
-                            color = GuardColors.MutedDim,
-                            modifier = Modifier.padding(top = GuardSpace.lg),
+                            color = FathomColors.MutedDim,
+                            modifier = Modifier.padding(top = FathomSpace.lg),
                         )
                     } else {
                         LazyColumn(
                             Modifier
                                 .fillMaxWidth()
                                 .height(300.dp)
-                                .padding(top = GuardSpace.lg),
+                                .padding(top = FathomSpace.lg),
                         ) {
                             itemsIndexed(loaded.runs) { index, run ->
-                                Column(Modifier.padding(top = if (index == 0) 0.dp else GuardSpace.sm)) {
+                                Column(Modifier.padding(top = if (index == 0) 0.dp else FathomSpace.sm)) {
                                     Text(
                                         text = run.line,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = GuardFonts.Mono),
-                                        color = if (run.ok) GuardColors.Green else GuardColors.Red,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
+                                        color = if (run.ok) FathomColors.Green else FathomColors.Red,
                                     )
                                     if (run.result.isNotBlank()) {
                                         Text(
                                             text = run.result,
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = if (run.ok) GuardColors.MutedDim else GuardColors.Amber,
+                                            color = if (run.ok) FathomColors.MutedDim else FathomColors.Amber,
                                             maxLines = 5,
                                             overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.padding(top = GuardSpace.xxs),
+                                            modifier = Modifier.padding(top = FathomSpace.xxs),
                                         )
                                     }
                                 }
@@ -660,7 +658,7 @@ private fun ScheduleDetailDialog(task: ScheduleTask, onDismiss: () -> Unit) {
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("关闭", color = GuardColors.Accent) }
+            TextButton(onClick = onDismiss) { Text("关闭", color = FathomColors.Accent) }
         },
     )
 }
@@ -683,13 +681,13 @@ private fun ScheduleTimeDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = GuardColors.Panel,
-        shape = RoundedCornerShape(GuardRadius.card),
+        containerColor = FathomColors.Panel,
+        shape = RoundedCornerShape(FathomRadius.card),
         title = {
             Text(
                 text = "运行时刻 · ${task.name}",
                 style = MaterialTheme.typography.titleLarge,
-                color = GuardColors.White,
+                color = FathomColors.White,
             )
         },
         text = {
@@ -702,20 +700,20 @@ private fun ScheduleTimeDialog(
                         Text(
                             text = "HH:MM，24 小时制，例如 03:30",
                             style = MaterialTheme.typography.bodySmall,
-                            color = GuardColors.MutedDim,
+                            color = FathomColors.MutedDim,
                         )
                     },
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = GuardFonts.Mono),
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FathomFonts.Mono),
                     colors = TextFieldDefaults.colors(
-                        focusedContainerColor = GuardColors.CardInner,
-                        unfocusedContainerColor = GuardColors.CardInner,
-                        focusedIndicatorColor = GuardColors.Accent,
+                        focusedContainerColor = FathomColors.CardInner,
+                        unfocusedContainerColor = FathomColors.CardInner,
+                        focusedIndicatorColor = FathomColors.Accent,
                         unfocusedIndicatorColor = Color.Transparent,
-                        focusedTextColor = GuardColors.White,
-                        unfocusedTextColor = GuardColors.White,
-                        cursorColor = GuardColors.Accent,
-                        focusedPlaceholderColor = GuardColors.MutedDim,
-                        unfocusedPlaceholderColor = GuardColors.MutedDim,
+                        focusedTextColor = FathomColors.White,
+                        unfocusedTextColor = FathomColors.White,
+                        cursorColor = FathomColors.Accent,
+                        focusedPlaceholderColor = FathomColors.MutedDim,
+                        unfocusedPlaceholderColor = FathomColors.MutedDim,
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -726,8 +724,8 @@ private fun ScheduleTimeDialog(
                     Text(
                         text = warn,
                         style = MaterialTheme.typography.labelSmall,
-                        color = GuardColors.Red,
-                        modifier = Modifier.padding(top = GuardSpace.sm),
+                        color = FathomColors.Red,
+                        modifier = Modifier.padding(top = FathomSpace.sm),
                     )
                 }
             }
@@ -736,10 +734,10 @@ private fun ScheduleTimeDialog(
             TextButton(onClick = {
                 val value = text.trim()
                 if (value.isEmpty()) hint = "先填上时刻，例如 03:30" else onSubmit(value)
-            }) { Text("保存", color = GuardColors.Accent) }
+            }) { Text("保存", color = FathomColors.Accent) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消", color = GuardColors.Muted) }
+            TextButton(onClick = onDismiss) { Text("取消", color = FathomColors.Muted) }
         },
     )
 }

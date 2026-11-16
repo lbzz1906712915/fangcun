@@ -33,15 +33,15 @@ import androidx.compose.ui.Modifier
 fun LoadingHint(text: String = "正在读取…", modifier: Modifier = Modifier) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         CircularProgressIndicator(
-            modifier = Modifier.size(GuardSpace.lg),
-            color = GuardColors.MutedDim,
-            strokeWidth = GuardSpace.xxs,
+            modifier = Modifier.size(FathomSpace.lg),
+            color = FathomColors.MutedDim,
+            strokeWidth = FathomSpace.xxs,
         )
-        Spacer(Modifier.width(GuardSpace.md))
+        Spacer(Modifier.width(FathomSpace.md))
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
-            color = GuardColors.MutedDim,
+            color = FathomColors.MutedDim,
         )
     }
 }
@@ -53,18 +53,18 @@ fun LoadingBlock(text: String = "正在读取…", modifier: Modifier = Modifier
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(horizontal = GuardSpace.lg, vertical = GuardSpace.xxl),
+            modifier = Modifier.padding(horizontal = FathomSpace.lg, vertical = FathomSpace.xxl),
         ) {
             CircularProgressIndicator(
-                modifier = Modifier.size(GuardSpace.xxxl),
-                color = GuardColors.Accent,
-                strokeWidth = GuardSpace.xxs,
+                modifier = Modifier.size(FathomSpace.xxxl),
+                color = FathomColors.Accent,
+                strokeWidth = FathomSpace.xxs,
             )
-            Spacer(Modifier.height(GuardSpace.md))
+            Spacer(Modifier.height(FathomSpace.md))
             Text(
                 text = text,
                 style = MaterialTheme.typography.bodySmall,
-                color = GuardColors.Muted,
+                color = FathomColors.Muted,
             )
         }
     }

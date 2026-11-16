@@ -33,14 +33,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
-import com.lbzz.guard.components.GuardColors
-import com.lbzz.guard.components.GuardRadius
-import com.lbzz.guard.components.GuardSpace
-import com.lbzz.guard.components.PillButton
-import com.lbzz.guard.components.PillTone
+import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomRadius
+import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.components.FathomButton
+import com.lbzz.guard.components.FathomButtonTone
 import com.lbzz.servicemanager.ui.components.GuardSubPage
 import com.lbzz.servicemanager.ui.data.GuardApi
-import com.lbzz.servicemanager.ui.data.GuardParam
+import com.lbzz.servicemanager.ui.data.FathomParam
 import com.lbzz.servicemanager.ui.data.GuardTool
 import com.lbzz.servicemanager.ui.data.JsonEndpoint
 import kotlinx.coroutines.launch
@@ -63,7 +63,7 @@ import kotlin.math.roundToInt
 fun ToolFormScreen(
     tool: GuardTool,
     endpoint: JsonEndpoint,
-    params: List<GuardParam>,
+    params: List<FathomParam>,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     insetTop: Boolean = true,
@@ -164,10 +164,10 @@ fun ToolFormScreen(
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(
-                    start = GuardSpace.pageEdge,
-                    top = GuardSpace.xs,
-                    end = GuardSpace.pageEdge,
-                    bottom = GuardSpace.xxl,
+                    start = FathomSpace.pageEdge,
+                    top = FathomSpace.xs,
+                    end = FathomSpace.pageEdge,
+                    bottom = FathomSpace.xxl,
                 ),
         ) {
             params.forEach { p ->
@@ -185,21 +185,21 @@ fun ToolFormScreen(
             }
             ToolResultList(result, Modifier.fillMaxWidth())
             Row(
-                Modifier.fillMaxWidth().padding(top = GuardSpace.xl),
-                horizontalArrangement = Arrangement.spacedBy(GuardSpace.sm),
+                Modifier.fillMaxWidth().padding(top = FathomSpace.xl),
+                horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm),
             ) {
-                PillButton(
+                FathomButton(
                     text = "执行",
                     onClick = { submit() },
                     modifier = Modifier.weight(1f),
-                    tone = PillTone.Primary,
+                    tone = FathomButtonTone.Primary,
                     enabled = !submitting,
                 )
-                PillButton(
+                FathomButton(
                     text = "关闭",
                     onClick = onBack,
                     modifier = Modifier.weight(1f),
-                    tone = PillTone.Ghost,
+                    tone = FathomButtonTone.Ghost,
                 )
             }
         }
@@ -208,12 +208,12 @@ fun ToolFormScreen(
 
 /** 参数标题：必填项后面缀「（必填）」，其余原样（旧弹窗同一文案）。 */
 @Composable
-private fun ParamLabel(p: GuardParam) {
+private fun ParamLabel(p: FathomParam) {
     Text(
         text = if (p.required) "${p.label}（必填）" else p.label,
         style = MaterialTheme.typography.labelMedium,
-        color = GuardColors.MutedDim,
-        modifier = Modifier.padding(top = GuardSpace.sm, bottom = GuardSpace.xs),
+        color = FathomColors.MutedDim,
+        modifier = Modifier.padding(top = FathomSpace.sm, bottom = FathomSpace.xs),
     )
 }
 
@@ -227,47 +227,47 @@ private fun TextInput(
     BasicTextField(
         value = value,
         onValueChange = onValue,
-        textStyle = MaterialTheme.typography.bodyMedium.copy(color = GuardColors.White),
-        cursorBrush = SolidColor(GuardColors.Accent),
+        textStyle = MaterialTheme.typography.bodyMedium.copy(color = FathomColors.White),
+        cursorBrush = SolidColor(FathomColors.Accent),
         singleLine = !multiline,
         minLines = if (multiline) TEXTAREA_MIN_LINES else 1,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(GuardRadius.row))
-            .background(GuardColors.PanelDark)
-            .padding(horizontal = GuardSpace.lg, vertical = GuardSpace.md),
+            .clip(RoundedCornerShape(FathomRadius.row))
+            .background(FathomColors.PanelDark)
+            .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md),
     )
 }
 
 /** 下拉：点整行展开选项，选中项用强调色标出（替代旧 Spinner）。 */
 @Composable
-private fun SelectInput(p: GuardParam, value: String, onValue: (String) -> Unit) {
+private fun SelectInput(p: FathomParam, value: String, onValue: (String) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     val current = p.options.firstOrNull { it.value == value }
     Box(Modifier.fillMaxWidth()) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(GuardRadius.row))
-                .background(GuardColors.PanelDark)
+                .clip(RoundedCornerShape(FathomRadius.row))
+                .background(FathomColors.PanelDark)
                 .clickable(role = Role.Button) { expanded = true }
-                .padding(horizontal = GuardSpace.lg, vertical = GuardSpace.lg),
+                .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.lg),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = current?.label ?: value,
                 style = MaterialTheme.typography.bodyMedium,
-                color = GuardColors.White,
+                color = FathomColors.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            Text("▾", style = MaterialTheme.typography.bodySmall, color = GuardColors.Muted)
+            Text("▾", style = MaterialTheme.typography.bodySmall, color = FathomColors.Muted)
         }
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            containerColor = GuardColors.Card,
+            containerColor = FathomColors.Card,
         ) {
             p.options.forEach { option ->
                 DropdownMenuItem(
@@ -275,7 +275,7 @@ private fun SelectInput(p: GuardParam, value: String, onValue: (String) -> Unit)
                         Text(
                             text = option.label,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = if (option.value == value) GuardColors.Accent else GuardColors.White,
+                            color = if (option.value == value) FathomColors.Accent else FathomColors.White,
                         )
                     },
                     onClick = {
@@ -290,21 +290,21 @@ private fun SelectInput(p: GuardParam, value: String, onValue: (String) -> Unit)
 
 /** 滑条：上一行当前值（去掉浮点长尾），下面按 step 分档拖动（替代旧 SeekBar）。 */
 @Composable
-private fun SliderInput(p: GuardParam, index: Int, onIndex: (Int) -> Unit) {
+private fun SliderInput(p: FathomParam, index: Int, onIndex: (Int) -> Unit) {
     val axis = remember(p) { SliderAxis.of(p) }
     Text(
         text = fmtSlider(axis.value(index)),
         style = MaterialTheme.typography.bodyMedium,
-        color = GuardColors.White,
+        color = FathomColors.White,
     )
     Slider(
         value = index.coerceIn(0, axis.steps).toFloat(),
         onValueChange = { onIndex(it.roundToInt()) },
         valueRange = 0f..axis.steps.toFloat(),
         colors = SliderDefaults.colors(
-            thumbColor = GuardColors.Accent,
-            activeTrackColor = GuardColors.Accent,
-            inactiveTrackColor = GuardColors.Track,
+            thumbColor = FathomColors.Accent,
+            activeTrackColor = FathomColors.Accent,
+            inactiveTrackColor = FathomColors.Track,
         ),
     )
 }
@@ -319,7 +319,7 @@ private class SliderAxis(
     fun value(index: Int): Double = min + index.coerceIn(0, steps) * step
 
     companion object {
-        fun of(p: GuardParam): SliderAxis {
+        fun of(p: FathomParam): SliderAxis {
             val lo = p.min
             val hi = if (p.max > lo) p.max else lo + 1.0
             val step = p.step.takeIf { it > 0 } ?: 0.1

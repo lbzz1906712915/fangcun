@@ -2,14 +2,16 @@ package com.lbzz.servicemanager.ui.shell
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.res.Configuration
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.lbzz.guard.components.GuardThemeState
+import com.lbzz.guard.components.FathomThemeState
 
 /**
- * 全 App 用户设置（字体倍率 + 深色模式）。
+ * 全 App 用户设置（字体倍率 + 主题三档）。
  *
  * 关键口径（2026-11-14 第二次修）：字号必须在 **Activity 的资源层**生效，
  * 也就是 [GuardComposeActivity.attachBaseContext] 里改写 `Configuration.fontScale`，
@@ -24,40 +26,73 @@ import com.lbzz.guard.components.GuardThemeState
 object GuardSettings {
     private const val PREFS = "guard_settings"
     private const val KEY_FONT_SCALE = "font_scale"
-    private const val KEY_DARK = "dark_theme"
+    private const val KEY_THEME = "theme_mode"
+    /** 旧版「深色模式」开关，只用于迁移，不再写入。 */
+    private const val KEY_DARK_LEGACY = "dark_theme"
+    private const val KEY_AUTO_COMPACT = "auto_compact"
 
     /** 可选档位下限/上限：再小看不清，再大会把卡片挤烂。 */
     const val MIN_FONT_SCALE = 0.9f
     const val MAX_FONT_SCALE = 1.3f
 
+    /** 自动压缩阀值（上下文占用百分比）：到线就请守护压缩，无需手动点。 */
+    const val MIN_AUTO_COMPACT = 30
+    const val MAX_AUTO_COMPACT = 90
+    const val DEFAULT_AUTO_COMPACT = 55
+
     private var prefs: SharedPreferences? = null
+
+    /** 系统当前深浅（跟随档用）；每次重建 Activity 都按新配置刷新。 */
+    private var systemDark = true
 
     /** App 倍率（1f = 完全跟随系统字号）。 */
     var fontScale by mutableFloatStateOf(1f)
         private set
 
-    /** 是否深色模式（默认深色，与改造前一致）。切换要重建 Activity。 */
-    var dark by mutableStateOf(true)
+    /** 主题三档，默认深色（与改造前一致）。改档要重建 Activity。 */
+    var themeMode by mutableStateOf(ThemeMode.Dark)
+        private set
+
+    /** 实际生效的深浅：跟随档看系统，其余按用户选择。 */
+    val dark: Boolean
+        get() = when (themeMode) {
+            ThemeMode.Follow -> systemDark
+            ThemeMode.Light -> false
+            ThemeMode.Dark -> true
+        }
+
+    /** 自动压缩阀值（百分比，默认 55）。改完立即生效，不用重建。 */
+    var autoCompact by mutableIntStateOf(DEFAULT_AUTO_COMPACT)
         private set
 
     /** 重建后是否要自动回到设置页（由设置页在 recreate 前登记）。 */
     private var reopenSettings = false
 
     fun init(context: Context) {
-        if (prefs != null) return
-        prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        fontScale = (prefs?.getFloat(KEY_FONT_SCALE, 1f) ?: 1f)
-            .coerceIn(MIN_FONT_SCALE, MAX_FONT_SCALE)
-        dark = prefs?.getBoolean(KEY_DARK, true) ?: true
-        // 外壳与原生 View 都靠 GuardThemeState 取色，必须在 setContent 之前同步好
-        GuardThemeState.applyDark(dark)
+        systemDark = (context.resources.configuration.uiMode and
+            Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        if (prefs == null) {
+            val store = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            prefs = store
+            fontScale = (store.getFloat(KEY_FONT_SCALE, 1f))
+                .coerceIn(MIN_FONT_SCALE, MAX_FONT_SCALE)
+            themeMode = store.getString(KEY_THEME, null)
+                ?.let { key -> ThemeMode.entries.firstOrNull { it.key == key } }
+                // 旧版只有布尔开关：true = 深色、false = 浅色，读一次后落成新键
+                ?: if (store.getBoolean(KEY_DARK_LEGACY, true)) ThemeMode.Dark else ThemeMode.Light
+            autoCompact = (store.getInt(KEY_AUTO_COMPACT, DEFAULT_AUTO_COMPACT))
+                .coerceIn(MIN_AUTO_COMPACT, MAX_AUTO_COMPACT)
+        }
+        // 外壳与原生 View 都靠 FathomThemeState 取色，必须在 setContent 之前同步好。
+        // 每次重建都要重新落一次：跟随档下系统换深浅，配置会变但 prefs 不动。
+        FathomThemeState.applyDark(dark)
     }
 
-    fun updateDark(value: Boolean) {
-        if (value == dark) return
-        dark = value
-        GuardThemeState.applyDark(value)
-        prefs?.edit()?.putBoolean(KEY_DARK, value)?.apply()
+    fun updateThemeMode(value: ThemeMode) {
+        if (value == themeMode) return
+        themeMode = value
+        FathomThemeState.applyDark(dark)
+        prefs?.edit()?.putString(KEY_THEME, value.key)?.apply()
     }
 
     /** Activity 资源层用：系统档位 × App 倍率，钳在 WebView/原生控件都能承受的区间。 */
@@ -71,6 +106,13 @@ object GuardSettings {
         prefs?.edit()?.putFloat(KEY_FONT_SCALE, next)?.apply()
     }
 
+    fun updateAutoCompact(value: Int) {
+        val next = value.coerceIn(MIN_AUTO_COMPACT, MAX_AUTO_COMPACT)
+        if (next == autoCompact) return
+        autoCompact = next
+        prefs?.edit()?.putInt(KEY_AUTO_COMPACT, next)?.apply()
+    }
+
     fun requestReopenSettings() {
         reopenSettings = true
     }
@@ -81,4 +123,11 @@ object GuardSettings {
         reopenSettings = false
         return value
     }
+}
+
+/** 主题三档：跟随系统 / 固定浅色 / 固定深色。[key] 是落盘值，改名不影响已存偏好。 */
+enum class ThemeMode(val key: String, val label: String) {
+    Follow("follow", "跟随"),
+    Light("light", "浅色"),
+    Dark("dark", "深色"),
 }

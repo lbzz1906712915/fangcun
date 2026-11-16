@@ -497,6 +497,129 @@ button {
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
 }
 
+/* 后端列表：一行一台守护，名字大一点、地址小字跟在后面，选中的那行有底 */
+.后端列 {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.后端行 {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px 0 8px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+}
+
+.后端行:hover {
+  background: rgba(127, 127, 127, 0.1);
+}
+
+.后端行.选 {
+  border-color: var(--线-强);
+  background: var(--选中);
+}
+
+.后端名 {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  height: 100%;
+  text-align: left;
+  color: var(--弱);
+}
+
+.后端行.选 .后端名,
+.后端名:hover {
+  color: var(--fg);
+}
+
+.后端名 .名 {
+  flex: 0 0 auto;
+  font-size: 12.5px;
+}
+
+.后端名 .址 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--弱);
+}
+
+.后端删 {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  color: var(--弱);
+  opacity: 0;
+}
+
+.后端行:hover .后端删 {
+  opacity: 1;
+}
+
+.后端删:hover {
+  color: var(--fg);
+  background: rgba(127, 127, 127, 0.24);
+}
+
+/* 添加一行：输入框和按钮同高，输错了加不进去（按钮置灰） */
+.后端加 {
+  display: flex;
+  gap: 6px;
+}
+
+.后端输 {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--线);
+  background: var(--侧栏);
+  color: var(--fg);
+  font-size: 12px;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+.后端输:focus {
+  outline: none;
+  border-color: var(--线-强);
+}
+
+.后端存 {
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 7px;
+  border: 1px solid var(--线);
+  background: var(--面板);
+  color: var(--fg);
+  font-size: 12px;
+}
+
+.后端存:hover:not(:disabled) {
+  background: var(--选中);
+}
+
+.后端存:disabled {
+  color: var(--弱);
+  opacity: 0.6;
+  cursor: default;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .设置蒙层,
   .设置卡 {

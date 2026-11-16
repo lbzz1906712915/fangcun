@@ -24,7 +24,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
-private val NoticeShape = RoundedCornerShape(GuardRadius.pill)
+private val NoticeShape = RoundedCornerShape(FathomRadius.pill)
 
 /** 一条提示停留多久：够读完一句短话，又不挡着人干下一件事。 */
 private const val NOTICE_MILLIS = 2600L
@@ -35,7 +35,7 @@ private const val NOTICE_MILLIS = 2600L
  * 与旧 [android.widget.Toast] 的区别：提示是 Compose 的一部分，跟着暗色主题走，
  * 也不会盖住系统手势区外的地方。同一条消息再弹一次也会重新计时（用序号判重，不靠字符串）。
  */
-class GuardNoticeState internal constructor() {
+class FathomNoticeState internal constructor() {
     internal var message by mutableStateOf<String?>(null)
     internal var seq by mutableIntStateOf(0)
 
@@ -46,9 +46,9 @@ class GuardNoticeState internal constructor() {
     }
 }
 
-/** 建一个提示状态，交给 [GuardNoticeHost] 渲染。 */
+/** 建一个提示状态，交给 [FathomNoticeHost] 渲染。 */
 @Composable
-fun rememberGuardNotice(): GuardNoticeState = remember { GuardNoticeState() }
+fun rememberFathomNotice(): FathomNoticeState = remember { FathomNoticeState() }
 
 /**
  * 底部提示条的唯一出口：页面自己在最外层 Box 里 `align(Alignment.BottomCenter)` 摆它。
@@ -56,7 +56,7 @@ fun rememberGuardNotice(): GuardNoticeState = remember { GuardNoticeState() }
  * 不用页面各写一个 `notice` 变量 + 定时器——那样每页停留时长、圆角、颜色都会各自漂移。
  */
 @Composable
-fun GuardNoticeHost(state: GuardNoticeState, modifier: Modifier = Modifier) {
+fun FathomNoticeHost(state: FathomNoticeState, modifier: Modifier = Modifier) {
     val seq = state.seq
     LaunchedEffect(seq) {
         if (state.message == null) return@LaunchedEffect
@@ -72,15 +72,15 @@ fun GuardNoticeHost(state: GuardNoticeState, modifier: Modifier = Modifier) {
     ) {
         Box(
             Modifier
-                .padding(horizontal = GuardSpace.pageEdge, vertical = GuardSpace.lg)
+                .padding(horizontal = FathomSpace.pageEdge, vertical = FathomSpace.lg)
                 .clip(NoticeShape)
-                .background(GuardColors.Panel)
-                .padding(horizontal = GuardSpace.xl, vertical = GuardSpace.md),
+                .background(FathomColors.Panel)
+                .padding(horizontal = FathomSpace.xl, vertical = FathomSpace.md),
         ) {
             Text(
                 text = text.orEmpty(),
                 style = MaterialTheme.typography.labelSmall,
-                color = GuardColors.FgSoft,
+                color = FathomColors.FgSoft,
             )
         }
     }
@@ -88,13 +88,13 @@ fun GuardNoticeHost(state: GuardNoticeState, modifier: Modifier = Modifier) {
 
 /** 只读展示用的提示条（没有定时逻辑，由调用方决定显示与否）。 */
 @Composable
-fun GuardNoticeBar(text: String, modifier: Modifier = Modifier) {
+fun FathomNoticeBar(text: String, modifier: Modifier = Modifier) {
     Box(
         modifier
             .clip(NoticeShape)
-            .background(GuardColors.Panel)
-            .padding(horizontal = GuardSpace.xl, vertical = GuardSpace.md),
+            .background(FathomColors.Panel)
+            .padding(horizontal = FathomSpace.xl, vertical = FathomSpace.md),
     ) {
-        Text(text, style = MaterialTheme.typography.labelSmall, color = GuardColors.FgSoft)
+        Text(text, style = MaterialTheme.typography.labelSmall, color = FathomColors.FgSoft)
     }
 }

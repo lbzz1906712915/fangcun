@@ -24,12 +24,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import com.lbzz.guard.components.GuardCard
-import com.lbzz.guard.components.GuardColors
-import com.lbzz.guard.components.GuardSpace
+import com.lbzz.guard.components.FathomCard
+import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.LoadingBlock
-import com.lbzz.guard.components.PillButton
-import com.lbzz.guard.components.PillTone
+import com.lbzz.guard.components.FathomButton
+import com.lbzz.guard.components.FathomButtonTone
 import com.lbzz.servicemanager.ControlLink
 import com.lbzz.servicemanager.ui.components.GuardSubPage
 import com.lbzz.servicemanager.ui.data.GuardApi
@@ -174,8 +174,8 @@ fun ExtensionsScreen(
                 Text(
                     text = "资源清点读取失败：$error",
                     style = MaterialTheme.typography.bodySmall,
-                    color = GuardColors.MutedDim,
-                    modifier = Modifier.padding(horizontal = GuardSpace.pageEdge, vertical = GuardSpace.md),
+                    color = FathomColors.MutedDim,
+                    modifier = Modifier.padding(horizontal = FathomSpace.pageEdge, vertical = FathomSpace.md),
                 )
             }
             return@GuardSubPage
@@ -185,23 +185,23 @@ fun ExtensionsScreen(
                 Text(
                     text = notice.orEmpty(),
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (noticeError) GuardColors.Red else GuardColors.Muted,
+                    color = if (noticeError) FathomColors.Red else FathomColors.Muted,
                     modifier = Modifier.padding(
-                        start = GuardSpace.pageEdge,
-                        top = GuardSpace.xs,
-                        end = GuardSpace.pageEdge,
+                        start = FathomSpace.pageEdge,
+                        top = FathomSpace.xs,
+                        end = FathomSpace.pageEdge,
                     ),
                 )
             }
             LazyColumn(
                 Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
-                    start = GuardSpace.pageEdge,
-                    top = GuardSpace.xs,
-                    end = GuardSpace.pageEdge,
-                    bottom = GuardSpace.xxxl,
+                    start = FathomSpace.pageEdge,
+                    top = FathomSpace.xs,
+                    end = FathomSpace.pageEdge,
+                    bottom = FathomSpace.xxxl,
                 ),
-                verticalArrangement = Arrangement.spacedBy(GuardSpace.lg),
+                verticalArrangement = Arrangement.spacedBy(FathomSpace.lg),
             ) {
                 items(list, key = { it.plugin }) { asset ->
                     val downloaded = h5PluginDownloaded(context, asset.plugin)
@@ -245,22 +245,22 @@ private fun H5AssetRow(
     onDownload: () -> Unit,
     onRemove: () -> Unit,
 ) {
-    GuardCard(onClick = onOpen, modifier = Modifier.fillMaxWidth()) {
+    FathomCard(onClick = onOpen, modifier = Modifier.fillMaxWidth()) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(GuardSpace.lg),
+                .padding(FathomSpace.lg),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(
                 Modifier
                     .weight(1f)
-                    .padding(start = GuardSpace.xxs, end = GuardSpace.md),
+                    .padding(start = FathomSpace.xxs, end = FathomSpace.md),
             ) {
                 Text(
                     text = asset.name,
                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
-                    color = GuardColors.White,
+                    color = FathomColors.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -268,20 +268,20 @@ private fun H5AssetRow(
                     text = fmtH5Bytes(asset.totalBytes),
                     style = MaterialTheme.typography.labelSmall,
                     // 只报一个数：装载到手机要占多大（含共用库）；状态由颜色和按钮表达
-                    color = if (downloaded) GuardColors.Green else GuardColors.MutedDim,
-                    modifier = Modifier.padding(top = GuardSpace.xxs),
+                    color = if (downloaded) FathomColors.Green else FathomColors.MutedDim,
+                    modifier = Modifier.padding(top = FathomSpace.xxs),
                 )
             }
             if (updateAvailable) {
-                PillButton(
+                FathomButton(
                     text = "更新",
                     onClick = onDownload,
                     enabled = !busy,
-                    tone = PillTone.Primary,
-                    modifier = Modifier.padding(end = GuardSpace.sm),
+                    tone = FathomButtonTone.Primary,
+                    modifier = Modifier.padding(end = FathomSpace.sm),
                 )
             }
-            PillButton(
+            FathomButton(
                 text = when {
                     busy -> "处理中…"
                     downloaded -> "移除"
@@ -289,7 +289,7 @@ private fun H5AssetRow(
                 },
                 onClick = { if (downloaded) onRemove() else onDownload() },
                 enabled = !busy,
-                tone = if (downloaded) PillTone.Danger else PillTone.Primary,
+                tone = if (downloaded) FathomButtonTone.Danger else FathomButtonTone.Primary,
             )
         }
     }

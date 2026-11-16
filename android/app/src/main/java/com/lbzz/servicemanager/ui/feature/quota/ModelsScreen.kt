@@ -41,10 +41,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.lbzz.guard.components.GuardColors
-import com.lbzz.guard.components.GuardFonts
-import com.lbzz.guard.components.GuardRadius
-import com.lbzz.guard.components.GuardSpace
+import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomFonts
+import com.lbzz.guard.components.FathomRadius
+import com.lbzz.guard.components.FathomSpace
 import com.lbzz.servicemanager.ui.components.GuardSubPage
 import com.lbzz.servicemanager.ui.data.GuardApi
 import kotlinx.coroutines.launch
@@ -74,7 +74,7 @@ private const val CHAT_MODEL_PREFS = "chat_model"
 /** 卡片流最小列宽（旧 applyCardFlow 的 260dp 口径）：手机一列、平板按宽平分。 */
 private val FlowMinWidth = 260.dp
 
-private val CardShape = RoundedCornerShape(GuardRadius.card)
+private val CardShape = RoundedCornerShape(FathomRadius.card)
 
 /** 额度页的供应商 id → 模型库分组 id（旧 modelProviderId，口径唯一）。 */
 internal fun modelProviderId(quotaId: String): String = when (quotaId) {
@@ -152,26 +152,26 @@ fun ModelsScreen(
     ) {
         Text(
             text = message,
-            style = MaterialTheme.typography.labelSmall.copy(fontFamily = GuardFonts.Mono),
-            color = GuardColors.MutedDim,
+            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
+            color = FathomColors.MutedDim,
             modifier = Modifier.padding(
-                start = GuardSpace.pageEdge + GuardSpace.xs,
-                top = GuardSpace.sm,
-                end = GuardSpace.pageEdge,
-                bottom = GuardSpace.xxs,
+                start = FathomSpace.pageEdge + FathomSpace.xs,
+                top = FathomSpace.sm,
+                end = FathomSpace.pageEdge,
+                bottom = FathomSpace.xxs,
             ),
         )
         LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = FlowMinWidth),
             modifier = Modifier.fillMaxWidth().weight(1f),
             contentPadding = PaddingValues(
-                start = GuardSpace.pageEdge,
-                top = GuardSpace.xxs,
-                end = GuardSpace.pageEdge,
-                bottom = GuardSpace.xxl,
+                start = FathomSpace.pageEdge,
+                top = FathomSpace.xxs,
+                end = FathomSpace.pageEdge,
+                bottom = FathomSpace.xxl,
             ),
-            horizontalArrangement = Arrangement.spacedBy(GuardSpace.sm),
-            verticalArrangement = Arrangement.spacedBy(GuardSpace.md),
+            horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm),
+            verticalArrangement = Arrangement.spacedBy(FathomSpace.md),
         ) {
             items(groups, key = { it.id }) { group ->
                 ModelGroupCard(
@@ -193,7 +193,7 @@ fun ModelsScreen(
                 Text(
                     text = "${target.name} · 模型",
                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = GuardColors.White,
+                    color = FathomColors.White,
                 )
             },
             text = {
@@ -206,10 +206,10 @@ fun ModelsScreen(
                             Text(
                                 text = "可选模型 · ${enabled.size} 个 · 点选即用于聊天",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = GuardColors.Muted,
-                                modifier = Modifier.padding(bottom = GuardSpace.xs),
+                                color = FathomColors.Muted,
+                                modifier = Modifier.padding(bottom = FathomSpace.xs),
                             )
-                            Column(verticalArrangement = Arrangement.spacedBy(GuardSpace.sm)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.sm)) {
                                 enabled.forEach { item ->
                                     val picked = selection?.first == target.id && selection?.second == item.id
                                     ModelOptionRow(
@@ -230,10 +230,10 @@ fun ModelsScreen(
             },
             confirmButton = {
                 TextButton(onClick = { picker = null }) {
-                    Text("关闭", style = MaterialTheme.typography.labelLarge, color = GuardColors.Accent)
+                    Text("关闭", style = MaterialTheme.typography.labelLarge, color = FathomColors.Accent)
                 }
             },
-            containerColor = GuardColors.Card,
+            containerColor = FathomColors.Card,
         )
     }
 }
@@ -252,24 +252,24 @@ private fun ModelGroupCard(
         Modifier
             .fillMaxWidth()
             .clip(CardShape)
-            .background(if (current) GuardColors.AccentSoft else GuardColors.Card)
+            .background(if (current) FathomColors.AccentSoft else FathomColors.Card)
             .clickable(onClick = onOpen)
-            .padding(GuardSpace.xl),
+            .padding(FathomSpace.xl),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = group.name,
                 style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
-                color = if (current) GuardColors.AccentHi else GuardColors.White,
+                color = if (current) FathomColors.AccentHi else FathomColors.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            Spacer(Modifier.width(GuardSpace.md))
+            Spacer(Modifier.width(FathomSpace.md))
             val (pillText, pillColor, pillBg) = when {
-                !group.configured -> Triple("未连接", GuardColors.Amber, GuardColors.AmberSoft)
-                enabledCount > 0 -> Triple("$enabledCount 个", GuardColors.Green, GuardColors.GreenSoft)
-                else -> Triple("无可用", GuardColors.Muted, GuardColors.Muted.copy(alpha = 0.13f))
+                !group.configured -> Triple("未连接", FathomColors.Amber, FathomColors.AmberSoft)
+                enabledCount > 0 -> Triple("$enabledCount 个", FathomColors.Green, FathomColors.GreenSoft)
+                else -> Triple("无可用", FathomColors.Muted, FathomColors.Muted.copy(alpha = 0.13f))
             }
             StatusPill(pillText, pillColor, pillBg)
         }
@@ -280,10 +280,10 @@ private fun ModelGroupCard(
                 else -> "$enabledCount 个可选模型 · 点选进入"
             },
             style = MaterialTheme.typography.labelSmall,
-            color = GuardColors.MutedDim,
+            color = FathomColors.MutedDim,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = GuardSpace.xs),
+            modifier = Modifier.padding(top = FathomSpace.xs),
         )
     }
 }
@@ -299,8 +299,8 @@ private fun ModelOptionRow(
     Box(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(GuardRadius.row))
-            .background(if (picked) GuardColors.AccentSoft else GuardColors.CardInner)
+            .clip(RoundedCornerShape(FathomRadius.row))
+            .background(if (picked) FathomColors.AccentSoft else FathomColors.CardInner)
             .clickable(onClick = onPick),
     ) {
         Row(Modifier.height(IntrinsicSize.Min)) {
@@ -309,38 +309,38 @@ private fun ModelOptionRow(
                     Modifier
                         .width(3.dp)
                         .fillMaxHeight()
-                        .background(GuardColors.AccentHi),
+                        .background(FathomColors.AccentHi),
                 )
             }
             Column(
                 Modifier
                     .weight(1f)
-                    .padding(start = GuardSpace.md, top = GuardSpace.lg, bottom = GuardSpace.lg, end = GuardSpace.lg),
+                    .padding(start = FathomSpace.md, top = FathomSpace.lg, bottom = FathomSpace.lg, end = FathomSpace.lg),
             ) {
                 Text(
                     text = item.name,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = if (picked) GuardColors.AccentHi else GuardColors.White,
+                    color = if (picked) FathomColors.AccentHi else FathomColors.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (item.price.isNotBlank()) {
                     Text(
                         text = item.price,
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = GuardFonts.Mono),
-                        color = GuardColors.Accent,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
+                        color = FathomColors.Accent,
                         maxLines = 1,
-                        modifier = Modifier.padding(top = GuardSpace.xxs),
+                        modifier = Modifier.padding(top = FathomSpace.xxs),
                     )
                 }
                 if (!picked && !opengoGroup && item.description.isNotBlank()) {
                     Text(
                         text = item.description,
                         style = MaterialTheme.typography.labelSmall,
-                        color = GuardColors.MutedDim,
+                        color = FathomColors.MutedDim,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = GuardSpace.xxs),
+                        modifier = Modifier.padding(top = FathomSpace.xxs),
                     )
                 }
             }
@@ -348,10 +348,10 @@ private fun ModelOptionRow(
                 Text(
                     text = "✓",
                     style = MaterialTheme.typography.labelLarge,
-                    color = GuardColors.AccentHi,
+                    color = FathomColors.AccentHi,
                     modifier = Modifier
                         .align(Alignment.CenterVertically)
-                        .padding(end = GuardSpace.lg),
+                        .padding(end = FathomSpace.lg),
                 )
             }
         }
@@ -363,8 +363,8 @@ private fun PickerHint(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.bodySmall,
-        color = GuardColors.MutedDim,
-        modifier = Modifier.padding(vertical = GuardSpace.md),
+        color = FathomColors.MutedDim,
+        modifier = Modifier.padding(vertical = FathomSpace.md),
     )
 }
 
@@ -373,14 +373,14 @@ private fun PickerHint(text: String) {
 private fun StatusPill(text: String, color: Color, background: Color) {
     Box(
         Modifier
-            .clip(RoundedCornerShape(GuardRadius.row))
+            .clip(RoundedCornerShape(FathomRadius.row))
             .background(background)
-            .padding(horizontal = GuardSpace.md, vertical = GuardSpace.xxs),
+            .padding(horizontal = FathomSpace.md, vertical = FathomSpace.xxs),
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall.copy(
-                fontFamily = GuardFonts.Mono,
+                fontFamily = FathomFonts.Mono,
                 fontWeight = FontWeight.Bold,
             ),
             color = color,

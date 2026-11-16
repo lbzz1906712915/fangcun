@@ -15,7 +15,7 @@ import androidx.compose.ui.Modifier
  *
  * 用法：
  * ```
- * GuardPullRefresh(refreshing, onRefresh, Modifier.fillMaxSize()) {
+ * FathomPullRefresh(refreshing, onRefresh, Modifier.fillMaxSize()) {
  *     Column(Modifier.fillMaxSize()) { 页头(); 内容() }
  * }
  * ```
@@ -23,7 +23,7 @@ import androidx.compose.ui.Modifier
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun GuardPullRefresh(
+fun FathomPullRefresh(
     refreshing: Boolean,
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier,

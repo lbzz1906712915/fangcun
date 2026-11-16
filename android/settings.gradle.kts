@@ -8,3 +8,4 @@ dependencyResolutionManagement {
 rootProject.name = "GuardServiceManager"
 include(":app")
 include(":components")
+include(":gallery")
