@@ -221,9 +221,10 @@ fun parseHistory(data: JSONObject): ChatHistory {
 /** 聊天域接口的薄封装：所有路径都走管理面，鉴权头由 [GuardApi] 统一加。 */
 object ChatApi {
     /** 事件流：`since` 给了就从守护的环形缓冲续传，太旧会先收到一条 resync。 */
-    fun events(since: Long?, onConnected: () -> Unit = {}): Flow<ChatEvent> = flow {
+    fun events(since: Long?, onConnected: () -> Unit = {}, onAlive: () -> Unit = {}): Flow<ChatEvent> = flow {
         val query = if (since != null && since > 0) "?since=$since" else ""
-        GuardApi.sseLines("/api/v1/chat/events$query", onOpen = onConnected).collect { line ->
+        GuardApi.sseLines("/api/v1/chat/events$query", onOpen = onConnected, onAlive = onAlive)
+            .collect { line ->
             val event = runCatching { parseChatEvent(JSONObject(line)) }.getOrNull()
             if (event != null) emit(event)
         }

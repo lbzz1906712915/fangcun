@@ -18,12 +18,6 @@ object GuardLaunch {
         pending = Route(id, title, extra, external)
     }
 
-    /** 从别的 App 点链接进来：直接落到内置浏览页，返回时退回原 App（系统默认浏览器口径）。 */
-    fun openLink(url: String, external: Boolean) {
-        val host = runCatching { android.net.Uri.parse(url).host }.getOrNull()
-        open("browser", host ?: "浏览器", url, external)
-    }
-
     /** 取走并清空：外壳处理完就不再重放（否则每次重组都会再跳一次）。 */
     fun consume(): Route? {
         val route = pending ?: return null

@@ -708,6 +708,7 @@ object FathomCatalog {
                 "脚栏跳转类动作传 onFooterClick，让整条都能点；不要再只把图标包一层 clickable",
                 "整条脚栏含上下内边距都是触发区，footer 里只摆图标，不自己加点击态",
                 "宽度唯一口径是 FathomDrawerWidth.of(屏宽)：手机 34%、平板固定 320dp，页面不要自己写比例",
+                "标题一行放不下的清单（会话抽屉）传 wide = true，整档加宽到手机 45%、平板 344dp",
                 "抽屉本体不带标题，要不要标题由 content 自己决定",
                 "内容里的列表用 LazyColumn + fillMaxSize，不要再套一层滚动",
                 "页面里不要手写 scrim + slideInHorizontally，直接用这个组件",

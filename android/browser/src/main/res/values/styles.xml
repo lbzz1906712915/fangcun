@@ -1,0 +1,18 @@
+<resources>
+    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+        <!-- 与方寸同一套观感：正文 Inter Medium，字距轻微收紧 -->
+        <item name="android:fontFamily">@font/inter</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:navigationBarColor">@color/bg</item>
+        <item name="android:statusBarColor">@color/bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:textViewStyle">@style/BrowserText</item>
+    </style>
+    <style name="BrowserText">
+        <item name="android:fontFamily">@font/inter</item>
+        <item name="android:textFontWeight">500</item>
+        <item name="android:letterSpacing">-0.01</item>
+    </style>
+</resources>

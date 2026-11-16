@@ -199,7 +199,7 @@ object GuardApi {
      * 出错就抛给调用方，由调用方带 `since` 重连——这里不做静默换地址，
      * 因为已经推送过的事件换条连接会重复、丢一条就少一条。
      */
-    fun sseLines(path: String, onOpen: () -> Unit = {}): Flow<String> = flow {
+    fun sseLines(path: String, onOpen: () -> Unit = {}, onAlive: () -> Unit = {}): Flow<String> = flow {
         val order = listOf(preferred, (preferred + 1) % bases.size)
         var lastError: Exception? = null
         for (index in order) {
@@ -222,6 +222,11 @@ object GuardApi {
                         val line = reader.readLine() ?: throw IllegalStateException("事件流已结束")
                         if (line.startsWith("data:")) {
                             emit(line.removePrefix("data:").trim())
+                        } else if (line.startsWith(": ping")) {
+                            // 服务端心跳（守护 15 秒一发）是"链路确实通着"的直接证据：闲置会话
+                            // 可能几小时没有业务事件，只靠事件判断活死就会把重连条挂到天荒地老。
+                            // 起手那句 `: ok` 不算——它跟握手同刻写出，不能证明数据链路已恢复。
+                            onAlive()
                         }
                     }
                 }

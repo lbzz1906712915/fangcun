@@ -1,0 +1,54 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+android {
+    namespace = "com.lbzz.browser"
+    compileSdk = 36
+    defaultConfig {
+        applicationId = "com.lbzz.browser"
+        minSdk = 26
+        targetSdk = 34
+        versionCode = 1
+        versionName = "1.0.0"
+    }
+    buildTypes {
+        debug {
+            // 与方寸同口径：装机包不做调试解释，冷启动才不糊
+            isDebuggable = (providers.gradleProperty("debuggable").orNull ?: "false").toBoolean()
+            isMinifyEnabled = false
+        }
+    }
+    buildFeatures {
+        buildConfig = true
+        compose = true
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+kotlin {
+    compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
+}
+
+dependencies {
+    // 设计系统与共享组件（颜色/字号/弹簧/基础控件）只有 :components 一份
+    implementation(project(":components"))
+    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.activity:activity-ktx:1.9.3")
+
+    implementation(platform("androidx.compose:compose-bom:2026.03.01"))
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.ui:ui-graphics")
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.compose.animation:animation")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.activity:activity-compose:1.12.4")
+}
+
+// 构建前先过设计闸门（裸颜色/裸字号/未登记组件一律不让过）
+tasks.named("preBuild") { dependsOn(rootProject.tasks.named("checkDesignRules")) }

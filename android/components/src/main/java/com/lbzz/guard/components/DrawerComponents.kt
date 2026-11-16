@@ -52,8 +52,20 @@ object FathomDrawerWidth {
     /** 手机档占屏宽的比例。 */
     const val phoneRatio = 0.34f
 
-    fun of(screenWidth: Dp): Dp =
-        if (screenWidth >= FathomBreakpoint.tablet) tablet else screenWidth * phoneRatio
+    /** 宽一档：平板固定宽度与手机比例（会话抽屉这类长标题清单用）。 */
+    val tabletWide = 344.dp
+    const val phoneWideRatio = 0.45f
+
+    /**
+     * 面板宽度。[wide] 为真时整档加宽（手机 45%、平板 344dp），
+     * 给会话标题这种一行放不下的清单用；两档都按同一套断点算，页面不要自己写比例。
+     */
+    fun of(screenWidth: Dp, wide: Boolean = false): Dp =
+        if (screenWidth >= FathomBreakpoint.tablet) {
+            if (wide) tabletWide else tablet
+        } else {
+            screenWidth * if (wide) phoneWideRatio else phoneRatio
+        }
 }
 
 /** 侧边栏底部那一行靠哪边摆。 */

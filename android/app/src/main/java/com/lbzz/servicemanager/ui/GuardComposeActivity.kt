@@ -90,15 +90,15 @@ class GuardComposeActivity : ComponentActivity() {
                 }
             }
         }
-        // 只有冷启动才认「从别处点链接进来」：旋转/主题重建时系统会把同一个 Intent
-        // 再递一次，那时再跳一次浏览页会把用户从当前页面拽走。
-        handleIntent(intent, if (savedInstanceState == null) true else null)
+        // 只认冷启动以外的分享流；Activity 重建时系统会重放同一个 Intent，分享处理里已按
+        // 冷启动判定过滤（见 handleIntent 注释）。
+        handleIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleIntent(intent, false)
+        handleIntent(intent)
     }
 
     override fun onResume() {
@@ -124,25 +124,12 @@ class GuardComposeActivity : ComponentActivity() {
     /**
      * 站外入口分派。
      *
-     * @param linkEntry 这条 Intent 里的 http/https 链接怎么进浏览页：`null` = 不认这份链接
-     *   （Activity 重建时系统会把同一个 Intent 再递一次）；`true` = 从别的 App 点链接进来的
-     *   冷启动，返回直接退回原 App；`false` = 方寸已在前台又收到链接，返回退回方寸自己的界面。
+     * 浏览页 2026-11-17 已搬到独立的「浏览器」App，方寸不再声明浏览器身份，
+     * http(s) 链接不再抢：一律交给系统默认浏览器。
      */
-    private fun handleIntent(intent: Intent?, linkEntry: Boolean?) {
+    private fun handleIntent(intent: Intent?) {
         if (intent == null) return
         when (intent.action) {
-            Intent.ACTION_VIEW -> {
-                // 系统默认浏览器口径：别的 App 点链接直接进内置浏览页，不再弹「用什么打开」。
-                // 非 http(s)（file/content/自定义 scheme）不抢，交给原有入口处理。
-                val uri = intent.data
-                val scheme = uri?.scheme?.lowercase()
-                if (uri != null && (scheme == "http" || scheme == "https")) {
-                    if (linkEntry != null) {
-                        GuardLaunch.openLink(uri.toString(), external = linkEntry)
-                    }
-                    return
-                }
-            }
             Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> {
                 handleShare(intent)
                 return

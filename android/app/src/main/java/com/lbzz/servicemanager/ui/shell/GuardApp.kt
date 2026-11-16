@@ -80,7 +80,8 @@ fun GuardApp(modifier: Modifier = Modifier) {
             // 抽屉盖在两页之上共用：聊天页、工具页左上角同一个入口
             SessionDrawer(
                 visible = drawer,
-                width = FathomDrawerWidth.of(maxWidth),
+                // 会话标题一行放不下（34% 屏宽只够半句），走宽一档：手机 45%、平板 344dp
+                width = FathomDrawerWidth.of(maxWidth, wide = true),
                 onDismiss = { drawer = false },
                 onOpen = ::openFromDrawer,
                 onNewChat = { openFromDrawer("") },

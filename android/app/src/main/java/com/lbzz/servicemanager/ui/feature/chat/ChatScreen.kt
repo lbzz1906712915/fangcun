@@ -124,6 +124,7 @@ import com.lbzz.servicemanager.ui.shell.ChatAgenda
 import com.lbzz.servicemanager.ui.shell.GuardSettings
 import com.lbzz.servicemanager.ui.shell.LocalGuardNav
 import com.lbzz.servicemanager.ui.shell.rememberLinkOpener
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -980,8 +981,7 @@ fun ChatScreen(modifier: Modifier = Modifier, onOpenDrawer: () -> Unit = {}) {
         }
         val host = this
         while (true) {
-            var failed = false
-            runCatching {
+            try {
                 ChatApi.events(
                     chat.lastSeq.takeIf { it > 0 },
                     // 连接建立只代表 SSE 握手成功，不算恢复：真等到守护回一份快照
@@ -995,6 +995,17 @@ fun ChatScreen(modifier: Modifier = Modifier, onOpenDrawer: () -> Unit = {}) {
                             }
                         }
                     },
+                    // 心跳也是真数据：守护每 15 秒发一条 `: ping`，闲置会话可能几小时没有业务
+                    // 事件，只认事件就会把「正在重连」挂到天荒地老（2026-11-16 用户报"一直在
+                    // 重连，其实没断"）。撤条后补一次快照扳回断线期间错过的终态；快照失败也不
+                    // 再挂死，等下一跳心跳重试。
+                    onAlive = {
+                        if (reconnecting) {
+                            reconnecting = false
+                            lastEventAt.longValue = System.currentTimeMillis()
+                            host.launch { runCatching { rebuild() } }
+                        }
+                    },
                 ).collect { event ->
                     reconnecting = false
                     lastEventAt.longValue = System.currentTimeMillis()
@@ -1005,8 +1016,15 @@ fun ChatScreen(modifier: Modifier = Modifier, onOpenDrawer: () -> Unit = {}) {
                         handleEvent(event)
                     }
                 }
-            }.onFailure { failed = true }
-            if (failed) reconnecting = true
+            } catch (cancel: CancellationException) {
+                // 回前台重建流、离开页面都会取消这条流：那不是断线，别把重连条挂上去。
+                throw cancel
+            } catch (error: Exception) {
+                // 留一行给 logcat：断线原因（读超时/HTTP 码/对端关闭）只有端上知道，
+                // 下次再报"一直重连"时不用靠猜（排查：adb logcat -s ChatSSE）。
+                android.util.Log.i("ChatSSE", "事件流断开，准备重连：$error")
+                reconnecting = true
+            }
             // 断线后抓紧重连：守护侧心跳 15 秒一跳，失败一轮就立刻再来，别让「正在重连」白等
             delay(700)
         }

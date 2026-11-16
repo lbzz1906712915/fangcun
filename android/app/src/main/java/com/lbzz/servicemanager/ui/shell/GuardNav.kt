@@ -27,7 +27,6 @@ import com.lbzz.servicemanager.ui.data.GuardApi
 import com.lbzz.servicemanager.ui.data.GuardTool
 import com.lbzz.servicemanager.ui.data.parseTools
 import com.lbzz.servicemanager.ui.feature.audio.ScriptAudioScreen
-import com.lbzz.servicemanager.ui.feature.browser.BrowserScreen
 import com.lbzz.servicemanager.ui.feature.extensions.ExtensionsScreen
 import com.lbzz.servicemanager.ui.feature.extensions.H5Screen
 import com.lbzz.servicemanager.ui.feature.files.FilesScreen
@@ -131,12 +130,6 @@ private fun GuardScreenHost(route: Route, onBack: () -> Unit) {
         route.id == "quota" || route.id == "models" -> ModelsScreen(onBack = onBack)
         route.id == "balance" -> BalanceScreen(onBack = onBack)
         route.id == "schedule" -> ScheduleScreen(onBack = onBack)
-        route.id == "browser" -> BrowserScreen(
-            onBack = onBack,
-            startUrl = route.extra.ifBlank { null },
-            // 从别的 App 点链接进来的：返回直接退回原 App，不把人留在书签首页
-            external = route.external,
-        )
         route.id == "tunnel" -> TunnelScreen(onBack = onBack)
         route.id == "extensions" -> ExtensionsScreen(
             onOpenTool = { _, name, h5 -> nav.push(Route("h5:$h5", name)) },

@@ -31,22 +31,8 @@
                 <action android:name="com.lbzz.servicemanager.action.OPEN_FILE" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
-            <!-- 浏览器身份：只声明 http/https + BROWSABLE，系统「默认应用 · 浏览器」
-                 才会把方寸列进候选。设为默认后，别处点链接直接进内置浏览页（App 内打开），
-                 不再弹「用什么打开」。没有这一条，系统连候选都不会给。 -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="http" />
-                <data android:scheme="https" />
-            </intent-filter>
-            <!-- 自荐「我是个浏览器」：部分系统的浏览器清单按 MAIN + APP_BROWSER 去找。
-                 这条不会在桌面多出图标（图标只认 LAUNCHER），只影响系统怎么认这个 App。 -->
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.APP_BROWSER" />
-            </intent-filter>
+            <!-- 浏览页 2026-11-17 已独立成「浏览器」App，方寸不再声明浏览器身份
+                 （VIEW http/https、MAIN + APP_BROWSER），站外链接交给系统默认浏览器。 -->
             <!-- 系统文件器/图库"分享到 AI"：收 Android 标准分享流（单文件 EXTRA_STREAM、
                  多选 EXTRA_STREAM 列表），收到手里的文件经守护上传到电脑 ~/AI/.tmp/。
                  分享面板里这一项显示 intent-filter 的 label，App 本体叫"方寸"容易认错，
