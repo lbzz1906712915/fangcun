@@ -76,6 +76,7 @@ import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.FathomText
+import com.lbzz.guard.components.FathomThemeState
 import com.lbzz.servicemanager.ControlLink
 import com.lbzz.servicemanager.FrameEncoder
 import com.lbzz.servicemanager.H5ToolService
@@ -97,7 +98,9 @@ import java.util.concurrent.atomic.AtomicReference
  *    filesDir/h5，`.wasm` 显式给 application/wasm），没命中才回源守护；
  * 3. 设备能力走注入的 GuardNative 桥：相机（CameraX 出帧）、倾斜（原生读加速度计 30fps 推
  *    window.onNativeTilt）、关页；
- * 4. 页头右上角全屏：藏页头、页面吃满整屏，系统状态栏保留；返回手势先退全屏再退页。
+ * 4. 页头右上角全屏：藏页头、页面吃满整屏，系统状态栏保留；返回手势先退全屏再退页；
+ * 5. 页面配色跟 App 主题走：加载 URL 带 `theme=dark|light`，插件页据此切 CSS 变量
+ *    （切主题会重建 Activity，WebView 重进即拿到新值）。
  */
 @Composable
 fun H5Screen(
@@ -272,7 +275,10 @@ private fun H5Container(
                                 }
                             }
                         }
-                        loadUrl("$base/h5/$plugin/index.html?android_id=${ControlLink.deviceId(ctx)}")
+                        loadUrl(
+                            "$base/h5/$plugin/index.html?android_id=${ControlLink.deviceId(ctx)}" +
+                                "&theme=${if (FathomThemeState.dark) "dark" else "light"}",
+                        )
                         webRef.set(this)
                     }
                 },
