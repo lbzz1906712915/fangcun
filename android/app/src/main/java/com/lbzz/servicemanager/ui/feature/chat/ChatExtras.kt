@@ -115,13 +115,19 @@ object ChatExtras {
         )
     }
 
-    /** 发消息：附件挂 `files[{uri,name}]`，模型按本地选择带上（守护翻成 Bridge 侧 provider）。 */
+    /**
+     * 发消息：附件挂 `files[{uri,name}]`，模型按本地选择带上（守护翻成 Bridge 侧 provider）。
+     *
+     * [agent] 是 OpenCode 内置的 build/plan 两档（端上叫执行/规划）：守护在受理本轮之前
+     * 先切好会话级 agent，所以每条消息都带，跟当前选择一致即可。
+     */
     suspend fun prompt(
         text: String,
         sessionId: String?,
         files: List<ChatAttachment>,
         provider: String?,
         model: String?,
+        agent: String? = null,
     ): String {
         val body = JSONObject().put("text", text)
         if (!sessionId.isNullOrBlank()) body.put("sessionId", sessionId)
@@ -137,6 +143,7 @@ object ChatExtras {
             body.put("provider", provider)
             body.put("model", model)
         }
+        if (!agent.isNullOrBlank()) body.put("agent", agent)
         val data = GuardApi.json("/api/v1/bridge/prompt", "POST", body.toString(), 15000).body()
         return data.optString("sessionId")
     }

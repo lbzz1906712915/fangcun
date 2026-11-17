@@ -27,6 +27,26 @@ object GuardLaunch {
 }
 
 /**
+ * 别的 App 点链接、在「打开方式」里选了「方寸·下载到电脑」进来的那条链接。
+ *
+ * 方寸不渲染网页，链接进来只是一件待办：聊天页底部挂一条「下载到电脑」，
+ * 点了才让守护把文件抓到电脑 ~/AI/.tmp/（与「浏览器」App 里点下载同一个接口）。
+ * Activity 只登记这里，界面自己取——跟 [GuardLaunch] 同一套口径。
+ */
+object LinkDownload {
+    var pending by mutableStateOf<String?>(null)
+        private set
+
+    fun offer(url: String?) {
+        pending = url?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    fun dismiss() {
+        pending = null
+    }
+}
+
+/**
  * 跨页动作：页面要求「回聊天页」（如文件页把选中文件引用进聊天附件条）。
  *
  * 页面不直接操作 pager 与页面栈——它们归外壳管；这里只登记一个意图，

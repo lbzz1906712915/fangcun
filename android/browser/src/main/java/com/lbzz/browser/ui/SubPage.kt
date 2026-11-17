@@ -35,10 +35,11 @@ import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.FathomText
 
 /**
- * 子页面骨架（迁移期唯一入口）：页头返回 + 标题，下面一整块内容区。
+ * 子页面骨架（迁移期唯一入口）：页头（可选返回）+ 标题，下面一整块内容区。
  *
  * 旧外壳的 withUnifiedBackBar 只给自带 `page_back` 的 View 页用；Compose 页自己画页头，
  * 由 openPage 的 bare 参数跳过注入，返回动作直接回调到这里（默认接旧壳的 popOverlay）。
+ * 浏览器首页不挂返回：那里点一下就是退出 App，留着只会和「回首页」的图标混在一起。
  *
  * 尺寸照抄旧页头：左右 20dp、上 4dp、下 2dp，返回块 28dp、标题 15sp 粗体、间隔 8dp。
  *
@@ -48,7 +49,7 @@ import com.lbzz.guard.components.FathomText
 @Composable
 fun GuardSubPage(
     title: String,
-    onBack: () -> Unit,
+    onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     /** 是否自己让开状态栏：在 Compose 外壳里为 true；嵌在旧外壳内容区时为 false（那层已经让过了）。 */
     insetTop: Boolean = true,
@@ -81,7 +82,7 @@ fun GuardSubPage(
 @Composable
 private fun ColumnScope.SubPageBody(
     title: String,
-    onBack: () -> Unit,
+    onBack: (() -> Unit)?,
     actions: (@Composable RowScope.() -> Unit)?,
     subHeader: (@Composable () -> Unit)?,
     content: @Composable ColumnScope.() -> Unit,
@@ -97,8 +98,10 @@ private fun ColumnScope.SubPageBody(
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        BackChip(onBack)
-        Spacer(Modifier.width(FathomSpace.md))
+        if (onBack != null) {
+            BackChip(onBack)
+            Spacer(Modifier.width(FathomSpace.md))
+        }
         Text(
             text = title,
             style = MaterialTheme.typography.bodyLarge.copy(

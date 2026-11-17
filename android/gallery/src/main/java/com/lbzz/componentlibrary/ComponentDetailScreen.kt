@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.lbzz.componentlibrary.docs.LocalDocsChrome
 import com.lbzz.guard.components.FathomButtonShape
 import com.lbzz.guard.components.FathomButtonSize
 import com.lbzz.guard.components.FathomCard
@@ -169,10 +170,11 @@ private fun PageHeader(
     onMenu: () -> Unit,
     subtitle: String? = null,
 ) {
+    val chrome = LocalDocsChrome.current
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(start = FathomSpace.pageEdge, top = FathomSpace.md, end = FathomSpace.pageEdge, bottom = FathomSpace.sm),
+            .padding(start = FathomSpace.pageEdge + chrome.startInset, top = FathomSpace.md, end = FathomSpace.pageEdge, bottom = FathomSpace.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         BackChip(onBack)
@@ -196,13 +198,15 @@ private fun PageHeader(
             }
         }
         Spacer(Modifier.width(FathomSpace.sm))
-        FathomIconButton(
-            icon = painterResource(R.drawable.ic_menu),
-            contentDescription = "打开侧边栏",
-            onClick = onMenu,
-            size = FathomButtonSize.Small,
-            shape = FathomButtonShape.Square,
-        )
+        if (chrome.showMenu) {
+            FathomIconButton(
+                icon = painterResource(R.drawable.ic_menu),
+                contentDescription = "打开侧边栏",
+                onClick = onMenu,
+                size = FathomButtonSize.Small,
+                shape = FathomButtonShape.Square,
+            )
+        }
     }
 }
 

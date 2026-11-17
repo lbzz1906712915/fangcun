@@ -17,6 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,6 +33,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.lbzz.componentlibrary.R
 import com.lbzz.guard.components.FathomButtonShape
@@ -43,7 +45,21 @@ import com.lbzz.guard.components.FathomSpace
 import kotlinx.coroutines.delay
 
 /**
- * 开发文档各页共用的页头条：左上角一个侧边栏开关，右边放当前页自己的动作。
+ * 页头口径：侧栏换成把手（`FathomDrawerToggle.Handle`）之后，左上角那个菜单按钮不再出现；
+ * 手机上把手浮在页头最左，标题要从它右边开始。
+ *
+ * 由根页面 `DevDocsApp` 统一提供，各页面的 `onMenu` 参数原样留着——按钮出不出现、
+ * 左边让不让位只在这里说一次，不在每个页面各写一遍（2026-11-18 用户定）。
+ */
+internal data class DocsChrome(
+    val showMenu: Boolean = true,
+    val startInset: Dp = 0.dp,
+)
+
+internal val LocalDocsChrome = compositionLocalOf { DocsChrome() }
+
+/**
+ * 开发文档各页共用的页头条：左上角是侧边栏入口（把手形态下不出现），右边放当前页自己的动作。
  * 页面标题只在这里出现一次，正文里不再重复。
  */
 @Composable
@@ -53,25 +69,28 @@ internal fun DevTopBar(
     modifier: Modifier = Modifier,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
+    val chrome = LocalDocsChrome.current
     Row(
         modifier
             .fillMaxWidth()
             .padding(
-                start = FathomSpace.sm,
+                start = FathomSpace.sm + chrome.startInset,
                 top = FathomSpace.sm,
                 end = FathomSpace.pageEdge,
                 bottom = FathomSpace.xs,
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        FathomIconButton(
-            icon = painterResource(R.drawable.ic_menu),
-            contentDescription = "打开侧边栏",
-            onClick = onMenu,
-            size = FathomButtonSize.Small,
-            shape = FathomButtonShape.Square,
-        )
-        Spacer(Modifier.width(FathomSpace.sm))
+        if (chrome.showMenu) {
+            FathomIconButton(
+                icon = painterResource(R.drawable.ic_menu),
+                contentDescription = "打开侧边栏",
+                onClick = onMenu,
+                size = FathomButtonSize.Small,
+                shape = FathomButtonShape.Square,
+            )
+            Spacer(Modifier.width(FathomSpace.sm))
+        }
         Text(
             text = title,
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),

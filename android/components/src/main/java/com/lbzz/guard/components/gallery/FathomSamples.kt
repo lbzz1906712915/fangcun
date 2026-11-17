@@ -2,16 +2,23 @@ package com.lbzz.guard.components.gallery
 
 import android.widget.TextView
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -26,8 +33,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.lbzz.guard.components.AnimatedHeightLayout
@@ -46,13 +58,22 @@ import com.lbzz.guard.components.FathomButtonTone
 import com.lbzz.guard.components.FathomCard
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomDrawer
-import com.lbzz.guard.components.FathomDrawerFooterAlign
+import com.lbzz.guard.components.FathomGridSlot
+import com.lbzz.guard.components.FathomReorderGrid
+import com.lbzz.guard.components.FathomDrawerActionIconSize
+import com.lbzz.guard.components.FathomDrawerActionSize
 import com.lbzz.guard.components.FathomDrawerItem
 import com.lbzz.guard.components.FathomDrawerSide
+import com.lbzz.guard.components.FathomDrawerToggle
 import com.lbzz.guard.components.FathomDrawerWidth
+import com.lbzz.guard.components.FathomSideNav
+import com.lbzz.guard.components.FathomFontSizeRow
 import com.lbzz.guard.components.FathomIconButton
 import com.lbzz.guard.components.FathomNoticeBar
 import com.lbzz.guard.components.FathomNoticeHost
+import com.lbzz.guard.components.FathomPageLayer
+import com.lbzz.guard.components.FathomOverflowFade
+import com.lbzz.guard.components.fathomOverflowFade
 import com.lbzz.guard.components.FathomPullRefresh
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomRow
@@ -90,11 +111,14 @@ val FathomSamples: Map<String, @Composable () -> Unit> = mapOf(
     "ExpandableCard" to { ExpandableCardSample() },
     "FathomBar" to { FathomBarSample() },
     "FathomSlider" to { FathomSliderSample() },
+    "FathomFontSizeRow" to { FathomFontSizeRowSample() },
+    "FathomPageLayer" to { FathomPageLayerSample() },
     "AnimatedHeightLayout" to { AnimatedHeightLayoutSample() },
     "WorkingOrb" to { WorkingOrbSample() },
     "MessageBubble" to { MessageBubbleSample() },
     "ToolLine" to { ToolLineSample() },
     "Composer" to { ComposerSample() },
+    "FathomOverflowFade" to { FathomOverflowFadeSample() },
     "EmptyHint" to { EmptyHintSample() },
     "LoadingHint" to { LoadingHintSample() },
     "LoadingBlock" to { LoadingBlockSample() },
@@ -107,6 +131,8 @@ val FathomSamples: Map<String, @Composable () -> Unit> = mapOf(
     "AnimatedNumber" to { AnimatedNumberSample() },
     "FathomDrawer" to { FathomDrawerSample() },
     "FathomDrawerItem" to { FathomDrawerItemSample() },
+    "FathomSideNav" to { FathomSideNavSample() },
+    "FathomReorderGrid" to { FathomReorderGridSample() },
 )
 
 /** 按钮：三档尺寸 × 六种观感 × 三种形态（胶囊 / 圆角方 / 正圆）。 */
@@ -327,7 +353,42 @@ private fun FathomSliderSample() {
     }
 }
 
-/** View 层高度弹簧：点按钮折叠 / 展开那块内容。 */
+/** 字号一行：四档刻度，拖动只改预览，松手才提交（设置页用的就是这个）。 */
+@Composable
+private fun FathomFontSizeRowSample() {
+    var scale by remember { mutableFloatStateOf(1f) }
+    FathomFontSizeRow(value = scale, onCommit = { scale = it })
+}
+
+/** 页面转场：点开滑入一层子页，点关闭向右滑出，底层不动。 */
+@Composable
+private fun FathomPageLayerSample() {
+    var open by remember { mutableStateOf(false) }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(200.dp)
+            .clip(RoundedCornerShape(FathomRadius.card))
+            .background(FathomColors.Bg),
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            FathomButton(text = "打开子页", onClick = { open = true })
+        }
+        FathomPageLayer(visible = open) {
+            Column(
+                Modifier.fillMaxSize().padding(FathomSpace.lg),
+                verticalArrangement = Arrangement.spacedBy(FathomSpace.md),
+            ) {
+                Text(
+                    "这是滑进来的子页，底层按钮没被拆掉",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FathomColors.FgSoft,
+                )
+                FathomButton(text = "返回", onClick = { open = false }, tone = FathomButtonTone.Ghost)
+            }
+        }
+    }
+}
 @Composable
 private fun AnimatedHeightLayoutSample() {
     var expanded by remember { mutableStateOf(true) }
@@ -421,6 +482,82 @@ private fun ComposerSample() {
             size = FathomButtonSize.Small,
             onClick = { busy = !busy },
         )
+    }
+}
+
+/** 溢出渐隐：列表、输入框、限高卡片共用一个容器；开关关掉就只剩干净裁切。 */
+private const val SAMPLE_COMPOSER_MAX_LINES = 2
+
+/** 输入框渐隐浓度：和组件库 Composer 一致，压到六成。 */
+private const val SAMPLE_COMPOSER_FADE_STRENGTH = 0.55f
+
+@Composable
+private fun FathomOverflowFadeSample() {
+    var enabled by remember { mutableStateOf(true) }
+    val field = rememberTextFieldState(
+        "第一行：把这次改动写进组件库\n第二行：输入框超过两行就在框内自己滚\n第三行：往下滑看下边缘",
+    )
+    val fieldScroll = rememberScrollState()
+    var cardOverflow by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.md)) {
+        FathomSwitchRow(
+            title = "溢出渐隐",
+            subtitle = "哪边还有内容就淡哪边，输入框浓度压到六成；关掉后只剩干净裁切",
+            checked = enabled,
+            onCheckedChange = { enabled = it },
+        )
+        // 输入框：只留两行，滚动位置直接读字段自己的 scrollState
+        // 滚到顶没有上方内容、滚到底没有下方内容，两侧各归各的
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(FathomRadius.pill))
+                .background(FathomColors.Card)
+                .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.lg),
+        ) {
+            val inputStyle = MaterialTheme.typography.bodyMedium
+            Box(
+                Modifier.fathomOverflowFade(
+                    moreAbove = fieldScroll.value > 0,
+                    moreBelow = fieldScroll.value < fieldScroll.maxValue,
+                    enabled = enabled,
+                    color = FathomColors.Card,
+                    fadeHeight = FathomSpace.xl,
+                    strength = SAMPLE_COMPOSER_FADE_STRENGTH,
+                ),
+            ) {
+                BasicTextField(
+                    state = field,
+                    textStyle = inputStyle.copy(color = FathomColors.White),
+                    cursorBrush = SolidColor(FathomColors.Accent),
+                    lineLimits = TextFieldLineLimits.MultiLine(
+                        minHeightInLines = 1,
+                        maxHeightInLines = SAMPLE_COMPOSER_MAX_LINES,
+                    ),
+                    scrollState = fieldScroll,
+                )
+            }
+        }
+        // 卡片内部限高：内容被裁在下方，底部渐隐提示还能继续看
+        FathomCard {
+            FathomOverflowFade(
+                moreAbove = false,
+                moreBelow = cardOverflow,
+                enabled = enabled,
+                color = FathomColors.Card,
+                modifier = Modifier.padding(FathomSpace.lg),
+            ) {
+                Text(
+                    "卡片里塞了一段比卡片高的内容：超过三行就裁掉，底边压一道渐隐，"
+                        + "用户一眼知道下面还有，不用去猜是不是排版断了。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = FathomColors.FgSoft,
+                    maxLines = 3,
+                    overflow = TextOverflow.Clip,
+                    onTextLayout = { cardOverflow = it.multiParagraph.didExceedMaxLines },
+                )
+            }
+        }
     }
 }
 
@@ -519,12 +656,63 @@ private fun DocArticleSample() {
     )
 }
 
-/** 侧边栏：在样例框里直接打开，最下方整条脚栏（含内边距）都是同一个点击区。 */
+/** 侧边栏：三种用法都在这儿试——外部按钮、把手、常驻可收起（平板侧栏）；
+ *  底部动作行只有一种形态：设置钉在左下角，右侧放扩展动作。 */
 @Composable
 private fun FathomDrawerSample() {
     var open by remember { mutableStateOf(true) }
-    var action by remember { mutableStateOf("点最下方整条区域试试") }
+    var docked by remember { mutableStateOf(false) }
+    var handle by remember { mutableStateOf(false) }
+    var action by remember { mutableStateOf("点左下角设置试试") }
+    val items: @Composable () -> Unit = {
+        Column(
+            Modifier.fillMaxSize().padding(FathomSpace.sm),
+            verticalArrangement = Arrangement.spacedBy(FathomSpace.xxs),
+        ) {
+            FathomDrawerItem("搜索", selected = false, onClick = {})
+            FathomDrawerItem("组件库", selected = true, onClick = {})
+            FathomDrawerItem("接口", selected = false, onClick = {})
+        }
+    }
+    // 右侧扩展动作：和设置同一行、同一尺寸（38dp 触区 / 22dp 图标）
+    val actions: @Composable RowScope.() -> Unit = {
+        Box(
+            Modifier
+                .size(FathomDrawerActionSize)
+                .clip(CircleShape)
+                .clickable(role = Role.Button) { action = "点了右侧扩展动作" }
+                .semantics { contentDescription = "扩展动作" },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_list),
+                contentDescription = null,
+                tint = FathomColors.FgSoft,
+                modifier = Modifier.size(FathomDrawerActionIconSize),
+            )
+        }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.sm)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm)) {
+            FathomButton(
+                text = "外部按钮",
+                size = FathomButtonSize.Small,
+                tone = if (!docked && !handle) FathomButtonTone.Primary else FathomButtonTone.Ghost,
+                onClick = { docked = false; handle = false; open = true },
+            )
+            FathomButton(
+                text = "把手",
+                size = FathomButtonSize.Small,
+                tone = if (!docked && handle) FathomButtonTone.Primary else FathomButtonTone.Ghost,
+                onClick = { docked = false; handle = true; open = true },
+            )
+            FathomButton(
+                text = "常驻可收起",
+                size = FathomButtonSize.Small,
+                tone = if (docked) FathomButtonTone.Primary else FathomButtonTone.Ghost,
+                onClick = { docked = true; handle = true; open = true },
+            )
+        }
         Box(
             Modifier
                 .fillMaxWidth()
@@ -532,55 +720,60 @@ private fun FathomDrawerSample() {
                 .clip(RoundedCornerShape(FathomRadius.card))
                 .background(FathomColors.Bg),
         ) {
-            Text(
-                "遮罩部分点一下关闭",
-                style = MaterialTheme.typography.bodySmall,
-                color = FathomColors.MutedDim,
-                modifier = Modifier.align(Alignment.Center),
-            )
-            FathomDrawer(
-                visible = open,
-                onDismiss = { open = false },
-                side = FathomDrawerSide.Start,
-                width = FathomDrawerWidth.of(LocalConfiguration.current.screenWidthDp.dp),
-                footerAlign = FathomDrawerFooterAlign.Center,
-                onFooterClick = {
-                    action = "点了整条脚栏（含内边距）"
-                    open = false
-                },
-                content = {
-                    Column(
-                        Modifier.fillMaxSize().padding(FathomSpace.sm),
-                        verticalArrangement = Arrangement.spacedBy(FathomSpace.xxs),
-                    ) {
-                        FathomDrawerItem("搜索", selected = false, onClick = {})
-                        FathomDrawerItem("组件库", selected = true, onClick = {})
-                        FathomDrawerItem("接口", selected = false, onClick = {})
+            if (docked) {
+                // 平板那种：侧栏占真实布局宽度，收起后正文自己补上来
+                Row(Modifier.fillMaxSize()) {
+                    FathomDrawer(
+                        visible = open,
+                        onDismiss = { open = false },
+                        side = FathomDrawerSide.Start,
+                        width = 160.dp,
+                        docked = true,
+                        toggle = FathomDrawerToggle.Handle,
+                        onToggle = { open = !open },
+                        content = items,
+                        onSettings = { action = "点了左下角设置" },
+                        footerActions = actions,
+                    )
+                    Box(Modifier.weight(1f).fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("正文自己补满", style = MaterialTheme.typography.bodySmall, color = FathomColors.MutedDim)
                     }
-                },
-                footer = {
-                    // 点击区在整条脚栏上（onFooterClick），这里只摆图标
-                    Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_settings),
-                            contentDescription = "设置",
-                            tint = FathomColors.FgSoft,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                },
-            )
+                }
+            } else {
+                Text(
+                    "遮罩部分点一下关闭",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FathomColors.MutedDim,
+                    modifier = Modifier.align(Alignment.Center),
+                )
+                FathomDrawer(
+                    visible = open,
+                    onDismiss = { open = false },
+                    side = FathomDrawerSide.Start,
+                    width = FathomDrawerWidth.of(LocalConfiguration.current.screenWidthDp.dp),
+                    toggle = if (handle) FathomDrawerToggle.Handle else FathomDrawerToggle.External,
+                    onToggle = { open = !open },
+                    content = items,
+                    onSettings = {
+                        action = "点了左下角设置"
+                        open = false
+                    },
+                    footerActions = actions,
+                )
+            }
         }
         Row(
             horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            FathomButton(
-                text = "打开侧边栏",
-                size = FathomButtonSize.Small,
-                tone = FathomButtonTone.Ghost,
-                onClick = { open = true },
-            )
+            if (!docked) {
+                FathomButton(
+                    text = "打开侧边栏",
+                    size = FathomButtonSize.Small,
+                    tone = FathomButtonTone.Ghost,
+                    onClick = { open = true },
+                )
+            }
             Text(action, style = MaterialTheme.typography.bodySmall, color = FathomColors.Muted)
         }
     }
@@ -597,6 +790,55 @@ private fun FathomDrawerItemSample() {
             FathomDrawerItem("组件库", selected = true, onClick = {})
             FathomDrawerItem("接口", selected = false, onClick = {})
             FathomDrawerItem("很长很长的一条菜单标题，超出会自动省略", selected = false, onClick = {})
+        }
+    }
+}
+
+/** 侧边导航栏：默认在左，切到右侧时整栏与分隔线一起换到正文右边。 */
+@Composable
+private fun FathomSideNavSample() {
+    var side by remember { mutableStateOf(FathomDrawerSide.Start) }
+    Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.sm)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm)) {
+            FathomButton(
+                text = "左侧（默认）",
+                size = FathomButtonSize.Small,
+                tone = if (side == FathomDrawerSide.Start) FathomButtonTone.Primary else FathomButtonTone.Ghost,
+                onClick = { side = FathomDrawerSide.Start },
+            )
+            FathomButton(
+                text = "右侧",
+                size = FathomButtonSize.Small,
+                tone = if (side == FathomDrawerSide.End) FathomButtonTone.Primary else FathomButtonTone.Ghost,
+                onClick = { side = FathomDrawerSide.End },
+            )
+        }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(200.dp)
+                .clip(RoundedCornerShape(FathomRadius.card))
+                .background(FathomColors.Bg),
+        ) {
+            FathomSideNav(
+                side = side,
+                width = 120.dp,
+                nav = {
+                    Column(
+                        Modifier.fillMaxSize().padding(FathomSpace.sm),
+                        verticalArrangement = Arrangement.spacedBy(FathomSpace.xxs),
+                    ) {
+                        FathomDrawerItem("概览", selected = true, onClick = {})
+                        FathomDrawerItem("排布", selected = false, onClick = {})
+                        FathomDrawerItem("组件", selected = false, onClick = {})
+                    }
+                },
+                content = {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("正文", style = MaterialTheme.typography.bodyMedium, color = FathomColors.FgSoft)
+                    }
+                },
+            )
         }
     }
 }
@@ -624,6 +866,38 @@ private fun AnimatedNumberSample() {
                 size = FathomButtonSize.Small,
                 tone = FathomButtonTone.Ghost,
                 onClick = { used -= 64 },
+            )
+        }
+    }
+}
+
+/** 宫格拖动排序：长按任意卡片进编辑态，拖它换位（可跨列），点它退出。 */
+@Composable
+private fun FathomReorderGridSample() {
+    var slots by remember {
+        mutableStateOf(
+            listOf(
+                FathomGridSlot("设备", 1),
+                FathomGridSlot("工具坞", 1),
+                FathomGridSlot("模型余额", 2),
+                FathomGridSlot("服务", 3),
+            ),
+        )
+    }
+    var editing by remember { mutableStateOf(false) }
+    FathomReorderGrid(
+        slots = slots,
+        editing = editing,
+        onEditingChange = { editing = it },
+        onSlotsChange = { slots = it },
+        modifier = Modifier.fillMaxWidth(),
+    ) { id ->
+        FathomCard {
+            Text(
+                text = id,
+                style = MaterialTheme.typography.bodyMedium,
+                color = FathomColors.White,
+                modifier = Modifier.padding(FathomSpace.md),
             )
         }
     }

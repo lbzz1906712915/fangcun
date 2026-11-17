@@ -1,10 +1,5 @@
 package com.lbzz.servicemanager.ui.shell
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -21,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomPageLayer
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.LoadingBlock
 import com.lbzz.servicemanager.ui.data.GuardApi
@@ -100,16 +96,14 @@ val LocalGuardNav = staticCompositionLocalOf<GuardNavState> {
  */
 @Composable
 fun GuardNavHost(nav: GuardNavState, modifier: Modifier = Modifier) {
-    AnimatedVisibility(
-        visible = nav.stack.isNotEmpty(),
-        modifier = modifier.fillMaxSize(),
-        enter = slideInHorizontally(animationSpec = tween(280)) { it },
-        exit = slideOutHorizontally(animationSpec = tween(240)) { it },
-    ) {
-        val route = nav.top ?: return@AnimatedVisibility
-        Box(Modifier.fillMaxSize().background(FathomColors.Bg)) {
-            GuardScreenHost(route, onBack = { nav.pop() })
-        }
+    // 退场动画期间栈已经空了，但那一页还得继续滑出去：记住最后一个非空路由，
+    // visible=false 时用旧路由渲染，动画放完才随组合一起消失。
+    var kept by remember { mutableStateOf<Route?>(null) }
+    val top = nav.top
+    LaunchedEffect(top) { if (top != null) kept = top }
+    val route = top ?: kept
+    FathomPageLayer(visible = top != null, modifier = modifier) {
+        if (route != null) GuardScreenHost(route, onBack = { nav.pop() })
     }
 }
 

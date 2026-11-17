@@ -30,6 +30,7 @@ object GuardSettings {
     /** 旧版「深色模式」开关，只用于迁移，不再写入。 */
     private const val KEY_DARK_LEGACY = "dark_theme"
     private const val KEY_AUTO_COMPACT = "auto_compact"
+    private const val KEY_AGENT = "chat_agent"
 
     /** 可选档位下限/上限：再小看不清，再大会把卡片挤烂。 */
     const val MIN_FONT_SCALE = 0.9f
@@ -65,6 +66,13 @@ object GuardSettings {
     var autoCompact by mutableIntStateOf(DEFAULT_AUTO_COMPACT)
         private set
 
+    /**
+     * 聊天模式：OpenCode 的 build / plan 两档，端上叫「执行 / 规划」。
+     * 逐条消息随请求带给守护（`agent` 字段），改档立即生效不用重建。
+     */
+    var agentMode by mutableStateOf(AgentMode.Build)
+        private set
+
     /** 重建后是否要自动回到设置页（由设置页在 recreate 前登记）。 */
     private var reopenSettings = false
 
@@ -82,6 +90,9 @@ object GuardSettings {
                 ?: if (store.getBoolean(KEY_DARK_LEGACY, true)) ThemeMode.Dark else ThemeMode.Light
             autoCompact = (store.getInt(KEY_AUTO_COMPACT, DEFAULT_AUTO_COMPACT))
                 .coerceIn(MIN_AUTO_COMPACT, MAX_AUTO_COMPACT)
+            agentMode = store.getString(KEY_AGENT, null)
+                ?.let { key -> AgentMode.entries.firstOrNull { it.key == key } }
+                ?: AgentMode.Build
         }
         // 外壳与原生 View 都靠 FathomThemeState 取色，必须在 setContent 之前同步好。
         // 每次重建都要重新落一次：跟随档下系统换深浅，配置会变但 prefs 不动。
@@ -113,6 +124,12 @@ object GuardSettings {
         prefs?.edit()?.putInt(KEY_AUTO_COMPACT, next)?.apply()
     }
 
+    fun updateAgentMode(value: AgentMode) {
+        if (value == agentMode) return
+        agentMode = value
+        prefs?.edit()?.putString(KEY_AGENT, value.key)?.apply()
+    }
+
     fun requestReopenSettings() {
         reopenSettings = true
     }
@@ -130,4 +147,14 @@ enum class ThemeMode(val key: String, val label: String) {
     Follow("follow", "跟随"),
     Light("light", "浅色"),
     Dark("dark", "深色"),
+}
+
+/**
+ * 聊天模式，对应 OpenCode 的 build / plan 两档 agent。
+ *
+ * [key] 是发给守护的原值，[label] 是端上中文名，[hint] 是一句话说明改档后的差别。
+ */
+enum class AgentMode(val key: String, val label: String, val hint: String) {
+    Build("build", "执行", "直接改文件、跑命令"),
+    Plan("plan", "规划", "只看不改，先给方案"),
 }

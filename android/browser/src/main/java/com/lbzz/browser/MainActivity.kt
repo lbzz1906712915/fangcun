@@ -1,8 +1,11 @@
 package com.lbzz.browser
 
 import android.content.Intent
+import android.content.Context
+import android.content.res.Configuration
 import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
+import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -17,10 +20,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import com.lbzz.browser.data.GuardApi
 import com.lbzz.browser.ui.BrowserScreen
+import com.lbzz.browser.ui.BrowserTheme
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomFonts
 import com.lbzz.guard.components.FathomTheme
-import com.lbzz.guard.components.FathomThemeState
 
 /**
  * 浏览器 App 的唯一 Activity。
@@ -30,27 +33,49 @@ import com.lbzz.guard.components.FathomThemeState
  * 起主题、把 Activity 收到的 http(s) 链接交给浏览页、把返回键交回系统。
  *
  * 从别的 App 点链接进来（本 App 设为默认浏览器时）不特殊处理返回：
- * 网页里返回先回书签首页，书签首页再返回才退本 App——独立浏览器该有的手感。
+ * 网页里返回先回书签首页；书签首页没有返回钮，系统返回直接退本 App。
  */
 class MainActivity : ComponentActivity() {
     /** 这次要打开的外链；重复点链接改这个值，浏览页会直接载新地址，不重建。 */
     private var linkUrl by mutableStateOf<String?>(null)
 
+    /**
+     * 字号在资源层生效：系统档位 × App 倍率写进 `Configuration.fontScale`，
+     * Compose 的 sp 与 WebView 的默认字号一起换。改档要重建 Activity 才落地。
+     */
+    override fun attachBaseContext(newBase: Context) {
+        BrowserTheme.init(newBase)
+        val conf = Configuration(newBase.resources.configuration)
+        conf.fontScale = BrowserTheme.scaled(conf.fontScale)
+        // App 的深浅也要传给资源层：WebView 的 prefers-color-scheme 取自 uiMode，
+        // 不覆盖这里的话，App 设成深色而系统还亮着，网页仍会按亮色渲染
+        val night = Configuration.UI_MODE_NIGHT_MASK
+        conf.uiMode = (conf.uiMode and night.inv()) or
+            if (BrowserTheme.dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+        super.attachBaseContext(newBase.createConfigurationContext(conf))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         GuardApi.init(applicationContext)
         FathomFonts.init(applicationContext)
-        FathomThemeState.applyDark(true)
-        // 状态栏/导航栏图标固定用浅色（暗色底），与设置里「深色」一致
-        val barStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        // 主题要先落定再 setContent：外壳与原生 View（WebView 底色）都取这一刻的配色
+        BrowserTheme.init(applicationContext)
+        // 状态栏/导航栏图标跟着主题走：深色底用浅图标，浅色底用深图标
+        val barStyle = if (BrowserTheme.dark) {
+            SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        } else {
+            SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+        }
         enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
         window.setBackgroundDrawable(ColorDrawable(FathomColors.Bg.toArgb()))
         setContent {
             FathomTheme {
                 Box(Modifier.fillMaxSize().background(FathomColors.Bg)) {
                     BrowserScreen(
-                        onBack = { finish() },
                         startUrl = linkUrl,
+                        // 切主题会重建 Activity：重建后直接回设置页，别把人弹回书签首页
+                        startInSettings = BrowserTheme.consumeReopenSettings(),
                     )
                 }
             }

@@ -85,7 +85,8 @@ import com.lbzz.guard.components.FathomPullRefresh
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.FathomToggleSwitch
-import com.lbzz.guard.components.Haptics
+import com.lbzz.guard.components.FathomGridSlot
+import com.lbzz.guard.components.FathomReorderGrid
 import com.lbzz.guard.components.ScrollPause
 import com.lbzz.guard.components.LoadingBlock
 import com.lbzz.guard.components.LoadingHint
@@ -125,17 +126,15 @@ import kotlin.coroutines.resume
  * /api/v1/providers/credentials。读不到就如实写"读取中/读取失败：原因"，不拿假数据占位。
  */
 
-private data class HomeSlot(val id: String, val col: Int)
-
 private val homeDefaultOrder = listOf(
-    HomeSlot("device_section", 1),
-    HomeSlot("core_tools_dock", 1),
-    HomeSlot("model_balance_group", 2),
-    HomeSlot("service_list", 3),
+    FathomGridSlot("device_section", 1),
+    FathomGridSlot("core_tools_dock", 1),
+    FathomGridSlot("model_balance_group", 2),
+    FathomGridSlot("service_list", 3),
 )
 
 /** 端上顺序：只认已知卡 id；旧版的 mac_card / device_group 合并成 device_section。 */
-private fun loadHomeOrder(context: Context): List<HomeSlot> {
+private fun loadHomeOrder(context: Context): List<FathomGridSlot> {
     val raw = context.getSharedPreferences("home_order", Context.MODE_PRIVATE)
         .getString("order", "").orEmpty()
     if (raw.isBlank()) return homeDefaultOrder
@@ -146,86 +145,24 @@ private fun loadHomeOrder(context: Context): List<HomeSlot> {
             else -> rawId
         }
         if (homeDefaultOrder.none { it.id == id }) return@mapNotNull null
-        HomeSlot(id, bits.getOrElse(1) { "1" }.toIntOrNull()?.coerceIn(1, 3) ?: 1)
+        FathomGridSlot(id, bits.getOrElse(1) { "1" }.toIntOrNull()?.coerceIn(1, 3) ?: 1)
     }.distinctBy { it.id }
     val full = parsed + homeDefaultOrder.filter { d -> parsed.none { it.id == d.id } }
     // 列信息丢失（旧格式只存 id，或某次写入把列全写成 1）会让所有卡挤进第 1 列：
     // 三栏布局里第 2、3 列永远空着，拖过去没有目标卡可落，抬手又弹回原处——
     // 表现就是"拖不到别的列"，同时卡片被压成一列、看起来像不见了。
     // 修复只补列、不动顺序：顺序是用户的，列是布局的。
-    if (full.size > 1 && full.map { it.col }.distinct().size == 1) {
-        return full.map { it.copy(col = homeDefaultOrder.firstOrNull { d -> d.id == it.id }?.col ?: 1) }
+    if (full.size > 1 && full.map { it.column }.distinct().size == 1) {
+        return full.map { it.copy(column = homeDefaultOrder.firstOrNull { d -> d.id == it.id }?.column ?: 1) }
     }
     return full
 }
 
-private fun saveHomeOrder(context: Context, order: List<HomeSlot>) {
+private fun saveHomeOrder(context: Context, order: List<FathomGridSlot>) {
     context.getSharedPreferences("home_order", Context.MODE_PRIVATE)
         .edit()
-        .putString("order", order.joinToString("|") { it.id + ":" + it.col })
+        .putString("order", order.joinToString("|") { it.id + ":" + it.column })
         .apply()
-}
-
-/** 换序结果：落到目标卡前/后，列跟随目标列（跨列拖动即认目标列）。 */
-private data class DropTarget(val targetId: String?, val before: Boolean, val col: Int)
-
-private fun moveSlot(order: List<HomeSlot>, id: String, target: DropTarget): List<HomeSlot> {
-    val from = order.indexOfFirst { it.id == id }
-    if (from < 0) return order
-    val rest = order.toMutableList().also { it.removeAt(from) }
-    val slot = order[from].copy(col = target.col)
-    val ti = target.targetId?.let { tid -> rest.indexOfFirst { it.id == tid } } ?: -1
-    if (ti >= 0) {
-        rest.add(if (target.before) ti else ti + 1, slot)
-    } else {
-        // 空列（或列内暂时没卡）：落到这一列的末尾，不能因为没有目标卡就原地不动
-        val lastInCol = rest.indexOfLast { it.col == target.col }
-        rest.add(if (lastInCol >= 0) lastInCol + 1 else rest.size, slot)
-    }
-    return rest
-}
-
-/**
- * 抬手落点：先按横坐标判定落在哪一列（列容器自己登记，空列也算），
- * 再在这一列里找压住的卡；压不中就取竖向最近的卡，列内没卡就落到该列末尾。
- *
- * 2026-11-15 修：旧实现从全部卡里挑欧氏距离最近的，空列里没有卡可挑，
- * 抬手永远解析回原列，"拖不到别的列"。
- */
-private fun dropTarget(
-    id: String,
-    point: Offset,
-    order: List<HomeSlot>,
-    bounds: Map<String, Rect>,
-    colBounds: Map<Int, Rect>,
-    singleColumn: Boolean = false,
-): DropTarget? {
-    if (singleColumn) {
-        // 手机是单列竖排：没有列可判，只认落点压住的卡或竖向最近的卡，列沿用目标卡的
-        val all = order.filter { it.id != id && bounds[it.id] != null }
-        if (all.isEmpty()) return null
-        val target = all.firstOrNull { bounds.getValue(it.id).contains(point) }
-            ?: all.minByOrNull { (bounds.getValue(it.id).center - point).getDistance() }
-            ?: return null
-        return DropTarget(target.id, point.y < bounds.getValue(target.id).center.y, target.col)
-    }
-    if (colBounds.isEmpty()) return null
-    val col = colBounds.entries.firstOrNull { point.x >= it.value.left && point.x <= it.value.right }?.key
-        ?: colBounds.entries.minByOrNull { entry ->
-            when {
-                point.x < entry.value.left -> entry.value.left - point.x
-                point.x > entry.value.right -> point.x - entry.value.right
-                else -> 0f
-            }
-        }?.key
-        ?: return null
-    val inCol = order.filter { it.id != id && it.col.coerceIn(1, 3) == col && bounds[it.id] != null }
-    if (inCol.isEmpty()) return DropTarget(null, false, col)
-    inCol.firstOrNull { bounds.getValue(it.id).contains(point) }?.let {
-        return DropTarget(it.id, point.y < bounds.getValue(it.id).center.y, col)
-    }
-    val nearest = inCol.minByOrNull { (bounds.getValue(it.id).center - point).getDistance() } ?: return null
-    return DropTarget(nearest.id, point.y < bounds.getValue(nearest.id).center.y, col)
 }
 
 /** 模型分组 → 额度口径（旧 quotaIdOfModelProvider 同口径）。 */
@@ -279,12 +216,6 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
 
     var editing by remember { mutableStateOf(false) }
     var order by remember { mutableStateOf(loadHomeOrder(context)) }
-    val bounds = remember { mutableStateMapOf<String, Rect>() }
-    // 三栏各自的矩形：落点先按横坐标判列，空列也认，不能只靠"落在某张卡上"。
-    val colBounds = remember { mutableStateMapOf<Int, Rect>() }
-    var dragId by remember { mutableStateOf<String?>(null) }
-    var dragOffset by remember { mutableStateOf(Offset.Zero) }
-    var dragStartCenter by remember { mutableStateOf(Offset.Zero) }
     var collapsed by remember {
         // 折叠栏默认全收起（2026-11-14 用户定）：卡片自己的身体不展开就不取数，页面先立起来
         mutableStateOf<Set<String>>(setOf("device_section", "service_list"))
@@ -451,20 +382,6 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
     val selectionKey = selected?.let { "${it.first}/${it.second}" }.orEmpty()
     LaunchedEffect(selectionKey, catalog) { readBalance(force = false) }
 
-    // 抖动只在编辑态跑，且以 State 下传、由卡片在 graphicsLayer 里读：
-    // 一旦在组合期读值，整页会跟着这个无限动画按帧重组（即使没进编辑态）。
-    val shakeAngle: State<Float>? = if (editing) {
-        val shake = rememberInfiniteTransition(label = "homeShake")
-        shake.animateFloat(
-            initialValue = -1.1f,
-            targetValue = 1.1f,
-            animationSpec = infiniteRepeatable(tween(240, easing = LinearEasing), RepeatMode.Reverse),
-            label = "homeShakeAngle",
-        )
-    } else {
-        null
-    }
-
     fun openLogs(id: String, name: String, port: Int, running: Boolean) {
         nav.push(Route("logs:$id", "$name 日志", extra = "$id|$name|$port|$running"))
     }
@@ -613,93 +530,17 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
                 ) {
                     // 顶部留白放在列容器外面：三列时每列都从同一条基线开始，不能只给第一列加
                     Spacer(Modifier.height(6.dp))
-                    if (threeCol) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            repeat(3) { index ->
-                                Column(
-                                    Modifier
-                                        .weight(1f)
-                                        .onGloballyPositioned { colBounds[index + 1] = it.boundsInRoot() },
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    order.filter { it.col.coerceIn(1, 3) == index + 1 }.forEach { slot ->
-                                        HomeSlotView(
-                                            id = slot.id,
-                                            editing = editing,
-                                            shake = shakeAngle,
-                                            drag = if (dragId == slot.id) dragOffset else Offset.Zero,
-                                            onBounds = { bounds[slot.id] = it },
-                                            onLongPress = {
-                                                if (!editing) {
-                                                    Haptics.longPress(view)
-                                                    editing = true
-                                                }
-                                            },
-                                            onDragStart = {
-                                                dragId = slot.id
-                                                dragOffset = Offset.Zero
-                                                dragStartCenter = bounds[slot.id]?.center ?: Offset.Zero
-                                                Haptics.grab(view)
-                                            },
-                                            onDrag = { dragOffset += it },
-                                            onDragEnd = {
-                                                val dragged = dragId
-                                                if (dragged != null) {
-                                                    val point = dragStartCenter + dragOffset
-                                                    dropTarget(dragged, point, order, bounds, colBounds)?.let { target ->
-                                                        order = moveSlot(order, dragged, target)
-                                                        saveHomeOrder(context, order)
-                                                    }
-                                                }
-                                                dragId = null
-                                                dragOffset = Offset.Zero
-                                            },
-                                            onTap = { editing = false },
-                                        ) { slotBody(slot.id) }
-                                    }
-                                    Spacer(Modifier.height(10.dp))
-                                }
-                            }
-                        }
-                    } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            order.sortedBy { it.col }.forEach { slot ->
-                                HomeSlotView(
-                                    id = slot.id,
-                                    editing = editing,
-                                    shake = shakeAngle,
-                                    drag = if (dragId == slot.id) dragOffset else Offset.Zero,
-                                    onBounds = { bounds[slot.id] = it },
-                                    onLongPress = {
-                                        if (!editing) {
-                                            Haptics.longPress(view)
-                                            editing = true
-                                        }
-                                    },
-                                    onDragStart = {
-                                        dragId = slot.id
-                                        dragOffset = Offset.Zero
-                                        dragStartCenter = bounds[slot.id]?.center ?: Offset.Zero
-                                        Haptics.grab(view)
-                                    },
-                                    onDrag = { dragOffset += it },
-                                    onDragEnd = {
-                                        val dragged = dragId
-                                        if (dragged != null) {
-                                            val point = dragStartCenter + dragOffset
-                                            dropTarget(dragged, point, order, bounds, colBounds, singleColumn = true)?.let { target ->
-                                                order = moveSlot(order, dragged, target)
-                                                saveHomeOrder(context, order)
-                                            }
-                                        }
-                                        dragId = null
-                                        dragOffset = Offset.Zero
-                                    },
-                                    onTap = { editing = false },
-                                ) { slotBody(slot.id) }
-                            }
-                        }
-                    }
+                    // 三列/单列同一套拖动排序：长按卡片进编辑态，拖动换位、跨列落点由组件判
+                    FathomReorderGrid(
+                        slots = order,
+                        editing = editing,
+                        onEditingChange = { editing = it },
+                        onSlotsChange = { next ->
+                            order = next
+                            saveHomeOrder(context, next)
+                        },
+                        columns = if (threeCol) 3 else 1,
+                    ) { id -> slotBody(id) }
                     ToolsSection(
                         tools = tools,
                         error = toolsError,
@@ -746,85 +587,6 @@ private fun HomeMessage(text: String) {
         color = FathomColors.Red,
         modifier = Modifier.fillMaxWidth().padding(horizontal = HomeEdge, vertical = 2.dp),
     )
-}
-
-/** 可排序卡片外壳：非编辑态挂长按，编辑态盖一层透明手势层（拖动换序 / 点按退出）。 */
-@Composable
-private fun HomeSlotView(
-    id: String,
-    editing: Boolean,
-    shake: State<Float>?,
-    drag: Offset,
-    onBounds: (Rect) -> Unit,
-    onLongPress: () -> Unit,
-    onDragStart: () -> Unit,
-    onDrag: (Offset) -> Unit,
-    onDragEnd: () -> Unit,
-    onTap: () -> Unit,
-    content: @Composable () -> Unit,
-) {
-    Box(
-        Modifier
-            .zIndex(if (drag != Offset.Zero) 1f else 0f)
-            .offset { IntOffset(drag.x.toInt(), drag.y.toInt()) }
-            // 抖动在图层里读：旋转逐帧变化只让这一层失效，不牵动重组
-            .graphicsLayer {
-                rotationZ = if (editing) shake?.value ?: 0f else 0f
-            }
-            .onGloballyPositioned { onBounds(it.boundsInRoot()) }
-            .pointerInput(id, editing) {
-                // 卡片内部全是可点控件，长按要在 Initial 阶段先拿到按下事件，
-                // 否则按下就被子控件消费掉了，只有卡片留白能长按。
-                if (editing) return@pointerInput
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    val longPressed = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
-                        var event = awaitPointerEvent(PointerEventPass.Initial)
-                        while (
-                            event.changes.all {
-                                it.pressed &&
-                                    (it.position - down.position).getDistance() < viewConfiguration.touchSlop
-                            }
-                        ) {
-                            event = awaitPointerEvent(PointerEventPass.Initial)
-                        }
-                        true
-                    } == null
-                    if (!longPressed) return@awaitEachGesture
-                    onLongPress()
-                    // 已经算长按，后续事件吃掉，松手别让子控件再触发一次点击
-                    var pressed = true
-                    while (pressed) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        event.changes.forEach { it.consume() }
-                        pressed = event.changes.any { it.pressed }
-                    }
-                }
-            },
-    ) {
-        content()
-        if (editing) {
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                    ) { onTap() }
-                    .pointerInput(id) {
-                        detectDragGestures(
-                            onDragStart = { onDragStart() },
-                            onDrag = { change, amount ->
-                                change.consume()
-                                onDrag(amount)
-                            },
-                            onDragEnd = onDragEnd,
-                            onDragCancel = onDragEnd,
-                        )
-                    },
-            )
-        }
-    }
 }
 
 /** 设备整体：Mac 指标 3×2 + 平板/手机行，一张卡里（旧 mac_card 与 device_group 合并）。 */

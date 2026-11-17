@@ -4,14 +4,18 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -20,7 +24,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
@@ -28,6 +31,7 @@ import com.lbzz.componentlibrary.docs.ApiDocsScreen
 import com.lbzz.componentlibrary.docs.ApiTarget
 import com.lbzz.componentlibrary.docs.DocsAddressScreen
 import com.lbzz.componentlibrary.docs.DocsApi
+import com.lbzz.componentlibrary.docs.DocsChrome
 import com.lbzz.componentlibrary.docs.DocsFont
 import com.lbzz.componentlibrary.docs.DocsFontScreen
 import com.lbzz.componentlibrary.docs.DocsSettingsScreen
@@ -38,13 +42,17 @@ import com.lbzz.componentlibrary.docs.DocSnippetState
 import com.lbzz.guard.components.FathomCatalog
 import com.lbzz.componentlibrary.docs.DocsTheme
 import com.lbzz.componentlibrary.docs.DocsUiState
+import com.lbzz.componentlibrary.docs.LocalDocsChrome
 import com.lbzz.componentlibrary.docs.MdDocScreen
+import com.lbzz.guard.components.FathomBreakpoint
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomDrawer
-import com.lbzz.guard.components.FathomDrawerFooterAlign
+import com.lbzz.guard.components.FathomDrawerHandleWidth
 import com.lbzz.guard.components.FathomDrawerItem
 import com.lbzz.guard.components.FathomDrawerSide
+import com.lbzz.guard.components.FathomDrawerToggle
 import com.lbzz.guard.components.FathomDrawerWidth
+import com.lbzz.guard.components.FathomPageLayer
 import com.lbzz.guard.components.FathomSpace
 import org.json.JSONArray
 
@@ -171,93 +179,133 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
     BackHandler(enabled = settingsOpen && !addressOpen) { settingsOpen = false }
     BackHandler(enabled = drawer && !settingsOpen) { drawer = false }
 
-    Box(modifier.fillMaxSize().background(FathomColors.Bg)) {
-        when (val now = section) {
-            DevSection.Home -> DocSearchScreen(
-                state = search,
-                base = base,
-                onMenu = { drawer = true },
-                onOpen = { hit ->
-                    // 命中组件直接进组件页（真样品 + 参数 + 用法）
-                    val entry = hit.component
-                    val api = hit.apiTarget
-                    when {
-                        entry != null -> componentName = entry.name
-                        // 接口命中进菜单里那一页接口文档，定位到这条接口（同一份正文，不截断）
-                        api != null -> {
-                            apiModule = api.module
-                            apiMethod = api.method
-                            apiPath = api.path
-                            picked = PICK_API
-                        }
-                        // 文档命中回文档页只看那一段，顶栏留「全文」
-                        hit.docId.isNotBlank() && hit.subtitle.isNotBlank() &&
-                            entries.any { it.id == hit.docId } -> {
-                            anchor = hit.subtitle
-                            sectionOnly = true
-                            picked = hit.docId
-                        }
-                        // 记忆/技能/接口/工具没有整篇可摊：只渲染命中的这一段
-                        else -> {
-                            snippet.load(hit)
-                            picked = PICK_SNIPPET
-                        }
-                    }
+    BoxWithConstraints(modifier.fillMaxSize().background(FathomColors.Bg)) {
+        // 侧栏与方寸同一套标准：平板常驻展开（docked、可收起），手机浮层、默认收起；
+        // 开合入口都是面板外沿的把手，页头不再放菜单按钮（2026-11-18 用户定）
+        val wide = maxWidth >= FathomBreakpoint.tablet
+        val drawerWidth = FathomDrawerWidth.of(maxWidth)
+        // 平板默认展开，可以收起来
+        var sidebarOpen by remember { mutableStateOf(true) }
+        val openSettings = {
+            drawer = false
+            addressOpen = false
+            settingsOpen = true
+        }
+        // 面板内容与脚栏抽一份：平板常驻栏与手机浮层共用，不写两遍
+        val drawerContent: @Composable () -> Unit = {
+            DevDrawerContent(
+                entries = entries,
+                picked = picked,
+                onPick = { key ->
+                    anchor = null
+                    sectionOnly = false
+                    componentName = null
+                    // 侧边栏进「接口」看总览；搜索定位要的下次点命中再带上
+                    apiModule = ""
+                    apiMethod = ""
+                    apiPath = ""
+                    picked = key
+                    drawer = false
                 },
             )
-
-            is DevSection.Doc -> MdDocScreen(
-                id = now.id,
-                title = now.title,
-                base = base,
-                anchor = now.anchor,
-                sectionOnly = now.sectionOnly,
-                onOpenFull = { sectionOnly = false },
-                onMenu = { drawer = true },
-            )
-
-            DevSection.Library -> ComponentLibraryApp(onMenu = { drawer = true })
-
-            is DevSection.Component -> {
-                // 组件名来自登记表，解析不到就什么都不渲染（section 决议时已拦下）
-                FathomCatalog.entry(now.name)?.let { entry ->
-                    ComponentDetailScreen(
-                        entry = entry,
-                        onBack = { componentName = null },
-                        onMenu = { drawer = true },
+        }
+        CompositionLocalProvider(
+            LocalDocsChrome provides DocsChrome(
+                // 把手替掉了页头那个菜单按钮；它悬浮在页头最左（不占列宽），正文一律从它右边开始
+                showMenu = false,
+                startInset = FathomDrawerHandleWidth + FathomSpace.sm,
+            ),
+        ) {
+            Row(Modifier.fillMaxSize()) {
+                // 平板：常驻在内容左侧，默认展开，点把手收起后这一栏完全让出来
+                if (wide) {
+                    FathomDrawer(
+                        visible = sidebarOpen,
+                        onDismiss = { sidebarOpen = false },
+                        side = FathomDrawerSide.Start,
+                        width = drawerWidth,
+                        docked = true,
+                        toggle = FathomDrawerToggle.Handle,
+                        onToggle = { sidebarOpen = !sidebarOpen },
+                        content = drawerContent,
+                        onSettings = openSettings,
                     )
                 }
-            }
-
-            DevSection.Snippet -> DocSnippetScreen(
-                state = snippet,
-                base = base,
-                onMenu = { drawer = true },
-            )
-
-            is DevSection.Api -> ApiDocsScreen(
-                base = base,
-                onMenu = { drawer = true },
-                target = now.target,
-            )
-            DevSection.Font -> DocsFontScreen(onMenu = { drawer = true })
-        }
-
-        when {
-            // 设置分两页：设置首页（地址 / 主题 / 字号）→ 接口地址页
-            addressOpen -> Box(Modifier.fillMaxSize().background(FathomColors.Bg)) {
-                DocsAddressScreen(
-                    configured = configured,
-                    effective = base,
-                    onBack = { addressOpen = false },
-                    onSaved = { value ->
-                        configured = value
-                        base = DocsApi.displayBase(context)
+                Box(Modifier.weight(1f).fillMaxHeight()) {
+            when (val now = section) {
+                DevSection.Home -> DocSearchScreen(
+                    state = search,
+                    base = base,
+                    onMenu = { drawer = true },
+                    onOpen = { hit ->
+                        // 命中组件直接进组件页（真样品 + 参数 + 用法）
+                        val entry = hit.component
+                        val api = hit.apiTarget
+                        when {
+                            entry != null -> componentName = entry.name
+                            // 接口命中进菜单里那一页接口文档，定位到这条接口（同一份正文，不截断）
+                            api != null -> {
+                                apiModule = api.module
+                                apiMethod = api.method
+                                apiPath = api.path
+                                picked = PICK_API
+                            }
+                            // 文档命中回文档页只看那一段，顶栏留「全文」
+                            hit.docId.isNotBlank() && hit.subtitle.isNotBlank() &&
+                                entries.any { it.id == hit.docId } -> {
+                                anchor = hit.subtitle
+                                sectionOnly = true
+                                picked = hit.docId
+                            }
+                            // 记忆/技能/接口/工具没有整篇可摊：只渲染命中的这一段
+                            else -> {
+                                snippet.load(hit)
+                                picked = PICK_SNIPPET
+                            }
+                        }
                     },
                 )
+
+                is DevSection.Doc -> MdDocScreen(
+                    id = now.id,
+                    title = now.title,
+                    base = base,
+                    anchor = now.anchor,
+                    sectionOnly = now.sectionOnly,
+                    onOpenFull = { sectionOnly = false },
+                    onMenu = { drawer = true },
+                )
+
+                DevSection.Library -> ComponentLibraryApp(onMenu = { drawer = true })
+
+                is DevSection.Component -> {
+                    // 组件名来自登记表，解析不到就什么都不渲染（section 决议时已拦下）
+                    FathomCatalog.entry(now.name)?.let { entry ->
+                        ComponentDetailScreen(
+                            entry = entry,
+                            onBack = { componentName = null },
+                            onMenu = { drawer = true },
+                        )
+                    }
+                }
+
+                DevSection.Snippet -> DocSnippetScreen(
+                    state = snippet,
+                    base = base,
+                    onMenu = { drawer = true },
+                )
+
+                is DevSection.Api -> ApiDocsScreen(
+                    base = base,
+                    onMenu = { drawer = true },
+                    target = now.target,
+                )
+                DevSection.Font -> DocsFontScreen(onMenu = { drawer = true })
             }
 
-            settingsOpen -> Box(Modifier.fillMaxSize().background(FathomColors.Bg)) {
+            // 设置两页都走同一套页面转场：设置页盖在内容上，地址页再盖在设置页上；
+            // 返回时逐层向右滑出，底层内容原地不动（2026-11-17 用户提「完全跳出去」）。
+            FathomPageLayer(visible = settingsOpen) {
                 DocsSettingsScreen(
                     configured = configured,
                     effective = base,
@@ -269,50 +317,33 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
                     onFont = { DocsUiState.setFont(context, it) },
                 )
             }
-        }
-
-        // 侧边栏：与方寸 App 同一套 FathomDrawer——宽度走 FathomDrawerWidth，
-        // 最下方整条脚栏（含内边距）都是「设置」的点击区，footer 里只摆图标
-        FathomDrawer(
-            visible = drawer,
-            onDismiss = { drawer = false },
-            side = FathomDrawerSide.Start,
-            width = FathomDrawerWidth.of(LocalConfiguration.current.screenWidthDp.dp),
-            footerAlign = FathomDrawerFooterAlign.Center,
-            onFooterClick = {
-                drawer = false
-                addressOpen = false
-                settingsOpen = true
-            },
-            content = {
-                DevDrawerContent(
-                    entries = entries,
-                    picked = picked,
-                    onPick = { key ->
-                        anchor = null
-                        sectionOnly = false
-                        componentName = null
-                        // 侧边栏进「接口」看总览；搜索定位要的下次点命中再带上
-                        apiModule = ""
-                        apiMethod = ""
-                        apiPath = ""
-                        picked = key
-                        drawer = false
+            FathomPageLayer(visible = addressOpen) {
+                DocsAddressScreen(
+                    configured = configured,
+                    effective = base,
+                    onBack = { addressOpen = false },
+                    onSaved = { value ->
+                        configured = value
+                        base = DocsApi.displayBase(context)
                     },
                 )
-            },
-            footer = {
-                // 点击区在整条脚栏上（FathomDrawer.onFooterClick），这里只摆图标
-                Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_settings),
-                        contentDescription = "设置",
-                        tint = FathomColors.FgSoft,
-                        modifier = Modifier.size(18.dp),
+            }
+                }
+                // 手机：浮层抽屉，默认收起；入口与平板同一套把手
+                if (!wide) {
+                    FathomDrawer(
+                        visible = drawer,
+                        onDismiss = { drawer = false },
+                        side = FathomDrawerSide.Start,
+                        width = drawerWidth,
+                        toggle = FathomDrawerToggle.Handle,
+                        onToggle = { drawer = !drawer },
+                        content = drawerContent,
+                        onSettings = openSettings,
                     )
                 }
-            },
-        )
+            }
+        }
     }
 }
 

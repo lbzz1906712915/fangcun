@@ -176,14 +176,20 @@ internal fun DocSearchScreen(
         ) {
             Spacer(Modifier.height(FathomSpace.sm))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                FathomIconButton(
-                    icon = painterResource(R.drawable.ic_menu),
-                    contentDescription = "打开侧边栏",
-                    onClick = onMenu,
-                    size = FathomButtonSize.Small,
-                    shape = FathomButtonShape.Square,
-                )
-                Spacer(Modifier.width(FathomSpace.sm))
+                val chrome = LocalDocsChrome.current
+                if (chrome.showMenu) {
+                    FathomIconButton(
+                        icon = painterResource(R.drawable.ic_menu),
+                        contentDescription = "打开侧边栏",
+                        onClick = onMenu,
+                        size = FathomButtonSize.Small,
+                        shape = FathomButtonShape.Square,
+                    )
+                    Spacer(Modifier.width(FathomSpace.sm))
+                } else if (chrome.startInset > 0.dp) {
+                    // 手机档：把手浮在页头最左，搜索框从它右边开始
+                    Spacer(Modifier.width(chrome.startInset))
+                }
                 DocsSearchField(
                     query = state.query,
                     onQuery = { state.query = it },

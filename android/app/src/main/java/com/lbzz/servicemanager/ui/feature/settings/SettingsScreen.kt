@@ -39,6 +39,7 @@ import com.lbzz.guard.components.FathomCard
 import com.lbzz.guard.components.FathomNoticeHost
 import com.lbzz.guard.components.FathomNoticeState
 import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomFontSizeRow
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSlider
 import com.lbzz.guard.components.FathomSpace
@@ -49,15 +50,9 @@ import com.lbzz.servicemanager.ui.shell.GuardSettings
 import com.lbzz.servicemanager.ui.shell.ThemeMode
 import com.lbzz.servicemanager.update.UpdateCenter
 import com.lbzz.servicemanager.update.UpdateState
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** 字体档位为连续滑条，按 5% 取整：拖到哪算哪，但不留 113% 这种没意义的刻度。 */
-private fun quantizeFontScale(value: Float): Float {
-    val step = 0.05f
-    val snapped = (value / step).roundToInt() * step
-    return snapped.coerceIn(GuardSettings.MIN_FONT_SCALE, GuardSettings.MAX_FONT_SCALE)
-}
+/** 字体档位走组件库的 FathomFontSizeRow（四档刻度），这里只管提交与重建。 */
 
 /**
  * 设置页（抽屉底部的「设置」进入）。
@@ -77,11 +72,9 @@ fun SettingsScreen(
     val scale = GuardSettings.fontScale
     val theme = GuardSettings.themeMode
     val context = LocalContext.current
-    // 拖动中的预览值；null 表示没在拖，显示已落盘的字号
-    var preview by remember { mutableStateOf<Float?>(null) }
     // 字号是资源级配置，只能重建 Activity 才生效；重建后外壳会把用户送回这一页。
     fun pick(value: Float) {
-        if (abs(scale - value) < 0.01f) return
+        if (value == scale) return
         GuardSettings.updateFontScale(value)
         GuardSettings.requestReopenSettings()
         context.findActivity()?.recreate()
@@ -112,36 +105,9 @@ fun SettingsScreen(
                             .height(1.dp)
                             .background(FathomColors.Border),
                     )
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md),
-                    ) {
-                        val shown = preview ?: scale
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                "字体大小",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = FathomColors.White,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                "${(shown * 100).roundToInt()}%",
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = FathomColors.AccentHi,
-                            )
-                        }
-                        FathomSlider(
-                            value = shown,
-                            onValueChange = { preview = quantizeFontScale(it) },
-                            valueRange = GuardSettings.MIN_FONT_SCALE..GuardSettings.MAX_FONT_SCALE,
-                            onValueChangeFinished = {
-                                val committed = preview
-                                preview = null
-                                if (committed != null) pick(committed)
-                            },
-                        )
-                    }
+                    // 字号四档（小/标准/大/特大）走组件库那一行：刻度全 App 一份，
+                    // 拖动只改预览，松手才提交并重建（2026-11-17 用户要求几个 App 对齐）
+                    FathomFontSizeRow(value = scale, onCommit = ::pick)
                     Box(
                         Modifier
                             .fillMaxWidth()

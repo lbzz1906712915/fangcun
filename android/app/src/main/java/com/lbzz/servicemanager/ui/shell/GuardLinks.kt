@@ -35,8 +35,34 @@ fun openLink(context: Context, nav: GuardNavState, url: String) {
     }
 
     if (raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true)) {
-        // 没有浏览器可用时不要崩：链接点不开只是这一步失败，聊天页继续能用
-        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(raw))) }
+        openInBrowser(context, raw)
+    }
+}
+
+/**
+ * 站外链接一律开在「浏览器」App 自己的任务里。
+ *
+ * 两条硬要求（2026-11-17 用户报「浏览器跟方寸合并到一个应用里、切不回来」）：
+ * - **指定包名 `com.lbzz.browser`**：方寸自己也声明了 `VIEW` + `http/https`
+ *   （承接下载链接那一路），不点名就会弹「打开方式」，还可能落回方寸自己的下载条；
+ * - **带 `FLAG_ACTIVITY_NEW_TASK`**：不带它，浏览器会挂进方寸的任务栈，最近任务只剩一张卡，
+ *   看起来就是两个 App 合并了。浏览器有自己的 taskAffinity，NEW_TASK 落成独立任务；
+ *   再点链接复用同一个任务、不叠新的。
+ * 没装浏览器时退回任意能开链接的应用（带 `CATEGORY_BROWSABLE`，同样不会再落回方寸）。
+ */
+fun openInBrowser(context: Context, url: String) {
+    val uri = Uri.parse(url)
+    val named = Intent(Intent.ACTION_VIEW, uri)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        .setPackage("com.lbzz.browser")
+    // 没有浏览器可用时不要崩：链接点不开只是这一步失败，页面继续能用
+    if (runCatching { context.startActivity(named) }.isSuccess) return
+    runCatching {
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW, uri)
+                .addCategory(Intent.CATEGORY_BROWSABLE)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
     }
 }
 

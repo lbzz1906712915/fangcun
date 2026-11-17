@@ -43,6 +43,7 @@ import com.lbzz.guard.components.FathomButtonSize
 import com.lbzz.guard.components.FathomButtonTone
 import com.lbzz.guard.components.FathomCard
 import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomFontSizeRow
 import com.lbzz.guard.components.FathomFonts
 import com.lbzz.guard.components.FathomIconButton
 import com.lbzz.guard.components.FathomRadius
@@ -86,11 +87,10 @@ fun DocsSettingsScreen(
             )
         }
         SettingGroup(title = "字体大小") {
-            ChoicePills(
-                options = DocsFont.entries,
-                selected = font,
-                label = { it.label },
-                onSelect = onFont,
+            // 与方寸、浏览器同一行组件：四档刻度，拖动只改预览，松手才落生效
+            FathomFontSizeRow(
+                value = font.scale,
+                onCommit = { scale -> onFont(DocsFont.entries.first { it.scale == scale }) },
             )
         }
         Text(
@@ -225,10 +225,11 @@ private fun SettingsScaffold(
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
     Column(modifier.fillMaxSize()) {
+        val chrome = LocalDocsChrome.current
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(start = FathomSpace.sm, top = FathomSpace.sm, end = FathomSpace.pageEdge, bottom = FathomSpace.xs),
+                .padding(start = FathomSpace.sm + chrome.startInset, top = FathomSpace.sm, end = FathomSpace.pageEdge, bottom = FathomSpace.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             FathomIconButton(

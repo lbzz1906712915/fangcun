@@ -1,6 +1,7 @@
 package com.lbzz.guard.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -14,12 +15,20 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -32,6 +41,12 @@ import androidx.compose.ui.text.style.TextOverflow
  * - 过程只显示"动作名 + 一句话目标"，进行中摆点阵球，完成只留一个小圆点；
  * - 输入栏是胶囊输入 + 一个主按钮，忙碌时该按钮变"打断"，不做双按钮并排。
  */
+
+/** 输入框最多显示行数：再多就在框内自己滚，顶部渐隐提示上面还有内容。 */
+private const val COMPOSER_MAX_LINES = 2
+
+/** 输入框渐隐浓度：面积小，满浓度像一块脏斑，统一压到约六成。 */
+private const val COMPOSER_FADE_STRENGTH = 0.55f
 
 /** 一条对话内容：mine=true 走实底气泡，false 平铺正文。 */
 @Composable
@@ -122,31 +137,62 @@ fun Composer(
     modifier: Modifier = Modifier,
     placeholder: String = "发消息…",
 ) {
+    // 输入框用带 scrollState 的 BasicTextField：滚动位置是真实的，
+    // 上面/下面是否还有内容直接看 scrollState，不再靠光标位置猜。
+    val state = rememberTextFieldState(text)
+    val scroll = rememberScrollState()
+    LaunchedEffect(text) {
+        if (state.text.toString() != text) state.setTextAndPlaceCursorAtEnd(text)
+    }
+    LaunchedEffect(state) {
+        snapshotFlow { state.text.toString() }.collect { if (it != text) onText(it) }
+    }
     Row(
         modifier.fillMaxWidth().padding(horizontal = FathomSpace.pageEdge, vertical = FathomSpace.md),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // 渐隐带只压文字区（padding 以内），否则会盖到胶囊边和底色上
         Box(
             Modifier
                 .weight(1f)
+                .clip(RoundedCornerShape(FathomRadius.pill))
                 .background(FathomColors.Card, RoundedCornerShape(FathomRadius.pill))
                 .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.lg),
         ) {
-            if (text.isEmpty()) {
-                Text(
-                    placeholder,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = FathomColors.MutedDim,
+            val textStyle = MaterialTheme.typography.bodyMedium
+            Box(
+                Modifier.fathomOverflowFade(
+                    // 滚到顶就没有上方内容，滚到底就没有下方内容——两侧各归各的
+                    moreAbove = scroll.value > 0,
+                    moreBelow = scroll.value < scroll.maxValue,
+                    color = FathomColors.Card,
+                    fadeHeight = FathomSpace.xl,
+                    // 输入框面积小，满浓度会像一块脏斑：统一压到约六成
+                    strength = COMPOSER_FADE_STRENGTH,
+                ),
+            ) {
+                if (state.text.isEmpty()) {
+                    Text(
+                        placeholder,
+                        style = textStyle,
+                        color = FathomColors.MutedDim,
+                    )
+                }
+                BasicTextField(
+                    state = state,
+                    textStyle = textStyle.copy(color = FathomColors.White),
+                    cursorBrush = SolidColor(FathomColors.Accent),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    onKeyboardAction = { onSend() },
+                    // 最多两行：再多就在框内自己滚，输入区不跟着一直长高、把消息流挤没
+                    lineLimits = TextFieldLineLimits.MultiLine(
+                        minHeightInLines = 1,
+                        maxHeightInLines = COMPOSER_MAX_LINES,
+                    ),
+                    scrollState = scroll,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
-            BasicTextField(
-                value = text,
-                onValueChange = onText,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(color = FathomColors.White),
-                cursorBrush = SolidColor(FathomColors.Accent),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                modifier = Modifier.fillMaxWidth(),
-            )
         }
         Spacer(Modifier.width(FathomSpace.md))
         if (busy) {

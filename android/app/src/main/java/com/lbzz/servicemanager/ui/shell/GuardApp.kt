@@ -4,6 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -16,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import com.lbzz.guard.components.FathomBreakpoint
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomDrawerWidth
 import com.lbzz.servicemanager.ui.feature.chat.ChatScreen
@@ -60,36 +63,72 @@ fun GuardApp(modifier: Modifier = Modifier) {
             ChatAgenda.openRequest = id
             scope.launch { pager.animateScrollToPage(0) }
         }
+        // 平板常驻栏默认展开，可以收起（与手机同一套把手，2026-11-17 用户定）
+        var sidebarOpen by remember { mutableStateOf(true) }
         BoxWithConstraints(modifier.fillMaxSize().background(FathomColors.Bg)) {
+            // 一张纸、左右两个模块：页 0 ＝ 聊天（左侧自带会话侧栏），页 1 ＝ 工具（没有侧栏）。
+            // 侧栏必须挂在聊天这一页里面，跟着这页一起滑走；挂到外面的话滑到工具页它还会浮着。
+            val wide = maxWidth >= FathomBreakpoint.tablet
+            // 组件库唯一口径：手机 160dp、平板 200dp
+            val drawerWidth = FathomDrawerWidth.of(maxWidth)
+            // 滑到工具页就顺手把抽屉收起：那页没有入口，开着回来时会突然弹出一层
+            LaunchedEffect(pager.currentPage) {
+                if (pager.currentPage != 0) drawer = false
+            }
             HorizontalPager(
                 state = pager,
                 modifier = Modifier.fillMaxSize(),
                 beyondViewportPageCount = 1,
             ) { index ->
-                Box(Modifier.fillMaxSize()) {
-                    when (index) {
-                        0 -> ChatScreen(onOpenDrawer = { drawer = true })
-                        // 子页面跟首页同一页：滑到聊天页时整块滑走但留在组合里，滑回来原样还原
-                        1 -> {
-                            HomeScreen(active = pager.currentPage == 1)
-                            GuardNavHost(nav)
+                when (index) {
+                    // 聊天模块：左边一栏会话侧栏（平板常驻、手机是抽屉），右边聊天正文
+                    0 -> Box(Modifier.fillMaxSize()) {
+                        Row(Modifier.fillMaxSize()) {
+                            if (wide) {
+                                SessionSidebar(
+                                    width = drawerWidth,
+                                    expanded = sidebarOpen,
+                                    onToggle = { sidebarOpen = !sidebarOpen },
+                                    onOpen = ::openFromDrawer,
+                                    onSettings = { nav.push(Route("settings", "设置")) },
+                                )
+                            }
+                            Box(Modifier.weight(1f).fillMaxHeight()) {
+                                ChatScreen(
+                                    onOpenDrawer = { drawer = true },
+                                    // 开合入口统一成侧栏外沿的把手（FathomDrawerToggle.Handle），
+                                    // 页头不再放抽屉按钮。把手是悬浮层、不占列宽，所以两端顶栏
+                                    // 都要给它让位（收起后它也压在正文最左侧）
+                                    showDrawerButton = false,
+                                    handleInset = true,
+                                )
+                                // 手机档的会话抽屉：平板已由常驻栏顶上，不再需要。
+                                // 放在聊天页里面，滑到工具页时跟这一页一起滑走。
+                                if (!wide) {
+                                    SessionDrawer(
+                                        visible = drawer,
+                                        width = drawerWidth,
+                                        onDismiss = { drawer = false },
+                                        onToggle = { drawer = !drawer },
+                                        onOpen = ::openFromDrawer,
+                                        onSettings = {
+                                            drawer = false
+                                            nav.push(Route("settings", "设置"))
+                                        },
+                                    )
+                                }
+                            }
                         }
+                    }
+                    // 工具模块：整页宽度，没有侧栏；子页面跟这一页同住，滑走时整块跟走。
+                    // 必须包一层 Box：一页只能有一个根节点。直接并列两个时 Pager 会把它们当成两页，
+                    // 页序号整体错位，压进来的子页面被摆到视口外——表现就是所有工具都点不进去。
+                    1 -> Box(Modifier.fillMaxSize()) {
+                        HomeScreen(active = pager.currentPage == 1)
+                        GuardNavHost(nav)
                     }
                 }
             }
-            // 抽屉盖在两页之上共用：聊天页、工具页左上角同一个入口
-            SessionDrawer(
-                visible = drawer,
-                // 会话标题一行放不下（34% 屏宽只够半句），走宽一档：手机 45%、平板 344dp
-                width = FathomDrawerWidth.of(maxWidth, wide = true),
-                onDismiss = { drawer = false },
-                onOpen = ::openFromDrawer,
-                onNewChat = { openFromDrawer("") },
-                onSettings = {
-                    drawer = false
-                    nav.push(Route("settings", "设置"))
-                },
-            )
         }
 
         // 站外入口（分享/通知/文件器）先登记路由，外壳起来后再压栈：入口不认识页面栈结构
@@ -104,6 +143,11 @@ fun GuardApp(modifier: Modifier = Modifier) {
                 }
                 delay(120)
             }
+        }
+
+        // 别的 App 点链接选方寸进来：下载条挂在聊天页底部，所以先把人送到第 1 页
+        LaunchedEffect(LinkDownload.pending) {
+            if (LinkDownload.pending != null && pager.currentPage != 0) pager.animateScrollToPage(0)
         }
 
         // 子页面属于首页那一侧：从聊天页压进来要先滑出首页，否则页面看不见；

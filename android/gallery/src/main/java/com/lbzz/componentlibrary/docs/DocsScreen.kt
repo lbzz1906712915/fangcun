@@ -47,9 +47,11 @@ import com.lbzz.guard.components.FathomCard
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomDrawer
 import com.lbzz.guard.components.FathomDrawerSide
+import com.lbzz.guard.components.FathomDrawerWidth
 import com.lbzz.guard.components.FathomFonts
 import com.lbzz.guard.components.FathomIconButton
 import com.lbzz.guard.components.FathomPullRefresh
+import com.lbzz.guard.components.FathomSideNav
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.FathomButtonShape
@@ -204,7 +206,7 @@ internal fun ApiDocsScreen(
                         visible = phoneNav,
                         onDismiss = { phoneNav = false },
                         side = FathomDrawerSide.End,
-                        width = (LocalConfiguration.current.screenWidthDp * 0.62f).dp.coerceAtMost(280.dp),
+                        width = FathomDrawerWidth.of(LocalConfiguration.current.screenWidthDp.dp),
                         content = {
                             ApiNavPane(
                                 modules = modules,
@@ -225,8 +227,10 @@ internal fun ApiDocsScreen(
                     )
                 }
             } else {
-                Row(Modifier.fillMaxSize()) {
-                    Box(Modifier.width(ApiNavWidth).fillMaxHeight()) {
+                FathomSideNav(
+                    side = FathomDrawerSide.End,
+                    width = ApiNavWidth,
+                    nav = {
                         ApiNavPane(
                             modules = modules,
                             error = error,
@@ -241,10 +245,9 @@ internal fun ApiDocsScreen(
                                 openModules = openModules + module
                             },
                         )
-                    }
-                    Box(Modifier.width(1.dp).fillMaxHeight().background(FathomColors.Border))
-                    Box(Modifier.weight(1f).fillMaxHeight()) { article() }
-                }
+                    },
+                    content = { Box(Modifier.fillMaxSize()) { article() } },
+                )
             }
 
             calls?.let { route -> ApiCallsDialog(route) { calls = null } }

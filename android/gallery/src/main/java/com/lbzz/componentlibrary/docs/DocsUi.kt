@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.font.FontFamily
+import com.lbzz.guard.components.FathomFontScale
 import com.lbzz.guard.components.FathomFonts
 
 /**
@@ -23,11 +24,15 @@ enum class DocsTheme(val key: String, val label: String) {
     }
 }
 
+/**
+ * 字体四档：小 / 标准 / 大 / 特大。倍率与标签都取自组件库的 [FathomFontScale]，
+ * 与方寸设置页、浏览器设置页共用同一份刻度，不在 App 里各写一套百分比。
+ */
 enum class DocsFont(val key: String, val label: String, val scale: Float) {
-    Small("small", "小", 0.9f),
-    Normal("normal", "标准", 1f),
-    Large("large", "大", 1.15f),
-    XLarge("xlarge", "特大", 1.3f);
+    Small("small", FathomFontScale.steps[0].label, FathomFontScale.steps[0].scale),
+    Normal("normal", FathomFontScale.steps[1].label, FathomFontScale.steps[1].scale),
+    Large("large", FathomFontScale.steps[2].label, FathomFontScale.steps[2].scale),
+    XLarge("xlarge", FathomFontScale.steps[3].label, FathomFontScale.steps[3].scale);
 
     companion object {
         fun of(key: String?): DocsFont = entries.firstOrNull { it.key == key } ?: Normal

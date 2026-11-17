@@ -27,6 +27,7 @@ import com.lbzz.servicemanager.ui.data.GuardApi
 import com.lbzz.servicemanager.ui.shell.GuardApp
 import com.lbzz.servicemanager.ui.shell.GuardLaunch
 import com.lbzz.servicemanager.ui.shell.GuardSettings
+import com.lbzz.servicemanager.ui.shell.LinkDownload
 import com.lbzz.servicemanager.update.UpdateCenter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -90,15 +91,15 @@ class GuardComposeActivity : ComponentActivity() {
                 }
             }
         }
-        // 只认冷启动以外的分享流；Activity 重建时系统会重放同一个 Intent，分享处理里已按
-        // 冷启动判定过滤（见 handleIntent 注释）。
-        handleIntent(intent)
+        // 冷启动才认外链：Activity 重建（旋转/换字号）系统会重放同一个 Intent，
+        // 再挂一次「下载到电脑」会把用户刚关掉的条又拉回来。
+        handleIntent(intent, linkEntry = savedInstanceState == null)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleIntent(intent)
+        handleIntent(intent, linkEntry = true)
     }
 
     override fun onResume() {
@@ -124,14 +125,23 @@ class GuardComposeActivity : ComponentActivity() {
     /**
      * 站外入口分派。
      *
-     * 浏览页 2026-11-17 已搬到独立的「浏览器」App，方寸不再声明浏览器身份，
-     * http(s) 链接不再抢：一律交给系统默认浏览器。
+     * 浏览页 2026-11-17 已搬到独立的「浏览器」App，方寸不再当浏览器：普通链接照旧交给
+     * 系统默认浏览器；方寸只接「别的 App 点链接 → 打开方式里选方寸」这一路，
+     * 进来后在聊天页底部给一条「下载到电脑」，把文件抓到电脑 ~/AI/.tmp/。
+     *
+     * @param linkEntry 这条链接认不认：`false` = Activity 重建时系统重放的 Intent，不重复挂条。
      */
-    private fun handleIntent(intent: Intent?) {
+    private fun handleIntent(intent: Intent?, linkEntry: Boolean) {
         if (intent == null) return
         when (intent.action) {
             Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> {
                 handleShare(intent)
+                return
+            }
+            Intent.ACTION_VIEW -> {
+                val uri = intent.data
+                val scheme = uri?.scheme?.lowercase()
+                if (linkEntry && (scheme == "http" || scheme == "https")) LinkDownload.offer(uri.toString())
                 return
             }
         }

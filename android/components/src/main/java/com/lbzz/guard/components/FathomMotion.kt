@@ -50,6 +50,9 @@ object Motion {
     /** 页面进退场：横向位移 + 淡入，时长与内容弹簧对齐。 */
     const val PAGE_MS = 260
 
+    /** 页面退场略快一档：返回时不该让人等满进场时长。 */
+    const val PAGE_EXIT_MS = 220
+
     /** 一次手势里，按下到判定的位移阈值（与旧 View 层 SWIPE_CLICK_BLOCK_MS 同一口径）。 */
     const val SWIPE_CLICK_BLOCK_MS = 350L
 

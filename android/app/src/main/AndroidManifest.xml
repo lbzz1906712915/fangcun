@@ -33,6 +33,16 @@
             </intent-filter>
             <!-- 浏览页 2026-11-17 已独立成「浏览器」App，方寸不再声明浏览器身份
                  （VIEW http/https、MAIN + APP_BROWSER），站外链接交给系统默认浏览器。 -->
+            <!-- 承接下载链接（2026-11-17 用户定）：别的 App 点链接时，「打开方式」里能选到
+                 方寸，进来后在聊天页底部给一条「下载到电脑」，把文件抓到电脑 ~/AI/.tmp/。
+                 故意不声明 BROWSABLE：带 BROWSABLE 会被系统当成浏览器候选，
+                 「默认浏览器」里就会列出方寸；默认浏览器保持「浏览器」App 不变。 -->
+            <intent-filter android:label="方寸·下载到电脑">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+            </intent-filter>
             <!-- 系统文件器/图库"分享到 AI"：收 Android 标准分享流（单文件 EXTRA_STREAM、
                  多选 EXTRA_STREAM 列表），收到手里的文件经守护上传到电脑 ~/AI/.tmp/。
                  分享面板里这一项显示 intent-filter 的 label，App 本体叫"方寸"容易认错，

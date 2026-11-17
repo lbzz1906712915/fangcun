@@ -43,8 +43,10 @@ import com.lbzz.guard.components.FathomButtonSize
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomDrawer
 import com.lbzz.guard.components.FathomDrawerSide
+import com.lbzz.guard.components.FathomDrawerWidth
 import com.lbzz.guard.components.FathomIconButton
 import com.lbzz.guard.components.FathomPullRefresh
+import com.lbzz.guard.components.FathomSideNav
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.LoadingBlock
 import kotlinx.coroutines.delay
@@ -168,17 +170,8 @@ fun MdDocScreen(
             )
 
             Box(Modifier.fillMaxWidth().weight(1f)) {
-                Row(Modifier.fillMaxSize()) {
-                    // 平板：目录常驻左栏，正文居中限宽
-                    if (!compact && headings.isNotEmpty()) {
-                        DocTocPane(
-                            headings = headings,
-                            onJump = { jump(it) },
-                            modifier = Modifier.width(220.dp).fillMaxHeight(),
-                        )
-                        Box(Modifier.width(1.dp).fillMaxHeight().background(FathomColors.Border))
-                    }
-                    Box(Modifier.weight(1f).fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                val article: @Composable () -> Unit = {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                         when {
                             text != null -> Column(
                                 Modifier
@@ -209,6 +202,23 @@ fun MdDocScreen(
                         }
                     }
                 }
+                // 平板：目录常驻右栏（组件默认在左，这页要右侧），正文居中限宽
+                if (!compact && headings.isNotEmpty()) {
+                    FathomSideNav(
+                        side = FathomDrawerSide.End,
+                        width = 220.dp,
+                        nav = {
+                            DocTocPane(
+                                headings = headings,
+                                onJump = { jump(it) },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        },
+                        content = article,
+                    )
+                } else {
+                    article()
+                }
 
                 // 手机：右上角目录改成右侧边栏（与左侧 App 侧边栏同一套 FathomDrawer）
                 if (compact) {
@@ -216,7 +226,7 @@ fun MdDocScreen(
                         visible = tocOpen && headings.isNotEmpty(),
                         onDismiss = { tocOpen = false },
                         side = FathomDrawerSide.End,
-                        width = (LocalConfiguration.current.screenWidthDp * 0.62f).dp.coerceAtMost(280.dp),
+                        width = FathomDrawerWidth.of(LocalConfiguration.current.screenWidthDp.dp),
                         content = {
                             DocTocPane(
                                 headings = headings,
@@ -249,7 +259,8 @@ private fun DocTocPane(
         items(headings) { heading ->
             Text(
                 text = heading,
-                style = MaterialTheme.typography.labelSmall.copy(
+                // 与正文同字号（DocArticle 正文本就是 bodyMedium），目录读起来才像正文的索引
+                style = MaterialTheme.typography.bodyMedium.copy(
                     fontWeight = if (heading.startsWith("# ")) FontWeight.SemiBold else FontWeight.Normal,
                 ),
                 color = FathomColors.Muted,

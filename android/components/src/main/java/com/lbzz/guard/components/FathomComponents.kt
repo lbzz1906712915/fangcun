@@ -449,6 +449,7 @@ fun FathomBar(progress: Float, modifier: Modifier = Modifier) {
  *
  * 拖动过程只回报值、不提交；需要"松手才生效"的页面在 [onValueChangeFinished] 里提交
  * （字号要重建 Activity，边拖边重建会中断手势）。轨道与滑块颜色统一取自 FathomColors。
+ * [steps] 大于 0 时是刻度滑条（档位数 = steps + 2），四档字号就是 steps = 2。
  */
 @Composable
 fun FathomSlider(
@@ -456,6 +457,7 @@ fun FathomSlider(
     onValueChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    steps: Int = 0,
     onValueChangeFinished: (() -> Unit)? = null,
 ) {
     Slider(
@@ -463,6 +465,7 @@ fun FathomSlider(
         onValueChange = onValueChange,
         modifier = modifier.fillMaxWidth(),
         valueRange = valueRange,
+        steps = steps,
         onValueChangeFinished = onValueChangeFinished,
         colors = SliderDefaults.colors(
             thumbColor = FathomColors.AccentHi,

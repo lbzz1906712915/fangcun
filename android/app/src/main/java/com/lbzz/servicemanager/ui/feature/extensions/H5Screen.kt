@@ -2,13 +2,11 @@ package com.lbzz.servicemanager.ui.feature.extensions
 
 import android.Manifest
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
-import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
@@ -82,6 +80,7 @@ import com.lbzz.servicemanager.FrameEncoder
 import com.lbzz.servicemanager.H5ToolService
 import com.lbzz.servicemanager.R
 import com.lbzz.servicemanager.ui.components.GuardSubPage
+import com.lbzz.servicemanager.ui.shell.openInBrowser
 import com.lbzz.servicemanager.ui.components.SubPageHint
 import kotlinx.coroutines.delay
 import org.json.JSONObject
@@ -254,8 +253,9 @@ private fun H5Container(
                                 val url = request?.url?.toString() ?: return true
                                 // 插件内部跳转（含 #hash 路由）留在本页
                                 if (url.startsWith(base)) return false
-                                // 站外链接不留在插件页里；Compose 侧没有内置浏览器回调，交系统浏览器
-                                runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                                // 站外链接不留在插件页里；Compose 侧没有内置浏览器回调，交给「浏览器」App
+                                // （openInBrowser 会开成它自己的任务，不挂进方寸、也不弹选择框）
+                                openInBrowser(ctx, url)
                                 return true
                             }
 
