@@ -1,5 +1,6 @@
 package com.lbzz.servicemanager.ui.shell
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -8,6 +9,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -23,8 +25,6 @@ import com.lbzz.servicemanager.ui.data.GuardApi
 import com.lbzz.servicemanager.ui.data.GuardTool
 import com.lbzz.servicemanager.ui.data.parseTools
 import com.lbzz.servicemanager.ui.feature.audio.ScriptAudioScreen
-import com.lbzz.servicemanager.ui.feature.extensions.ExtensionsScreen
-import com.lbzz.servicemanager.ui.feature.extensions.H5Screen
 import com.lbzz.servicemanager.ui.feature.files.FilesScreen
 import com.lbzz.servicemanager.ui.feature.logs.LogsScreen
 import com.lbzz.servicemanager.ui.feature.mac.MacProcessesScreen
@@ -40,7 +40,8 @@ import com.lbzz.servicemanager.ui.feature.tunnel.TunnelScreen
 /**
  * 子页面路由表（Compose 侧唯一一份）。
  *
- * 契约：子页面浮在「聊天 / 首页」两页之上，栈不拆、返回一层层退。
+ * 契约：子页面浮在「聊天 / 首页」两页之上，一般返回一层层退；
+ * 预览类页面（阅读页）例外——同类只留一层，返回直接回工具主页，见 [GuardNavState.push]。
  * 页面按 id 寻址，id 与 `/api/v1/tools` 的工具 id 对齐；新增页面只需 [GuardScreenHost]
  * 加一行分支，App 其余部分不认识具体页面。
  */
@@ -58,6 +59,9 @@ data class Route(
     val external: Boolean = false,
 )
 
+/** 阅读页路由前缀：`reader:<绝对路径>`。 */
+const val ReaderRoutePrefix = "reader:"
+
 /** 子页面栈：只存路由，渲染由 [GuardScreenHost] 决定；不缓存页面实例（Compose 自己会记住状态）。 */
 class GuardNavState {
     var stack by mutableStateOf<List<Route>>(emptyList())
@@ -67,7 +71,11 @@ class GuardNavState {
 
     fun push(route: Route) {
         if (stack.lastOrNull() == route) return
-        stack = stack + route
+        // 预览页只留一层（2026-11-18 用户定）：在一份文档里点开另一份，直接顶掉旧页。
+        // 叠起来既要点好几次返回，旧的 WebView/播放器/PDF 也白占内存。
+        val replacingPreview = route.id.startsWith(ReaderRoutePrefix) &&
+            stack.lastOrNull()?.id?.startsWith(ReaderRoutePrefix) == true
+        stack = if (replacingPreview) stack.dropLast(1) + route else stack + route
     }
 
     /** 返回一层；栈已空返回 false（交给系统退出）。 */
@@ -103,7 +111,11 @@ fun GuardNavHost(nav: GuardNavState, modifier: Modifier = Modifier) {
     LaunchedEffect(top) { if (top != null) kept = top }
     val route = top ?: kept
     FathomPageLayer(visible = top != null, modifier = modifier) {
-        if (route != null) GuardScreenHost(route, onBack = { nav.pop() })
+        if (route != null) {
+            // 按路由 id 建键：换页就是换一棵子组合树，旧页的 WebView / MediaPlayer / 图片
+            // 随组合一起销毁，不会因为"同一个调用点"被复用下来（2026-11-18 用户定）。
+            key(route.id) { GuardScreenHost(route, onBack = { nav.pop() }) }
+        }
     }
 }
 
@@ -125,24 +137,21 @@ private fun GuardScreenHost(route: Route, onBack: () -> Unit) {
         route.id == "balance" -> BalanceScreen(onBack = onBack)
         route.id == "schedule" -> ScheduleScreen(onBack = onBack)
         route.id == "tunnel" -> TunnelScreen(onBack = onBack)
-        route.id == "extensions" -> ExtensionsScreen(
-            onOpenTool = { _, name, h5 -> nav.push(Route("h5:$h5", name)) },
-            onBack = onBack,
-        )
         route.id == "pomodoro" -> PomodoroScreen(onBack = onBack)
         route.id == "script_audio" -> ScriptAudioScreen(onBack = onBack)
         route.id == "settings" -> SettingsScreen(onBack = onBack)
 
         // ---- 带参数页面 ----
-        route.id.startsWith("h5:") -> H5Screen(
-            toolName = route.title,
-            h5Path = route.id.substringAfter("h5:"),
-            onBack = onBack,
-        )
-        route.id.startsWith("reader:") -> ReaderScreen(
-            path = route.id.removePrefix("reader:"),
-            onBack = onBack,
-        )
+        // 阅读页不参与嵌套（2026-11-18 用户定）：它是从文件清单点进来的一层，
+        // 返回就直接回工具主页，不管之前从哪一路进来；系统返回键同口径，
+        // 否则按钮回主页、返回键退一层，两层行为对不上。
+        route.id.startsWith(ReaderRoutePrefix) -> {
+            BackHandler { nav.clearAll() }
+            ReaderScreen(
+                path = route.id.removePrefix(ReaderRoutePrefix),
+                onBack = { nav.clearAll() },
+            )
+        }
         route.id.startsWith("logs:") -> LogsRoute(route, onBack)
 
         // ---- 服务端工具：表单 + 执行结果（参数由 /api/v1/tools 声明） ----
@@ -195,12 +204,6 @@ private fun ToolRoute(route: Route, onBack: () -> Unit) {
     val t = tool
     val endpoint = t?.endpoint
     when {
-        // 清单里这一条是扩展工具（h5）：宫格点进来直接开 H5 容器，不进表单页
-        t != null && t.h5.isNotBlank() -> H5Screen(
-            toolName = t.name,
-            h5Path = t.h5,
-            onBack = onBack,
-        )
         // 清单里这一条是 App 页面入口（client 指向路由 id）：交给那页自己画
         t != null && t.client.isNotBlank() && t.client != id ->
             GuardScreenHost(Route(t.client, t.name), onBack)

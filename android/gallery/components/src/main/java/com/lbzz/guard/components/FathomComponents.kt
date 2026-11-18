@@ -1,8 +1,14 @@
 package com.lbzz.guard.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -208,6 +214,88 @@ fun FathomIconButton(
     size: FathomButtonSize = FathomButtonSize.Medium,
     shape: FathomButtonShape = FathomButtonShape.Pill,
 ) {
+    IconButtonShell(
+        contentDescription = contentDescription,
+        onClick = onClick,
+        modifier = modifier,
+        active = active,
+        enabled = enabled,
+        size = size,
+        shape = shape,
+    ) { tint, iconEdge ->
+        Icon(painter = icon, contentDescription = null, tint = tint, modifier = Modifier.size(iconEdge))
+    }
+}
+
+/**
+ * 两态图标按钮：同一个位置、同一颗按钮，按 [checked] 在两个图标之间换画。
+ *
+ * 给「编辑 ↔ 保存」这类有来有回的动作：一个按钮身兼两态，不并排两个钮，也不靠换底色冒充切换。
+ * 切换时旧图标缩小淡出、新图标放大淡入（缩放走 [Motion.spatialFast]，透明度走 [Motion.fade]），
+ * 按钮本体与底色不动，所以眼睛不会看到一颗钮突然变成另一颗。
+ */
+@Composable
+fun FathomIconToggleButton(
+    offIcon: Painter,
+    onIcon: Painter,
+    checked: Boolean,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    size: FathomButtonSize = FathomButtonSize.Medium,
+    shape: FathomButtonShape = FathomButtonShape.Circle,
+) {
+    IconButtonShell(
+        contentDescription = contentDescription,
+        onClick = onClick,
+        modifier = modifier,
+        active = false,
+        enabled = enabled,
+        size = size,
+        shape = shape,
+    ) { tint, iconEdge ->
+        AnimatedContent(
+            targetState = checked,
+            transitionSpec = {
+                (
+                    fadeIn(animationSpec = Motion.fade) +
+                        scaleIn(initialScale = 0.72f, animationSpec = Motion.spatialFast)
+                    ) togetherWith (
+                    fadeOut(animationSpec = Motion.fade) +
+                        scaleOut(targetScale = 0.72f, animationSpec = Motion.spatialFast)
+                    )
+            },
+            contentAlignment = Alignment.Center,
+            label = "iconToggle",
+        ) { on ->
+            Icon(
+                painter = if (on) onIcon else offIcon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(iconEdge),
+            )
+        }
+    }
+}
+
+/**
+ * 图标按钮的公共壳：尺寸、圆角、底色、按压反馈、触觉、读屏都在这。
+ *
+ * 图标本体交给调用方画（单图标 / 两态切换），只传出去当前描边色与图标边长，
+ * 免得每个变体各抄一遍按钮外观。
+ */
+@Composable
+private fun IconButtonShell(
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier,
+    active: Boolean,
+    enabled: Boolean,
+    size: FathomButtonSize,
+    shape: FathomButtonShape,
+    content: @Composable (tint: Color, iconEdge: Dp) -> Unit,
+) {
     val edge = when (size) {
         FathomButtonSize.Small -> 32.dp
         FathomButtonSize.Medium -> 38.dp
@@ -242,12 +330,7 @@ fun FathomIconButton(
             .semantics { this.contentDescription = contentDescription },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            painter = icon,
-            contentDescription = null,
-            tint = fg.copy(alpha = alpha),
-            modifier = Modifier.size(edge * 0.5f),
-        )
+        content(fg.copy(alpha = alpha), edge * 0.5f)
     }
 }
 

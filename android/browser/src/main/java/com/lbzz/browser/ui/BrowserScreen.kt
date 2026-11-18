@@ -2,6 +2,8 @@ package com.lbzz.browser.ui
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.Manifest
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
@@ -23,14 +25,25 @@ import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -47,6 +60,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
@@ -74,6 +88,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -88,6 +103,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -106,7 +122,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import com.lbzz.guard.components.FathomBreakpoint
+import com.lbzz.guard.components.FathomButton
+import com.lbzz.guard.components.FathomButtonSize
+import com.lbzz.guard.components.FathomButtonTone
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomDrawer
 import com.lbzz.guard.components.FathomDrawerHandleWidth
@@ -122,11 +142,14 @@ import com.lbzz.guard.components.LoadingHint
 import com.lbzz.guard.components.R as GuardR
 import com.lbzz.browser.R
 import com.lbzz.browser.data.GuardApi
+import com.lbzz.browser.data.H5App
+import com.lbzz.browser.data.H5Apps
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import org.json.JSONArray
@@ -170,6 +193,20 @@ fun BrowserScreen(
     var bookmarksError by remember { mutableStateOf<String?>(null) }
     // 书签图标：站点根 → 位图；抓不到记 null，列表用标题第一个字顶上
     val bookmarkIcons = remember { mutableStateMapOf<String, Bitmap?>() }
+
+    // 书签也折成一条栏（2026-11-18 用户定）：标题带数量，收起后首页只剩两条折叠栏
+    var marksOpen by remember { mutableStateOf(true) }
+
+    // ---- 「应用」栏：方寸的 H5 扩展搬到浏览器，落在书签列表下面（2026-11-18 用户定）----
+    // 清单来自守护 /api/v1/h5/tools；下载＝落本机离线包；点开＝在标签页里跑同一个 H5 页面。
+    var apps by remember { mutableStateOf<List<H5App>>(emptyList()) }
+    var appsOpen by remember { mutableStateOf(false) }
+    var appsBusy by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var appsDownloaded by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var appsUpdatable by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var appsError by remember { mutableStateOf<String?>(null) }
+    // 应用页要相机而权限还没给：先等系统授权框，回来后按这一位决定绑前/后置
+    var pendingCameraFront by remember { mutableStateOf<Boolean?>(null) }
 
     // 地址输入历史：最多 6 条，落盘共用；输入框展开时当候选
     val inputPrefs = remember { context.getSharedPreferences("browser_input", Context.MODE_PRIVATE) }
@@ -310,6 +347,110 @@ fun BrowserScreen(
         }
     }
 
+    // ---- 「应用」栏：清单、下载、移除、打开 ----
+
+    /**
+     * 本机状态对一遍：谁已下载、谁该更新。
+     *
+     * 「已下载」只认 `index.html` 在不在（没下全不算）；「可更新」是服务端 version
+     * 与本机内容指纹对不上——算指纹要读完整个包（视线焦点 40MB），所以整段放 IO。
+     */
+    suspend fun refreshAppState(list: List<H5App> = apps) {
+        val snapshot = list
+        val (done, stale) = withContext(Dispatchers.IO) {
+            val done = snapshot.filter { H5Apps.downloaded(context, it.plugin) }
+                .map { it.plugin }.toSet()
+            val stale = snapshot.filter { app ->
+                app.plugin in done && app.version.isNotEmpty() &&
+                    H5Apps.localVersion(context, app.plugin)?.let { it != app.version } == true
+            }.map { it.plugin }.toSet()
+            done to stale
+        }
+        appsDownloaded = done
+        appsUpdatable = stale
+    }
+
+    suspend fun loadApps() {
+        try {
+            val list = H5Apps.list(context)
+            apps = list
+            appsError = null
+            refreshAppState(list)
+        } catch (e: Exception) {
+            appsError = e.message ?: "网络错误"
+        }
+    }
+
+    fun downloadApp(app: H5App) {
+        if (app.plugin in appsBusy) return
+        appsBusy = appsBusy + app.plugin
+        scope.launch {
+            try {
+                val base = GuardApi.base() ?: throw IllegalStateException("未连接守护程序")
+                H5Apps.pull(context, base, app.plugin)
+                notice = "「${app.name}」已下载到本机"
+                refreshAppState()
+            } catch (e: Exception) {
+                notice = "下载失败：${e.message ?: "网络错误"}"
+            } finally {
+                appsBusy = appsBusy - app.plugin
+            }
+        }
+    }
+
+    fun removeApp(app: H5App) {
+        if (app.plugin in appsBusy) return
+        appsBusy = appsBusy + app.plugin
+        scope.launch {
+            try {
+                H5Apps.remove(context, app, apps)
+                notice = "已卸载「${app.name}」的本机副本"
+                refreshAppState()
+            } catch (e: Exception) {
+                notice = "卸载失败：${e.message ?: "网络错误"}"
+            } finally {
+                appsBusy = appsBusy - app.plugin
+            }
+        }
+    }
+
+    /**
+     * 点开应用：本机有离线包就在标签页里跑守护那一份页面（拦截器优先回本机文件）。
+     * 没下载就先下——省得用户点一下只得到"没下载"的提示。
+     */
+    fun openApp(app: H5App) {
+        if (app.plugin !in appsDownloaded) {
+            downloadApp(app)
+            return
+        }
+        scope.launch {
+            // 已下载的包全在本机：优先用上次连通的来源打开，省掉两次探测的超时等待；
+            // 从没连过才现探一次（字节从头到尾都被拦截器接管，页面资源不出网）
+            val base = GuardApi.lastBase() ?: GuardApi.base()
+            if (base == null) {
+                notice = "还没连上过守护程序，应用页打不开"
+                return@launch
+            }
+            openExact(
+                "$base/h5/${app.plugin}/index.html?android_id=${GuardApi.deviceId()}" +
+                    "&theme=${if (BrowserTheme.dark) "dark" else "light"}",
+            )
+        }
+    }
+
+    // 应用页要相机而权限还没给：先弹系统授权框，回来后按这一位绑前/后置
+    val cameraPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        val front = pendingCameraFront
+        pendingCameraFront = null
+        if (granted) {
+            if (front != null) session.bindCamera(front)
+        } else {
+            notice = "未授予相机权限，应用拿不到画面"
+        }
+    }
+
     SideEffect {
         session.onAddress = { url ->
             // 只认真网页：about:blank / intent: 这类占位或外部协议不该占地址栏
@@ -343,23 +484,42 @@ fun BrowserScreen(
             backToBookmarks()
             focus.clearFocus()
         }
+        // 应用页（GuardNative 桥）要相机：权限在这层拿，拿到再让会话去绑 CameraX
+        session.onCameraRequest = { front ->
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.CAMERA,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                session.bindCamera(front)
+            } else {
+                pendingCameraFront = front
+                cameraPermission.launch(Manifest.permission.CAMERA)
+            }
+        }
     }
 
     LaunchedEffect(Unit) {
         loadBookmarks()
+        loadApps()
     }
 
-    // 书签图标：按站点各抓一次（浏览时已经抓到的那张直接用，不再下载）。抓不到就留空，列表用第一个字顶上
+    // 书签图标：先把磁盘缓存整批铺上（重启后不必等网络），剩下的站点再各抓一次。
+    // 以前是一站一站串行等：第一个站没缓存就卡在网络请求上，后面的图全靠排队，
+    // 看起来就是"书签列表早就出来了、图标过一会儿才一个个冒出来"。
     LaunchedEffect(bookmarks, showingWeb) {
-        for (site in bookmarks.mapNotNull { siteRootOf(it.url) }.distinct()) {
-            // 刚在网页里抓到的图标（同站）直接拿走：回首页立刻是从网页带回来的那张
-            val cached = session.cachedIcon(site)
-            if (cached != null) {
-                bookmarkIcons[site] = cached
-                continue
+        val urls = bookmarks.map { it.url }.distinct()
+        if (urls.isEmpty()) return@LaunchedEffect
+        session.primeIcons(urls).forEach { (site, bmp) -> bookmarkIcons[site] = bmp }
+        val missing = urls.mapNotNull { siteRootOf(it) }.distinct()
+            .filter { it !in bookmarkIcons }
+        if (missing.isEmpty()) return@LaunchedEffect
+        supervisorScope {
+            for (site in missing) {
+                launch {
+                    bookmarkIcons[site] = session.loadIcon(site)
+                }
             }
-            if (bookmarkIcons.containsKey(site)) continue
-            bookmarkIcons[site] = session.loadIcon(site)
         }
     }
 
@@ -472,6 +632,7 @@ fun BrowserScreen(
                     onToggle = { sidebarOpen = !sidebarOpen },
                     onSettings = openSettings,
                     content = drawerContent,
+                    handleContent = { DrawerTabCount(tabsInfo.size) },
                 )
             }
             Box(Modifier.weight(1f).fillMaxSize()) {
@@ -482,46 +643,51 @@ fun BrowserScreen(
                             .background(FathomColors.Bg)
                             .let { if (insetTop) it.statusBarsPadding() else it },
                     ) {
-                        AddressStrip(
-                            value = address,
-                            onValueChange = { address = it },
-                            onFocus = { focus ->
-                                val gained = focus && !addressFocused
-                                addressFocused = focus
-                                // 点进输入框只把光标放到末尾：不选中、不清空，已经敲进去的内容原样留着
-                                if (gained) {
-                                    address = address.copy(selection = TextRange(address.text.length))
-                                }
-                            },
-                            onGo = { go(address.text) },
-                            // 手机上把手浮在页面最左，整排从它右边开始；平板侧栏常驻，不用让
-                            startInset = FathomDrawerHandleWidth + FathomSpace.sm,
-                            onAdd = if (currentUrl.isNotEmpty() && !bookmarked) {
-                                { scope.launch { saveBookmark(null, currentUrl, pageTitle, "已加入书签") } }
-                            } else null,
-                            onReload = {
-                                loading = true
-                                session.reload()
-                            },
-                            onNewTab = { openBlankTab() },
-                            notice = notice,
-                            suggestions = suggestions,
-                            onPickSuggestion = { go(it) },
-                            focusRequester = addressRequester,
-                        )
-                        // 加载状态单独占页面区最上沿一行：WebView 是真实子 View，画在 Compose 内容之上，
-                        // 贴着它画的进度条会被整块盖住——黑屏时什么都看不到，所以不能放进下面的 Box 里。
-                        // 不做淡入：页面几百毫秒就到位时，淡入等于整段动画都被吃掉，用户看不到任何反应。
-                        if (loadingShown || tapLoading) {
-                            LinearProgressIndicator(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(3.dp),
-                                color = FathomColors.Accent,
-                                trackColor = FathomColors.PanelDark,
-                                strokeCap = StrokeCap.Butt,
-                                gapSize = 0.dp,
+                        // 地址栏与加载条叠在同一个 Box 里：进度条贴下沿、不占布局高度，
+                        // 加载开始/结束时页面区不再被顶一下（以前它是 Column 里的一行，会推挤内容）。
+                        Box(Modifier.fillMaxWidth()) {
+                            AddressStrip(
+                                value = address,
+                                onValueChange = { address = it },
+                                onFocus = { focus ->
+                                    addressFocused = focus
+                                },
+                                // 读的永远是"此刻"的地址，不是组合时捕获的旧值
+                                onSelectAll = {
+                                    if (address.text.isNotEmpty()) {
+                                        address = address.copy(selection = TextRange(0, address.text.length))
+                                    }
+                                },
+                                onGo = { go(address.text) },
+                                // 手机上把手浮在页面最左，整排从它右边开始；平板侧栏常驻，不用让
+                                startInset = FathomDrawerHandleWidth + FathomSpace.sm,
+                                onAdd = if (currentUrl.isNotEmpty() && !bookmarked) {
+                                    { scope.launch { saveBookmark(null, currentUrl, pageTitle, "已加入书签") } }
+                                } else null,
+                                onReload = {
+                                    loading = true
+                                    session.reload()
+                                },
+                                onNewTab = { openBlankTab() },
+                                notice = notice,
+                                suggestions = suggestions,
+                                onPickSuggestion = { go(it) },
+                                focusRequester = addressRequester,
                             )
+                            // 悬浮细线：只画进度本身，没有轨道底色，也不占一行高度。
+                            // 不做淡入：页面几百毫秒就到位时，淡入等于整段动画都被吃掉。
+                            if (loadingShown || tapLoading) {
+                                LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(3.dp)
+                                        .align(Alignment.BottomCenter),
+                                    color = FathomColors.Accent,
+                                    trackColor = Color.Transparent,
+                                    strokeCap = StrokeCap.Butt,
+                                    gapSize = 0.dp,
+                                )
+                            }
                         }
                         Box(Modifier.fillMaxWidth().weight(1f)) {
                             AndroidView(
@@ -551,11 +717,12 @@ fun BrowserScreen(
                                 value = address,
                                 onValueChange = { address = it },
                                 onFocus = { focus ->
-                                    val gained = focus && !addressFocused
                                     addressFocused = focus
-                                    // 点进输入框只把光标放到末尾：不选中、不清空，已经敲进去的内容原样留着
-                                    if (gained) {
-                                        address = address.copy(selection = TextRange(address.text.length))
+                                },
+                                // 读的永远是"此刻"的地址，不是组合时捕获的旧值
+                                onSelectAll = {
+                                    if (address.text.isNotEmpty()) {
+                                        address = address.copy(selection = TextRange(0, address.text.length))
                                     }
                                 },
                                 onGo = { go(address.text) },
@@ -574,8 +741,24 @@ fun BrowserScreen(
                                     loading = bookmarksLoading,
                                     error = bookmarksError,
                                     icons = bookmarkIcons,
+                                    marksOpen = marksOpen,
+                                    onToggleMarks = { marksOpen = !marksOpen },
+                                    apps = apps,
+                                    appsOpen = appsOpen,
+                                    appsBusy = appsBusy,
+                                    appsDownloaded = appsDownloaded,
+                                    appsUpdatable = appsUpdatable,
+                                    appsError = appsError,
                                     onOpen = { openExact(it) },
                                     onLongPress = { editing = it },
+                                    onToggleApps = {
+                                        appsOpen = !appsOpen
+                                        if (appsOpen) scope.launch { refreshAppState() }
+                                    },
+                                    onOpenApp = { openApp(it) },
+                                    onDownloadApp = { downloadApp(it) },
+                                    onRemoveApp = { removeApp(it) },
+                                    onReloadApps = { scope.launch { loadApps() } },
                                 )
                             }
                         }
@@ -604,6 +787,7 @@ fun BrowserScreen(
                 onToggle = { drawerOpen = !drawerOpen },
                 onSettings = openSettings,
                 content = drawerContent,
+                handleContent = { DrawerTabCount(tabsInfo.size) },
             )
         }
     }
@@ -676,6 +860,33 @@ fun BrowserScreen(
 }
 
 /** 抽屉里的标签列表：左上角是回书签首页，前面是网页图标，标题一行（网页 title），当前页高亮，右侧 X 关闭。 */
+/**
+ * 侧栏把手上的标签数：只显示数字，数字变的时候上下滚一格换掉。
+ *
+ * 不画框也不加底色，直接落在把手上；超过 99 就写「99+」。
+ */
+@Composable
+private fun DrawerTabCount(count: Int) {
+    val label = if (count > 99) "99+" else count.toString()
+    AnimatedContent(
+        targetState = label,
+        transitionSpec = {
+            (slideInVertically(tween(180)) { it } + fadeIn(tween(180, 60)))
+                .togetherWith(slideOutVertically(tween(140)) { -it } + fadeOut(tween(140)))
+        },
+        label = "drawerTabCount",
+        contentAlignment = Alignment.Center,
+    ) { text ->
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = FathomColors.FgSoft,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
 @Composable
 private fun TabDrawer(
     tabs: List<BrowserSession.TabInfo>,
@@ -824,6 +1035,8 @@ private fun AddressStrip(
     value: TextFieldValue,
     onValueChange: (TextFieldValue) -> Unit,
     onFocus: (Boolean) -> Unit,
+    /** 进焦点时把输入框内容全选：点一下就能整体覆盖，不用手动划选。 */
+    onSelectAll: () -> Unit,
     onGo: () -> Unit,
     /** 手机档页头最左要让出来的宽度：侧栏把手浮在那里，地址框从它右边开始。 */
     startInset: Dp,
@@ -838,6 +1051,17 @@ private fun AddressStrip(
     /** 新建标签后要把光标送进输入框。 */
     focusRequester: FocusRequester,
 ) {
+    // 点进地址栏就全选。但 BasicTextField 在同一次点击里还会把光标挪到点击落点，
+    // 那一步晚于 onFocusChanged，只写一次会被当场折成一根光标——所以进焦点后先选一次，
+    // 等一小会儿再补一次（这时点击自己的定位已经落地）。只补一次，之后手动点光标照常。
+    var fieldFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(fieldFocused) {
+        if (!fieldFocused) return@LaunchedEffect
+        onSelectAll()
+        withFrameNanos { }
+        delay(60)
+        onSelectAll()
+    }
     Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier
@@ -865,7 +1089,10 @@ private fun AddressStrip(
                     .weight(1f)
                     .padding(horizontal = FathomSpace.sm)
                     .focusRequester(focusRequester)
-                    .onFocusChanged { onFocus(it.isFocused) }
+                    .onFocusChanged {
+                        fieldFocused = it.isFocused
+                        onFocus(it.isFocused)
+                    }
                     // 有些输入法不吃 IME_ACTION_GO：回车键也当"前往"
                     .onPreviewKeyEvent { event ->
                         val enter = event.key == Key.Enter || event.key == Key.NumPadEnter
@@ -882,6 +1109,13 @@ private fun AddressStrip(
                             .height(AddressFieldHeight)
                             .clip(RoundedCornerShape(FathomRadius.row))
                             .background(FathomColors.PanelDark)
+                            // 输入框只认自己那段文字：点框里没字的空白处也该进焦点（并全选）
+                            .pointerInput(Unit) {
+                                detectTapGestures {
+                                    focusRequester.requestFocus()
+                                    onSelectAll()
+                                }
+                            }
                             .padding(horizontal = FathomSpace.md),
                         contentAlignment = Alignment.CenterStart,
                     ) {
@@ -896,7 +1130,7 @@ private fun AddressStrip(
                     }
                 },
             )
-            if (onAdd != null) GlyphButton(R.drawable.ic_plus, "加入书签", onAdd)
+            if (onAdd != null) GlyphButton(R.drawable.ic_bookmark, "加入书签", onAdd)
             if (onReload != null) GlyphButton(R.drawable.ic_refresh, "刷新", onReload)
             // 新建标签固定压在最右端：一排里最后一个钮，位置不随书签/刷新有无而变
             if (onNewTab != null) GlyphButton(R.drawable.ic_tab_new, "新建标签", onNewTab)
@@ -960,47 +1194,38 @@ private fun GlyphButton(iconRes: Int, desc: String, onClick: () -> Unit) {
     }
 }
 
-/** 书签表：手机整行列表，平板（≥600dp）按 220dp 门槛铺成小卡片，最多 4 列（照抄 flowColumns 口径）。 */
+/** 书签表：手机整行列表，平板（≥600dp）按 220dp 门槛铺成小卡片，最多 4 列（照抄 flowColumns 口径）。
+ *  书签本身折成一条栏，之后接一条「应用」折叠栏（方寸的 H5 扩展，2026-11-18 用户定）。 */
 @Composable
 private fun BookmarkList(
     bookmarks: List<BrowserBookmark>,
     loading: Boolean,
     error: String?,
     icons: Map<String, Bitmap?>,
+    marksOpen: Boolean,
+    onToggleMarks: () -> Unit,
+    apps: List<H5App>,
+    appsOpen: Boolean,
+    appsBusy: Set<String>,
+    appsDownloaded: Set<String>,
+    appsUpdatable: Set<String>,
+    appsError: String?,
     onOpen: (String) -> Unit,
     onLongPress: (BrowserBookmark) -> Unit,
+    onToggleApps: () -> Unit,
+    onOpenApp: (H5App) -> Unit,
+    onDownloadApp: (H5App) -> Unit,
+    onRemoveApp: (H5App) -> Unit,
+    onReloadApps: () -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth.value >= 600f
         val cols = if (wide) (maxWidth.value / 220f).toInt().coerceIn(2, 4) else 1
-        if (loading) {
-            LoadingHint(
-                "正在读取书签…",
-                Modifier.padding(
-                    start = FathomSpace.lg + FathomSpace.xs,
-                    top = FathomSpace.lg,
-                    end = FathomSpace.lg + FathomSpace.xs,
-                ),
-            )
-            return@BoxWithConstraints
-        }
         val hint = when {
+            loading -> null
             error != null -> "书签读取失败：$error"
             bookmarks.isEmpty() -> "还没有书签。在网页里点右上角「＋」把当前页存进来，书签存在电脑上、多设备共用。"
             else -> null
-        }
-        if (hint != null) {
-            Text(
-                text = hint,
-                style = MaterialTheme.typography.bodySmall,
-                color = FathomColors.MutedDim,
-                modifier = Modifier.padding(
-                    start = FathomSpace.lg + FathomSpace.xs,
-                    top = FathomSpace.lg,
-                    end = FathomSpace.lg + FathomSpace.xs,
-                ),
-            )
-            return@BoxWithConstraints
         }
         LazyVerticalGrid(
             columns = GridCells.Fixed(cols),
@@ -1014,15 +1239,225 @@ private fun BookmarkList(
             verticalArrangement = Arrangement.spacedBy(if (wide) FathomSpace.xs else FathomSpace.sm),
             horizontalArrangement = Arrangement.spacedBy(if (wide) FathomSpace.xs else FathomSpace.sm),
         ) {
-            items(bookmarks, key = { it.id.ifBlank { it.url } }) { bookmark ->
-                BookmarkCell(
-                    bookmark = bookmark,
-                    icon = icons[siteRootOf(bookmark.url)],
-                    wide = wide,
-                    onClick = { onOpen(bookmark.url) },
-                    onLongClick = { onLongPress(bookmark) },
+            // 书签栏本身也是折叠栏：标题一行带数量，收起后书签整块不见，下面的「应用」栏照样在
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                FoldHeader(
+                    title = "书签",
+                    open = marksOpen,
+                    count = bookmarks.size,
+                    onToggle = onToggleMarks,
                 )
             }
+            if (marksOpen) {
+                // 书签没读到/不好读：提示占整行，不再早退——下面的「应用」栏照样要能展开
+                if (loading) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        LoadingHint("正在读取书签…", Modifier.padding(horizontal = FathomSpace.sm))
+                    }
+                } else if (hint != null) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Text(
+                            text = hint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = FathomColors.MutedDim,
+                            modifier = Modifier.padding(horizontal = FathomSpace.sm),
+                        )
+                    }
+                }
+                items(bookmarks, key = { it.id.ifBlank { it.url } }) { bookmark ->
+                    BookmarkCell(
+                        bookmark = bookmark,
+                        icon = icons[siteRootOf(bookmark.url)],
+                        wide = wide,
+                        onClick = { onOpen(bookmark.url) },
+                        onLongClick = { onLongPress(bookmark) },
+                    )
+                }
+            }
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                FoldHeader(title = "应用", open = appsOpen, count = apps.size, onToggle = onToggleApps)
+            }
+            if (appsOpen) {
+                if (apps.isEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = FathomSpace.sm, vertical = FathomSpace.xs),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = appsError?.let { "应用清单没读到：$it" } ?: "应用清单是空的",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = FathomColors.MutedDim,
+                                modifier = Modifier.weight(1f),
+                            )
+                            FathomButton(
+                                text = "重试",
+                                onClick = onReloadApps,
+                                tone = FathomButtonTone.Ghost,
+                                size = FathomButtonSize.Small,
+                            )
+                        }
+                    }
+                } else {
+                    items(
+                        items = apps,
+                        key = { "app-" + it.plugin },
+                        span = { GridItemSpan(maxLineSpan) },
+                    ) { app ->
+                        AppRow(
+                            app = app,
+                            downloaded = app.plugin in appsDownloaded,
+                            updatable = app.plugin in appsUpdatable,
+                            busy = app.plugin in appsBusy,
+                            onClick = { onOpenApp(app) },
+                            onDownload = { onDownloadApp(app) },
+                            onRemove = { onRemoveApp(app) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 「应用」折叠栏标题：点一下开合；收起时只占一行，不挤书签。 */
+@Composable
+private fun FoldHeader(title: String, open: Boolean, count: Int, onToggle: () -> Unit) {
+    val view = LocalView.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(FathomRadius.pill))
+            .clickable(role = Role.Button) {
+                Haptics.softTap(view)
+                onToggle()
+            }
+            .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+            color = FathomColors.White,
+            modifier = Modifier.weight(1f),
+        )
+        if (count > 0) {
+            Text(
+                text = "$count",
+                style = MaterialTheme.typography.labelMedium,
+                color = FathomColors.MutedDim,
+                modifier = Modifier.padding(end = FathomSpace.sm),
+            )
+        }
+        Image(
+            painter = painterResource(R.drawable.ic_chevron_down),
+            contentDescription = if (open) "收起$title" else "展开$title",
+            colorFilter = ColorFilter.tint(FathomColors.MutedDim),
+            modifier = Modifier
+                .size(16.dp)
+                .rotate(if (open) 180f else 0f),
+        )
+    }
+}
+
+/**
+ * 一条应用：点整行打开（没下载就先下），右边的钮只管这一份离线包——下载 / 更新 / 卸载。
+ *
+ * 已下载时钮是「卸载」而不是「打开」：打开是点整行，钮只留给有副作用的那个动作（2026-11-18 用户定）。
+ * 状态行说人话：未下载 / 已离线 / 可更新 + 体积（与方寸「扩展」同一口径）。
+ */
+@Composable
+private fun AppRow(
+    app: H5App,
+    downloaded: Boolean,
+    updatable: Boolean,
+    busy: Boolean,
+    onClick: () -> Unit,
+    onDownload: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    val view = LocalView.current
+    val state = when {
+        busy -> "下载中…"
+        updatable -> "可更新"
+        downloaded -> "已离线"
+        else -> "未下载"
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(FathomRadius.pill))
+            .background(FathomColors.Card)
+            .clickable(role = Role.Button) {
+                Haptics.tap(view)
+                onClick()
+            }
+            .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.sm + FathomSpace.xxs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(26.dp)
+                .clip(RoundedCornerShape(FathomRadius.row))
+                .background(FathomColors.PanelDark),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = app.name.trim().take(1),
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = FathomColors.FgSoft,
+            )
+        }
+        Column(Modifier.weight(1f).padding(start = FathomSpace.md)) {
+            Text(
+                text = app.name,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                color = FathomColors.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = if (app.totalBytes > 0) "$state · ${H5Apps.fmtBytes(app.totalBytes)}" else state,
+                style = MaterialTheme.typography.labelSmall,
+                color = FathomColors.MutedDim,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = FathomSpace.xxs),
+            )
+        }
+        Spacer(Modifier.size(FathomSpace.sm))
+        // 可更新时和方寸扩展页一样留两颗钮：更新 + 卸载；其余状态一颗
+        if (updatable && downloaded && !busy) {
+            FathomButton(
+                text = "更新",
+                onClick = onDownload,
+                tone = FathomButtonTone.Secondary,
+                size = FathomButtonSize.Small,
+                modifier = Modifier.padding(end = FathomSpace.sm),
+            )
+        }
+        when {
+            busy -> FathomButton(
+                text = "下载中",
+                onClick = {},
+                tone = FathomButtonTone.Ghost,
+                size = FathomButtonSize.Small,
+                enabled = false,
+            )
+            downloaded -> FathomButton(
+                text = "卸载",
+                onClick = onRemove,
+                tone = FathomButtonTone.Danger,
+                size = FathomButtonSize.Small,
+            )
+            else -> FathomButton(
+                text = "下载",
+                onClick = onDownload,
+                tone = FathomButtonTone.Primary,
+                size = FathomButtonSize.Small,
+            )
         }
     }
 }
@@ -1423,6 +1858,34 @@ private class BrowserSession(
     /** 最后一个标签被关掉：界面该回书签首页了。 */
     var onEmpty: () -> Unit = {}
 
+    /** 应用页（`window.GuardNative`）要相机：由界面层先确认权限，再来 [bindCamera]。 */
+    var onCameraRequest: (Boolean) -> Unit = {}
+
+    // ---- 应用页的设备能力桥（只有守护的 /h5/ 页面挂得上，见 [applyBridge]）----
+
+    /** 相机：一个会话共用一台 CameraX，绑给"当前这一页"。 */
+    private var camera: H5CameraHost? = null
+    private var cameraTab = -1
+    private var cameraFront = false
+
+    /**
+     * 页面最近一次要的镜头（null＝没要或已经叫停）。
+     *
+     * 离开这一页时只是暂停出帧（[suspendCamera]），不当作页面不要了——
+     * 标签页还活着，切回来要能接着看，否则页面上的画面就永远冻在那一帧。
+     */
+    private var cameraWanted: Boolean? = null
+
+    private val h5Actions = H5Actions().apply {
+        requestCamera = { front ->
+            cameraWanted = front
+            onCameraRequest(front)
+        }
+        stopCamera = { stopCamera() }
+        close = { tabs.firstOrNull { it.id == activeId }?.let { closeTab(it.id) } }
+    }
+    private val bridge = H5Bridge(Handler(Looper.getMainLooper()), h5Actions)
+
     /** 当前标签的 WebView：界面与大多数操作都只认这一个。 */
     val web: WebView?
         get() = tabs.firstOrNull { it.id == activeId }?.web
@@ -1600,7 +2063,8 @@ private class BrowserSession(
         val frame = FrameLayout(ctx)
         frame.layoutParams = matchParent()
         host = frame
-        if (activeId < 0) openTab(ctx, activate = true)
+        // 没有当前页就不该凭空开一个标签：那会摆出一块 about:blank 的白 WebView。
+        // 网页区只在真的 load() 之后才组合，这里只负责把已有的标签挂进来。
         tabs.forEach { t ->
             if (t.web.parent !== frame) {
                 (t.web.parent as? ViewGroup)?.removeView(t.web)
@@ -1641,6 +2105,16 @@ private class BrowserSession(
         var pending: String? = null
         /** 谁开出来的（window.open / target=_blank）：关掉这一页就回它。 */
         var openerId: Int = -1
+        /**
+         * 这一页是不是守护的 H5 应用页：值是归属的 `scheme://host[:port]`，普通网页为 null。
+         *
+         * `shouldInterceptRequest` 跑在 WebView 的 IO 线程，所以用 @Volatile：
+         * 主线程改、IO 线程读，不能只靠 happens-before 的偶然。
+         */
+        @Volatile
+        var h5Base: String? = null
+        /** 桥挂过没有：同一页反复 load 不重复 addJavascriptInterface。 */
+        var bridgeOn: Boolean = false
     }
 
     private val tabs = ArrayList<Tab>()
@@ -1666,7 +2140,9 @@ private class BrowserSession(
             (tab.web.parent as? ViewGroup)?.removeView(tab.web)
             h.addView(tab.web, matchParent())
         }
-        val on = activate || (activeId < 0 && !restoring)
+        // 只有"这次就要显示"的标签才上屏；activeId 为空时不能替用户挑一个，
+        // 否则新标签会先摆出一帧 about:blank 白页，再被 parkOnTab 收回去。
+        val on = activate
         tab.web.visibility = if (on) View.VISIBLE else View.GONE
         if (on) {
             parked = false
@@ -1684,7 +2160,10 @@ private class BrowserSession(
         val list = tabs.asSequence()
             .filter { it.incognito == incognito }
             .map { t ->
+                // 占位文档（about:blank 等）不算地址：抽屉里那行宁可空着，也不显示 about:blank
                 val url = t.url.ifBlank { t.pending.orEmpty() }
+                    .takeUnless { it.startsWith("about:") || it.startsWith("data:") }
+                    .orEmpty()
                 TabInfo(t.id, t.title, url, liveIcon(t, url))
             }
             .toList()
@@ -1754,6 +2233,7 @@ private class BrowserSession(
     fun setIncognito(on: Boolean) {
         if (on == incognito) return
         incognito = on
+        releaseCamera()
         if (on) {
             activeId = tabs.lastOrNull { it.incognito }?.id ?: -1
         } else {
@@ -1804,6 +2284,7 @@ private class BrowserSession(
     private fun parkOnTab(id: Int) {
         activeId = id
         parked = true
+        suspendCamera()
         tabs.forEach { it.web.visibility = View.GONE }
         clearTapProbe()
         cancelNavFeedbackWatchdog()
@@ -1815,6 +2296,12 @@ private class BrowserSession(
 
     private fun setActive(id: Int) {
         activeId = id
+        // 相机只服务看得见的那一页：切走先停帧，切回还要镜头的页就续绑
+        if (cameraTab >= 0 && cameraTab != id) {
+            suspendCamera()
+        } else if (cameraTab == id && !parked) {
+            cameraWanted?.let { front -> bindCamera(front) }
+        }
         tabs.forEach { t ->
             t.web.visibility = if (t.id == id) View.VISIBLE else View.GONE
         }
@@ -1835,6 +2322,7 @@ private class BrowserSession(
             tab.navigating = url
             tab.url = url
             onLoading(true)
+            applyBridge(tab, h5OriginOf(url))
             tab.web.loadUrl(url)
         }
         publishTabs()
@@ -1844,6 +2332,10 @@ private class BrowserSession(
     fun closeTab(id: Int) {
         val idx = tabs.indexOfFirst { it.id == id }
         if (idx < 0) return
+        if (cameraTab == id) {
+            stopCamera()
+            cameraTab = -1
+        }
         // 同一个集合里的排位：关掉当前页后要退到它隔壁那一个
         val pos = tabs.take(idx).count { it.incognito == tabs[idx].incognito }
         val tab = tabs.removeAt(idx)
@@ -1894,6 +2386,36 @@ private class BrowserSession(
                 return true
             }
 
+            /**
+             * 应用页优先吃本机离线包：路径 `/h5/...` 且属于这一页自己的来源，就直接回文件，
+             * 没下的资源照常回源守护。只认 path 不看 host 会把局域网/隧道两个地址串在一起，
+             * 所以先比来源，再比路径。
+             */
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?,
+            ): WebResourceResponse? {
+                val base = tab.h5Base ?: return null
+                val url = request?.url ?: return null
+                if (originOf(url.toString()) != base) return null
+                val path = url.path ?: return null
+                if (!path.startsWith("/h5/")) return null
+                val local = H5Apps.localFileFor(context, path.removePrefix("/h5/").trim('/'))
+                    ?: return null
+                return try {
+                    WebResourceResponse(
+                        H5Apps.mimeOf(path),
+                        null,
+                        200,
+                        "OK",
+                        mapOf("Cache-Control" to "no-cache"),
+                        local.inputStream(),
+                    )
+                } catch (_: Exception) {
+                    null
+                }
+            }
+
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 if (isActive(tab)) {
                     clearTapProbe()                 // 真加载接手，加载条改由 onLoading 管
@@ -1902,6 +2424,8 @@ private class BrowserSession(
                 }
                 // about:blank 是预热/回首页的占位页，不许顶进地址栏与标签标题
                 url?.takeIf { isHttp(it) }?.let { next ->
+                    // 应用页跳去别的来源（点了外链、换端口）：桥当场摘掉，别让新页拿到相机
+                    tab.h5Base?.let { base -> if (originOf(next) != base) applyBridge(tab, null) }
                     // 换站就换图标：上一页的图不能跟到新页。比的是"图属于哪一站"（iconSite），
                     // 不是 tab.url——load() 进来时 tab.url 已经是新地址了
                     if (siteRootOf(next) != tab.iconSite) clearTabIcon(tab)
@@ -2038,9 +2562,13 @@ private class BrowserSession(
             }
 
             override fun onReceivedTitle(view: WebView?, title: String?) {
-                // 标题只做标签名与书签默认名，不往输入框里写内容
-                val clean = (title ?: "").takeIf { it.isNotBlank() && !it.startsWith("http") }
-                    ?: return
+                // 标题只做标签名与书签默认名，不往输入框里写内容。
+                // about:blank / data: 这类占位文档没有真标题，WebView 会把 URL 当标题报上来，
+                // 放进去抽屉里就会多出一行 "about:blank"——直接丢掉，让它退回域名或"空白页"。
+                val clean = (title ?: "").takeIf {
+                    it.isNotBlank() && !it.startsWith("http") &&
+                        !it.startsWith("about:") && !it.startsWith("data:")
+                } ?: return
                 tab.title = clean
                 if (isActive(tab)) onTitle(clean)
                 publishTabs()
@@ -2120,6 +2648,8 @@ private class BrowserSession(
         tab.pending = null
         tab.navigating = url
         tab.url = url
+        // 只给守护自己的 /h5/ 页面挂能力桥；普通网页连桥的名字都不出现
+        applyBridge(tab, h5OriginOf(url))
         tab.web.loadUrl(url)
         publishTabs()
         onAddress(url)
@@ -2133,6 +2663,7 @@ private class BrowserSession(
             tab.pending = null
             tab.navigating = url
             tab.url = url
+            applyBridge(tab, h5OriginOf(url))
             tab.web.loadUrl(url)
             onLoading(true)
             return
@@ -2168,6 +2699,7 @@ private class BrowserSession(
      */
     fun park() {
         parked = true
+        suspendCamera()
         tabs.forEach { it.web.visibility = View.GONE }
         clearTapProbe()
         cancelNavFeedbackWatchdog()
@@ -2177,6 +2709,7 @@ private class BrowserSession(
 
     /** 退页：所有标签与备用 WebView 一起销毁（无痕标签没有任何落盘的东西，进程一走就干净）。 */
     fun close() {
+        releaseCamera()
         val all = tabs.toList()
         tabs.clear()
         activeId = -1
@@ -2187,6 +2720,93 @@ private class BrowserSession(
         spare?.let { destroyLater(it) }
         spare = null
         host = null
+    }
+
+    // ---- 应用页：设备能力桥 + 原生相机 + 本机离线包 ----
+
+    /**
+     * 给页面挂/摘设备能力桥。
+     *
+     * 只在守护自己的 `/h5/` 页面上挂：@JavascriptInterface 等于把相机开给页面，
+     * 普通网页一行桥都不许有；离开应用页马上摘掉，不靠"下次打开时反正会换"。
+     */
+    private fun applyBridge(tab: Tab, base: String?) {
+        tab.h5Base = base
+        if (base == null) {
+            if (tab.bridgeOn) {
+                runCatching { tab.web.removeJavascriptInterface(BRIDGE) }
+                tab.bridgeOn = false
+            }
+            // 离开应用页就还回网页字号口径
+            runCatching { tab.web.settings.textZoom = WEB_TEXT_ZOOM }
+            if (cameraTab == tab.id) {
+                stopCamera()
+                cameraTab = -1
+            }
+            return
+        }
+        if (!tab.bridgeOn) {
+            tab.web.addJavascriptInterface(bridge, BRIDGE)
+            tab.bridgeOn = true
+        }
+        // 应用页本来就是 App 界面，字号按 100% 出（网页正文那 84% 是给真实网站对齐 App 正文的）
+        runCatching { tab.web.settings.textZoom = 100 }
+    }
+
+    /** `scheme://host[:port]`；不是 http(s) 就 null（about:、intent:、file: 都不算来源）。 */
+    private fun originOf(url: String): String? {
+        val u = runCatching { java.net.URI(url) }.getOrNull() ?: return null
+        if (u.scheme != "http" && u.scheme != "https") return null
+        val host = u.host ?: return null
+        return "${u.scheme}://$host" + if (u.port > 0) ":${u.port}" else ""
+    }
+
+    /** 守护的 `/h5/` 页面按来源认桥：同一个 scheme://host:port 才算，普通网页一律 null。 */
+    private fun h5OriginOf(url: String): String? {
+        val path = runCatching { java.net.URI(url).path }.getOrNull() ?: return null
+        if (!path.startsWith("/h5/")) return null
+        return originOf(url)
+    }
+
+    /** 绑相机：前后切换与换页都要重新绑（CameraX 不支持热切）。 */
+    fun bindCamera(front: Boolean) {
+        // 权限被撤掉/还没给：静默不动，界面层会另外提示（续绑时不该弹一堆错）
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        val tab = tabs.firstOrNull { it.id == activeId } ?: return
+        if (tab.h5Base == null) return
+        val host = camera ?: H5CameraHost(
+            context,
+            { tabs.firstOrNull { it.id == cameraTab }?.web },
+            { message -> onNotice(message) },
+        ).also { camera = it }
+        if (host.running && cameraTab == tab.id && cameraFront == front) return
+        host.stop()
+        cameraTab = tab.id
+        cameraFront = front
+        host.bind(front)
+    }
+
+    /** 页面自己叫停（或者关了）：连"要不要相机"一起清掉。 */
+    fun stopCamera() {
+        cameraWanted = null
+        camera?.stop()
+    }
+
+    /** 只是这一页看不见了：停出帧，但记着它还想要相机，切回来续上。 */
+    private fun suspendCamera() {
+        camera?.stop()
+    }
+
+    /** 整个会话退场：连 CameraX 与其线程一起释放。 */
+    private fun releaseCamera() {
+        cameraTab = -1
+        cameraWanted = null
+        camera?.release()
+        camera = null
     }
 
     // ---- 网页图标 ----
@@ -2355,6 +2975,31 @@ private class BrowserSession(
 
     /** 同站图标缓存的键：协议＋主机＋端口（`192.168.1.9:8080` 与不带端口的是两套图标）。 */
     private fun iconKey(url: String): String? = siteRootOf(url)
+
+    /**
+     * 书签列表用：把磁盘缓存里这几个站的图一次性解出来，重启后第一帧就有图，不用等网络。
+     *
+     * 解码（base64 → Bitmap）是这里最重的一步，120 张串行在主线程跑会拖住首帧，
+     * 统一挪到 IO 线程；写完再回主线程放进 [hostIcons]，不跨线程碰这张表。
+     */
+    suspend fun primeIcons(urls: Collection<String>): Map<String, Bitmap> {
+        loadIconDisk()
+        val picks = LinkedHashMap<String, String>()
+        for (site in urls.mapNotNull { siteRootOf(it) }.distinct()) {
+            if (hostIcons.containsKey(site)) continue      // 内存里已经有了
+            if (site in iconDiskMisses) continue           // 上次就解不出来，别再试
+            iconDisk[site]?.let { picks[site] = it }
+        }
+        if (picks.isEmpty()) return emptyMap()
+        val decoded = withContext(Dispatchers.IO) {
+            picks.mapNotNull { (site, b64) ->
+                val bmp = runCatching { base64ToBitmap(b64) }.getOrNull() ?: return@mapNotNull null
+                site to bmp
+            }
+        }
+        decoded.forEach { (site, bmp) -> hostIcons[site] = bmp }
+        return decoded.toMap()
+    }
 
     /** 书签列表用：这个站点浏览时已经抓到的图标（内存优先，其次磁盘缓存，同一张图不重复下）。 */
     fun cachedIcon(url: String): Bitmap? {
@@ -2590,6 +3235,9 @@ private class BrowserSession(
         "$host|$account|$secret"
 
     companion object {
+        /** 注入给应用页面的桥名：与方寸同名，插件页 JS 一行都不用改。 */
+        private const val BRIDGE = "GuardNative"
+
         /** 猜错的加载条活多久：太短看不出来，太长会让人觉得"卡了"。 */
         private const val TAP_PROBE_MS = 420L
 

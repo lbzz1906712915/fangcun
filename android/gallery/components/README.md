@@ -1,11 +1,12 @@
-# components · 守护 App 组件库
+# components · 组件库公共模块
 
-Android library 模块（`:components`），放设计系统与共享组件。**取值、规则、入库流程都不在这里写**——
-权威口径是 `FathomCatalog.kt` 本体（开发文档 App 的组件页与 AI 的 `assets/components.json` 都从它来），查组件用
-`python3 tools/component-lookup.py <关键词>`。
+Android library 模块（`:gallery:components`），挂在这个工程里由「组件库 App」**拥有**，放设计系统与共享组件；
+方寸和浏览器只是消费者（2026-11-18 用户定：公共模块放组件库，方寸只承担调试宿主）。
+**取值、规则、入库流程都不在这里写**——权威口径是 `FathomCatalog.kt` 本体（开发文档 App 的组件页与 AI 的
+`assets/components.json` 都从它来），查组件用 `python3 tools/component-lookup.py <关键词>`。
 
 ```
-components/src/main/java/com/lbzz/guard/components/
+gallery/components/src/main/java/com/lbzz/guard/components/
 ├── FathomTokens.kt          # 间距/圆角/字号/时长/断点 token（唯一取值来源）
 ├── FathomTheme.kt           # 调色板、FathomColors、MaterialTheme 装配
 ├── FathomFonts.kt           # Inter / IBM Plex Mono（字体资源在本模块 res/font）
@@ -22,4 +23,4 @@ components/src/main/java/com/lbzz/guard/components/
 `ui/feature/**` 直接 import 平台 View、新组件未登记，三者任一命中就不过。
 `tools/gen-component-doc.py --check` 另外保证「组件库」文档与登记表一致。
 
-页面侧只需 `implementation(project(":components"))`，字体资源随模块合并，页面不写 `R.font.*`。
+页面侧只需 `implementation(project(":gallery:components"))`，字体资源随模块合并，页面不写 `R.font.*`。

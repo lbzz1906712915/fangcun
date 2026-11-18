@@ -36,10 +36,16 @@ kotlin {
 }
 
 dependencies {
-    // 设计系统与共享组件（颜色/字号/弹簧/基础控件）只有 :components 一份
-    implementation(project(":components"))
+    // 设计系统与共享组件（颜色/字号/弹簧/基础控件）只有 :gallery:components 一份
+    implementation(project(":gallery:components"))
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.activity:activity-ktx:1.9.3")
+
+    // 「应用」栏的相机桥：CameraX 出帧，页面侧只认 window.onNativeFrame
+    implementation("androidx.camera:camera-core:1.4.2")
+    implementation("androidx.camera:camera-camera2:1.4.2")
+    implementation("androidx.camera:camera-lifecycle:1.4.2")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.4")
 
     implementation(platform("androidx.compose:compose-bom:2026.03.01"))
     implementation("androidx.compose.ui:ui")

@@ -39,9 +39,9 @@ kotlin {
 }
 
 dependencies {
-    // 设计系统与共享组件（tokens / 字体 / 基础组件）放在 :components 模块，
-    // 页面只允许引用这里的东西，不许自己写色值和字重
-    implementation(project(":components"))
+    // 设计系统与共享组件（tokens / 字体 / 基础组件）归属组件库 App（:gallery:components），
+    // 方寸只是消费者；页面只允许引用这里的东西，不许自己写色值和字重
+    implementation(project(":gallery:components"))
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.viewpager2:viewpager2:1.1.0")
     implementation("androidx.activity:activity-ktx:1.9.3")

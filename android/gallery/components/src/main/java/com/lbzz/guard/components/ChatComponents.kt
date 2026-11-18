@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,8 +29,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 
@@ -160,13 +164,25 @@ fun Composer(
                 .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.lg),
         ) {
             val textStyle = MaterialTheme.typography.bodyMedium
+            // 两行高度按实测走：Compose 按行数推算的高度会少算字体留白，正好差出"两行还能滚"。
+            val measurer = rememberTextMeasurer()
+            val density = LocalDensity.current
+            val twoLineHeight = remember(measurer, textStyle, density) {
+                val sample = List(COMPOSER_MAX_LINES) { "测测" }.joinToString("\n")
+                with(density) {
+                    measurer.measure(
+                        text = AnnotatedString(sample),
+                        style = textStyle,
+                    ).size.height.toDp()
+                }
+            }
             Box(
                 Modifier.fathomOverflowFade(
                     // 滚到顶就没有上方内容，滚到底就没有下方内容——两侧各归各的
                     moreAbove = scroll.value > 0,
                     moreBelow = scroll.value < scroll.maxValue,
                     color = FathomColors.Card,
-                    fadeHeight = FathomSpace.xl,
+                    fadeHeight = FathomSpace.md,
                     // 输入框面积小，满浓度会像一块脏斑：统一压到约六成
                     strength = COMPOSER_FADE_STRENGTH,
                 ),
@@ -184,13 +200,13 @@ fun Composer(
                     cursorBrush = SolidColor(FathomColors.Accent),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     onKeyboardAction = { onSend() },
-                    // 最多两行：再多就在框内自己滚，输入区不跟着一直长高、把消息流挤没
-                    lineLimits = TextFieldLineLimits.MultiLine(
-                        minHeightInLines = 1,
-                        maxHeightInLines = COMPOSER_MAX_LINES,
-                    ),
+                    // 行数上限交给高度约束：放开行数、用实测两行高度卡住，两行恰好放下（不滚），
+                    // 第三行往上才在框内滚、才出上下渐隐；输入区不跟着一直长高挤掉消息流
+                    lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1),
                     scrollState = scroll,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = twoLineHeight + FathomSpace.xxs),
                 )
             }
         }

@@ -3,6 +3,10 @@
     <!-- 书签、下载代取、登录态同步、密钥填充都走守护的管理面（局域网明文 HTTP / 隧道） -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- 「应用」栏里的手指跟踪/视线焦点要用相机（明文 http 页面拿不到 getUserMedia，走原生桥） -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
 
     <application
         android:theme="@style/AppTheme"
@@ -34,5 +38,10 @@
                 <category android:name="android.intent.category.APP_BROWSER" />
             </intent-filter>
         </activity>
+        <!-- 「应用」页在用相机时的保活前台服务（camera 类型）：切后台仍继续出帧 -->
+        <service
+            android:name=".ui.H5CamService"
+            android:exported="false"
+            android:foregroundServiceType="camera" />
     </application>
 </manifest>

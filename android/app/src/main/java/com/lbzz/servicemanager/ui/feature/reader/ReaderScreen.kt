@@ -49,8 +49,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
@@ -60,11 +58,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
@@ -79,10 +76,13 @@ import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.FathomText
 import com.lbzz.guard.components.LoadingBlock
-import com.lbzz.guard.components.FathomButton
-import com.lbzz.guard.components.FathomButtonTone
+import com.lbzz.guard.components.FathomButtonSize
+import com.lbzz.guard.components.FathomIconToggleButton
+import com.lbzz.guard.components.FathomNoticeHost
+import com.lbzz.guard.components.rememberFathomNotice
 import com.lbzz.servicemanager.ControlLink
 import com.lbzz.servicemanager.PdfPageView
+import com.lbzz.servicemanager.R
 import com.lbzz.servicemanager.ui.components.GuardSubPage
 import com.lbzz.servicemanager.ui.shell.rememberLinkOpener
 import com.lbzz.guard.components.MarkdownView
@@ -99,8 +99,8 @@ import java.net.URLEncoder
 /**
  * 阅读页（原 page_reader / openFile 及其四条腿）的 Compose 版，布局与交互照旧：
  *
- * - 文本：等宽正文可选中，右上「编辑」进编辑态（按钮变「保存」，保存走 POST /api/v1/files/write，
- *   成功后原地回阅读态）；markdown 文件按 Markdown 渲染；
+ * - 文本：等宽正文可选中，右上铅笔小圆钮进编辑态；同一颗钮换成对勾就是保存（存好回铅笔），
+ *   保存走 POST /api/v1/files/write，成功后原地回阅读态；markdown 文件按 Markdown 渲染；
  * - HTML：AndroidView 包 WebView，JS 开、文件访问关、viewport 生效、宽内容可横滑；
  * - 音频：MediaPlayer 流式播 /api/v1/files/raw（带 android_id，MediaPlayer 发不了请求头），
  *   prepared 即自动播，SeekBar 等价为 Compose Slider；退场 reset+release；
@@ -136,8 +136,8 @@ fun ReaderScreen(
     var editing by remember(path) { mutableStateOf(false) }
     var draft by remember(path) { mutableStateOf(TextFieldValue("")) }
     var saving by remember(path) { mutableStateOf(false) }
-    var notice by remember(path) { mutableStateOf<String?>(null) }
-    var noticeIsError by remember(path) { mutableStateOf(false) }
+    // 提示条走组件库统一出口：自己定时、自己淡出，页面只负责 show 一句
+    val notice = rememberFathomNotice()
     val readingScroll = rememberScrollState()
     val scope = rememberCoroutineScope()
     val body = doc as? DocState.Body
@@ -162,21 +162,22 @@ fun ReaderScreen(
         insetTop = insetTop,
         actions = {
             if (mode == ReaderMode.Document && body != null) {
-                if (!editing) {
-                    FathomButton(
-                        text = "编辑",
-                        onClick = {
-                            draft = TextFieldValue(body.text, TextRange(body.text.length))
-                            notice = null
+                // 编辑与保存是同一颗钮：未进编辑态显示铅笔，进去显示对勾；保存中置灰点不动。
+                // 切换时旧图标缩小淡出、新图标放大淡入，按钮本体与主题灰底不动（2026-11-18 用户定）。
+                FathomIconToggleButton(
+                    offIcon = painterResource(R.drawable.ic_pencil),
+                    onIcon = painterResource(R.drawable.ic_check),
+                    checked = editing,
+                    contentDescription = if (editing) "保存" else "编辑",
+                    enabled = !saving,
+                    size = FathomButtonSize.Small,
+                    onClick = {
+                        if (!editing) {
+                            // 只带原文进编辑态：不给 selection，也不抢焦点——
+                            // 光标等用户自己点，免得一进来就滚到末尾
+                            draft = TextFieldValue(body.text)
                             editing = true
-                        },
-                        tone = FathomButtonTone.Primary,
-                    )
-                } else {
-                    FathomButton(
-                        text = if (saving) "…" else "保存",
-                        enabled = !saving,
-                        onClick = {
+                        } else {
                             saving = true
                             scope.launch {
                                 val saved = withContext(Dispatchers.IO) {
@@ -192,33 +193,18 @@ fun ReaderScreen(
                                 saved.onSuccess {
                                     doc = DocState.Body(draft.text, body.html, body.markdown)
                                     editing = false
-                                    notice = "已保存"
-                                    noticeIsError = false
+                                    notice.show("已保存")
                                 }.onFailure {
-                                    notice = it.message ?: "保存失败"
-                                    noticeIsError = true
+                                    notice.show(it.message ?: "保存失败", isError = true)
                                 }
                             }
-                        },
-                        tone = FathomButtonTone.Secondary,
-                    )
-                }
+                        }
+                    },
+                )
             }
         },
     ) {
         Column(Modifier.fillMaxWidth().weight(1f).imePadding()) {
-            notice?.let {
-                Text(
-                    text = it,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (noticeIsError) FathomColors.Red else FathomColors.Green,
-                    modifier = Modifier.padding(
-                        start = FathomSpace.pageEdge,
-                        top = FathomSpace.xs,
-                        end = FathomSpace.pageEdge,
-                    ),
-                )
-            }
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 when (mode) {
                     ReaderMode.Audio -> AudioPane(
@@ -239,9 +225,10 @@ fun ReaderScreen(
                             EditorPane(
                                 value = draft,
                                 onValueChange = { draft = it },
+                                // 与阅读态同一档上边距：进出编辑态时正文不许上下跳
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(top = FathomSpace.lg, bottom = FathomSpace.xxl),
+                                    .padding(top = FathomSpace.md, bottom = FathomSpace.xxl),
                             )
                         } else {
                             ReadingPane(
@@ -254,6 +241,13 @@ fun ReaderScreen(
                         }
                     }
                 }
+                // 悬浮提示：贴在内容区底部，淡入淡出＋轻微上滑，出现和消失都不占布局、
+                // 不推动正文，1.5 秒自己退场（2026-11-18 用户定）
+                FathomNoticeHost(
+                    state = notice,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                    durationMillis = 1_500,
+                )
             }
         }
     }
@@ -348,20 +342,13 @@ private fun ReadingPane(body: DocState.Body, scroll: ScrollState, modifier: Modi
     }
 }
 
-/** 编辑态：整张卡片就是输入框，进页即聚焦并把光标放到末尾（旧 showEditor 的行为）。 */
+/** 编辑态：整张卡片就是输入框；进来不抢焦点、不定位光标，点哪儿才在哪儿插入。 */
 @Composable
 private fun EditorPane(
     value: TextFieldValue,
     onValueChange: (TextFieldValue) -> Unit,
     modifier: Modifier,
 ) {
-    val focus = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
-    LaunchedEffect(Unit) {
-        // 首帧可能还没布局完，FocusRequester 未挂上会抛异常；拿不到焦点就交给用户点一下
-        runCatching { focus.requestFocus() }
-        keyboard?.show()
-    }
     Box(
         modifier
             .background(FathomColors.CardInner, RoundedCornerShape(FathomRadius.row))
@@ -375,7 +362,6 @@ private fun EditorPane(
             cursorBrush = SolidColor(FathomColors.Accent),
             modifier = Modifier
                 .fillMaxWidth()
-                .focusRequester(focus)
                 .semantics { contentDescription = "文件正文编辑" },
         )
     }

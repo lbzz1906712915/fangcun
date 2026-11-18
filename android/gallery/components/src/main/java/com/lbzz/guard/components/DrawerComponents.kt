@@ -128,9 +128,15 @@ enum class FathomDrawerToggle { External, Handle }
  * [docked] 为 true 时是「常驻侧栏」：不再有遮罩、滑入滑出与收起，直接占宿主给的一栏位置
  * （平板把会话栏钉在最左侧用），面板本体、内容与脚栏跟抽屉是同一份画法。
  *
+ * 非 docked 的浮层形态是整屏覆盖层（fillMaxSize + 遮罩），必须摆在内容之上当兄弟层：
+ * 塞进带 weight 的 Row 里会先吃掉整行宽度，正文只剩 0 宽（2026-11-18 开发文档白屏）。
+ *
  * [toggle] 决定开合入口在哪：默认 [FathomDrawerToggle.External]（页面自己在顶栏放按钮）；
  * 传 [FathomDrawerToggle.Handle] 就把按钮做成挂在面板上边缘的一小块，随面板滑进滑出，
  * 点它开合，回调走 [onToggle]（宿主翻转 visible；不给时展开态点它走 [onDismiss]）。
+ *
+ * [handleContent] 换掉把手里的图形：默认是三根横线（展开时转 90° 变三根竖线），
+ * 传了就整块换成宿主给的内容，尺寸、贴边、圆角与外侧描边仍由把手管，宿主管好内部排版。
  */
 @Composable
 fun FathomDrawer(
@@ -147,6 +153,8 @@ fun FathomDrawer(
     docked: Boolean = false,
     toggle: FathomDrawerToggle = FathomDrawerToggle.External,
     onToggle: (() -> Unit)? = null,
+    /** 把手里的内容：null 用默认三根横线；给了就整块换掉（浏览器用一个带数字的框）。 */
+    handleContent: (@Composable () -> Unit)? = null,
 ) {
     val fromStart = side == FathomDrawerSide.Start
     val scrimSource = remember { MutableInteractionSource() }
@@ -162,6 +170,7 @@ fun FathomDrawer(
                 onSettings = onSettings,
                 footerActions = footerActions,
                 onToggle = onToggle,
+                handleContent = handleContent,
                 modifier = modifier,
             )
             return
@@ -220,6 +229,7 @@ fun FathomDrawer(
                         expanded = visible,
                         onToggle = onToggle,
                         onDismiss = onDismiss,
+                        content = handleContent,
                     )
                 }
                 DrawerBody(
@@ -236,6 +246,7 @@ fun FathomDrawer(
                         expanded = visible,
                         onToggle = onToggle,
                         onDismiss = onDismiss,
+                        content = handleContent,
                     )
                 }
             }
@@ -304,6 +315,7 @@ private fun DockedHandleDrawer(
     onSettings: (() -> Unit)?,
     footerActions: (@Composable RowScope.() -> Unit)?,
     onToggle: (() -> Unit)?,
+    handleContent: (@Composable () -> Unit)?,
     modifier: Modifier,
 ) {
     val fromStart = side == FathomDrawerSide.Start
@@ -345,7 +357,13 @@ private fun DockedHandleDrawer(
                 onSettings = onSettings,
                 footerActions = footerActions,
             )
-            DrawerHandle(side = side, expanded = visible, onToggle = onToggle, onDismiss = onDismiss)
+            DrawerHandle(
+                side = side,
+                expanded = visible,
+                onToggle = onToggle,
+                onDismiss = onDismiss,
+                content = handleContent,
+            )
         },
         modifier = modifier
             .width(occupied)
@@ -365,10 +383,13 @@ private fun DockedHandleDrawer(
 }
 
 /**
- * 把手：挂在面板外沿顶部的一小块，展开时三根横线、三竖线是同一个字形转 90°。
+ * 把手：挂在面板外沿顶部的一小块，默认展开时三根横线、三竖线是同一个字形转 90°。
  *
  * 收起时它贴在屏幕边上当入口，展开时停在面板外沿、正好在页面标题左侧。
  * 靠面板的那一侧不描线，外侧三条边的线从左端渐隐——和侧栏看起来是一整块。
+ *
+ * [content] 不为空时整块换掉中间的图形（比如浏览器那个带标签数的框），
+ * 外框尺寸、贴边与描边仍然不变，所以宿主内容得自己排进 40×38dp。
  */
 @Composable
 private fun DrawerHandle(
@@ -376,6 +397,7 @@ private fun DrawerHandle(
     expanded: Boolean,
     onToggle: (() -> Unit)?,
     onDismiss: () -> Unit,
+    content: (@Composable () -> Unit)? = null,
 ) {
     val fromStart = side == FathomDrawerSide.Start
     val shape = if (fromStart) {
@@ -383,12 +405,6 @@ private fun DrawerHandle(
     } else {
         RoundedCornerShape(topStart = FathomRadius.pill, bottomStart = FathomRadius.pill)
     }
-    // 三根横线＝可展开，转 90° 变三根竖线＝可收起；右侧把手镜像一下
-    val rotation by animateFloatAsState(
-        targetValue = if (expanded) 90f else 0f,
-        animationSpec = tween(200),
-        label = "drawerHandleBars",
-    )
     val view = LocalView.current
     Box(
         Modifier
@@ -405,7 +421,10 @@ private fun DrawerHandle(
                 val inset = stroke / 2f
                 val w = size.width - inset
                 val h = size.height - inset
-                val r = minOf(w, h) / 2f
+                // 半径必须跟上面 clip 的圆角（FathomRadius.pill）对齐，只内缩半个描边；
+                // 按 min(w, h) / 2 算会把弧画得比内容圆角大，右上、右下角就露出线外
+                val r = (FathomRadius.pill.toPx() - inset)
+                    .coerceIn(0f, minOf(w, h) / 2f)
                 val path = Path().apply {
                     if (fromStart) {
                         moveTo(inset, inset)
@@ -450,18 +469,28 @@ private fun DrawerHandle(
             },
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.size(10.dp).rotate(rotation)) {
-            val stroke = 1.6.dp.toPx()
-            val step = size.height / 4f
-            repeat(3) { index ->
-                val y = step * (index + 1)
-                drawLine(
-                    color = FathomColors.FgSoft,
-                    start = Offset(0f, y),
-                    end = Offset(size.width, y),
-                    strokeWidth = stroke,
-                    cap = StrokeCap.Round,
-                )
+        if (content != null) {
+            content()
+        } else {
+            // 三根横线＝可展开，转 90° 变三根竖线＝可收起
+            val rotation by animateFloatAsState(
+                targetValue = if (expanded) 90f else 0f,
+                animationSpec = tween(200),
+                label = "drawerHandleBars",
+            )
+            Canvas(Modifier.size(10.dp).rotate(rotation)) {
+                val stroke = 1.6.dp.toPx()
+                val step = size.height / 4f
+                repeat(3) { index ->
+                    val y = step * (index + 1)
+                    drawLine(
+                        color = FathomColors.FgSoft,
+                        start = Offset(0f, y),
+                        end = Offset(size.width, y),
+                        strokeWidth = stroke,
+                        cap = StrokeCap.Round,
+                    )
+                }
             }
         }
     }

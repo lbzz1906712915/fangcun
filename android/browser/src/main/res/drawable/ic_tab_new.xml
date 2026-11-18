@@ -1,17 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 新建标签：方框里一个加号（Lucide square-plus，ISC 开源）。与「加入书签」的裸加号区分开 -->
+<!-- 新建标签：正常尺寸的裸加号（Lucide plus，ISC 开源）。
+     原先的方框内嵌加号在 20dp 下内芯只剩一半大小，跟旁边书签/刷新不在一个量级，
+     所以只保留加号本身、铺满 24dp 画布，线宽与其他图标一致。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <rect
-        android:pathData="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"
-        android:strokeColor="@color/muted"
-        android:strokeWidth="2"
-        android:strokeLineJoin="round" />
     <path
-        android:pathData="M8 12h8M12 8v8"
+        android:pathData="M5 12h14M12 5v14"
         android:strokeColor="@color/muted"
         android:strokeWidth="2"
         android:strokeLineCap="round"

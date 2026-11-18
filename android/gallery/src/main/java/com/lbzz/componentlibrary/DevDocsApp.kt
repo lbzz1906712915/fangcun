@@ -329,19 +329,21 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
                 )
             }
                 }
-                // 手机：浮层抽屉，默认收起；入口与平板同一套把手
-                if (!wide) {
-                    FathomDrawer(
-                        visible = drawer,
-                        onDismiss = { drawer = false },
-                        side = FathomDrawerSide.Start,
-                        width = drawerWidth,
-                        toggle = FathomDrawerToggle.Handle,
-                        onToggle = { drawer = !drawer },
-                        content = drawerContent,
-                        onSettings = openSettings,
-                    )
-                }
+            }
+            // 手机：浮层抽屉，默认收起；入口与平板同一套把手。
+            // 它必须是内容之上的兄弟层，不能塞进上面那行 Row 里——浮层是 fillMaxSize，
+            // 放进 Row 会先把整行宽度吃掉，带 weight 的正文就只剩 0 宽（2026-11-18 白屏）
+            if (!wide) {
+                FathomDrawer(
+                    visible = drawer,
+                    onDismiss = { drawer = false },
+                    side = FathomDrawerSide.Start,
+                    width = drawerWidth,
+                    toggle = FathomDrawerToggle.Handle,
+                    onToggle = { drawer = !drawer },
+                    content = drawerContent,
+                    onSettings = openSettings,
+                )
             }
         }
     }

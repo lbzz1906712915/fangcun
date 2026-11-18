@@ -13,8 +13,6 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- 手指跟踪：相机推流 + 指尖标记 -->
     <uses-permission android:name="android.permission.CAMERA" />
-    <!-- H5 工具后台保活：camera 型前台服务（Android 14 起需单独声明） -->
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
     <application android:theme="@style/AppTheme" android:allowBackup="false" android:usesCleartextTraffic="true" android:label="方寸" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round">
@@ -77,10 +75,6 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="countdown_timer" />
         </service>
-        <service
-            android:name=".H5ToolService"
-            android:exported="false"
-            android:foregroundServiceType="camera" />
         <!-- 检查更新：前台服务挂着通知栏进度，取消按钮也靠它接收 -->
         <service
             android:name=".update.UpdateService"

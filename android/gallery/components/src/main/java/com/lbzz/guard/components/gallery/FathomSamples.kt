@@ -69,6 +69,7 @@ import com.lbzz.guard.components.FathomDrawerWidth
 import com.lbzz.guard.components.FathomSideNav
 import com.lbzz.guard.components.FathomFontSizeRow
 import com.lbzz.guard.components.FathomIconButton
+import com.lbzz.guard.components.FathomIconToggleButton
 import com.lbzz.guard.components.FathomNoticeBar
 import com.lbzz.guard.components.FathomNoticeHost
 import com.lbzz.guard.components.FathomPageLayer
@@ -103,6 +104,7 @@ import com.lbzz.guard.components.rememberFathomNotice
 val FathomSamples: Map<String, @Composable () -> Unit> = mapOf(
     "FathomButton" to { FathomButtonSample() },
     "FathomIconButton" to { FathomIconButtonSample() },
+    "FathomIconToggleButton" to { FathomIconToggleButtonSample() },
     "FathomCard" to { FathomCardSample() },
     "SectionLabel" to { SectionLabelSample() },
     "FathomRow" to { FathomRowSample() },
@@ -208,6 +210,40 @@ private fun FathomIconButtonSample() {
             icon = painterResource(R.drawable.ic_list),
             contentDescription = "禁用",
             onClick = {},
+            enabled = false,
+        )
+    }
+}
+
+/** 两态图标按钮：一颗钮在编辑与保存之间切换，点一下看过渡。 */
+@Composable
+private fun FathomIconToggleButtonSample() {
+    var editing by remember { mutableStateOf(false) }
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        FathomIconToggleButton(
+            offIcon = painterResource(R.drawable.ic_list),
+            onIcon = painterResource(R.drawable.ic_settings),
+            checked = editing,
+            contentDescription = if (editing) "保存" else "编辑",
+            onClick = { editing = !editing },
+            size = FathomButtonSize.Small,
+        )
+        FathomIconToggleButton(
+            offIcon = painterResource(R.drawable.ic_list),
+            onIcon = painterResource(R.drawable.ic_settings),
+            checked = editing,
+            contentDescription = if (editing) "保存" else "编辑",
+            onClick = { editing = !editing },
+        )
+        FathomIconToggleButton(
+            offIcon = painterResource(R.drawable.ic_list),
+            onIcon = painterResource(R.drawable.ic_settings),
+            checked = editing,
+            contentDescription = if (editing) "保存" else "编辑",
+            onClick = { editing = !editing },
             enabled = false,
         )
     }

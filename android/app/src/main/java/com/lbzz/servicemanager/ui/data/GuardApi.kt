@@ -329,7 +329,7 @@ data class FathomParam(
     val options: List<GuardOption>,
 )
 
-/** /api/v1/tools 的一条清单项：核心坞、扩展入口都从这里取，App 不写死条目与顺序。 */
+/** /api/v1/tools 的一条清单项：核心坞与常用宫格都从这里取，App 不写死条目与顺序。 */
 data class GuardTool(
     val id: String,
     val name: String,
@@ -344,11 +344,9 @@ data class GuardTool(
     val homeStrip: Boolean = false,
     /** 自己成卡的条目（行情卡这类），不占宫格位。 */
     val homeCard: Boolean = false,
-    /** 走「扩展」同形入口卡的条目（当前是浏览器），不占宫格位。 */
+    /** 走同形入口卡的条目（当前是浏览器），不占宫格位。 */
     val homeEntry: Boolean = false,
-    /** 扩展工具的离线包目录名；非空表示 h5 工具，宫格不出现。 */
-    val h5: String = "",
-    /** 服务端工具的执行端点；App 页面入口/h5/分组入口没有。 */
+    /** 服务端工具的执行端点；App 页面入口/分组入口没有。 */
     val endpoint: JsonEndpoint? = null,
     /** 表单参数声明；无参数工具为空（旧外壳直接执行）。 */
     val params: List<FathomParam> = emptyList(),
@@ -359,6 +357,9 @@ fun parseTools(root: JSONObject): List<GuardTool> {
     val out = ArrayList<GuardTool>(arr.length())
     for (i in 0 until arr.length()) {
         val t = arr.optJSONObject(i) ?: continue
+        // 扩展（h5 离线包）已整体并入浏览器 App：这类条目在方寸里不再有入口，
+        // 清单里即便还带着，也在解析这一层就丢掉，免得首页/宫格漏出一格点不开的壳。
+        if (t.optString("h5").isNotBlank()) continue
         val ep = t.optJSONObject("endpoint")
         out.add(
             GuardTool(
@@ -373,7 +374,6 @@ fun parseTools(root: JSONObject): List<GuardTool> {
                 homeStrip = t.optBoolean("homeStrip"),
                 homeCard = t.optBoolean("homeCard"),
                 homeEntry = t.optBoolean("homeEntry"),
-                h5 = t.optString("h5"),
                 endpoint = ep?.let {
                     JsonEndpoint(
                         method = it.optString("method", "POST").uppercase(),

@@ -1,5 +1,7 @@
 package com.lbzz.servicemanager.ui.feature.chat
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -7,7 +9,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -18,7 +23,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.scrollBy
@@ -35,8 +43,10 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -56,8 +66,6 @@ import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -87,18 +95,23 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import com.lbzz.guard.components.EmptyHint
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomDuration
@@ -107,6 +120,7 @@ import com.lbzz.guard.components.FathomOverflowFade
 import com.lbzz.guard.components.fathomOverflowFade
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.components.Haptics
 import com.lbzz.guard.components.MessageBubble
 import com.lbzz.guard.components.Motion
 import com.lbzz.guard.components.FathomButton
@@ -125,6 +139,7 @@ import com.lbzz.servicemanager.ui.data.ChatTool
 import com.lbzz.servicemanager.ui.data.GuardApi
 import com.lbzz.servicemanager.ui.data.body
 import com.lbzz.servicemanager.ui.data.parseModels
+import com.lbzz.servicemanager.ui.shell.AgentMode
 import com.lbzz.servicemanager.ui.shell.ChatAgenda
 import com.lbzz.servicemanager.ui.shell.GuardSettings
 import com.lbzz.servicemanager.ui.shell.LocalGuardNav
@@ -138,6 +153,10 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * 聊天页（Compose 版），对照旧 buildChatPage 的布局与交互：
@@ -159,10 +178,12 @@ private const val COMPOSER_MAX_LINES = 2
 private const val COMPOSER_FADE_STRENGTH = 0.55f
 
 /**
- * 判断"还有内容"的余量：输入框滚到两行时，滚动范围常有一两个像素的舍入误差，
- * 拿 `> 0` 会刚满两行就挂一道糊影。差得比这点还少就不算溢出。
+ * 判断"还有内容"的余量：只留一像素级的舍入余地。
+ *
+ * 高度已经按实测两行卡死（两行时滚动范围就是 0），余量再给到 4dp 会把"第三行露头"
+ * 这种真正的溢出也一起吞掉，于是上下永远不出现渐隐（2026-11-18 用户报的没模糊）。
  */
-private val COMPOSER_OVERFLOW_SLACK = 4.dp
+private val COMPOSER_OVERFLOW_SLACK = 1.dp
 
 /** 消息流底边渐隐的触发余量：只剩这点（内容内边距级别）不算溢出，别挂遮罩。 */
 private val CHAT_FADE_SLACK = 12.dp
@@ -537,7 +558,8 @@ fun ChatScreen(
     var streamGen by remember { mutableStateOf(0) }
     // 回前台补数正在跑：避免 resume 连发两次拉两份历史
     var resuming by remember { mutableStateOf(false) }
-    var attachMenu by remember { mutableStateOf(false) }
+    // 输入框左侧工具区展开态：图片/文件/模式切换三个圆钮从加号上方长出（2026-11-18 用户定）
+    var toolsOpen by remember { mutableStateOf(false) }
     val lastEventAt = remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     var modelCatalog by remember { mutableStateOf<com.lbzz.servicemanager.ui.data.ModelCatalog?>(null) }
@@ -840,6 +862,8 @@ fun ChatScreen(
             else -> "$text\n$tags"
         }
         chat.lines.add(Line("user:${System.nanoTime()}", "user", bubble))
+        // 发出去就把工具区收起：展开态是给「选附件／切模式」用的，不是常驻状态
+        toolsOpen = false
         // 发出去就落底：用户刚发的这条必须看得见，哪怕此前停在历史里
         scope.launch { scrollToBottom() }
         chat.busy = true
@@ -968,10 +992,15 @@ fun ChatScreen(
         }
     }
 
-    /** 选完附件：先挂一条"上传中"占位，备好本机缓存再流式上传；失败把原因留在 chip 上。 */
-    fun enqueueAttachment(uri: Uri, image: Boolean) {
+    /** 选完附件：先挂一条"上传中"占位，备好本机缓存再流式上传；失败把原因留在 chip 上。
+     *
+     * [cleanup] 是拍照这类"自己造出来的临时源文件"：内容已经被 [ChatExtras.prepare] 复制成
+     * 上传用的缓存件，这一份就没用了，备料一结束就删（无论成败）。
+     */
+    fun enqueueAttachment(uri: Uri, image: Boolean, cleanup: File? = null) {
         if (ChatAttachments.items.size >= ChatAttachments.MAX) {
             notice = "最多 ${ChatAttachments.MAX} 个附件"
+            cleanup?.delete()
             return
         }
         val item = ChatAttachment(
@@ -982,6 +1011,7 @@ fun ChatScreen(
         ChatAttachments.items.add(item)
         scope.launch {
             val prepared = runCatching { ChatExtras.prepare(context, uri, image) }
+            cleanup?.delete()
             val file = prepared.getOrNull()
             if (file == null) {
                 ChatAttachments.remove(item)
@@ -1014,6 +1044,55 @@ fun ChatScreen(
     val filePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.GetMultipleContents(),
     ) { uris -> uris.forEach { enqueueAttachment(it, image = false) } }
+
+    // ---- 拍照：系统相机拍到缓存，再照选图那条链挂进附件条 ----
+    // 源文件归我们自己管（FileProvider 授权给相机 App 写），备料复制完立刻删，不留第二份。
+    var cameraOutput by remember { mutableStateOf<File?>(null) }
+    val cameraCapture = rememberLauncherForActivityResult(
+        ActivityResultContracts.TakePicture(),
+    ) { ok ->
+        val file = cameraOutput
+        cameraOutput = null
+        if (!ok || file == null || !file.isFile || file.length() == 0L) {
+            file?.delete()
+            return@rememberLauncherForActivityResult
+        }
+        val uri = runCatching {
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        }.getOrNull()
+        if (uri == null) {
+            file.delete()
+            notice = "照片存不进来：FileProvider 没配好"
+            return@rememberLauncherForActivityResult
+        }
+        enqueueAttachment(uri, image = true, cleanup = file)
+    }
+
+    fun takePhoto() {
+        val dir = File(context.cacheDir, "camera").apply { mkdirs() }
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmmssSSS", Locale.US).format(Date())
+        val file = File(dir, "IMG-$stamp.jpg")
+        val uri = runCatching {
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        }.getOrNull()
+        if (uri == null) {
+            notice = "照片存不进来：FileProvider 没配好"
+            return
+        }
+        cameraOutput = file
+        runCatching { cameraCapture.launch(uri) }.onFailure {
+            cameraOutput = null
+            file.delete()
+            notice = "打不开相机：${it.message ?: "没有可用的相机 App"}"
+        }
+    }
+
+    // 声明了 CAMERA 权限的 App 调系统相机拍照，必须先拿到这一项授权，否则相机直接拒绝
+    val cameraPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) takePhoto() else notice = "没给相机权限，没法拍照"
+    }
 
     // 进页先取快照，再拉会话清单（默认打开最近一段），最后挂常驻事件流。
     // 键是 streamGen：回前台补数时改一次，这条流连同重连循环一起重建；
@@ -1444,6 +1523,28 @@ fun ChatScreen(
                     )
                 }
             }
+            // 工具区展开：图片／文件／模式切换三个圆钮浮在输入框上方，画在消息区这一层——
+            // 不占布局、不挤消息、不牵动输入行高度，只有按钮自己动（2026-11-18 用户定）。
+            ComposerToolTray(
+                open = toolsOpen,
+                modifier = Modifier.align(Alignment.BottomStart),
+                onCamera = {
+                    toolsOpen = false
+                    val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                        PackageManager.PERMISSION_GRANTED
+                    if (granted) takePhoto() else cameraPermission.launch(Manifest.permission.CAMERA)
+                },
+                onImage = {
+                    toolsOpen = false
+                    imagePicker.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                    )
+                },
+                onFile = {
+                    toolsOpen = false
+                    filePicker.launch("*/*")
+                },
+            )
         }
 
         // 一次请求可能带好几题：按请求分组，卡里一题一题过，答完整组按题序一起交回
@@ -1498,67 +1599,41 @@ fun ChatScreen(
             }
         }
 
-        // ---- 输入行：加号（图片/文件）+ 胶囊输入 + 发送/停止 ----
+        // ---- 输入行：加号（工具区开关）+ 胶囊输入 + 发送/停止 ----
+        // 底对齐：输入框长到两行时只有框自己变高，左右两个圆钮停在原处，不跟着往上飘（2026-11-18 用户定）
         Row(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = FathomSpace.pageEdge, vertical = FathomSpace.md),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.Bottom,
         ) {
-            Box {
-                // 展开菜单时只把图标转 45° 变成叉，圆钮本体不动（2026-11-14 用户定）
-                val plusAngle by animateFloatAsState(
-                    targetValue = if (attachMenu) 45f else 0f,
-                    animationSpec = Motion.spatialFast,
-                    label = "attachPlus",
+            // 加号是工具区的开关；展开的按钮浮在它上方（画在消息区那一层），不进布局流
+            val plusAngle by animateFloatAsState(
+                targetValue = if (toolsOpen) 45f else 0f,
+                animationSpec = Motion.spatialFast,
+                label = "attachPlus",
+            )
+            Box(
+                Modifier
+                    .size(FathomSpace.huge)
+                    // 底对齐时加号贴着输入框下沿，视觉上偏低；抬一点点，圆钮与输入行看着齐（2026-11-18 用户定）
+                    .offset(y = -FathomSpace.sm)
+                    .clip(CircleShape)
+                    .background(FathomColors.Panel)
+                    .clickable(role = Role.Button) { toolsOpen = !toolsOpen }
+                    .semantics {
+                        contentDescription = if (toolsOpen) "收起工具" else "展开工具"
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_plus),
+                    contentDescription = null,
+                    tint = FathomColors.Accent,
+                    modifier = Modifier
+                        .size(FathomSpace.xl)
+                        .rotate(plusAngle),
                 )
-                Box(
-                    Modifier
-                        .size(FathomSpace.huge)
-                        .clip(CircleShape)
-                        .background(FathomColors.Panel)
-                        .clickable { attachMenu = !attachMenu },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_plus),
-                        contentDescription = if (attachMenu) "收起附件菜单" else "添加附件",
-                        tint = FathomColors.Accent,
-                        modifier = Modifier
-                            .size(FathomSpace.xl)
-                            .rotate(plusAngle),
-                    )
-                }
-                DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                "图片",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = FathomColors.White,
-                            )
-                        },
-                        onClick = {
-                            attachMenu = false
-                            imagePicker.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                            )
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                "文件",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = FathomColors.White,
-                            )
-                        },
-                        onClick = {
-                            attachMenu = false
-                            filePicker.launch("*/*")
-                        },
-                    )
-                }
             }
             Spacer(Modifier.width(FathomSpace.md))
             // 输入框自己带 scrollState：滚动位置是真的，哪边还有内容直接读它，不猜光标
@@ -1567,18 +1642,35 @@ fun ChatScreen(
                     .weight(1f)
                     .clip(RoundedCornerShape(FathomRadius.pill))
                     .background(FathomColors.Card, RoundedCornerShape(FathomRadius.pill))
-                    .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.lg),
+                    .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.lg)
+                    // 一行↔两行的高度走弹簧：框是长出来的，不是跳过去的；裁剪与底色在外面，
+                    // 动画期间圆角跟着实时高度走，不会先露出一个方角
+                    .animateContentSize(animationSpec = Motion.spatialSize),
             ) {
                 val inputStyle = MaterialTheme.typography.bodyMedium
-                // 溢出判定留余量、渐隐带压到内边距以内：两行时滚动范围常有 1~2px 舍入误差，
-                // 原来 `> 0` 就判定溢出，16dp 的渐隐带正好糊住第二行字（2026-11-18 用户报的模糊）。
+                // 两行到底多高，不按"行数 × 行高"推算：行高之外还有字体上下留白、中文回退字体的
+                // 额外行高，推小了就正好差出"两行文字还能上下滚"这一截（2026-11-18 用户报的）。
+                // 用同一套样式量一段两行样例，量到的就是肉眼看到的真实两行高度。
+                val measurer = rememberTextMeasurer()
+                val density = LocalDensity.current
+                val twoLineHeight = remember(measurer, inputStyle, density) {
+                    // 行数档位仍认 COMPOSER_MAX_LINES：把档位换成 N 行，量出来的高度就跟着走
+                    val sample = List(COMPOSER_MAX_LINES) { "测测" }.joinToString("\n")
+                    with(density) {
+                        measurer.measure(
+                            text = AnnotatedString(sample),
+                            style = inputStyle,
+                        ).size.height.toDp()
+                    }
+                }
+                // 溢出判定留余量、渐隐带压到内边距以内：两行时滚动范围是 0，只有第三行往上才判定溢出。
                 val overflowSlack = with(LocalDensity.current) { COMPOSER_OVERFLOW_SLACK.toPx() }
                 Box(
                     Modifier.fathomOverflowFade(
                         moreAbove = inputScroll.value > overflowSlack,
                         moreBelow = inputScroll.value < inputScroll.maxValue - overflowSlack,
                         color = FathomColors.Card,
-                        fadeHeight = FathomSpace.sm,
+                        fadeHeight = FathomSpace.md,
                         strength = COMPOSER_FADE_STRENGTH,
                     ),
                 ) {
@@ -1595,14 +1687,14 @@ fun ChatScreen(
                         cursorBrush = SolidColor(FathomColors.Accent),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                         onKeyboardAction = { send() },
-                        // 最多两行（用户定的档位）：再长就在框内自己滚，输入区不跟着一直长高、
-                        // 把消息流挤没。两行时的模糊不靠加行数解决，靠下面的渐隐余量与窄带
-                        lineLimits = TextFieldLineLimits.MultiLine(
-                            minHeightInLines = 1,
-                            maxHeightInLines = COMPOSER_MAX_LINES,
-                        ),
+                        // 行数上限交给高度约束：Compose 自己按行数算的高度会少算字体留白，两行时
+                        // 正好留出一小截滚动范围。这里放开行数、用实测两行高度卡住上一行的高度，
+                        // 两行恰好放下（滚动范围 0），三行以上才在框内滚、才出上下渐隐。
+                        lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1),
                         scrollState = inputScroll,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = twoLineHeight + FathomSpace.xxs),
                     )
                 }
             }
@@ -1698,6 +1790,131 @@ private fun LinkDownloadBar(onNotice: (String) -> Unit) {
     }
 }
 
+/**
+ * 输入框左侧的展开工具区：图片、文件、模式切换三枚圆钮，浮在输入框上方。
+ *
+ * 画在消息区那一层，不进布局流——展开／收起只动这三枚按钮，消息区、输入行的高度都不跟着变
+ * （2026-11-18 用户定）。底边钉住往上长，收起时缩回加号那一侧。
+ *
+ * 单独拆成函数还带着一个目的：这里不能再落到外层 Column 的 ColumnScope 重载上，
+ * 否则 Box 里的浮层会被当成 Column 的一项，位置和命中区都会跟着列走。
+ */
+@Composable
+private fun ComposerToolTray(
+    open: Boolean,
+    modifier: Modifier = Modifier,
+    onCamera: () -> Unit,
+    onImage: () -> Unit,
+    onFile: () -> Unit,
+) {
+    AnimatedVisibility(
+        visible = open,
+        modifier = modifier,
+        enter = expandVertically(
+            expandFrom = Alignment.Bottom,
+            animationSpec = Motion.spatialSizeStrict,
+        ) + fadeIn(animationSpec = Motion.fade),
+        exit = shrinkVertically(
+            shrinkTowards = Alignment.Bottom,
+            animationSpec = Motion.spatialSizeStrict,
+        ) + fadeOut(animationSpec = Motion.fade),
+    ) {
+        Column(
+            Modifier.padding(start = FathomSpace.pageEdge),
+            verticalArrangement = Arrangement.spacedBy(FathomSpace.md),
+        ) {
+            // 拍照在最上面（2026-11-18 用户定）：随手拍一张就是最常用的那一档
+            ComposerToolButton(icon = R.drawable.ic_camera, label = "拍照", onClick = onCamera)
+            ComposerToolButton(icon = R.drawable.ic_file_image, label = "图片", onClick = onImage)
+            ComposerToolButton(icon = R.drawable.ic_file_doc, label = "文件", onClick = onFile)
+            // 模式切换钉在文件下面：这一列里只有它带状态，图标自己会变形
+            AgentModeButton()
+        }
+    }
+}
+
+/**
+ * 输入框左侧工具区里的一个圆钮：与加号同尺寸（32dp）、图标 18dp。
+ *
+ * 只承接「图片／文件」这类一次性动作，点完就把工具区收起；模式切换有自己的状态，不走这里。
+ */
+@Composable
+private fun ComposerToolButton(icon: Int, label: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(FathomSpace.huge)
+            .clip(CircleShape)
+            .background(FathomColors.Panel)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(icon),
+            contentDescription = null,
+            tint = FathomColors.Accent,
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+/**
+ * 模式切换（执行／规划）：原在侧边栏脚栏右端，现收进输入框左侧的工具区，钉在「文件」下面
+ * （2026-11-18 用户定）。圆钮与加号同尺寸，单击即在两种模式间切——工具区不收起，好让人看着图标变完。
+ *
+ * 图标从当前形态缩着淡出、从偏移角度拧回正位，看着像同一个图标在变形。
+ */
+@Composable
+private fun AgentModeButton() {
+    val planning = GuardSettings.agentMode == AgentMode.Plan
+    val view = LocalView.current
+    Box(
+        Modifier
+            .size(FathomSpace.huge)
+            .clip(CircleShape)
+            .background(FathomColors.Panel)
+            .clickable(role = Role.Button) {
+                GuardSettings.updateAgentMode(
+                    if (planning) AgentMode.Build else AgentMode.Plan,
+                )
+                Haptics.tap(view)
+            }
+            .semantics {
+                contentDescription =
+                    if (planning) "规划模式，切换到执行模式" else "执行模式，切换到规划模式"
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        AnimatedContent(
+            targetState = planning,
+            transitionSpec = {
+                // 旧图标缩着淡出，新图标从偏移角度拧回正位：看着像同一个图标在变形
+                (
+                    scaleIn(initialScale = 0.45f, animationSpec = Motion.spatial) +
+                        fadeIn(animationSpec = Motion.fade)
+                    ).togetherWith(
+                    scaleOut(targetScale = 0.45f, animationSpec = Motion.spatialFast) +
+                        fadeOut(animationSpec = Motion.fade),
+                )
+            },
+            label = "agentMode",
+        ) { plan ->
+            val spin = remember(plan) { Animatable(if (plan) -90f else 90f) }
+            LaunchedEffect(spin) { spin.animateTo(0f, Motion.spatial) }
+            Icon(
+                painter = painterResource(
+                    if (plan) R.drawable.ic_mode_plan else R.drawable.ic_wrench,
+                ),
+                contentDescription = null,
+                tint = FathomColors.FgSoft,
+                modifier = Modifier
+                    .size(18.dp)
+                    .graphicsLayer { rotationZ = spin.value },
+            )
+        }
+    }
+}
+
 /** 发送/停止圆钮：照「暂停」那类播放钮的主题——安静圆底 + 一个着色图标，没有实底填充。
  *
  * 2026-11-14 用户二次点名：强调色实底那块亮片太扎眼，也不够简单。现在只剩一圆一图标，
@@ -1742,7 +1959,8 @@ private fun NewChatButton(onClick: () -> Unit) {
             painter = painterResource(R.drawable.ic_plus),
             contentDescription = null,
             tint = FathomColors.Accent,
-            modifier = Modifier.size(20.dp),
+            // 加号本身是 18dp 画布里的细描边，画到 20dp 会显小；给到 24dp 才是正常加号的比例
+            modifier = Modifier.size(24.dp),
         )
     }
 }

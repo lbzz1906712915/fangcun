@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """组件库的口径解析（登记表 + token + 源码切片），供检索与文档生成共用。
 
-唯一真相是 `components/.../FathomCatalog.kt`：闸门读它判定"未登记不许用"，检索与文档也读它，
+唯一真相是 `gallery/components/.../FathomCatalog.kt`：闸门读它判定"未登记不许用"，检索与文档也读它，
 所以不会出现"文档里有一个、闸门里没有"的分叉。token 取值来自 `FathomTokens.kt`。
 """
 import re
@@ -9,7 +9,7 @@ import sys
 import pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-COMP = ROOT / 'components/src/main/java/com/lbzz/guard/components'
+COMP = ROOT / 'gallery/components/src/main/java/com/lbzz/guard/components'
 CATALOG = COMP / 'FathomCatalog.kt'
 TOKENS = COMP / 'FathomTokens.kt'
 THEME = COMP / 'FathomTheme.kt'
@@ -119,8 +119,8 @@ def load_entries():
             continue
         source = _field(block, 'source')
         rel = source.replace('$SOURCE_ROOT/', '').lstrip('/')
-        if not rel.startswith('components/'):
-            rel = f'components/src/main/java/com/lbzz/guard/components/{rel}'
+        if not rel.startswith('gallery/components/'):
+            rel = f'gallery/components/src/main/java/com/lbzz/guard/components/{rel}'
         out.append({'name': name, 'zh': _field(block, 'zh'), 'purpose': _field(block, 'purpose'),
                     'params': _field(block, 'params'), 'usage': usages.get(name, []),
                     'arguments': _params(block), 'rel': rel, 'source': ROOT / rel})
@@ -265,7 +265,7 @@ USAGE_MD = """
 
 | 查什么 | 去哪查 |
 | --- | --- |
-| 间距／圆角／字号／字距／时长／断点真值 | `components/src/main/java/com/lbzz/guard/components/FathomTokens.kt` |
+| 间距／圆角／字号／字距／时长／断点真值 | `gallery/components/src/main/java/com/lbzz/guard/components/FathomTokens.kt` |
 | 颜色与主题 | 同目录 `FathomTheme.kt` |
 | 一个组件的用途／参数／签名／实际取值 | `python3 tools/component-lookup.py <关键词>`，或 `--name FathomCard` |
 | 全部组件一行一个 | 同一脚本不带参数；`FathomCatalog.kt` 是登记真相，本文档由它生成 |
@@ -273,6 +273,11 @@ USAGE_MD = """
 | 硬规则 | `tools/check-design-rules.py`、`tools/gen-component-doc.py --check` |
 
 只取命中的那一个组件，不整篇读；token 真值以 `FathomTokens.kt` 为准，取值不抄到别处。
+
+## 归属
+
+- 组件库是公共组件的唯一归属与验收标准；其他 App 只引用，不复制、不另包一层。
+- 调试里改的组件落回这里并重新登记，宿主 App 只保留接线。
 
 ## 入库四步
 
@@ -376,7 +381,7 @@ NOTES = {
         '重排：平板开合会改右侧正文宽度，文字重新换行、每行高度都变，旧的像素偏移对不上，内容会往上跳一截。宿主必须锚定——跟随中重新落到底、翻历史时把贴顶那一项放回视口顶，宽度变化期间再轻微淡出当过渡；手机是浮层、正文宽度不变，没有这个问题',
         '归属：侧栏属于它所在那一侧模块。方寸里它属于聊天页，要挂在页内部，滑到工具页时跟着一起走；别挂到外壳上，否则别的页也会浮着它',
         '右侧页内目录：side = End + External（开关放页头右端），不传 onSettings，所以没有底部动作行',
-        '把手画法：横向 40dp（FathomDrawerHandleWidth）、竖向 38dp；靠面板的那一侧不描线，外侧三条边从左端渐隐，和侧栏看起来是一整块，不要加整圈 border',
+        '把手画法：横向 40dp（FathomDrawerHandleWidth）、竖向 38dp；靠面板的那一侧不描线，外侧三条边从左端渐隐，和侧栏看起来是一整块，不要加整圈 border。描边弧线的半径必须跟 clip 的圆角（FathomRadius.pill）对齐、只内缩半个描边；按 min(宽,高)/2 算会把弧画大，右上右下两角就露出线外',
         '两种入口都保留，但新页面一律用 Handle；External（页面自己顶栏放按钮）只留给还没迁的老页面',
         '页面里不要手写 scrim + slideInHorizontally，直接用这个组件',
     ],
@@ -410,7 +415,7 @@ def render_rules(preamble=''):
     lines += ['', '## 字体', '']
     lines += [
         '正文是 Inter，代码与路径用等宽的 IBM Plex Mono；两套 ttf 都内置在安装包里'
-        '（`components/src/main/res/font/`），不走接口取、离线可用、开屏不闪字形。'
+        '（`gallery/components/src/main/res/font/`），不走接口取、离线可用、开屏不闪字形。'
         '中文由系统字体补齐——要中英字形完全一致就把字族整 App 切到「系统字体」。',
         '',
         '字族可以整 App 换（Inter / 系统 / 衬线 / 等宽），换的只是字形：下表这十档的字号、行高、字重不变，'
@@ -429,7 +434,7 @@ def render_rules(preamble=''):
         'Compose、原生 View、WebView 一起换；页面不要自己再缩放一次。',
         '- App 倍率是连续滑条，值取 `GuardSettings.MIN_FONT_SCALE..MAX_FONT_SCALE`（0.9–1.3），按 5% 取整，不另写死数字；'
         '设置项形态是一行标题 + 右侧实时百分比 + 下面一条滑条。',
-        '- 加新字族：ttf 放 `components/src/main/res/font/`，在 `FathomFonts` 里按字重声明 `FontFamily`，'
+        '- 加新字族：ttf 放 `gallery/components/src/main/res/font/`，在 `FathomFonts` 里按字重声明 `FontFamily`，'
         '再在字体页的选项表里加一项。',
     ]
     lines += ['', *USAGE_MD.strip().splitlines(), '']

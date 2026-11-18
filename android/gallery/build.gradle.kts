@@ -33,8 +33,8 @@ kotlin {
 }
 
 dependencies {
-    // 组件本体仍然只有一份：这个 App 只是它的展示窗口
-    implementation(project(":components"))
+    // 组件本体仍然只有一份，就挂在本 App 下面（:gallery:components）
+    implementation(project(":gallery:components"))
     implementation("androidx.activity:activity-compose:1.12.4")
 }
 

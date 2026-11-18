@@ -206,8 +206,7 @@ class GuardComposeActivity : ComponentActivity() {
     }
 
     /**
-     * 一次性清掉 WebView 的历史 HTTP 缓存：扩展改为"未下载不给用"后容器已 LOAD_NO_CACHE，
-     * 这里把改造前攒下的旧副本清干净，每次安装只跑一遍。
+     * 一次性清掉 WebView 的历史 HTTP 缓存：改造前攒下的旧副本在这里清干净，每次安装只跑一遍。
      */
     private fun purgeWebViewCacheOnce() {
         val prefs = getSharedPreferences("cache-cleaner", MODE_PRIVATE)

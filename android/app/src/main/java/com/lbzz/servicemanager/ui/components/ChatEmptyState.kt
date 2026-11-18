@@ -22,7 +22,7 @@ import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomSpace
 
 /** 空态开场的虚焦半径：只在冷启动第一回从虚到清，之后一直清晰。 */
-private const val MARK_BLUR_DP = 18f
+private const val MARK_BLUR_DP = 26f
 
 /** 进程内只揭示一次：切会话、转动效重组、重进聊天页都不重放。 */
 private var markRevealed = false

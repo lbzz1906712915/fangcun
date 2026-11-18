@@ -37,11 +37,17 @@ private const val NOTICE_MILLIS = 2600L
  */
 class FathomNoticeState internal constructor() {
     internal var message by mutableStateOf<String?>(null)
+    internal var isError by mutableStateOf(false)
     internal var seq by mutableIntStateOf(0)
 
-    fun show(text: String) {
+    /**
+     * 弹一句提示；[isError] 为 true 时用警示色（保存失败这类），默认中性色。
+     * 同一条消息再弹一次也会重新计时（用序号判重，不靠字符串）。
+     */
+    fun show(text: String, isError: Boolean = false) {
         if (text.isBlank()) return
         message = text
+        this.isError = isError
         seq++
     }
 }
@@ -56,14 +62,19 @@ fun rememberFathomNotice(): FathomNoticeState = remember { FathomNoticeState() }
  * 不用页面各写一个 `notice` 变量 + 定时器——那样每页停留时长、圆角、颜色都会各自漂移。
  */
 @Composable
-fun FathomNoticeHost(state: FathomNoticeState, modifier: Modifier = Modifier) {
+fun FathomNoticeHost(
+    state: FathomNoticeState,
+    modifier: Modifier = Modifier,
+    durationMillis: Long = NOTICE_MILLIS,
+) {
     val seq = state.seq
     LaunchedEffect(seq) {
         if (state.message == null) return@LaunchedEffect
-        delay(NOTICE_MILLIS)
+        delay(durationMillis)
         state.message = null
     }
     val text = state.message
+    val isError = state.isError
     AnimatedVisibility(
         visible = text != null,
         enter = fadeIn() + slideInVertically { it / 2 },
@@ -80,7 +91,7 @@ fun FathomNoticeHost(state: FathomNoticeState, modifier: Modifier = Modifier) {
             Text(
                 text = text.orEmpty(),
                 style = MaterialTheme.typography.labelSmall,
-                color = FathomColors.FgSoft,
+                color = if (isError) FathomColors.Red else FathomColors.FgSoft,
             )
         }
     }

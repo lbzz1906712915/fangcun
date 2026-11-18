@@ -27,8 +27,56 @@ object GuardApi {
     @Volatile
     private var androidId: String = "unknown"
 
+    /** 上次连通过的基址：守护暂时不通时，离线包里的应用页仍要能按原来源打开。 */
+    @Volatile
+    private var lastBase: String? = null
+
+    /** 记基址要落盘，init 时留一份 applicationContext。 */
+    @Volatile
+    private var appContext: Context? = null
+
     fun init(context: Context) {
         androidId = Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown"
+        appContext = context.applicationContext
+        lastBase = context.getSharedPreferences("browser_guard", Context.MODE_PRIVATE)
+            .getString("last_base", null)
+    }
+
+    /** 设备标识：H5 应用页与上传/下载接口都按它认设备。 */
+    fun deviceId(): String = androidId
+
+    /** 上次连通的基址（没探到就用它拼应用页地址：页面资源全在本机离线包里，不必真连上）。 */
+    fun lastBase(): String? = lastBase
+
+    /** 记一笔基址，跨进程也留着。 */
+    private fun rememberBase(context: Context, base: String) {
+        lastBase = base
+        context.getSharedPreferences("browser_guard", Context.MODE_PRIVATE)
+            .edit().putString("last_base", base).apply()
+    }
+
+    /**
+     * 当前连得通的守护基址（「应用」栏开 H5 页要用它拼地址：WebView 只认完整 URL，
+     * 不能像接口那样每次现挑）。探 /help，局域网优先、失败退隧道；都探不通回 null。
+     */
+    suspend fun base(): String? = withContext(Dispatchers.IO) {
+        for (base in bases) {
+            val ok = runCatching {
+                val c = URL("$base/help").openConnection() as HttpURLConnection
+                c.connectTimeout = 1500
+                c.readTimeout = 2500
+                c.setRequestProperty("X-Android-ID", androidId)
+                val code = c.responseCode
+                c.inputStream?.use { it.readBytes() }
+                c.disconnect()
+                code in 200..299
+            }.getOrDefault(false)
+            if (ok) {
+                appContext?.let { rememberBase(it, base) }
+                return@withContext base
+            }
+        }
+        null
     }
 
     /** 原始 JSON 字符串；失败抛异常，调用方按"如实文案"展示。 */

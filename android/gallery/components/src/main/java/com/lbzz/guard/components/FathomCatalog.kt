@@ -38,7 +38,7 @@ data class FathomParam(
 
 object FathomCatalog {
     const val MODULE = "components"
-    const val SOURCE_ROOT = "components/src/main/java/com/lbzz/guard/components"
+    const val SOURCE_ROOT = "gallery/components/src/main/java/com/lbzz/guard/components"
 
     val entries: List<FathomComponentEntry> = listOf(
         FathomComponentEntry(
@@ -106,6 +106,40 @@ object FathomCatalog {
                 "开合这类两态开关用 active 换底色，不换图标，避免同一个位置图标跳来跳去",
                 "图标边长固定取按钮边长的一半，页面不要再给里面的 Icon 单独定 size",
                 "页头并排放两个以上时用同一档 size，一高一低会显得没对齐",
+            ),
+        ),
+        FathomComponentEntry(
+            name = "FathomIconToggleButton",
+            zh = "两态图标按钮",
+            purpose = "同一个位置按状态换图标的按钮（编辑↔保存这类）：按钮与底色不动，只让两个图标一进一出",
+            params = "offIcon、onIcon、checked（两态）、contentDescription、onClick、enabled、size（三档）、shape（三档）",
+            source = "$SOURCE_ROOT/FathomComponents.kt",
+            usage = listOf(
+                "FathomIconToggleButton(",
+                "    offIcon = painterResource(R.drawable.ic_pencil),",
+                "    onIcon = painterResource(R.drawable.ic_check),",
+                "    checked = editing,",
+                "    contentDescription = if (editing) \"保存\" else \"编辑\",",
+                "    onClick = { editing = !editing },",
+                "    size = FathomButtonSize.Small,",
+                ")",
+            ),
+            arguments = listOf(
+                FathomParam("offIcon", "Painter", note = "未进入下一态时的图标"),
+                FathomParam("onIcon", "Painter", note = "checked=true 时的图标，两态图标应同一画风、同一视觉重量"),
+                FathomParam("checked", "Boolean", note = "是否已进入下一态；文案与图标都跟着它走"),
+                FathomParam("contentDescription", "String", note = "读屏念的名字，要随状态换（「编辑」↔「保存」）"),
+                FathomParam("onClick", "() -> Unit", note = "点击回调；两态切换的逻辑由页面自己判断"),
+                FathomParam("enabled", "Boolean", "true", "false 时半透明且点不动，等待态用它"),
+                FathomParam("size", "FathomButtonSize", "Medium", "小 / 中 / 大，边长 32 / 38 / 42dp"),
+                FathomParam("shape", "FathomButtonShape", "Circle", "默认正圆；页头动作钮一律正圆"),
+            ),
+            notes = listOf(
+                "有来有回的两个动作合并成一颗钮，不要并排摆两个：位置不跳，人才不会点错",
+                "切换动画由组件统一（旧图标缩小淡出、新图标放大淡入），页面不要再包 Crossfade 或自己加旋转",
+                "contentDescription 必须跟着状态换，否则读屏永远念「编辑」",
+                "保存中这类等待态传 enabled=false，不要把图标换成省略号或转圈",
+                "两个图标画风要对齐：线条图标配线条图标，实心配实心，一粗一细在同一个圆里很跳",
             ),
         ),
         FathomComponentEntry(
@@ -621,8 +655,8 @@ object FathomCatalog {
         FathomComponentEntry(
             name = "FathomNoticeHost",
             zh = "提示条宿主",
-            purpose = "底部提示条：操作结果弹一句，2.6 秒自己退场",
-            params = "state（来自 rememberFathomNotice）、modifier",
+            purpose = "底部提示条：操作结果弹一句，默认 2.6 秒自己退场（淡入淡出＋上滑，悬浮在内容之上不占布局）",
+            params = "state（来自 rememberFathomNotice）、modifier、durationMillis（默认 2600ms）",
             source = "$SOURCE_ROOT/NoticeComponents.kt",
             usage = listOf(
                 "val notice = rememberFathomNotice()",
@@ -634,32 +668,35 @@ object FathomCatalog {
             arguments = listOf(
                 FathomParam("state", "FathomNoticeState", note = "由 rememberFathomNotice() 创建"),
                 FathomParam("modifier", "Modifier", "Modifier", "负责贴边摆放，一般 align(BottomCenter)"),
+                FathomParam("durationMillis", "Long", "2600", "停留时长；只在确实要更短或更长时才传"),
             ),
             notes = listOf(
-                "一页只放一个 Host，摆在页面最外层 Box 里",
+                "一页只放一个 Host，摆在页面最外层 Box 里；它是悬浮层，出现消失都不该推动内容",
                 "不要塞进列表或滚动区，否则提示会跟着内容滚走",
-                "停留时长和圆角由组件统一，页面不要再包定时器",
+                "停留时长、圆角、进出场动画由组件统一，页面不要再包定时器或自己写淡入淡出",
+                "提示本身不占布局：别把它放在 Column 的固定位置，否则消失时下面的内容会跳一下",
             ),
         ),
         FathomComponentEntry(
             name = "rememberFathomNotice",
             zh = "提示条状态",
-            purpose = "提示条状态入口：state.show(文字) 弹一句，同一条再弹也会重新计时",
+            purpose = "提示条状态入口：state.show(文字) 弹一句，失败类传 isError = true 换警示色；同一条再弹也会重新计时",
             params = "无（返回 FathomNoticeState）",
             source = "$SOURCE_ROOT/NoticeComponents.kt",
             usage = listOf(
                 "val notice = rememberFathomNotice()",
                 "FathomButton(text = \"保存\", onClick = {",
                 "    save()",
-                "    notice.show(\"已保存\")",
+                "    notice.show(\"已保存\", isError = savedFailed)",
                 "})",
             ),
             arguments = listOf(
-                FathomParam("返回值", "FathomNoticeState", note = "交给 FathomNoticeHost 渲染；用 show(text) 弹提示"),
+                FathomParam("返回值", "FathomNoticeState", note = "交给 FathomNoticeHost 渲染；用 show(text, isError) 弹提示"),
             ),
             notes = listOf(
                 "在页面级 remember，不要塞进列表 item，否则每次滚动都新建一个状态",
                 "show 传空串会被忽略，不必自己判空",
+                "成功走默认中性色，失败才传 isError = true，别把成功也刷成红色",
                 "同一条重复 show 会重新计时，适合连续点按的按钮",
             ),
         ),
@@ -810,7 +847,7 @@ object FathomCatalog {
                 "重排：平板开合会改右侧正文宽度，文字重新换行、每行高度都变，旧的像素偏移对不上，内容会往上跳一截。宿主必须锚定——跟随中重新落到底、翻历史时把贴顶那一项放回视口顶，宽度变化期间再轻微淡出当过渡；手机是浮层、正文宽度不变，没有这个问题",
                 "归属：侧栏属于它所在那一侧模块。方寸里它属于聊天页，要挂在页内部，滑到工具页时跟着一起走；别挂到外壳上，否则别的页也会浮着它",
                 "右侧页内目录：side = End + External（开关放页头右端），不传 onSettings，所以没有底部动作行",
-                "把手画法：横向 40dp（FathomDrawerHandleWidth）、竖向 38dp；靠面板的那一侧不描线，外侧三条边从左端渐隐，和侧栏看起来是一整块，不要加整圈 border",
+                "把手画法：横向 40dp（FathomDrawerHandleWidth）、竖向 38dp；靠面板的那一侧不描线，外侧三条边从左端渐隐，和侧栏看起来是一整块，不要加整圈 border。描边弧线的半径必须跟 clip 的圆角（FathomRadius.pill）对齐、只内缩半个描边；按 min(宽,高)/2 算会把弧画大，右上右下两角就露出线外",
                 "两种入口都保留，但新页面一律用 Handle；External（页面自己顶栏放按钮）只留给还没迁的老页面",
                 "页面里不要手写 scrim + slideInHorizontally，直接用这个组件",
             ),
@@ -892,10 +929,12 @@ object FathomCatalog {
             notes = listOf(
                 "形态：宫格只排卡片，不带页头与工具区；「完成」这类退出入口放宿主顶栏，编辑态也由宿主持有",
                 "长按任意卡片进编辑态：整块轻微抖动、卡片内的控件暂时点不到；点任意卡片退出编辑",
+                "长按松手那一下卡片自己的点击仍会触发（Compose 的 tap 不认 up 被消费）：宿主必须让 editing 为 true 时卡片上的动作变成空操作，否则拖一次会顺手翻开折叠栏",
                 "平板传 columns = 3；手机传 1（单列竖排，column 只用来记原位置，不参与排布）",
                 "落点：先按横坐标判列（列容器自己登记 bounds，空列也算），再在列内按压住的卡或竖向最近卡定位；只按最近卡挑会让空列永远落不进去",
                 "顺序与列都由宿主持久化（id + column），组件不写偏好；跨列拖动时列跟随目标列",
-                "被拖的卡 zIndex 抬到最上层，位移只在图层里改，不触发重新布局",
+                "被拖的卡 zIndex 抬到最上层跟着手指走；其余卡片按拖动中的预览顺序让位（位移走空间弹簧，只在放置阶段读值）",
+                "拖动中只算预览，抬手才回调 onSlotsChange：宿主的重排与让位位移落在同一帧，不会先弹一下再排",
                 "组件不滚动：放进宿主的滚动容器里；编辑态宿主应关掉该容器的滚动，否则拖动会被当成滚动",
                 "抖动以 State 下传、在 graphicsLayer 里读，不在组合期读值，避免整页跟着无限动画按帧重组",
             ),

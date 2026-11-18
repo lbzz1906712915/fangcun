@@ -7,7 +7,7 @@
 2. `app/**/ui/**` 里不许裸写字号 `13.5.sp`，只能取 `FathomText` 或 `MaterialTheme.typography`；
 3. `ui/feature/**`、`ui/shell/**` 属于 Compose 区，不许 import `android.widget.*` / `android.view.View`
    （需要原生 View 的东西留在 MainActivity 或自定义 View 层）；
-4. `components` 模块里每个公开 `@Composable` 必须在 `FathomCatalog.kt` 登记，
+4. `:gallery:components` 模块里每个公开 `@Composable` 必须在 `FathomCatalog.kt` 登记，
    gallery 目录除外（那是组件库自己的展示页，不供页面引用）；
 5. 开发文档 App 的侧边栏清单不许按 id 过滤文档：服务端列出的每一份都得有入口，
    要换目标页就改 `picked` 的决议，不许 `continue` 掉（幽灵文档就是这么来的）。
@@ -21,7 +21,7 @@ import pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 APP_SRC = ROOT / 'app/src/main/java'
-COMP = ROOT / 'components/src/main/java/com/lbzz/guard/components'
+COMP = ROOT / 'gallery/components/src/main/java/com/lbzz/guard/components'
 GALLERY_SRC = ROOT / 'gallery/src/main/java'
 
 # 设计系统本体：主题/字体/动效/token/登记表本身不要求登记（它们就是被页面引用的基础设施）
@@ -121,7 +121,7 @@ def main():
         print('设计闸门未通过：', file=sys.stderr)
         for item in errors:
             print(f'  - {item}', file=sys.stderr)
-        print('规则见 components/README.md 与 tools/check-design-rules.py 顶部说明。', file=sys.stderr)
+        print('规则见 gallery/components/README.md 与 tools/check-design-rules.py 顶部说明。', file=sys.stderr)
         return 1
     print('设计闸门通过：颜色/字号/Compose 区/组件登记/文档清单五项全过')
     return 0

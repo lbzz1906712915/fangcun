@@ -90,8 +90,8 @@ import com.lbzz.guard.components.FathomReorderGrid
 import com.lbzz.guard.components.ScrollPause
 import com.lbzz.guard.components.LoadingBlock
 import com.lbzz.guard.components.LoadingHint
-import com.lbzz.guard.components.FathomButton
-import com.lbzz.guard.components.FathomButtonTone
+import com.lbzz.guard.components.FathomButtonSize
+import com.lbzz.guard.components.FathomIconButton
 import com.lbzz.servicemanager.QuotaDirect
 import com.lbzz.servicemanager.R
 import com.lbzz.servicemanager.ui.data.GuardApi
@@ -119,7 +119,7 @@ import kotlin.coroutines.resume
 /**
  * 首页（Compose 版，对应旧 page_services）。
  *
- * 形态与旧首页一致：设备（Mac 指标 + 平板/手机）→ 工具坞（核心功能 + h5 扩展）→ 模型/余额组 → 服务整体，
+ * 形态与旧首页一致：设备（Mac 指标 + 平板/手机）→ 工具坞（核心功能）→ 模型/余额组 → 服务整体，
  * 末尾是清单驱动的常用工具宫格。卡片顺序存端上偏好（home_order），长按进编辑态可拖动换序。
  *
  * 数据全部来自守护：/status、/api/v1/tools、/api/v1/models、/api/v1/tunnel/overview、
@@ -467,32 +467,37 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
         }
     }
 
+    // 长按进编辑态的那一下松手，卡片内部的点击照样会触发（Compose 的 tap 不认「up 已被消费」），
+    // 所以编辑态里把卡片上的动作一律当空操作：拖动排序不该顺手把折叠栏翻开或跳页。
+    fun idle(block: () -> Unit): () -> Unit = { if (!editing) block() }
+    fun <T> idleOn(block: (T) -> Unit): (T) -> Unit = { if (!editing) block(it) }
+    fun <A, B> idleOn2(block: (A, B) -> Unit): (A, B) -> Unit = { a, b -> if (!editing) block(a, b) }
+
     val slotBody: @Composable (String) -> Unit = { id ->
         when (id) {
             "device_section" -> DeviceSectionCard(
                 snapshot = snapshot,
                 error = statusError,
                 collapsed = "device_section" in collapsed,
-                onToggle = {
+                onToggle = idle {
                     collapsed = if ("device_section" in collapsed) collapsed - "device_section" else collapsed + "device_section"
                 },
-                onOpenMac = { nav.push(Route("mac_processes", "Mac 进程")) },
-                onBusy = ::setDeviceBusy,
-                onReconnect = ::reconnect,
-                onWirelessSettings = ::openWirelessSettings,
+                onOpenMac = idle { nav.push(Route("mac_processes", "Mac 进程")) },
+                onBusy = idleOn2(::setDeviceBusy),
+                onReconnect = idleOn(::reconnect),
+                onWirelessSettings = idle(::openWirelessSettings),
             )
             "core_tools_dock" -> CoreDockCard(
                 tools = tools,
                 error = toolsError,
-                onOpen = { nav.push(Route(it.id, it.name)) },
-                onManageExtensions = { nav.push(Route("extensions", "扩展")) },
+                onOpen = idleOn { nav.push(Route(it.id, it.name)) },
             )
             "model_balance_group" -> ModelBalanceCard(
                 catalog = catalog,
                 selection = selected,
                 balance = balance,
-                onOpenModels = { nav.push(Route("quota", "模型")) },
-                onOpenBalance = { nav.push(Route("balance", "余额")) },
+                onOpenModels = idle { nav.push(Route("quota", "模型")) },
+                onOpenBalance = idle { nav.push(Route("balance", "余额")) },
             )
             "service_list" -> ServiceSectionCard(
                 snapshot = snapshot,
@@ -500,14 +505,14 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
                 busyServices = busyServices,
                 tunnel = tunnel,
                 collapsed = "service_list" in collapsed,
-                onToggle = {
+                onToggle = idle {
                     collapsed = if ("service_list" in collapsed) collapsed - "service_list" else collapsed + "service_list"
                 },
-                onDaemonLogs = { openLogs("daemon", "守护程序", 8888, true) },
-                onAutoRelaunch = ::toggleAutoRelaunch,
-                onServiceLogs = { openLogs(it.id, it.name, it.port, it.running) },
-                onServiceToggle = ::toggleService,
-                onTunnel = { nav.push(Route("tunnel", "88FRP 隧道")) },
+                onDaemonLogs = idle { openLogs("daemon", "守护程序", 8888, true) },
+                onAutoRelaunch = idleOn(::toggleAutoRelaunch),
+                onServiceLogs = idleOn { openLogs(it.id, it.name, it.port, it.running) },
+                onServiceToggle = idleOn2(::toggleService),
+                onTunnel = idle { nav.push(Route("tunnel", "88FRP 隧道")) },
             )
         }
     }
@@ -555,7 +560,7 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
 }
 
 /**
- * 工具页顶栏：只在编辑态出现，右侧一枚「完成」退出排序。
+ * 工具页顶栏：只在编辑态出现，右侧一枚对勾「完成」退出排序（图标与文件查看页的保存同一枚）。
  *
  * 常态不留顶栏：抽屉入口只在聊天页，工具页不再放 App 图标与侧边栏开关（2026-11-16 用户定），
  * 卡片自己说话，省下这一条高度给内容。
@@ -575,7 +580,12 @@ private fun HomeHeader(editing: Boolean, onDone: () -> Unit) {
         horizontalArrangement = Arrangement.End,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        FathomButton(text = "完成", onClick = onDone, tone = FathomButtonTone.Ghost)
+        FathomIconButton(
+            icon = painterResource(R.drawable.ic_check),
+            contentDescription = "完成",
+            onClick = onDone,
+            size = FathomButtonSize.Small,
+        )
     }
 }
 
@@ -627,7 +637,12 @@ private fun DeviceSectionCard(
             )
         }
         if (!collapsed) {
-            Column(Modifier.padding(horizontal = 8.dp).padding(bottom = 6.dp)) {
+            Column(
+                Modifier
+                    .padding(horizontal = 8.dp)
+                    // 展开后第一排 Mac 指标要离折叠栏头留一口气，别贴着控制器下沿
+                    .padding(top = FathomSpace.md, bottom = 6.dp),
+            ) {
                 Row(Modifier.fillMaxWidth().clickable { onOpenMac() }) {
                     MetricBox("CPU", R.drawable.ic_cpu, mac?.metrics?.cpu, "%", Modifier.weight(1f))
                     Spacer(Modifier.width(8.dp))
@@ -1020,19 +1035,15 @@ private fun ServiceRow(
 }
 
 /**
- * 工具坞：清单 core=true 的核心条目按 dockRow 分行、一排最多四格；
- * 扩展工具不在坞里逐个摆，只留一格「扩展」跟在核心条目最后一排（末排满则另起一排），
- * 点它直接进扩展页——那里看列表、下载/更新/移除。
+ * 工具坞：清单 core=true 的核心条目按 dockRow 分行、一排最多四格。
  */
 @Composable
 private fun CoreDockCard(
     tools: List<GuardTool>?,
     error: String?,
     onOpen: (GuardTool) -> Unit,
-    onManageExtensions: () -> Unit,
 ) {
     val core = tools?.filter { it.core }.orEmpty().sortedBy { it.dockRow }
-    val hasH5 = tools?.any { it.h5.isNotBlank() } == true
     FathomCard {
         Column(Modifier.padding(horizontal = 6.dp, vertical = 10.dp)) {
             when {
@@ -1047,36 +1058,20 @@ private fun CoreDockCard(
                         LoadingHint("正在读取核心功能…")
                     }
                 }
-                core.isEmpty() && !hasH5 -> CoreHint("清单里没有核心功能")
+                core.isEmpty() -> CoreHint("清单里没有核心功能")
                 else -> {
                     val rows = core.groupBy { it.dockRow }.toSortedMap().values.toList()
                     rows.forEachIndexed { index, items ->
                         if (index > 0) Spacer(Modifier.height(10.dp))
-                        // 扩展只占一格，跟在最后一排后面；末排已满就自己另起一排
-                        val extHere = hasH5 && index == rows.lastIndex && items.size < 4
                         Row(Modifier.fillMaxWidth()) {
                             items.forEach { tool ->
                                 CoreCell(tool.name, toolIconRes(tool.icon), Modifier.weight(1f)) {
                                     onOpen(tool)
                                 }
                             }
-                            if (extHere) {
-                                CoreCell("扩展", R.drawable.ic_tools_extension, Modifier.weight(1f)) {
-                                    onManageExtensions()
-                                }
-                            }
-                            repeat(4 - items.size - if (extHere) 1 else 0) {
+                            repeat(4 - items.size) {
                                 Spacer(Modifier.weight(1f))
                             }
-                        }
-                    }
-                    if (hasH5 && (rows.isEmpty() || rows.last().size == 4)) {
-                        if (rows.isNotEmpty()) Spacer(Modifier.height(10.dp))
-                        Row(Modifier.fillMaxWidth()) {
-                            CoreCell("扩展", R.drawable.ic_tools_extension, Modifier.weight(1f)) {
-                                onManageExtensions()
-                            }
-                            repeat(3) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }
@@ -1305,7 +1300,7 @@ private fun BalanceBarRow(label: String, pct: Int?) {
 /** 工具页左右边距：顶栏、提示行、卡片列、区块标题共用这一条，第一列才和上面的图标齐平。 */
 private val HomeEdge = 14.dp
 
-/** 常用工具宫格：清单驱动，排除工具坞（核心 + h5 扩展）/ 分组 / 模型长条 / 入口卡。 */
+/** 常用工具宫格：清单驱动，排除工具坞（核心）/ 分组 / 模型长条 / 入口卡。 */
 @Composable
 private fun ToolsSection(
     tools: List<GuardTool>?,
@@ -1314,7 +1309,7 @@ private fun ToolsSection(
     onOpen: (GuardTool) -> Unit,
 ) {
     val grid = tools?.filter {
-        it.group.isEmpty() && !it.homeStrip && !it.core && it.h5.isEmpty() &&
+        it.group.isEmpty() && !it.homeStrip && !it.core &&
             !it.homeCard && !it.homeEntry && it.client != "quota"
     }.orEmpty()
     if (tools != null && grid.isEmpty()) return
