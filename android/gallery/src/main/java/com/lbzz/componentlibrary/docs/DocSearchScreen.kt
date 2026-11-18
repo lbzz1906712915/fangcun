@@ -65,6 +65,8 @@ internal data class DocHit(
     val component: FathomComponentEntry? = null,
     /** 接口命中额外带模块 / 方法 / 路径：点开跳到菜单里同一页接口文档（不是截断片段）。 */
     val apiTarget: ApiTarget? = null,
+    /** 记忆命中带记忆根内的文件名：点开进「记忆」板块的整篇，并停在命中段。 */
+    val memoryFile: String = "",
 ) {
     /** 给人和 AI 看的主标题：记忆/技能/工具的名字是英文 slug，退到副标题当主标题。 */
     val main: String
@@ -433,6 +435,7 @@ private fun parseGroups(json: JSONObject): List<DocGroup> {
                     docId = if (source == "doc") quoted(item.optString("ref")) else "",
                     component = entry,
                     apiTarget = apiTarget,
+                    memoryFile = if (source == "memory") item.optString("file").trim() else "",
                 ),
             )
         }

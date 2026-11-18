@@ -44,6 +44,7 @@ import com.lbzz.componentlibrary.docs.DocsTheme
 import com.lbzz.componentlibrary.docs.DocsUiState
 import com.lbzz.componentlibrary.docs.LocalDocsChrome
 import com.lbzz.componentlibrary.docs.MdDocScreen
+import com.lbzz.componentlibrary.docs.MemoryScreen
 import com.lbzz.guard.components.FathomBreakpoint
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomDrawer
@@ -69,6 +70,10 @@ private sealed interface DevSection {
         val sectionOnly: Boolean,
     ) : DevSection
     data object Library : DevSection
+    /** 「记忆」板块：只读列表（按类型分组），点一条进整篇。 */
+    data object Memory : DevSection
+    /** 一篇记忆的整篇；从搜索结果进来时 anchor 是命中的段标题。 */
+    data class MemoryDoc(val file: String, val name: String) : DevSection
     /** 搜索命中的那一段（记忆/技能/接口/工具/文档）：只渲染这一段，不取整份文件。 */
     data object Snippet : DevSection
     /** 菜单里的那个组件（真样品 + 参数 + 用法），从搜索结果命中组件时进来。 */
@@ -82,6 +87,8 @@ private sealed interface DevSection {
 private const val PICK_LIBRARY = "library"
 
 private const val PICK_API = "api"
+/** 「记忆」板块的列表页（只读浏览，与工具面的 /v1/memory 同一实现）。 */
+private const val PICK_MEMORY = "memory"
 private const val PICK_FONT = "font"
 
 /** 搜索命中段那一页（不是侧边栏项：只有从搜索结果点进来才会到）。 */
@@ -119,6 +126,9 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
     var apiModule by rememberSaveable { mutableStateOf("") }
     var apiMethod by rememberSaveable { mutableStateOf("") }
     var apiPath by rememberSaveable { mutableStateOf("") }
+    // 正在看的记忆（记忆根内的文件名与显示名）：非空就走记忆详情页；转屏不丢
+    var memoryFile by rememberSaveable { mutableStateOf("") }
+    var memoryName by rememberSaveable { mutableStateOf("") }
     var drawer by remember { mutableStateOf(false) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var addressOpen by rememberSaveable { mutableStateOf(false) }
@@ -156,10 +166,13 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
     }
     val section: DevSection = if (pickedComponent != null) {
         DevSection.Component(pickedComponent.name)
+    } else if (memoryFile.isNotBlank()) {
+        DevSection.MemoryDoc(memoryFile, memoryName.ifBlank { memoryFile.removeSuffix(".md") })
     } else when (picked) {
         "" -> DevSection.Home
         PICK_LIBRARY -> DevSection.Library
         PICK_API -> DevSection.Api(apiTarget)
+        PICK_MEMORY -> DevSection.Memory
         PICK_FONT -> DevSection.Font
         PICK_SNIPPET -> DevSection.Snippet
         else -> {
@@ -174,6 +187,15 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
     ) {
         picked = ""
         componentName = null
+    }
+    // 记忆详情先退回记忆列表，再按一次才回首页（分层返回，不一步跳出去）
+    BackHandler(
+        enabled = memoryFile.isNotBlank() && !drawer && !settingsOpen && !addressOpen,
+    ) {
+        memoryFile = ""
+        memoryName = ""
+        anchor = null
+        sectionOnly = false
     }
     BackHandler(enabled = addressOpen) { addressOpen = false }
     BackHandler(enabled = settingsOpen && !addressOpen) { settingsOpen = false }
@@ -204,6 +226,9 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
                     apiModule = ""
                     apiMethod = ""
                     apiPath = ""
+                    // 侧边栏进「记忆」看列表；要看某一篇由列表点进去
+                    memoryFile = ""
+                    memoryName = ""
                     picked = key
                     drawer = false
                 },
@@ -257,7 +282,15 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
                                 sectionOnly = true
                                 picked = hit.docId
                             }
-                            // 记忆/技能/接口/工具没有整篇可摊：只渲染命中的这一段
+                            // 记忆命中进「记忆」板块的整篇并停在命中段（顶栏「全文」摊开整篇）
+                            hit.memoryFile.isNotBlank() -> {
+                                memoryFile = hit.memoryFile
+                                memoryName = hit.main
+                                anchor = hit.subtitle.ifBlank { null }
+                                sectionOnly = hit.subtitle.isNotBlank()
+                                picked = PICK_MEMORY
+                            }
+                            // 技能/接口/工具没有整篇可摊：只渲染命中的这一段
                             else -> {
                                 snippet.load(hit)
                                 picked = PICK_SNIPPET
@@ -277,6 +310,28 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
                 )
 
                 DevSection.Library -> ComponentLibraryApp(onMenu = { drawer = true })
+
+                DevSection.Memory -> MemoryScreen(
+                    base = base,
+                    onMenu = { drawer = true },
+                    onOpen = { entry ->
+                        memoryFile = entry.file
+                        memoryName = entry.name
+                        anchor = null
+                        sectionOnly = false
+                    },
+                )
+
+                is DevSection.MemoryDoc -> MdDocScreen(
+                    id = now.file,
+                    title = now.name,
+                    base = base,
+                    anchor = anchor?.takeIf { it.isNotBlank() },
+                    sectionOnly = sectionOnly,
+                    onOpenFull = { sectionOnly = false },
+                    onMenu = { drawer = true },
+                    loader = { DocsApi.memoryDoc(now.file) },
+                )
 
                 is DevSection.Component -> {
                     // 组件名来自登记表，解析不到就什么都不渲染（section 决议时已拦下）
@@ -376,7 +431,8 @@ private fun DevDrawerContent(
         items(entries, key = { it.id }) { entry ->
             FathomDrawerItem(
                 text = entry.title,
-                selected = picked != PICK_LIBRARY && picked != PICK_API && picked != PICK_FONT && entry.id == activeDoc,
+                selected = picked != PICK_LIBRARY && picked != PICK_API && picked != PICK_MEMORY &&
+                    picked != PICK_FONT && entry.id == activeDoc,
                 onClick = { onPick(entry.id) },
             )
         }
@@ -392,6 +448,13 @@ private fun DevDrawerContent(
                 text = "功能模块",
                 selected = picked == PICK_API,
                 onClick = { onPick(PICK_API) },
+            )
+        }
+        item {
+            FathomDrawerItem(
+                text = "记忆",
+                selected = picked == PICK_MEMORY,
+                onClick = { onPick(PICK_MEMORY) },
             )
         }
         item {

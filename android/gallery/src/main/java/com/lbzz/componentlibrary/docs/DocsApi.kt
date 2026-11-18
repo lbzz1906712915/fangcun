@@ -1,6 +1,7 @@
 package com.lbzz.componentlibrary.docs
 
 import android.content.Context
+import android.net.Uri
 import android.provider.Settings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -9,7 +10,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * AI资产 APP 的取数客户端：只读 `/api/v1/documents*` 与 `/api/v1/api-docs*`。
+ * AI资产 APP 的取数客户端：只读 `/api/v1/documents*`、`/api/v1/api-docs*` 与 `/api/v1/memory`。
  *
  * 接口地址（基址）不再写死在文档里，也不再只认本机：设置页里可以改，存在端上
  * `dev_docs` 偏好里；没设置时仍按旧口径先局域网、失败退到隧道。文档正文里的
@@ -85,6 +86,13 @@ object DocsApi {
             if (url.host.isNullOrBlank()) null else trimmed
         }.getOrNull()
     }
+
+    /** 「记忆」板块目录（`/api/v1/memory?kind=index`）：名字、摘要、类型、更新时间，不含正文。 */
+    suspend fun memoryIndex(): JSONObject = json("/api/v1/memory?kind=index")
+
+    /** 一篇记忆的整篇正文；只读——写入、查重、校验都只在 AI 工具面，App 没有编辑口。 */
+    suspend fun memoryDoc(file: String): String =
+        json("/api/v1/memory?kind=doc&file=${Uri.encode(file)}").optString("content")
 
     private fun bases(): List<String> = configured?.let { listOf(it) } ?: fallbackBases
 
