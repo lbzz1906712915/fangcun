@@ -14,11 +14,15 @@
       {
         "title": "方寸",
         "width": 400,
-        "height": 820,
+        "height": 600,
         "minWidth": 400,
         "minHeight": 600,
         "titleBarStyle": "Overlay",
-        "hiddenTitle": true
+        "hiddenTitle": true,
+        "trafficLightPosition": {
+          "x": 13.5,
+          "y": 23.25
+        }
       }
     ],
     "security": {

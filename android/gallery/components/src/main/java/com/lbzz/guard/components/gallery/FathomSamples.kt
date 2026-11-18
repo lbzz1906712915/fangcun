@@ -3,9 +3,11 @@ package com.lbzz.guard.components.gallery
 import android.widget.TextView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -45,6 +47,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.lbzz.guard.components.AnimatedHeightLayout
 import com.lbzz.guard.components.AnimatedNumber
 import com.lbzz.guard.components.Composer
+import com.lbzz.guard.components.FathomInput
 import com.lbzz.guard.components.DocArticle
 import com.lbzz.guard.components.DocBlock
 import com.lbzz.guard.components.DocKeyValue
@@ -55,11 +58,19 @@ import com.lbzz.guard.components.FathomButton
 import com.lbzz.guard.components.FathomButtonShape
 import com.lbzz.guard.components.FathomButtonSize
 import com.lbzz.guard.components.FathomButtonTone
+import com.lbzz.guard.components.FathomChip
+import com.lbzz.guard.components.FathomChipPadding
+import com.lbzz.guard.components.FathomChipTone
+import com.lbzz.guard.components.FathomDivider
+import com.lbzz.guard.components.FathomVerticalDivider
+import com.lbzz.guard.components.FathomSegmented
 import com.lbzz.guard.components.FathomCard
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomDrawer
 import com.lbzz.guard.components.FathomGridSlot
 import com.lbzz.guard.components.FathomReorderGrid
+import com.lbzz.guard.components.FathomResize
+import com.lbzz.guard.components.fathomResize
 import com.lbzz.guard.components.FathomDrawerActionIconSize
 import com.lbzz.guard.components.FathomDrawerActionSize
 import com.lbzz.guard.components.FathomDrawerItem
@@ -70,12 +81,14 @@ import com.lbzz.guard.components.FathomSideNav
 import com.lbzz.guard.components.FathomFontSizeRow
 import com.lbzz.guard.components.FathomIconButton
 import com.lbzz.guard.components.FathomIconToggleButton
-import com.lbzz.guard.components.FathomNoticeBar
 import com.lbzz.guard.components.FathomNoticeHost
 import com.lbzz.guard.components.FathomPageLayer
 import com.lbzz.guard.components.FathomOverflowFade
 import com.lbzz.guard.components.FathomPopupAction
 import com.lbzz.guard.components.FathomPopupActions
+import com.lbzz.guard.components.FathomMenu
+import com.lbzz.guard.components.FathomMenuSide
+import com.lbzz.guard.components.FathomMenuItem
 import com.lbzz.guard.components.FathomPopupSide
 import com.lbzz.guard.components.fathomOverflowFade
 import com.lbzz.guard.components.FathomPullRefresh
@@ -123,15 +136,21 @@ val FathomSamples: Map<String, @Composable () -> Unit> = mapOf(
     "MessageBubble" to { MessageBubbleSample() },
     "ToolLine" to { ToolLineSample() },
     "Composer" to { ComposerSample() },
+    "FathomInput" to { FathomInputSample() },
     "FathomOverflowFade" to { FathomOverflowFadeSample() },
     "FathomPopupActions" to { FathomPopupActionsSample() },
+    "FathomMenu" to { FathomMenuSample() },
+    "FathomResize" to { FathomResizeSample() },
+    "FathomChip" to { FathomChipSample() },
+    "FathomDivider" to { FathomDividerSample() },
+    "FathomVerticalDivider" to { FathomVerticalDividerSample() },
+    "FathomSegmented" to { FathomSegmentedSample() },
     "EmptyHint" to { EmptyHintSample() },
     "LoadingHint" to { LoadingHintSample() },
     "LoadingBlock" to { LoadingBlockSample() },
     "FathomPullRefresh" to { FathomPullRefreshSample() },
     "FathomNoticeHost" to { NoticeSample() },
     "rememberFathomNotice" to { NoticeSample() },
-    "FathomNoticeBar" to { FathomNoticeBarSample() },
     "MarkdownView" to { MarkdownViewSample() },
     "DocArticle" to { DocArticleSample() },
     "AnimatedNumber" to { AnimatedNumberSample() },
@@ -525,6 +544,26 @@ private fun ComposerSample() {
     }
 }
 
+/** 输入框：默认开渐隐与关掉渐隐两个形态并排摆，看到的就是实际手感。 */
+@Composable
+private fun FathomInputSample() {
+    val faded = rememberTextFieldState("框内写到第三行，上下边缘才渐隐")
+    val plain = rememberTextFieldState("")
+    Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.sm)) {
+        FathomInput(
+            state = faded,
+            placeholder = "发消息…",
+            modifier = Modifier.fillMaxWidth(),
+        )
+        FathomInput(
+            state = plain,
+            placeholder = "fade = false：关掉上下渐隐",
+            fade = false,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
 /** 溢出渐隐：列表、输入框、限高卡片共用一个容器；开关关掉就只剩干净裁切。 */
 private const val SAMPLE_COMPOSER_MAX_LINES = 2
 
@@ -652,6 +691,158 @@ private fun FathomPopupActionsSample() {
     }
 }
 
+/** 文字菜单：长按锚点行弹出紧凑条目；删除单拎一条转红并加分隔线。 */
+@Composable
+private fun FathomMenuSample() {
+    var open by remember { mutableStateOf(false) }
+    var above by remember { mutableStateOf(false) }
+    var last by remember { mutableStateOf("长按下面这一行") }
+    Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.md)) {
+        FathomSwitchRow(
+            title = "向上弹出",
+            subtitle = "锚点靠屏幕底部往上冒；默认往下，宽度随最长一条文字自然收窄",
+            checked = above,
+            onCheckedChange = { above = it },
+        )
+        FathomMenu(
+            open = open,
+            onDismiss = { open = false },
+            side = if (above) FathomMenuSide.Above else FathomMenuSide.Below,
+            items = listOf(
+                FathomMenuItem("压缩(72%)") { last = "点了压缩" },
+                FathomMenuItem("创建分支") { last = "点了创建分支" },
+                FathomMenuItem("删除", danger = true, separatorBefore = true) { last = "点了删除" },
+            ),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(FathomRadius.row))
+                    .background(FathomColors.PanelDark)
+                    .combinedClickable(
+                        onClick = { last = "短按行" },
+                        onLongClick = { open = true },
+                    )
+                    .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md),
+            ) {
+                Text(
+                    text = last,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = FathomColors.FgSoft,
+                )
+            }
+        }
+    }
+}
+
+/** 状态胶囊：几档观感并排，行高与圆角一致；同一行只放一个。 */
+@Composable
+private fun FathomChipSample() {
+    Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.md)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm)) {
+            FathomChip("运行中", tone = FathomChipTone.Green)
+            FathomChip("未连接", tone = FathomChipTone.Amber)
+            FathomChip("已停止", tone = FathomChipTone.Red)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm)) {
+            FathomChip("3 个", tone = FathomChipTone.Accent, padding = FathomChipPadding.Normal)
+            FathomChip("默认", padding = FathomChipPadding.Normal)
+            FathomChip("可点", tone = FathomChipTone.Green, onClick = {})
+        }
+    }
+}
+
+/** 分隔线：卡内分区用一条，行与行之间不画。 */
+@Composable
+private fun FathomDividerSample() {
+    FathomCard {
+        Column(Modifier.fillMaxWidth()) {
+            Text(
+                "上半区",
+                style = MaterialTheme.typography.bodyMedium,
+                color = FathomColors.White,
+                modifier = Modifier.padding(FathomSpace.lg),
+            )
+            FathomDivider(Modifier.padding(horizontal = FathomSpace.lg))
+            Text(
+                "下半区",
+                style = MaterialTheme.typography.bodyMedium,
+                color = FathomColors.Muted,
+                modifier = Modifier.padding(FathomSpace.lg),
+            )
+        }
+    }
+}
+
+/** 竖分隔线：一卡两区，左右等宽。 */
+@Composable
+private fun FathomVerticalDividerSample() {
+    FathomCard {
+        Row(Modifier.height(IntrinsicSize.Min)) {
+            Text(
+                "左栏",
+                style = MaterialTheme.typography.bodyMedium,
+                color = FathomColors.White,
+                modifier = Modifier.weight(1f).padding(FathomSpace.lg),
+            )
+            FathomVerticalDivider()
+            Text(
+                "右栏",
+                style = MaterialTheme.typography.bodyMedium,
+                color = FathomColors.Muted,
+                modifier = Modifier.weight(1f).padding(FathomSpace.lg),
+            )
+        }
+    }
+}
+
+/** 分段选择：选中项强调浅底，等宽排开。 */
+@Composable
+private fun FathomSegmentedSample() {
+    var picked by remember { mutableStateOf("跟随系统") }
+    FathomSegmented(
+        items = listOf("跟随系统", "浅色", "深色"),
+        selected = picked,
+        onSelect = { picked = it },
+    )
+}
+
+/** 高度过渡：加载态换成三行真值时高度弹簧过去，不硬跳；点按钮来回切。 */
+@Composable
+private fun FathomResizeSample() {
+    var loaded by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.md)) {
+        FathomCard(Modifier.fathomResize()) {
+            Column(
+                Modifier.fillMaxWidth().padding(FathomSpace.lg),
+                verticalArrangement = Arrangement.spacedBy(FathomSpace.sm),
+            ) {
+                if (!loaded) {
+                    LoadingHint("正在读取余额…")
+                } else {
+                    ResizeSampleRow("余额", "¥ 42.10")
+                    ResizeSampleRow("本月消耗", "¥ 18.60")
+                    ResizeSampleRow("到期时间", "12 月 31 日")
+                }
+            }
+        }
+        FathomButton(
+            text = if (loaded) "回到加载态" else "读取完成",
+            size = FathomButtonSize.Small,
+            onClick = { loaded = !loaded },
+        )
+    }
+}
+
+@Composable
+private fun ResizeSampleRow(label: String, value: String) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = FathomColors.MutedDim)
+        Box(Modifier.weight(1f))
+        Text(value, style = MaterialTheme.typography.bodyMedium, color = FathomColors.White)
+    }
+}
+
 /** 空态提示：一句灰字居中。 */@Composable
 private fun EmptyHintSample() {
     EmptyHint("还没有对话")
@@ -706,12 +897,6 @@ private fun NoticeSample() {
         )
         FathomNoticeHost(notice, Modifier.align(Alignment.BottomCenter))
     }
-}
-
-/** 只读提示条：常驻，不自己消失。 */
-@Composable
-private fun FathomNoticeBarSample() {
-    FathomNoticeBar("定位已开启")
 }
 
 /** Markdown 正文：标题、列表、行内代码与色块。 */

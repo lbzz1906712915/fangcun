@@ -78,6 +78,7 @@ import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.FathomText
 import com.lbzz.guard.components.LoadingBlock
 import com.lbzz.guard.components.FathomButtonSize
+import com.lbzz.guard.components.FathomIconButtonSlot
 import com.lbzz.guard.components.FathomIconToggleButton
 import com.lbzz.guard.components.FathomNoticeHost
 import com.lbzz.guard.components.rememberFathomNotice
@@ -226,28 +227,28 @@ fun ReaderScreen(
                             EditorPane(
                                 value = draft,
                                 onValueChange = { draft = it },
-                                // 与阅读态同一档上边距：进出编辑态时正文不许上下跳
+                                // 只留上边距：卡片一直铺到屏幕底边，底部不再露出页面底色那条黑带；
+                                // 下边距挪进卡片内部，最后一行照样留在手势条上方
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(top = FathomSpace.md, bottom = FathomSpace.xxl),
+                                    .padding(top = FathomSpace.md),
                             )
                         } else {
                             ReadingPane(
                                 body = state,
                                 scroll = readingScroll,
+                                // 同编辑态：卡片贴到底，底部不露页面底色
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(top = FathomSpace.md, bottom = FathomSpace.xxl),
+                                    .padding(top = FathomSpace.md),
                             )
                         }
                     }
                 }
-                // 悬浮提示：贴在内容区底部，淡入淡出＋轻微上滑，出现和消失都不占布局、
-                // 不推动正文，1.5 秒自己退场（2026-11-18 用户定）
+                // 悬浮提示：组件库统一出口，贴屏幕下方居中，出现消失都不占布局、不推动正文
                 FathomNoticeHost(
                     state = notice,
                     modifier = Modifier.align(Alignment.BottomCenter),
-                    durationMillis = 1_500,
                 )
             }
         }
@@ -328,7 +329,13 @@ private fun ReadingPane(body: DocState.Body, scroll: ScrollState, modifier: Modi
                 // 正文溢出上下界都渐隐，卡片内部用卡片底色接住
                 .fathomOverflowFade(scroll, color = FathomColors.CardInner)
                 .verticalScroll(scroll)
-                .padding(FathomSpace.lg),
+                // 同编辑态：底部 32dp 留给手势条
+                .padding(
+                    start = FathomSpace.lg,
+                    top = FathomSpace.lg,
+                    end = FathomSpace.lg,
+                    bottom = FathomSpace.huge,
+                ),
         ) {
             MarkdownView(body.text, onLink = openLink)
         }
@@ -346,7 +353,13 @@ private fun ReadingPane(body: DocState.Body, scroll: ScrollState, modifier: Modi
                     modifier = Modifier
                         .fillMaxWidth()
                         .verticalScroll(scroll)
-                        .padding(FathomSpace.lg),
+                        // 同编辑态：底部 32dp 留给手势条
+                        .padding(
+                            start = FathomSpace.lg,
+                            top = FathomSpace.lg,
+                            end = FathomSpace.lg,
+                            bottom = FathomSpace.huge,
+                        ),
                 )
             }
         }
@@ -364,7 +377,13 @@ private fun EditorPane(
         modifier
             .background(FathomColors.CardInner, RoundedCornerShape(FathomRadius.row))
             .verticalScroll(rememberScrollState())
-            .padding(FathomSpace.lg),
+            // 卡片贴到屏幕底：底部 32dp 留给手势条，最后一行不贴边
+            .padding(
+                start = FathomSpace.lg,
+                top = FathomSpace.lg,
+                end = FathomSpace.lg,
+                bottom = FathomSpace.huge,
+            ),
     ) {
         BasicTextField(
             value = value,
@@ -515,29 +534,26 @@ private fun AudioPane(path: String, name: String, modifier: Modifier) {
                     .padding(top = FathomSpace.lg),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(FathomRadius.full))
-                        .background(FathomColors.Panel)
-                        .clickable(role = Role.Button) {
-                            runCatching {
-                                if (player.isPlaying) {
-                                    player.pause()
-                                    playing = false
-                                } else {
-                                    player.start()
-                                    playing = true
-                                }
+                FathomIconButtonSlot(
+                    contentDescription = if (playing) "暂停" else "播放",
+                    onClick = {
+                        runCatching {
+                            if (player.isPlaying) {
+                                player.pause()
+                                playing = false
+                            } else {
+                                player.start()
+                                playing = true
                             }
                         }
-                        .semantics { contentDescription = if (playing) "暂停" else "播放" },
-                    contentAlignment = Alignment.Center,
-                ) {
+                    },
+                    edge = 44.dp,
+                    tint = FathomColors.Accent,
+                ) { tint, _ ->
                     Text(
                         text = if (playing) "❚❚" else "▶",
                         style = MaterialTheme.typography.labelLarge,
-                        color = FathomColors.Accent,
+                        color = tint,
                     )
                 }
                 Text(

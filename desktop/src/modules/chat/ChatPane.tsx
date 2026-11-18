@@ -212,13 +212,17 @@ export default function ChatPane({
   /** 程序自己正在落底：这期间的 scroll 事件不代表用户滑走，不拿来关跟随 */
   const 程序落底 = useRef(false);
   const 待刷新 = useRef<number | null>(null);
+  /** 这块面板当前显示哪个会话；异步回来的历史不是它就丢掉，别把上一个会话的正文盖过来 */
+  const 当前会话 = useRef(sessionId);
 
   const 读历史 = useCallback(async (id: string) => {
     try {
       const d = await api.session(id, 轮数);
+      if (id !== 当前会话.current) return; // 拉取期间已经切走，结果作废
       set详情(d);
       set错误("");
     } catch (e) {
+      if (id !== 当前会话.current) return;
       set错误((e as Error).message);
     }
   }, []);
@@ -274,6 +278,12 @@ export default function ChatPane({
   }, [sessionId, 读历史]);
 
   useEffect(() => {
+    // 先落定"当前是哪个会话"：正在飞的旧请求和新排的节流刷新都会因此作废
+    当前会话.current = sessionId;
+    if (待刷新.current !== null) {
+      window.clearTimeout(待刷新.current);
+      待刷新.current = null;
+    }
     if (!sessionId) {
       set详情(null);
       return;

@@ -37,6 +37,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lbzz.guard.components.FathomBar
 import com.lbzz.guard.components.FathomCard
+import com.lbzz.guard.components.FathomChip
+import com.lbzz.guard.components.FathomChipShape
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomFonts
 import com.lbzz.guard.components.FathomRadius
@@ -437,24 +439,21 @@ private fun StatusChip(
     onClick: (() -> Unit)? = null,
     description: String? = null,
 ) {
-    val hint = description
-    Box(
-        Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(background)
-            .then(if (onClick != null) Modifier.clickable(role = Role.Button) { onClick() } else Modifier)
-            .then(if (onClick != null && hint != null) Modifier.semantics { contentDescription = hint } else Modifier)
-            .padding(horizontal = FathomSpace.md, vertical = 3.dp),
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontFamily = FathomFonts.Mono,
-                fontWeight = FontWeight.SemiBold,
-            ),
-            color = color,
-        )
-    }
+    FathomChip(
+        text = text,
+        color = color,
+        background = background,
+        shape = FathomChipShape.Square,
+        padH = FathomSpace.md,
+        padV = 3.dp,
+        textStyle = MaterialTheme.typography.labelSmall.copy(
+            fontFamily = FathomFonts.Mono,
+            fontWeight = FontWeight.SemiBold,
+        ),
+        onClick = onClick,
+        onClickLabel = description,
+        role = Role.Button,
+    )
 }
 
 private data class TunnelChannel(

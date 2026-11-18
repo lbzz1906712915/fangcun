@@ -15,6 +15,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -294,9 +295,12 @@ private fun IconButtonShell(
     enabled: Boolean,
     size: FathomButtonSize,
     shape: FathomButtonShape,
+    edge: Dp? = null,
+    background: Color? = null,
+    tint: Color? = null,
     content: @Composable (tint: Color, iconEdge: Dp) -> Unit,
 ) {
-    val edge = when (size) {
+    val side = edge ?: when (size) {
         FathomButtonSize.Small -> 32.dp
         FathomButtonSize.Medium -> 38.dp
         FathomButtonSize.Large -> 42.dp
@@ -309,11 +313,13 @@ private fun IconButtonShell(
     val view = LocalView.current
     val interaction = remember { MutableInteractionSource() }
     val alpha by animateFloatAsState(if (enabled) 1f else 0.45f, label = "iconAlpha")
-    val bg = if (active) FathomColors.AccentSoft else FathomColors.Panel
-    val fg = if (active) FathomColors.AccentHi else FathomColors.FgSoft
+    val bg = background ?: if (active) FathomColors.AccentSoft else FathomColors.Panel
+    val fg = tint ?: if (active) FathomColors.AccentHi else FathomColors.FgSoft
     Box(
         modifier
-            .size(edge)
+            // 只给最小边长：图标是固定 dp，边长就等于 side；放进文字（返回角标这类）时
+            // 字号放大撑得动，不会把字裁掉。所以页面不必再为「大字号」单独写一份按钮。
+            .defaultMinSize(minWidth = side, minHeight = side)
             .pressFeedback(interaction)
             .clip(corner)
             .background(bg)
@@ -330,8 +336,47 @@ private fun IconButtonShell(
             .semantics { this.contentDescription = contentDescription },
         contentAlignment = Alignment.Center,
     ) {
-        content(fg.copy(alpha = alpha), edge * 0.5f)
+        content(fg.copy(alpha = alpha), side * 0.5f)
     }
+}
+
+/**
+ * 图标按钮的自定义内容版：外观仍归组件库（尺寸、圆角、底色、按压反馈、涟漪、触觉、读屏），
+ * 图标自己画——旋转、两态变形、图标画布尺寸与按钮不同档这类特效留在调用点，不逼组件猜。
+ *
+ * 与 [FathomIconButton] 的差别只有三个口子：[edge] 直接给边长（聊天发送钮 44dp、工具区小钮 32dp
+ * 这类不在三档里的尺寸），[background] / [tint] 给底色与前景色（强调色加号、危险色停止钮）。
+ * 默认值就是 [FathomIconButton] 那一套（38dp、Panel 底、FgSoft 前景），不传即同款。
+ *
+ * 内容槽拿到的是已经算好禁用透明度的前景色与「按钮边长的一半」，与单图标版完全同一个口径；
+ * 图标要多大自己定，槽里只负责画。
+ */
+@Composable
+fun FathomIconButtonSlot(
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    active: Boolean = false,
+    enabled: Boolean = true,
+    edge: Dp = 38.dp,
+    shape: FathomButtonShape = FathomButtonShape.Circle,
+    background: Color = FathomColors.Panel,
+    tint: Color = FathomColors.FgSoft,
+    content: @Composable (tint: Color, iconEdge: Dp) -> Unit,
+) {
+    IconButtonShell(
+        contentDescription = contentDescription,
+        onClick = onClick,
+        modifier = modifier,
+        active = active,
+        enabled = enabled,
+        size = FathomButtonSize.Medium,
+        shape = shape,
+        edge = edge,
+        background = background,
+        tint = tint,
+        content = content,
+    )
 }
 
 /** 列表行：只放身份/时间/状态 + 短动作，明细进详情弹窗（契约口径）。 */

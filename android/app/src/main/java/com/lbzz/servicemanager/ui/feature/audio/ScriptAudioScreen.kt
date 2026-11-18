@@ -23,8 +23,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -52,10 +50,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.lbzz.guard.components.FathomButtonShape
 import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomIconButtonSlot
+import com.lbzz.guard.components.FathomNoticeHost
 import com.lbzz.guard.components.FathomFonts
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.components.FathomMenu
+import com.lbzz.guard.components.FathomMenuAlign
+import com.lbzz.guard.components.FathomMenuItem
 import com.lbzz.guard.components.LoadingBlock
 import com.lbzz.servicemanager.R
 import com.lbzz.servicemanager.ui.components.GuardSubPage
@@ -145,14 +149,6 @@ fun ScriptAudioScreen(
         onDispose { playback.dispose() }
     }
 
-    // 提示行不常驻：几秒后自己收掉，避免页面里堆旧消息
-    LaunchedEffect(notice) {
-        if (notice != null) {
-            delay(4000)
-            notice = null
-        }
-    }
-
     suspend fun load() {
         runCatching { GuardApi.json("/api/v1/script-audio") }
             .onSuccess {
@@ -215,153 +211,153 @@ fun ScriptAudioScreen(
             scope.launch { load() }
         },
     ) {
-        Column(Modifier.fillMaxSize().padding(horizontal = FathomSpace.pageEdge)) {
-            ToneCard(
-                tone = current?.tone.orEmpty(),
-                enabled = current != null,
-                onOpen = { toneDialog = true },
-            )
-
-            loadError?.let { message ->
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
-                    color = FathomColors.Red,
-                    modifier = Modifier.padding(top = FathomSpace.xs),
+        Box(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().padding(horizontal = FathomSpace.pageEdge)) {
+                ToneCard(
+                    tone = current?.tone.orEmpty(),
+                    enabled = current != null,
+                    onOpen = { toneDialog = true },
                 )
-            }
 
-            if (current != null && current.readyCount > 0) {
-                PlayerBar(
-                    playing = playing,
-                    time = if (queue.isEmpty()) {
-                        "${current.ready} 句已就绪 · 共 ${fmtSec(current.duration)}"
-                    } else {
-                        "第 ${(trackIndex + 1).coerceAtLeast(1)}/${queue.size} 句 · 共 ${fmtSec(current.duration)}"
-                    },
-                    showFill = current.readyCount < current.sentences.size,
-                    onPlayPause = { playback.toggle() },
-                    onFill = {
-                        scope.launch {
-                            runCatching {
-                                GuardApi.json("/api/v1/script-audio/generate-all", "POST", "{}", 15_000)
-                            }.onFailure { say("批量生成启动失败：${it.message ?: "未知错误"}", true) }
-                            load()
-                        }
-                    },
-                    onExport = {
-                        scope.launch {
-                            runCatching {
-                                GuardApi.json("/api/v1/script-audio/export", "POST", "{}", 30_000)
-                            }
-                                .onSuccess { result ->
-                                    if (result.optBoolean("ok")) {
-                                        say("已导出：${result.text("path")}")
-                                    } else {
-                                        say("导出失败：${result.text("message").ifBlank { "回包异常" }}", true)
-                                    }
-                                }
-                                .onFailure { say("导出失败：${it.message ?: "未知错误"}", true) }
-                        }
-                    },
-                )
-            }
+                loadError?.let { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
+                        color = FathomColors.Red,
+                        modifier = Modifier.padding(top = FathomSpace.xs),
+                    )
+                }
 
-            current?.job?.takeIf { it.running }?.let { job ->
-                Text(
-                    text = if (job.stop) {
-                        "正在取消：当前句跑完即停…"
-                    } else {
-                        "批量合成中：第 ${job.current} 句（已完成 ${job.done}/${job.total}）· 点击取消"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = FathomColors.Amber,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(enabled = !job.stop) {
+                if (current != null && current.readyCount > 0) {
+                    PlayerBar(
+                        playing = playing,
+                        time = if (queue.isEmpty()) {
+                            "${current.ready} 句已就绪 · 共 ${fmtSec(current.duration)}"
+                        } else {
+                            "第 ${(trackIndex + 1).coerceAtLeast(1)}/${queue.size} 句 · 共 ${fmtSec(current.duration)}"
+                        },
+                        showFill = current.readyCount < current.sentences.size,
+                        onPlayPause = { playback.toggle() },
+                        onFill = {
                             scope.launch {
                                 runCatching {
-                                    GuardApi.json("/api/v1/script-audio/stop", "POST", "{}", 10_000)
-                                }
-                                    .onSuccess { say("已请求取消，当前句跑完即停") }
-                                    .onFailure { say("取消失败：${it.message ?: "未知错误"}", true) }
+                                    GuardApi.json("/api/v1/script-audio/generate-all", "POST", "{}", 15_000)
+                                }.onFailure { say("批量生成启动失败：${it.message ?: "未知错误"}", true) }
                                 load()
                             }
+                        },
+                        onExport = {
+                            scope.launch {
+                                runCatching {
+                                    GuardApi.json("/api/v1/script-audio/export", "POST", "{}", 30_000)
+                                }
+                                    .onSuccess { result ->
+                                        if (result.optBoolean("ok")) {
+                                            say("已导出：${result.text("path")}")
+                                        } else {
+                                            say("导出失败：${result.text("message").ifBlank { "回包异常" }}", true)
+                                        }
+                                    }
+                                    .onFailure { say("导出失败：${it.message ?: "未知错误"}", true) }
+                            }
+                        },
+                    )
+                }
+
+                current?.job?.takeIf { it.running }?.let { job ->
+                    Text(
+                        text = if (job.stop) {
+                            "正在取消：当前句跑完即停…"
+                        } else {
+                            "批量合成中：第 ${job.current} 句（已完成 ${job.done}/${job.total}）· 点击取消"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = FathomColors.Amber,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !job.stop) {
+                                scope.launch {
+                                    runCatching {
+                                        GuardApi.json("/api/v1/script-audio/stop", "POST", "{}", 10_000)
+                                    }
+                                        .onSuccess { say("已请求取消，当前句跑完即停") }
+                                        .onFailure { say("取消失败：${it.message ?: "未知错误"}", true) }
+                                    load()
+                                }
+                            }
+                            .padding(top = FathomSpace.sm, bottom = FathomSpace.xxs),
+                    )
+                }
+
+                when {
+                    current == null && loadError == null -> LoadingBlock("正在读取 TTS…")
+                    current == null -> SubPageHint(loadError ?: "读取失败")
+                    else -> LazyColumn(
+                        Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(top = FathomSpace.sm, bottom = FathomSpace.xxl),
+                        verticalArrangement = Arrangement.spacedBy(FathomSpace.xxs),
+                    ) {
+                        if (current.sentences.isEmpty()) {
+                            item {
+                                Text(
+                                    text = "还没有文案：在守护侧导入朗读稿后即可逐句合成",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = FathomColors.Muted,
+                                    modifier = Modifier.padding(top = FathomSpace.md),
+                                )
+                            }
                         }
-                        .padding(top = FathomSpace.sm, bottom = FathomSpace.xxs),
-                )
-            }
-
-            notice?.let { message ->
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (noticeError) FathomColors.Red else FathomColors.Accent,
-                    modifier = Modifier.padding(top = FathomSpace.xxs, bottom = FathomSpace.xs),
-                )
-            }
-
-            when {
-                current == null && loadError == null -> LoadingBlock("正在读取 TTS…")
-                current == null -> SubPageHint(loadError ?: "读取失败")
-                else -> LazyColumn(
-                    Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(top = FathomSpace.sm, bottom = FathomSpace.xxl),
-                    verticalArrangement = Arrangement.spacedBy(FathomSpace.xxs),
-                ) {
-                    if (current.sentences.isEmpty()) {
-                        item {
-                            Text(
-                                text = "还没有文案：在守护侧导入朗读稿后即可逐句合成",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = FathomColors.Muted,
-                                modifier = Modifier.padding(top = FathomSpace.md),
+                        items(current.sentences, key = { it.id }) { sentence ->
+                            SentenceRow(
+                                sentence = sentence,
+                                highlighted = highlight == sentence.id,
+                                synthesizing = sentence.id in busy,
+                                onPlay = {
+                                    if (sentence.status != "ready") {
+                                        synth(sentence.id, null)
+                                    } else {
+                                        playback.startFrom(sentence.id)
+                                    }
+                                },
+                                onGenerate = { synth(sentence.id, null) },
+                                onTune = { tuning = sentence },
+                                onEdit = { editing = sentence },
+                                onInsert = { inserting = sentence.id },
+                                onDelete = { deleting = sentence },
                             )
                         }
-                    }
-                    items(current.sentences, key = { it.id }) { sentence ->
-                        SentenceRow(
-                            sentence = sentence,
-                            highlighted = highlight == sentence.id,
-                            synthesizing = sentence.id in busy,
-                            onPlay = {
-                                if (sentence.status != "ready") {
-                                    synth(sentence.id, null)
-                                } else {
-                                    playback.startFrom(sentence.id)
+                        if (current.sentences.isNotEmpty()) {
+                            item {
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = FathomSpace.sm)
+                                        .clip(RoundedCornerShape(FathomRadius.row))
+                                        .background(FathomColors.PanelDark)
+                                        .clickable(role = Role.Button) {
+                                            inserting = current.sentences.last().id
+                                        }
+                                        .padding(vertical = FathomSpace.lg),
+                                    horizontalArrangement = Arrangement.Center,
+                                ) {
+                                    Text(
+                                        text = "＋ 在末尾插入文案",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = FathomColors.Accent,
+                                    )
                                 }
-                            },
-                            onGenerate = { synth(sentence.id, null) },
-                            onTune = { tuning = sentence },
-                            onEdit = { editing = sentence },
-                            onInsert = { inserting = sentence.id },
-                            onDelete = { deleting = sentence },
-                        )
-                    }
-                    if (current.sentences.isNotEmpty()) {
-                        item {
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = FathomSpace.sm)
-                                    .clip(RoundedCornerShape(FathomRadius.row))
-                                    .background(FathomColors.PanelDark)
-                                    .clickable(role = Role.Button) {
-                                        inserting = current.sentences.last().id
-                                    }
-                                    .padding(vertical = FathomSpace.lg),
-                                horizontalArrangement = Arrangement.Center,
-                            ) {
-                                Text(
-                                    text = "＋ 在末尾插入文案",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = FathomColors.Accent,
-                                )
                             }
                         }
                     }
                 }
             }
+            // 提示走组件库唯一出口：底部居中，不挤列表、不压播放条
+            FathomNoticeHost(
+                text = notice,
+                onDismiss = { notice = null },
+                modifier = Modifier.align(Alignment.BottomCenter),
+                isError = noticeError,
+            )
         }
     }
 
@@ -533,18 +529,17 @@ private fun PlayerBar(
             .padding(FathomSpace.lg),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .background(FathomColors.Accent)
-                .clickable(role = Role.Button, onClick = onPlayPause),
-            contentAlignment = Alignment.Center,
-        ) {
+        FathomIconButtonSlot(
+            contentDescription = if (playing) "暂停" else "播放",
+            onClick = onPlayPause,
+            edge = 44.dp,
+            background = FathomColors.Accent,
+            tint = FathomColors.AccentInk,
+        ) { tint, _ ->
             Icon(
                 painter = painterResource(if (playing) R.drawable.ic_sa_pause else R.drawable.ic_sa_play),
-                contentDescription = if (playing) "暂停" else "播放",
-                tint = FathomColors.AccentInk,
+                contentDescription = null,
+                tint = tint,
                 modifier = Modifier.size(22.dp),
             )
         }
@@ -666,19 +661,20 @@ private fun QuietIcon(
     boxSize: Dp = 30.dp,
     leadingGap: Dp = FathomSpace.xs,
 ) {
-    Box(
-        Modifier
-            .padding(start = leadingGap)
-            .size(boxSize)
-            .clip(RoundedCornerShape(FathomRadius.row))
-            .background(FathomColors.PanelDark)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
+    FathomIconButtonSlot(
+        contentDescription = description,
+        onClick = onClick,
+        modifier = Modifier.padding(start = leadingGap),
+        enabled = enabled,
+        edge = boxSize,
+        shape = FathomButtonShape.Square,
+        background = FathomColors.PanelDark,
+        tint = tint,
+    ) { fg, _ ->
         Icon(
             painter = painter,
-            contentDescription = description,
-            tint = tint.copy(alpha = if (enabled) 1f else 0.4f),
+            contentDescription = null,
+            tint = fg,
             modifier = Modifier.size(boxSize * 0.6f),
         )
     }
@@ -982,45 +978,41 @@ private fun VoicePicker(
         ?.let { "${it.first} · ${it.second}" }
         ?: selected.ifBlank { "eric" }
 
-    Box {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(top = FathomSpace.xs)
-                .clip(RoundedCornerShape(FathomRadius.row))
-                .background(FathomColors.PanelDark)
-                .clickable(enabled = voices.isNotEmpty(), role = Role.Button) { open = true }
-                .padding(horizontal = FathomSpace.md, vertical = FathomSpace.sm),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodySmall,
-                color = FathomColors.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+    FathomMenu(
+        open = open,
+        onDismiss = { open = false },
+        items = voices.map { (key, name) ->
+            FathomMenuItem(
+                label = "$key · $name",
+                selected = key == selected,
+                onClick = { onSelect(key) },
             )
-            Text("▾", style = MaterialTheme.typography.bodySmall, color = FathomColors.Muted)
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            voices.forEach { (key, name) ->
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = "$key · $name",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (key == selected) FathomColors.Accent else FathomColors.White,
-                        )
-                    },
-                    onClick = {
-                        open = false
-                        onSelect(key)
-                    },
+        },
+        align = FathomMenuAlign.Start,
+        gap = FathomSpace.xs,
+        anchor = {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = FathomSpace.xs)
+                    .clip(RoundedCornerShape(FathomRadius.row))
+                    .background(FathomColors.PanelDark)
+                    .clickable(enabled = voices.isNotEmpty(), role = Role.Button) { open = true }
+                    .padding(horizontal = FathomSpace.md, vertical = FathomSpace.sm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FathomColors.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
+                Text("▾", style = MaterialTheme.typography.bodySmall, color = FathomColors.Muted)
             }
-        }
-    }
+        },
+    )
 }
 
 /** 输入框：与旧 bg_input 同观感（深底 + 12dp 圆角），多行，光标取强调色。 */

@@ -42,12 +42,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.lbzz.guard.components.FathomButtonShape
+import com.lbzz.guard.components.FathomChip
 import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomIconButtonSlot
+import com.lbzz.guard.components.FathomNoticeHost
 import com.lbzz.guard.components.FathomToggleSwitch
 import com.lbzz.guard.components.FathomFonts
 import com.lbzz.guard.components.FathomRadius
@@ -169,13 +172,6 @@ fun ScheduleScreen(
 
     LaunchedEffect(Unit) { load() }
 
-    // 提示条替旧 Toast：同一条消息停留 2.6 秒后自己退场
-    LaunchedEffect(notice) {
-        val shown = notice ?: return@LaunchedEffect
-        delay(2600)
-        if (notice == shown) notice = null
-    }
-
     GuardSubPage(
         title = "定时任务",
         onBack = onBack,
@@ -207,8 +203,8 @@ fun ScheduleScreen(
                             end = FathomSpace.pageEdge,
                             bottom = FathomSpace.xxl,
                         ),
-                        horizontalArrangement = Arrangement.spacedBy(FathomSpace.lg),
-                        verticalArrangement = Arrangement.spacedBy(FathomSpace.lg),
+                        horizontalArrangement = Arrangement.spacedBy(FathomSpace.md),
+                        verticalArrangement = Arrangement.spacedBy(FathomSpace.md),
                     ) {
                         if (error != null) {
                             item(span = { GridItemSpan(maxLineSpan) }) {
@@ -242,7 +238,11 @@ fun ScheduleScreen(
                     }
                 }
             }
-            notice?.let { NoticeBar(it, Modifier.align(Alignment.BottomCenter)) }
+            FathomNoticeHost(
+                text = notice,
+                onDismiss = { notice = null },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
         }
     }
 
@@ -277,11 +277,8 @@ private data class ScheduleTask(
     val timeEditable: Boolean,
     val scheduleLabel: String,
     val nextRunAt: Long?,
-    val doneToday: Boolean?,
     val lastRunAt: Long,
     val lastOk: Boolean,
-    val lastTrigger: String,
-    val lastResult: String,
 )
 
 private data class ScheduleRun(val line: String, val result: String, val ok: Boolean)
@@ -310,29 +307,17 @@ private fun JSONObject.toTask(): ScheduleTask {
         timeEditable = optBoolean("timeEditable"),
         scheduleLabel = optString("scheduleLabel"),
         nextRunAt = if (isNull("nextRunAt")) null else optLong("nextRunAt"),
-        doneToday = if (isNull("doneToday")) null else optBoolean("doneToday"),
         lastRunAt = if (isNull("lastRunAt")) 0L else optLong("lastRunAt"),
         lastOk = optBoolean("lastOk"),
-        lastTrigger = optString("lastTrigger"),
-        lastResult = optString("lastResult"),
     )
 }
 
-/** 下次运行那一行：停用与未知两种情况分开说，null（未知）不当成 false 渲染。 */
-private fun nextText(task: ScheduleTask): String {
-    if (!task.enabled) return "已停用 · 到点也不会跑"
-    val next = task.nextRunAt ?: return task.scheduleLabel
-    val tail = if (task.doneToday == true) " · 今天已跑过" else ""
-    return "${task.scheduleLabel} · 下次 ${fmtTs(next)}（${fmtIn(next)}）$tail"
+/** 下次运行的精简说法：停用、未知、有下次三种，只在卡片第二行占一句。 */
+private fun nextCaption(task: ScheduleTask): String = when {
+    !task.enabled -> "已停用"
+    task.nextRunAt == null -> task.scheduleLabel.ifBlank { "排班未知" }
+    else -> "下次 ${fmtTs(task.nextRunAt)}"
 }
-
-private fun lastText(task: ScheduleTask): String =
-    if (task.lastRunAt <= 0L) {
-        "还没有跑过 · 可点下面立即运行试一次"
-    } else {
-        "上次 ${fmtTs(task.lastRunAt)} · ${triggerText(task.lastTrigger)} · " +
-            (if (task.lastOk) "成功" else "失败")
-    }
 
 private fun parseScheduleDetail(o: JSONObject): ScheduleDetail {
     val t = o.optJSONObject("task") ?: JSONObject()
@@ -351,7 +336,7 @@ private fun parseScheduleDetail(o: JSONObject): ScheduleDetail {
         sb.append("\n最近 ").append(stats.optInt("kept")).append(" 次：成功 ").append(stats.optInt("ok"))
             .append(" · 失败 ").append(stats.optInt("fail"))
     }
-    // 只留排班与流水；卡片上的结论由任务本体的 lastResult 说（记忆提炼写「落档 N 条记忆」）
+    // 这里只拼排班与流水；用途、分类等长描述由详情页自己从任务对象取，不再塞进清单
 
     val raw = o.optJSONArray("runs") ?: JSONArray()
     val runs = ArrayList<ScheduleRun>(raw.length())
@@ -396,7 +381,14 @@ private fun fmtSeconds(sec: Double): String =
 
 // ---- 组件 ----
 
-/** 一任务一卡：开关、改时刻、立即运行；点卡片其余地方看运行流水。 */
+/**
+ * 一任务一张紧凑卡：左侧两行（名字＋AI 角标 / 时刻＋下次运行），右侧改时刻与立即运行。
+ * 用途、分类、上次触发方式与结果这些长描述不进清单，点卡片在详情里看。
+ *
+ * 启停开关不进列表（2026-11-18 用户定）：[onToggle] 与 [enabledBusy] 保留在签名里，
+ * 启停接口与副作用照旧可用，只是当前没有入口；要恢复开关直接把它摆回右侧即可。
+ */
+@Suppress("UNUSED_PARAMETER")
 @Composable
 private fun ScheduleCard(
     task: ScheduleTask,
@@ -407,129 +399,81 @@ private fun ScheduleCard(
     onRun: () -> Unit,
     onOpenDetail: () -> Unit,
 ) {
-    Column(
+    val failed = task.lastRunAt > 0L && !task.lastOk
+    Row(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(FathomRadius.pill))
             .background(FathomColors.Card)
             .clickable(role = Role.Button, onClick = onOpenDetail)
-            .padding(14.dp),
+            .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+        // 左侧两行：名字（AI 角标）在上，时刻＋下次运行在下；右侧只留改时刻/立即运行
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     // 卡片标题最多 8 个字（2026-10-30 用户要求），弹窗与提示里仍用全名
                     text = if (task.name.length > 8) task.name.take(8) + "…" else task.name,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                     color = FathomColors.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (task.tag.isNotBlank()) {
-                    Spacer(Modifier.width(FathomSpace.md))
-                    Pill(task.tag, FathomColors.Muted, bold = false)
-                }
                 if (task.ai) {
                     Spacer(Modifier.width(FathomSpace.sm))
-                    Pill("AI", FathomColors.Accent, bold = true)
+                    FathomChip(
+                        text = "AI",
+                        color = FathomColors.Accent,
+                        background = FathomColors.GreenSoft,
+                        textStyle = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                    )
                 }
             }
-            Spacer(Modifier.width(FathomSpace.md))
-            FathomToggleSwitch(
-                checked = task.enabled,
-                onCheckedChange = { if (!enabledBusy) onToggle(it) },
-                enabled = !enabledBusy,
-            )
-        }
-
-        if (task.purpose.isNotBlank()) {
-            Text(
-                text = task.purpose,
-                style = MaterialTheme.typography.labelSmall,
-                color = FathomColors.FgSoft,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = FathomSpace.sm),
-            )
-        }
-
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(top = FathomSpace.lg)
-                .clip(RoundedCornerShape(9.dp))
-                .background(FathomColors.CardInner)
-                .padding(start = FathomSpace.lg, end = FathomSpace.md, top = FathomSpace.md, bottom = FathomSpace.md),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = task.time,
-                style = MaterialTheme.typography.titleLarge.copy(fontFamily = FathomFonts.Mono),
-                color = if (task.enabled) FathomColors.White else FathomColors.White.copy(alpha = 0.45f),
-                maxLines = 1,
-            )
-            Text(
-                text = nextText(task),
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
-                color = FathomColors.Muted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = FathomSpace.lg),
-            )
-            if (task.timeEditable) {
-                Spacer(Modifier.width(FathomSpace.md))
-                GlyphChip(glyph = "✎", sizeDp = 28, onClick = onEditTime)
+            Row(
+                Modifier.padding(top = FathomSpace.xxs),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = task.time,
+                    style = MaterialTheme.typography.titleMedium.copy(fontFamily = FathomFonts.Mono),
+                    color = if (task.enabled) FathomColors.White else FathomColors.White.copy(alpha = 0.45f),
+                    maxLines = 1,
+                )
+                Text(
+                    text = nextCaption(task),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
+                    color = FathomColors.Muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = FathomSpace.md),
+                )
+                if (failed) {
+                    Text(
+                        text = "上次失败",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = FathomColors.Amber,
+                        maxLines = 1,
+                        modifier = Modifier.padding(start = FathomSpace.sm),
+                    )
+                }
             }
+        }
+        if (task.timeEditable) {
             Spacer(Modifier.width(FathomSpace.md))
-            GlyphChip(
-                glyph = "▶",
-                sizeDp = 34,
-                busy = runBusy,
-                onClick = onRun,
-            )
+            GlyphChip(glyph = "✎", label = "改时刻", sizeDp = 28, onClick = onEditTime)
         }
-
-        Text(
-            text = lastText(task),
-            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
-            color = when {
-                task.lastRunAt <= 0L -> FathomColors.MutedDim
-                task.lastOk -> FathomColors.Green
-                else -> FathomColors.Amber
-            },
-            modifier = Modifier.padding(top = FathomSpace.md),
-        )
-        if (task.lastResult.isNotBlank()) {
-            Text(
-                text = task.lastResult,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (task.lastRunAt <= 0L || task.lastOk) FathomColors.MutedDim else FathomColors.Amber,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = FathomSpace.xxs),
-            )
-        }
-    }
-}
-
-@Composable
-private fun Pill(text: String, color: Color, bold: Boolean) {
-    Box(
-        Modifier
-            .clip(RoundedCornerShape(FathomRadius.pill))
-            .background(FathomColors.GreenSoft)
-            .padding(horizontal = 7.dp, vertical = 1.dp),
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Medium,
-            ),
-            color = color,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+        Spacer(Modifier.width(FathomSpace.md))
+        GlyphChip(
+            glyph = "▶",
+            label = if (runBusy) "运行中" else "立即运行",
+            sizeDp = 34,
+            busy = runBusy,
+            onClick = onRun,
         )
     }
 }
@@ -538,37 +482,24 @@ private fun Pill(text: String, color: Color, bold: Boolean) {
 @Composable
 private fun GlyphChip(
     glyph: String,
+    label: String,
     sizeDp: Int,
     busy: Boolean = false,
     onClick: () -> Unit,
 ) {
-    Box(
-        Modifier
-            .size(sizeDp.dp)
-            .graphicsLayer { alpha = if (busy) 0.45f else 1f }
-            .clip(RoundedCornerShape(9.dp))
-            .background(FathomColors.Panel)
-            .clickable(enabled = !busy, role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
+    FathomIconButtonSlot(
+        contentDescription = label,
+        onClick = onClick,
+        enabled = !busy,
+        edge = sizeDp.dp,
+        shape = FathomButtonShape.Square,
+        tint = FathomColors.Accent,
+    ) { tint, _ ->
         Text(
             text = glyph,
             style = MaterialTheme.typography.labelMedium,
-            color = FathomColors.Accent,
+            color = tint,
         )
-    }
-}
-
-@Composable
-private fun NoticeBar(text: String, modifier: Modifier = Modifier) {
-    Box(
-        modifier
-            .padding(horizontal = FathomSpace.pageEdge, vertical = FathomSpace.lg)
-            .clip(RoundedCornerShape(FathomRadius.pill))
-            .background(FathomColors.Panel)
-            .padding(horizontal = FathomSpace.xl, vertical = FathomSpace.md),
-    ) {
-        Text(text, style = MaterialTheme.typography.labelSmall, color = FathomColors.FgSoft)
     }
 }
 
@@ -611,6 +542,18 @@ private fun ScheduleDetailDialog(task: ScheduleTask, onDismiss: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall,
                     color = FathomColors.Muted,
                 )
+                // 清单里不再摆长描述，分类与用途收进详情：想细看的人点进来就能看到
+                val brief = listOf(task.tag, task.purpose)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" · ")
+                if (brief.isNotBlank()) {
+                    Text(
+                        text = brief,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = FathomColors.MutedDim,
+                        modifier = Modifier.padding(top = FathomSpace.xs),
+                    )
+                }
                 Box(
                     Modifier
                         .fillMaxWidth()

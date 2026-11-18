@@ -1,0 +1,115 @@
+package com.lbzz.guard.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.dp
+
+/** 输入框默认最多显示行数：再多就在框内自己滚，上下边缘渐隐提示那边还有内容。 */
+private const val INPUT_MAX_LINES = 2
+
+/** 渐隐浓度：输入框面积小，满浓度像一块脏斑，统一压到约六成。 */
+private const val INPUT_FADE_STRENGTH = 0.55f
+
+/**
+ * 判断"还有内容"的余量：只留一像素级的舍入余地。
+ *
+ * 高度已经按实测行数卡死（两行时滚动范围就是 0），余量再给到 4dp 会把"第三行露头"
+ * 这种真正的溢出也一起吞掉，于是上下永远不出现渐隐。
+ */
+private val INPUT_OVERFLOW_SLACK = 1.dp
+
+/**
+ * 胶囊输入框（唯一口径）：聊天输入、页面内单行长文本都套这一个，不再各页自己拼
+ * `Box + clip + background + BasicTextField`。
+ *
+ * 行数上限不是"行数 × 行高"推算的：字体上下留白与中文回退字体的额外行高会让推算偏小，
+ * 正好差出"两行文字还能上下滚"这一截。这里用同一套样式量一段 N 行样例，量到的就是
+ * 肉眼看到的真实高度；超过上限就在框内滚，不把整块布局顶高。
+ *
+ * [fade] 控制上下边缘渐隐的开关（默认打开）：内容真的溢出那一侧才画遮罩，
+ * 关闭后框内照样能滚，只是边缘不做淡出。
+ */
+@Composable
+fun FathomInput(
+    state: TextFieldState,
+    modifier: Modifier = Modifier,
+    placeholder: String = "",
+    maxLines: Int = INPUT_MAX_LINES,
+    fade: Boolean = true,
+    onImeSend: (() -> Unit)? = null,
+) {
+    val scroll = rememberScrollState()
+    val textStyle = MaterialTheme.typography.bodyMedium
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val maxHeight = remember(measurer, textStyle, density, maxLines) {
+        val sample = List(maxLines.coerceAtLeast(1)) { "测测" }.joinToString("\n")
+        with(density) {
+            measurer.measure(text = AnnotatedString(sample), style = textStyle).size.height.toDp()
+        }
+    }
+    // 溢出判定按实测量出来的滚动范围走，不猜光标位置
+    val slackPx = with(density) { INPUT_OVERFLOW_SLACK.toPx() }
+    Box(
+        modifier
+            .clip(RoundedCornerShape(FathomRadius.pill))
+            .background(FathomColors.Card, RoundedCornerShape(FathomRadius.pill))
+            .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.lg)
+            // 一行↔多行的高度走弹簧：框是长出来的，不是跳过去的
+            .fathomResize(),
+    ) {
+        Box(
+            Modifier.fathomOverflowFade(
+                moreAbove = scroll.value > slackPx,
+                moreBelow = scroll.value < scroll.maxValue - slackPx,
+                enabled = fade,
+                color = FathomColors.Card,
+                fadeHeight = FathomSpace.md,
+                strength = INPUT_FADE_STRENGTH,
+            ),
+        ) {
+            if (state.text.isEmpty() && placeholder.isNotEmpty()) {
+                Text(
+                    text = placeholder,
+                    style = textStyle,
+                    color = FathomColors.MutedDim,
+                )
+            }
+            BasicTextField(
+                state = state,
+                textStyle = textStyle.copy(color = FathomColors.White),
+                cursorBrush = SolidColor(FathomColors.Accent),
+                keyboardOptions = KeyboardOptions(
+                    imeAction = if (onImeSend != null) ImeAction.Send else ImeAction.Default,
+                ),
+                onKeyboardAction = { onImeSend?.invoke() },
+                // 行数上限交给高度约束：放开行数、用实测高度卡住，超过才在框内滚
+                lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1),
+                scrollState = scroll,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = maxHeight + FathomSpace.xxs),
+            )
+        }
+    }
+}

@@ -71,6 +71,10 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.lbzz.guard.components.FathomButtonShape
+import com.lbzz.guard.components.FathomChip
+import com.lbzz.guard.components.FathomIconButtonSlot
+import com.lbzz.guard.components.FathomNoticeHost
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomFonts
 import com.lbzz.guard.components.FathomRadius
@@ -84,7 +88,6 @@ import com.lbzz.servicemanager.ui.shell.GuardShell
 import com.lbzz.servicemanager.ui.feature.chat.ChatAttachments
 import com.lbzz.servicemanager.ui.feature.reader.ReaderScreen
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -250,13 +253,6 @@ fun FilesScreen(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (loadedOnce) scope.launch { load(path) }
     }
-    LaunchedEffect(notice) {
-        if (notice != null) {
-            delay(2600)
-            notice = null
-        }
-    }
-
     val row: FileRow? = readerTarget
     if (row != null) {
         // 页内二级页：阅读器铺满文件页（不走全局路由），返回落回当前目录，目录状态不丢
@@ -552,28 +548,13 @@ fun FilesScreen(
                 )
             }
 
-            val message = notice
-            if (message != null) {
-                Box(
-                    Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(
-                            start = FathomSpace.xxl,
-                            end = FathomSpace.xxl,
-                            bottom = pathBarHeight + 18.dp + if (selecting) 52.dp else 0.dp,
-                        )
-                        .clip(RoundedCornerShape(FathomRadius.pill))
-                        .background(FathomColors.Panel)
-                        .padding(horizontal = FathomSpace.xl, vertical = FathomSpace.md),
-                ) {
-                    Text(
-                        text = message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = FathomColors.FgSoft,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-            }
+            // 提示走组件库唯一出口：底部居中、让过路径栏（多选时再让过批量操作栏）
+            FathomNoticeHost(
+                text = notice,
+                onDismiss = { notice = null },
+                modifier = Modifier.align(Alignment.BottomCenter),
+                extraBottom = pathBarHeight + if (selecting) 52.dp else 0.dp,
+            )
         }
     }
 
@@ -842,18 +823,19 @@ private fun IconChip(
     size: Dp = 28.dp,
     padding: Dp = FathomSpace.sm,
 ) {
-    Box(
-        modifier
-            .size(size)
-            .clip(RoundedCornerShape(FathomSpace.md))
-            .background(FathomColors.CardInner)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
+    FathomIconButtonSlot(
+        contentDescription = description,
+        onClick = onClick,
+        modifier = modifier,
+        edge = size,
+        shape = FathomButtonShape.Square,
+        background = FathomColors.CardInner,
+        tint = tint,
+    ) { fg, _ ->
         Icon(
             painter = painterResource(icon),
-            contentDescription = description,
-            tint = tint,
+            contentDescription = null,
+            tint = fg,
             modifier = Modifier.size(size - padding * 2),
         )
     }
@@ -861,23 +843,17 @@ private fun IconChip(
 
 @Composable
 private fun RootChip(name: String, on: Boolean, onClick: () -> Unit) {
-    Box(
-        Modifier
-            // 字号可调：胶囊只给最小高度，放大字号时跟着长，不裁字
-            .heightIn(min = 28.dp)
-            .clip(RoundedCornerShape(FathomRadius.pill))
-            .background(if (on) FathomColors.Accent else FathomColors.Panel)
-            .clickable(onClick = onClick)
-            .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.xxs),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = name,
-            style = MaterialTheme.typography.bodySmall,
-            color = if (on) FathomColors.AccentInk else FathomColors.Muted,
-            maxLines = 1,
-        )
-    }
+    FathomChip(
+        text = name,
+        // 字号可调：胶囊只给最小高度，放大字号时跟着长，不裁字
+        modifier = Modifier.heightIn(min = 28.dp),
+        color = if (on) FathomColors.AccentInk else FathomColors.Muted,
+        background = if (on) FathomColors.Accent else FathomColors.Panel,
+        padH = FathomSpace.lg,
+        padV = FathomSpace.xxs,
+        textStyle = MaterialTheme.typography.bodySmall,
+        onClick = onClick,
+    )
 }
 
 @Composable

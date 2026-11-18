@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,6 +44,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -100,6 +102,10 @@ fun FathomReorderGrid(
     // 拖动中的预览顺序：别的卡先按它让位，抬手才把结果交给宿主
     var previewOrder by remember { mutableStateOf<List<FathomGridSlot>?>(null) }
     val gapPx = with(LocalDensity.current) { GridGap.toPx() }
+    // 实际画出来的顺序：单列时按列号稳定排序（列号是平板的分栏，手机只是把它压平），
+    // 判定落点、算让位、抬手写回都必须用同一份顺序——否则手机上一次拖动，
+    // 视觉顺序（排过序）和让位顺序（原始列表）不是一回事，卡片会互相乱窜。
+    val displaySlots = if (cols == 1) slots.sortedBy { it.column } else slots
 
     // 抖动只在编辑态跑，且以 State 下传、由卡片在 graphicsLayer 里读：
     // 一旦在组合期读值，整页会跟着这个无限动画按帧重组。
@@ -121,18 +127,12 @@ fun FathomReorderGrid(
         return gridShifts(order, previewOrder ?: order, dragged, bounds, colBounds, gapPx, cols)
     }
 
-    /** 抬手判落点用的位置：让位之后的视觉位置（没让位就是原位置）。 */
-    fun liveBounds(): Map<String, Rect> {
-        val shifts = shiftsFor(slots)
-        if (shifts.isEmpty()) return bounds
-        return bounds.mapValues { (id, rect) -> rect.translate(shifts[id] ?: Offset.Zero) }
-    }
-
+    /** 抬手：把预览顺序交给宿主，再清掉拖动状态（同一次快照里改完，不会先归位再重排）。 */
     fun endDrag() {
         val dragged = dragId
         if (dragged != null) {
             val preview = previewOrder
-            if (preview != null && preview != slots) onSlotsChange(preview)
+            if (preview != null && preview != displaySlots) onSlotsChange(preview)
         }
         dragId = null
         dragOffset = Offset.Zero
@@ -149,7 +149,7 @@ fun FathomReorderGrid(
             shake = shakeAngle,
             drag = if (dragging) dragOffset else Offset.Zero,
             // 被拖的那张跟手走，不参与让位；其余按预览顺序挪到该在的位置
-            shift = if (dragging) Offset.Zero else shiftsFor(slots)[slot.id] ?: Offset.Zero,
+            shift = if (dragging) Offset.Zero else shiftsFor(displaySlots)[slot.id] ?: Offset.Zero,
             animateShift = dragId != null,
             onBounds = { bounds[slot.id] = it },
             onLongPress = { if (!editing) onEditingChange(true) },
@@ -163,12 +163,20 @@ fun FathomReorderGrid(
                 val dragged = dragId
                 if (dragged != null) {
                     dragOffset += amount
-                    val shown = previewOrder ?: slots
-                    dropAt(dragged, dragStartCenter + dragOffset, shown, liveBounds(), colBounds, cols == 1)
-                        ?.let { target ->
-                            val next = moveTo(shown, dragged, target)
-                            if (next != shown) previewOrder = next
-                        }
+                    val shown = previewOrder ?: displaySlots
+                    dropAt(
+                        id = dragged,
+                        point = dragStartCenter + dragOffset,
+                        order = shown,
+                        bounds = bounds,
+                        colBounds = colBounds,
+                        draggedHeight = bounds[dragged]?.height ?: 0f,
+                        gapPx = gapPx,
+                        columns = cols,
+                    )?.let { target ->
+                        val next = moveTo(shown, dragged, target)
+                        if (next != shown) previewOrder = next
+                    }
                 }
             },
             onDragEnd = { endDrag() },
@@ -179,7 +187,7 @@ fun FathomReorderGrid(
     if (cols == 1) {
         // 手机：单列竖排，列号只用来记原位置，不参与排布
         Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(GridGap)) {
-            slots.sortedBy { it.column }.forEach { item(it) }
+            displaySlots.forEach { slot -> key(slot.id) { item(slot) } }
             Spacer(Modifier.height(GridGap))
         }
         return
@@ -195,7 +203,9 @@ fun FathomReorderGrid(
                     .onGloballyPositioned { colBounds[column] = it.boundsInRoot() },
                 verticalArrangement = Arrangement.spacedBy(GridGap),
             ) {
-                slots.filter { it.column.coerceIn(1, cols) == column }.forEach { item(it) }
+                displaySlots.filter { it.column.coerceIn(1, cols) == column }.forEach { slot ->
+                    key(slot.id) { item(slot) }
+                }
                 Spacer(Modifier.height(GridGap))
             }
         }
@@ -225,8 +235,16 @@ private fun FathomGridItem(
     // 编辑态判断要在手势开始的瞬间读最新值，又不能作为 pointerInput 的 key：
     // 长按刚把 editing 翻成 true，key 一变协程就被重启，这次手势后面的消费全丢。
     val editingNow by rememberUpdatedState(editing)
-    // 让位动画：目标位移一变就沿空间弹簧滑过去，抬手那一下直接归位（snap），
-    // 不然卡片会先被宿主重排、再把自己的位移动画补一遍，看起来弹两下。
+    // 手势协程的 key 只有 id，排过一次序后宿主换了顺序、回调也换了，但协程不会重启；
+    // 直接调用捕获的旧 lambda 会拿旧顺序判落点，第二次拖就排错。一律经 State 取最新回调。
+    val dragStartNow by rememberUpdatedState(onDragStart)
+    val dragNow by rememberUpdatedState(onDrag)
+    val dragEndNow by rememberUpdatedState(onDragEnd)
+    val longPressNow by rememberUpdatedState(onLongPress)
+    // 让位动画：目标位移一变就沿空间弹簧滑过去。
+    // 抬手那一帧不能再用动画里的旧值：宿主这时已经把卡片排到新位置，再叠上「往新位置挪」
+    // 的让位位移就会多走一格，整帧闪一下（下一帧才归零）。所以 animateShift 为 false 时
+    // 放置阶段直接按 0 算，snap 只负责把动画状态收干净。
     val spec = if (animateShift) Motion.spatial else snap()
     val shiftX = animateFloatAsState(shift.x, spec, label = "gridShiftX")
     val shiftY = animateFloatAsState(shift.y, spec, label = "gridShiftY")
@@ -237,10 +255,14 @@ private fun FathomGridItem(
             .onGloballyPositioned { onBounds(it.boundsInRoot()) }
             // 位移只在放置阶段读 State，不牵动重组；让位与被拖共用同一条位移
             .offset {
-                IntOffset(
-                    (shiftX.value + drag.x).roundToInt(),
-                    (shiftY.value + drag.y).roundToInt(),
-                )
+                if (animateShift) {
+                    IntOffset(
+                        (shiftX.value + drag.x).roundToInt(),
+                        (shiftY.value + drag.y).roundToInt(),
+                    )
+                } else {
+                    IntOffset(drag.x.roundToInt(), drag.y.roundToInt())
+                }
             }
             // 抖动在图层里读：旋转逐帧变化只让这一层失效，不牵动重组
             .graphicsLayer { rotationZ = if (editing) shake?.value ?: 0f else 0f }
@@ -266,7 +288,7 @@ private fun FathomGridItem(
                     } == null
                     if (!longPressed) return@awaitEachGesture
                     Haptics.longPress(view)
-                    onLongPress()
+                    longPressNow()
                     // 已经算长按，后续事件吃掉，别让子控件再去处理滑动
                     var pressed = true
                     while (pressed) {
@@ -290,14 +312,14 @@ private fun FathomGridItem(
                         detectDragGestures(
                             onDragStart = {
                                 Haptics.grab(view)
-                                onDragStart()
+                                dragStartNow()
                             },
                             onDrag = { change, amount ->
                                 change.consume()
-                                onDrag(amount)
+                                dragNow(amount)
                             },
-                            onDragEnd = onDragEnd,
-                            onDragCancel = onDragEnd,
+                            onDragEnd = { dragEndNow() },
+                            onDragCancel = { dragEndNow() },
                         )
                     },
             )
@@ -357,19 +379,22 @@ private fun moveTo(order: List<FathomGridSlot>, id: String, target: GridDrop): L
     if (ti >= 0) {
         rest.add(if (target.before) ti else ti + 1, slot)
     } else {
-        // 空列（或列内暂时没卡）：落到这一列的末尾，不能因为没有目标卡就原地不动
-        val lastInCol = rest.indexOfLast { it.column == target.column }
-        rest.add(if (lastInCol >= 0) lastInCol + 1 else rest.size, slot)
+        // 空列（或列内暂时没卡）：按列号插回这一列该在的位置，不能因为没有目标卡
+        // 就原地不动、也不能一律追加到末尾——手机单列是把列号压平后按列排的，
+        // 追加到末尾会让卡片下一次显示时"跳"到别的列前面。
+        val insertAt = rest.indexOfFirst { it.column > target.column }
+        rest.add(if (insertAt >= 0) insertAt else rest.size, slot)
     }
     return rest
 }
 
 /**
- * 抬手落点：先按横坐标判定落在哪一列（列容器自己登记，空列也算），
- * 再在这一列里找压住的卡；压不中就取竖向最近的卡，列内没卡就落到该列末尾。
+ * 抬手落点：先按横坐标定列（列容器自己登记，空列也算），再在这一列里挑插槽。
  *
- * 只从全部卡里挑欧氏距离最近的会踩同一个坑：空列里没有卡可挑，
- * 抬手永远解析回原列，"拖不到别的列"。
+ * 插槽按「挪得最少」选：把被拖卡片依次插到每个位置，算出它在那份排布里的中心，
+ * 取离当前位置最近的那一格。旧口径是拿被拖卡片中心去跟目标卡中心比，对高矮不一的
+ * 卡片是错的——大卡往下拖，中心要越过小卡中心才换位，手感就是"拖过头才让位"；
+ * 改成插槽中点后，阈值落在相邻两格中间，大卡轻推一格就换。
  */
 private fun dropAt(
     id: String,
@@ -377,32 +402,69 @@ private fun dropAt(
     order: List<FathomGridSlot>,
     bounds: Map<String, Rect>,
     colBounds: Map<Int, Rect>,
-    singleColumn: Boolean = false,
+    draggedHeight: Float,
+    gapPx: Float,
+    columns: Int,
 ): GridDrop? {
-    if (singleColumn) {
-        // 手机是单列竖排：没有列可判，只认落点压住的卡或竖向最近的卡，列沿用目标卡的
-        val all = order.filter { it.id != id && bounds[it.id] != null }
-        if (all.isEmpty()) return null
-        val target = all.firstOrNull { bounds.getValue(it.id).contains(point) }
-            ?: all.minByOrNull { (bounds.getValue(it.id).center - point).getDistance() }
+    val singleColumn = columns == 1
+    if (!singleColumn && colBounds.isEmpty()) return null
+    val column = if (singleColumn) {
+        1
+    } else {
+        colBounds.entries.firstOrNull { point.x >= it.value.left && point.x <= it.value.right }?.key
+            ?: colBounds.entries.minByOrNull { entry ->
+                when {
+                    point.x < entry.value.left -> entry.value.left - point.x
+                    point.x > entry.value.right -> point.x - entry.value.right
+                    else -> 0f
+                }
+            }?.key
             ?: return null
-        return GridDrop(target.id, point.y < bounds.getValue(target.id).center.y, target.column)
     }
-    if (colBounds.isEmpty()) return null
-    val column = colBounds.entries.firstOrNull { point.x >= it.value.left && point.x <= it.value.right }?.key
-        ?: colBounds.entries.minByOrNull { entry ->
-            when {
-                point.x < entry.value.left -> entry.value.left - point.x
-                point.x > entry.value.right -> point.x - entry.value.right
-                else -> 0f
-            }
-        }?.key
-        ?: return null
-    val inCol = order.filter { it.id != id && it.column.coerceIn(1, 3) == column && bounds[it.id] != null }
-    if (inCol.isEmpty()) return GridDrop(null, false, column)
-    inCol.firstOrNull { bounds.getValue(it.id).contains(point) }?.let {
-        return GridDrop(it.id, point.y < bounds.getValue(it.id).center.y, column)
+    // 手机单列是压平的一列，不按列号筛；平板只在这一列里挑
+    val others = order.filter { it.id != id && bounds[it.id] != null }
+        .let { list -> if (singleColumn) list else list.filter { it.column.coerceIn(1, columns) == column } }
+    if (others.isEmpty()) return if (singleColumn) null else GridDrop(null, false, column)
+    // 列顶：这一列所有卡（含被拖的那张）在原始排布里最低的顶边
+    val top = if (singleColumn) {
+        bounds.values.minOfOrNull { it.top }
+    } else {
+        order.filter { it.column.coerceIn(1, columns) == column }
+            .mapNotNull { bounds[it.id]?.top }.minOrNull()
+    } ?: return null
+    return slotDrop(point.y, others, bounds, top, draggedHeight, gapPx, column)
+}
+
+/**
+ * 列内插槽：按落位中心离当前位置最近挑一格。
+ *
+ * 不依赖让位后的视觉位置——那是动画目标，用来判落点会让判定跟着预览来回跳。
+ */
+private fun slotDrop(
+    pointY: Float,
+    others: List<FathomGridSlot>,
+    bounds: Map<String, Rect>,
+    top: Float,
+    draggedHeight: Float,
+    gapPx: Float,
+    fallbackColumn: Int,
+): GridDrop {
+    val cards = others.mapNotNull { slot -> bounds[slot.id]?.let { slot to it.height } }
+    if (cards.isEmpty()) return GridDrop(null, false, fallbackColumn)
+    var bestIndex = cards.size
+    var bestDistance = Float.MAX_VALUE
+    for (k in 0..cards.size) {
+        var y = top
+        for (i in 0 until k) y += cards[i].second + gapPx
+        val distance = abs(y + draggedHeight / 2f - pointY)
+        if (distance < bestDistance) {
+            bestDistance = distance
+            bestIndex = k
+        }
     }
-    val nearest = inCol.minByOrNull { (bounds.getValue(it.id).center - point).getDistance() } ?: return null
-    return GridDrop(nearest.id, point.y < bounds.getValue(nearest.id).center.y, column)
+    return if (bestIndex >= cards.size) {
+        GridDrop(cards.last().first.id, false, cards.last().first.column)
+    } else {
+        GridDrop(cards[bestIndex].first.id, true, cards[bestIndex].first.column)
+    }
 }

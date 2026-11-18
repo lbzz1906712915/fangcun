@@ -11,7 +11,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -30,7 +29,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,7 +41,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -58,14 +55,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -90,20 +84,16 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -117,15 +107,21 @@ import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomDuration
 import com.lbzz.guard.components.FathomDrawerHandleWidth
 import com.lbzz.guard.components.FathomOverflowFade
-import com.lbzz.guard.components.fathomOverflowFade
 import com.lbzz.guard.components.FathomRadius
+import com.lbzz.guard.components.fathomResize
 import com.lbzz.guard.components.FathomSpace
-import com.lbzz.guard.components.Haptics
 import com.lbzz.guard.components.MessageBubble
 import com.lbzz.guard.components.Motion
+import com.lbzz.guard.components.FathomBackToBottom
 import com.lbzz.guard.components.FathomButton
+import com.lbzz.guard.components.FathomButtonShape
+import com.lbzz.guard.components.FathomButtonSize
 import com.lbzz.guard.components.ScrollPause
 import com.lbzz.guard.components.FathomButtonTone
+import com.lbzz.guard.components.FathomIconButton
+import com.lbzz.guard.components.FathomInput
+import com.lbzz.guard.components.FathomIconButtonSlot
+import com.lbzz.guard.components.FathomNoticeHost
 import com.lbzz.guard.components.ToolLine
 import com.lbzz.servicemanager.R
 import com.lbzz.servicemanager.ui.components.ChatEmptyState
@@ -172,20 +168,6 @@ import java.util.Locale
  * 双击快滑之间 `isScrollInProgress` 会短暂为 false，只看它会漏检，
  * 所以再加一条"最近 250ms 有过滚动"。两条都过才允许落新正文。
  */
-/** 输入框最多显示行数：两行（2026-11-18 用户定），再多就在框内自己滚。 */
-private const val COMPOSER_MAX_LINES = 2
-
-/** 输入框渐隐浓度：面积小，满浓度像一块脏斑，统一压到约六成。 */
-private const val COMPOSER_FADE_STRENGTH = 0.55f
-
-/**
- * 判断"还有内容"的余量：只留一像素级的舍入余地。
- *
- * 高度已经按实测两行卡死（两行时滚动范围就是 0），余量再给到 4dp 会把"第三行露头"
- * 这种真正的溢出也一起吞掉，于是上下永远不出现渐隐（2026-11-18 用户报的没模糊）。
- */
-private val COMPOSER_OVERFLOW_SLACK = 1.dp
-
 /** 消息流底边渐隐的触发余量：只剩这点（内容内边距级别）不算溢出，别挂遮罩。 */
 private val CHAT_FADE_SLACK = 12.dp
 
@@ -205,7 +187,8 @@ private class Line(
     val key: String,
     val role: String,          // user | assistant | thought | tool | error | abort | note
     text: String,
-    val title: String = "",    // 工具行：动作名
+    val title: String = "",    // 工具行：中文动作名
+    val raw: String = "",      // 工具行：引擎原名（read / bash / guard_*），图标按它分类
 ) {
     var text by mutableStateOf(text)
     var state by mutableStateOf("done")   // 工具行：running | done | error
@@ -245,6 +228,25 @@ private class ChatSession {
     private var histSeq = 0L
 
     fun addHistoryLine(role: String, text: String) {
+        // 回放把一轮里的工具调用合并成一条文本（每行「⚙ 动作：目标 · 完成」），
+        // 原样当一行渲染会全用同一个兜底图标，这里拆回逐条工具行各配自己的图标。
+        if (role == "tool" && text.contains('⚙')) {
+            for (block in text.split('\n')) {
+                val row = block.trim()
+                if (row.isEmpty()) continue
+                if (!row.startsWith("⚙")) {
+                    lines.add(Line("hist:${histSeq++}", role, row))
+                    continue
+                }
+                val body = row.removePrefix("⚙").trim()
+                    .removeSuffix(" · 完成").removeSuffix(" · 出错").trim()
+                val cut = body.indexOf('：')
+                val title = if (cut >= 0) body.substring(0, cut).trim() else body
+                val detail = if (cut >= 0) body.substring(cut + 1).trim() else ""
+                lines.add(Line("hist:${histSeq++}", role, detail, title = title))
+            }
+            return
+        }
         lines.add(Line("hist:${histSeq++}", role, text))
     }
 
@@ -307,7 +309,7 @@ private class ChatSession {
             return
         }
         track(
-            Line(key = key, role = "tool", text = tool.detail, title = tool.name)
+            Line(key = key, role = "tool", text = tool.detail, title = tool.name, raw = tool.raw)
                 .also { it.state = tool.state.ifBlank { "running" } },
         )
     }
@@ -405,6 +407,7 @@ private class ChatSession {
                             role = "tool",
                             text = event.detail,
                             title = event.toolName,
+                            raw = event.raw,
                         ).also { it.state = event.state.ifBlank { "running" } },
                     )
                 }
@@ -531,7 +534,6 @@ fun ChatScreen(
     val chatItems by remember { derivedStateOf { groupChatItems(chat.lines) } }
 
     val input = rememberTextFieldState("")
-    val inputScroll = rememberScrollState()
     val drafts = remember { mutableStateMapOf<String, String>() }
 
     var sessions by remember { mutableStateOf<List<ChatSessionMeta>>(emptyList()) }
@@ -567,13 +569,6 @@ fun ChatScreen(
 
     val bufferedEvents = remember { mutableListOf<ChatEvent>() }
 
-    LaunchedEffect(notice) {
-        if (notice != null) {
-            delay(2600)
-            notice = null
-        }
-    }
-
     fun saveDraft() {
         drafts[chat.sessionId ?: ""] = input.text.toString()
     }
@@ -605,6 +600,8 @@ fun ChatScreen(
         saveDraft()
         chat.clear(meta.id)
         chat.title = meta.title
+        // 模式按钮跟着会话走：每个会话的 agent 是它自己的（守护 sessions 回包带 agent）
+        GuardSettings.syncAgentMode(meta.id, meta.agent)
         chat.loading = true
         restoreDraft()
         scope.launch {
@@ -897,6 +894,8 @@ fun ChatScreen(
                 if (ready.isNotEmpty()) ChatAttachments.removeAll(ready)
                 if (wasNew && newId.isNotBlank()) {
                     chat.sessionId = newId
+                    // 新会话落到的 agent 记进本机草稿：清单还没刷新时切走再回来，按钮也按这档显示
+                    GuardSettings.updateAgentMode(GuardSettings.agentMode, sessionId = newId)
                     if (chat.title == "新会话") {
                         chat.title = bubble.lineSequence().firstOrNull()?.trim()?.take(24)
                             ?.ifBlank { null } ?: "新会话"
@@ -993,7 +992,8 @@ fun ChatScreen(
                     } else {
                         notice = "已创建分支会话，上下文一致"
                         scope.launch { loadSessions() }
-                        openSession(ChatSessionMeta(newId, "分支会话", "", 0, null, false))
+                        // 分支沿用源会话的模式，别在切过去时把按钮刷回默认
+                        openSession(ChatSessionMeta(newId, "分支会话", meta.agent, "", 0, null, false))
                     }
                 }
                 .onFailure { error -> notice = "创建分支失败：${error.message ?: "守护没回应"}" }
@@ -1349,7 +1349,7 @@ fun ChatScreen(
             return@LaunchedEffect
         }
         val meta = sessions.firstOrNull { it.id == request }
-        openSession(meta ?: ChatSessionMeta(request, request, "", 0, null, false))
+        openSession(meta ?: ChatSessionMeta(request, request, "", "", 0, null, false))
     }
 
     // 自动压缩：只有当前会话到线才压，每个会话过线只触发一次，掉回线下重新计
@@ -1523,29 +1523,19 @@ fun ChatScreen(
                 }
             }
             if (chatHasContent && chatHiddenBelow) {
-                Box(
-                    Modifier
+                FathomBackToBottom(
+                    state = listState,
+                    onClick = { scope.launch { scrollToBottom() } },
+                    modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(FathomSpace.lg)
-                        .size(FathomSpace.huge)
-                        .clip(CircleShape)
-                        .background(FathomColors.Panel)
-                        .clickable {
-                            scope.launch { scrollToBottom() }
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        "↓",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = FathomColors.Accent,
-                    )
-                }
+                        .padding(FathomSpace.lg),
+                )
             }
             // 工具区展开：图片／文件／模式切换三个圆钮浮在输入框上方，画在消息区这一层——
             // 不占布局、不挤消息、不牵动输入行高度，只有按钮自己动（2026-11-18 用户定）。
             ComposerToolTray(
                 open = toolsOpen,
+                sessionId = chat.sessionId,
                 modifier = Modifier.align(Alignment.BottomStart),
                 onCamera = {
                     toolsOpen = false
@@ -1563,6 +1553,12 @@ fun ChatScreen(
                     toolsOpen = false
                     filePicker.launch("*/*")
                 },
+            )
+            // 提示浮在消息区底部居中：不占行、不顶消息，也不压输入框
+            FathomNoticeHost(
+                text = notice,
+                onDismiss = { notice = null },
+                modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
 
@@ -1591,15 +1587,6 @@ fun ChatScreen(
 
         chat.permissions.forEach { permission ->
             PermissionCard(permission = permission, onError = { message -> notice = message })
-        }
-
-        notice?.let { message ->
-            Text(
-                message,
-                style = MaterialTheme.typography.bodySmall,
-                color = FathomColors.Accent,
-                modifier = Modifier.padding(horizontal = FathomSpace.pageEdge, vertical = FathomSpace.xxs),
-            )
         }
 
         // ---- 别的 App 点链接选方寸进来：底部给一条「下载到电脑」 ----
@@ -1632,91 +1619,31 @@ fun ChatScreen(
                 animationSpec = Motion.spatialFast,
                 label = "attachPlus",
             )
-            Box(
-                Modifier
-                    .size(FathomSpace.huge)
-                    // 底对齐时加号贴着输入框下沿，视觉上偏低；抬一点点，圆钮与输入行看着齐（2026-11-18 用户定）
-                    .offset(y = -FathomSpace.sm)
-                    .clip(CircleShape)
-                    .background(FathomColors.Panel)
-                    .clickable(role = Role.Button) { toolsOpen = !toolsOpen }
-                    .semantics {
-                        contentDescription = if (toolsOpen) "收起工具" else "展开工具"
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
+            FathomIconButtonSlot(
+                contentDescription = if (toolsOpen) "收起工具" else "展开工具",
+                onClick = { toolsOpen = !toolsOpen },
+                // 底对齐时加号贴着输入框下沿，视觉上偏低；抬一点点，圆钮与输入行看着齐（2026-11-18 用户定）
+                modifier = Modifier.offset(y = -FathomSpace.sm),
+                edge = FathomSpace.huge,
+                tint = FathomColors.Accent,
+            ) { tint, _ ->
                 Icon(
                     painter = painterResource(R.drawable.ic_plus),
                     contentDescription = null,
-                    tint = FathomColors.Accent,
+                    tint = tint,
                     modifier = Modifier
                         .size(FathomSpace.xl)
                         .rotate(plusAngle),
                 )
             }
             Spacer(Modifier.width(FathomSpace.md))
-            // 输入框自己带 scrollState：滚动位置是真的，哪边还有内容直接读它，不猜光标
-            Box(
-                Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(FathomRadius.pill))
-                    .background(FathomColors.Card, RoundedCornerShape(FathomRadius.pill))
-                    .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.lg)
-                    // 一行↔两行的高度走弹簧：框是长出来的，不是跳过去的；裁剪与底色在外面，
-                    // 动画期间圆角跟着实时高度走，不会先露出一个方角
-                    .animateContentSize(animationSpec = Motion.spatialSize),
-            ) {
-                val inputStyle = MaterialTheme.typography.bodyMedium
-                // 两行到底多高，不按"行数 × 行高"推算：行高之外还有字体上下留白、中文回退字体的
-                // 额外行高，推小了就正好差出"两行文字还能上下滚"这一截（2026-11-18 用户报的）。
-                // 用同一套样式量一段两行样例，量到的就是肉眼看到的真实两行高度。
-                val measurer = rememberTextMeasurer()
-                val density = LocalDensity.current
-                val twoLineHeight = remember(measurer, inputStyle, density) {
-                    // 行数档位仍认 COMPOSER_MAX_LINES：把档位换成 N 行，量出来的高度就跟着走
-                    val sample = List(COMPOSER_MAX_LINES) { "测测" }.joinToString("\n")
-                    with(density) {
-                        measurer.measure(
-                            text = AnnotatedString(sample),
-                            style = inputStyle,
-                        ).size.height.toDp()
-                    }
-                }
-                // 溢出判定留余量、渐隐带压到内边距以内：两行时滚动范围是 0，只有第三行往上才判定溢出。
-                val overflowSlack = with(LocalDensity.current) { COMPOSER_OVERFLOW_SLACK.toPx() }
-                Box(
-                    Modifier.fathomOverflowFade(
-                        moreAbove = inputScroll.value > overflowSlack,
-                        moreBelow = inputScroll.value < inputScroll.maxValue - overflowSlack,
-                        color = FathomColors.Card,
-                        fadeHeight = FathomSpace.md,
-                        strength = COMPOSER_FADE_STRENGTH,
-                    ),
-                ) {
-                    if (input.text.isEmpty()) {
-                        Text(
-                            "发消息…",
-                            style = inputStyle,
-                            color = FathomColors.MutedDim,
-                        )
-                    }
-                    BasicTextField(
-                        state = input,
-                        textStyle = inputStyle.copy(color = FathomColors.White),
-                        cursorBrush = SolidColor(FathomColors.Accent),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        onKeyboardAction = { send() },
-                        // 行数上限交给高度约束：Compose 自己按行数算的高度会少算字体留白，两行时
-                        // 正好留出一小截滚动范围。这里放开行数、用实测两行高度卡住上一行的高度，
-                        // 两行恰好放下（滚动范围 0），三行以上才在框内滚、才出上下渐隐。
-                        lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1),
-                        scrollState = inputScroll,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = twoLineHeight + FathomSpace.xxs),
-                    )
-                }
-            }
+            // 胶囊输入框走组件库（FathomInput）：限行、框内滚动、上下渐隐都由组件负责
+            FathomInput(
+                state = input,
+                placeholder = "发消息…",
+                onImeSend = { send() },
+                modifier = Modifier.weight(1f),
+            )
             Spacer(Modifier.width(FathomSpace.md))
             ChatSendButton(busy = chat.busy, onSend = { send() }, onStop = { abortTurn() })
         }
@@ -1792,17 +1719,17 @@ private fun LinkDownloadBar(onNotice: (String) -> Unit) {
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Box(
-            Modifier
-                .size(FathomSpace.huge)
-                .clip(CircleShape)
-                .clickable { LinkDownload.dismiss() },
-            contentAlignment = Alignment.Center,
-        ) {
+        FathomIconButtonSlot(
+            contentDescription = "不下载了",
+            onClick = { LinkDownload.dismiss() },
+            edge = FathomSpace.huge,
+            background = Color.Transparent,
+            tint = FathomColors.Muted,
+        ) { tint, _ ->
             Icon(
                 painter = painterResource(R.drawable.ic_close),
-                contentDescription = "不下载了",
-                tint = FathomColors.Muted,
+                contentDescription = null,
+                tint = tint,
                 modifier = Modifier.size(FathomSpace.xl),
             )
         }
@@ -1821,6 +1748,7 @@ private fun LinkDownloadBar(onNotice: (String) -> Unit) {
 @Composable
 private fun ComposerToolTray(
     open: Boolean,
+    sessionId: String?,
     modifier: Modifier = Modifier,
     onCamera: () -> Unit,
     onImage: () -> Unit,
@@ -1847,7 +1775,7 @@ private fun ComposerToolTray(
             ComposerToolButton(icon = R.drawable.ic_file_image, label = "图片", onClick = onImage)
             ComposerToolButton(icon = R.drawable.ic_file_doc, label = "文件", onClick = onFile)
             // 模式切换钉在文件下面：这一列里只有它带状态，图标自己会变形
-            AgentModeButton()
+            AgentModeButton(sessionId = sessionId)
         }
     }
 }
@@ -1859,19 +1787,16 @@ private fun ComposerToolTray(
  */
 @Composable
 private fun ComposerToolButton(icon: Int, label: String, onClick: () -> Unit) {
-    Box(
-        Modifier
-            .size(FathomSpace.huge)
-            .clip(CircleShape)
-            .background(FathomColors.Panel)
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = label },
-        contentAlignment = Alignment.Center,
-    ) {
+    FathomIconButtonSlot(
+        contentDescription = label,
+        onClick = onClick,
+        edge = FathomSpace.huge,
+        tint = FathomColors.Accent,
+    ) { tint, _ ->
         Icon(
             painter = painterResource(icon),
             contentDescription = null,
-            tint = FathomColors.Accent,
+            tint = tint,
             modifier = Modifier.size(18.dp),
         )
     }
@@ -1884,26 +1809,20 @@ private fun ComposerToolButton(icon: Int, label: String, onClick: () -> Unit) {
  * 图标从当前形态缩着淡出、从偏移角度拧回正位，看着像同一个图标在变形。
  */
 @Composable
-private fun AgentModeButton() {
+private fun AgentModeButton(sessionId: String?) {
     val planning = GuardSettings.agentMode == AgentMode.Plan
-    val view = LocalView.current
-    Box(
-        Modifier
-            .size(FathomSpace.huge)
-            .clip(CircleShape)
-            .background(FathomColors.Panel)
-            .clickable(role = Role.Button) {
-                GuardSettings.updateAgentMode(
-                    if (planning) AgentMode.Build else AgentMode.Plan,
-                )
-                Haptics.tap(view)
-            }
-            .semantics {
-                contentDescription =
-                    if (planning) "规划模式，切换到执行模式" else "执行模式，切换到规划模式"
-            },
-        contentAlignment = Alignment.Center,
-    ) {
+    FathomIconButtonSlot(
+        contentDescription =
+            if (planning) "规划模式，切换到执行模式" else "执行模式，切换到规划模式",
+        // 先记在本会话的草稿里，发送时随 agent 带给守护落到会话上
+        onClick = {
+            GuardSettings.updateAgentMode(
+                if (planning) AgentMode.Build else AgentMode.Plan,
+                sessionId = sessionId,
+            )
+        },
+        edge = FathomSpace.huge,
+    ) { tint, _ ->
         AnimatedContent(
             targetState = planning,
             transitionSpec = {
@@ -1925,7 +1844,7 @@ private fun AgentModeButton() {
                     if (plan) R.drawable.ic_mode_plan else R.drawable.ic_wrench,
                 ),
                 contentDescription = null,
-                tint = FathomColors.FgSoft,
+                tint = tint,
                 modifier = Modifier
                     .size(18.dp)
                     .graphicsLayer { rotationZ = spin.value },
@@ -1941,20 +1860,19 @@ private fun AgentModeButton() {
  * 直径 44dp 与阅读器/朗读页的播放暂停钮同档，正好和胶囊输入框齐高。 */
 @Composable
 private fun ChatSendButton(busy: Boolean, onSend: () -> Unit, onStop: () -> Unit) {
-    Box(
-        Modifier
-            .size(44.dp)
-            .clip(CircleShape)
-            .background(if (busy) FathomColors.RedSoft else FathomColors.Panel)
-            .clickable(role = Role.Button) { if (busy) onStop() else onSend() },
-        contentAlignment = Alignment.Center,
-    ) {
+    FathomIconButtonSlot(
+        contentDescription = if (busy) "停止" else "发送",
+        onClick = { if (busy) onStop() else onSend() },
+        edge = 44.dp,
+        background = if (busy) FathomColors.RedSoft else FathomColors.Panel,
+        tint = if (busy) FathomColors.Red else FathomColors.Accent,
+    ) { tint, _ ->
         Icon(
             painter = painterResource(
                 if (busy) R.drawable.ic_stop_plain else R.drawable.ic_send_arrow,
             ),
-            contentDescription = if (busy) "停止" else "发送",
-            tint = if (busy) FathomColors.Red else FathomColors.Accent,
+            contentDescription = null,
+            tint = tint,
             modifier = Modifier.size(if (busy) FathomSpace.xl else FathomSpace.xxl),
         )
     }
@@ -1965,19 +1883,17 @@ private fun ChatSendButton(busy: Boolean, onSend: () -> Unit, onStop: () -> Unit
 /** 新建会话：聊天页右上角唯一入口（抽屉里不再有）。 */
 @Composable
 private fun NewChatButton(onClick: () -> Unit) {
-    Box(
-        Modifier
-            .size(38.dp)
-            .clip(RoundedCornerShape(FathomRadius.pill))
-            .background(FathomColors.Panel)
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = "新对话" },
-        contentAlignment = Alignment.Center,
-    ) {
+    FathomIconButtonSlot(
+        contentDescription = "新对话",
+        onClick = onClick,
+        edge = 38.dp,
+        shape = FathomButtonShape.Pill,
+        tint = FathomColors.Accent,
+    ) { tint, _ ->
         Icon(
             painter = painterResource(R.drawable.ic_plus),
             contentDescription = null,
-            tint = FathomColors.Accent,
+            tint = tint,
             // 加号本身是 18dp 画布里的细描边，画到 20dp 会显小；给到 24dp 才是正常加号的比例
             modifier = Modifier.size(24.dp),
         )
@@ -1987,22 +1903,13 @@ private fun NewChatButton(onClick: () -> Unit) {
 /** 抽屉开关（只在手机档出现）：全部会话都在抽屉里。 */
 @Composable
 private fun DrawerButton(onClick: () -> Unit) {
-    Box(
-        Modifier
-            .size(38.dp)
-            .clip(RoundedCornerShape(FathomRadius.pill))
-            .background(FathomColors.Panel)
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = "会话" },
-        contentAlignment = Alignment.Center,
-    ) {
-        Image(
-            painter = painterResource(R.drawable.ic_menu),
-            contentDescription = null,
-            modifier = Modifier.size(19.dp),
-            colorFilter = ColorFilter.tint(FathomColors.FgSoft),
-        )
-    }
+    FathomIconButton(
+        icon = painterResource(R.drawable.ic_menu),
+        contentDescription = "会话",
+        onClick = onClick,
+        size = FathomButtonSize.Medium,
+        shape = FathomButtonShape.Pill,
+    )
 }
 
 // ---- 消息 ----
@@ -2035,15 +1942,42 @@ private fun groupChatItems(lines: List<Line>): List<ChatItem> {
     return out
 }
 
-/** 工具行的小图标：命令类给终端，文件类给代码，其余给闪电（旧版过程抽屉同一套分法）。 */
-private fun toolIconRes(name: String): Int {
-    val n = name.lowercase()
+/** 过程行的小图标：按引擎原名（raw）分类，原名缺失时按中文动作名兜底；未知回退扳手。 */
+private fun toolIconRes(raw: String, title: String): Int {
+    val n = raw.lowercase()
+    fun hit(vararg k: String) = k.any { n.contains(it) }
+    fun zh(vararg k: String) = k.any { title.contains(it) }
     return when {
-        n.contains("bash") || n.contains("shell") || n.contains("execute") ||
-            n.contains("terminal") || n.contains("cmd") -> R.drawable.ic_terminal
-        n.contains("read") || n.contains("write") || n.contains("edit") || n.contains("grep") ||
-            n.contains("find") || n.contains("glob") || n.contains("ls") -> R.drawable.ic_file_code
-        else -> R.drawable.ic_bolt
+        hit("bash", "shell", "execute", "terminal", "cmd", "powershell") ||
+            zh("执行命令", "终端") -> R.drawable.ic_terminal
+        hit("memory") || zh("记忆") -> R.drawable.ic_memory
+        hit("market", "stock", "quote") || zh("行情") -> R.drawable.ic_tools_stock
+        hit("bili", "video") || zh("视频") -> R.drawable.ic_play
+        hit("build", "install", "apk") || zh("装机", "构建") -> R.drawable.ic_tool_package
+        hit("android", "adb", "device", "busy", "reconnect") || zh("设备", "手机") -> R.drawable.ic_phone
+        hit("git") || zh("资产仓库", "同步资产") -> R.drawable.ic_git_branch
+        hit("secret", "key") || zh("密钥") -> R.drawable.ic_tool_key
+        hit("schedule", "cron") || zh("定时") -> R.drawable.ic_tools_schedule
+        hit("archive", "ledger") || zh("归档", "台账") -> R.drawable.ic_archive
+        hit("skill") || zh("技能") -> R.drawable.ic_tool_skill
+        hit("session") || zh("会话") -> R.drawable.ic_chat
+        hit("doc") || zh("文档") -> R.drawable.ic_tools_docs
+        hit("component") || zh("组件") -> R.drawable.ic_tools_folder
+        hit("practice", "exam") || zh("练习", "题库", "真题") -> R.drawable.ic_tools_chess
+        hit("tts", "voice", "audio", "speech") || zh("语音", "朗读") -> R.drawable.ic_tools_voice
+        hit("catalog") || zh("能力清单") -> R.drawable.ic_layout_grid
+        hit("todo") || zh("任务清单") -> R.drawable.ic_check_square
+        hit("subagent", "task", "agent") || zh("子任务") -> R.drawable.ic_tool_agent
+        hit("websearch") || zh("网页搜索", "联网") -> R.drawable.ic_globe
+        hit("webfetch", "fetch", "http") || zh("抓取", "网页") -> R.drawable.ic_tool_link
+        hit("search", "grep", "query") || zh("搜索", "检索") -> R.drawable.ic_search
+        hit("help", "guide") || zh("自述", "帮助") -> R.drawable.ic_tools_finger
+        hit("find", "glob", "list", "dir", "tree") || n == "ls" || zh("查找", "目录", "列文件") -> R.drawable.ic_file_dir
+        hit("write", "create") || zh("写入", "新建") -> R.drawable.ic_tool_write
+        hit("edit", "patch", "replace") || zh("修改", "编辑") -> R.drawable.ic_pencil
+        hit("read") || zh("读取") -> R.drawable.ic_tool_read
+        hit("codemode") || zh("调用守护工具") -> R.drawable.ic_cpu
+        else -> R.drawable.ic_wrench
     }
 }
 
@@ -2068,7 +2002,7 @@ private fun ProcessPanel(
     val rows = remember(lines, running) {
         lines.takeLast(5).map { line ->
             ProcessPanelView.Row(
-                iconRes = toolIconRes(line.title),
+                iconRes = if (line.role == "thought") R.drawable.ic_brain else toolIconRes(line.raw, line.title),
                 name = if (line.role == "thought") "思考" else ChatDictionary.toolTitle(line.title),
                 detail = line.text,
                 running = running && line === lines.last(),

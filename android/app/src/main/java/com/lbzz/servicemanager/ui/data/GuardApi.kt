@@ -262,6 +262,8 @@ data class GuardService(
     /** 排班任务支撑的服务：启停落到任务开关上，服务行本身没有 start/stop。 */
     val taskId: String = "",
     val process: String = "",
+    /** 有没有可看的日志：false 时这行点不进日志页（守护按日志文件实测，缺字段按端口推）。 */
+    val hasLogs: Boolean = true,
 )
 
 /** Mac 指标：devices[].metrics，缺字段为 null（界面写“不可用”，不拿 0 冒充）。 */
@@ -350,6 +352,8 @@ data class GuardTool(
     val endpoint: JsonEndpoint? = null,
     /** 表单参数声明；无参数工具为空（旧外壳直接执行）。 */
     val params: List<FathomParam> = emptyList(),
+    /** core 条目上守护现算的即时数量（文件=临时区条目数，定时任务=在排班数）；无此字段为 null。 */
+    val count: Int? = null,
 )
 
 fun parseTools(root: JSONObject): List<GuardTool> {
@@ -381,6 +385,7 @@ fun parseTools(root: JSONObject): List<GuardTool> {
                     )
                 },
                 params = t.optJSONArray("params").toParamList(),
+                count = if (t.has("count") && !t.isNull("count")) t.optInt("count") else null,
             ),
         )
     }
@@ -429,8 +434,13 @@ fun parseStatus(root: JSONObject): GuardSnapshot {
         servicesObj.optJSONObject(id)?.let { ordered.add(it.toService()) }
     }
     val known = ordered.map { it.id }.toHashSet()
+    // 清单外的按对象自身顺序补在后面，但兼容别名槽位（aliasOf 指向真实服务，如
+    // practice-front → practice 同进程）不补：否则同一服务在首页占两行。
     servicesObj.keys().forEach { key ->
-        if (key !in known) servicesObj.optJSONObject(key)?.let { ordered.add(it.toService()) }
+        if (key in known) return@forEach
+        val obj = servicesObj.optJSONObject(key) ?: return@forEach
+        if (obj.optString("aliasOf").isNotBlank()) return@forEach
+        ordered.add(obj.toService())
     }
 
     val devicesArr = root.optJSONArray("devices") ?: JSONArray()
@@ -494,6 +504,8 @@ private fun JSONObject.toService(): GuardService {
         tag = optString("tag"),
         taskId = optString("taskId"),
         process = optString("process"),
+        // 旧守护没有这个字段：退回「有端口就有日志」，与旧版行为一致
+        hasLogs = optBoolean("hasLogs", optInt("port") > 0),
     )
 }
 

@@ -41,6 +41,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.lbzz.guard.components.FathomChip
+import com.lbzz.guard.components.FathomChipPadding
+import com.lbzz.guard.components.FathomChipShape
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomFonts
 import com.lbzz.guard.components.FathomRadius
@@ -368,25 +371,20 @@ private fun PickerHint(text: String) {
     )
 }
 
-/** 状态胶囊：文字 + 实底，规格与旧 pill_soft_* 一致。 */
+/** 状态胶囊：文字 + 软底，走组件库 FathomChip（等宽粗体、行圆角）。 */
 @Composable
 private fun StatusPill(text: String, color: Color, background: Color) {
-    Box(
-        Modifier
-            .clip(RoundedCornerShape(FathomRadius.row))
-            .background(background)
-            .padding(horizontal = FathomSpace.md, vertical = FathomSpace.xxs),
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontFamily = FathomFonts.Mono,
-                fontWeight = FontWeight.Bold,
-            ),
-            color = color,
-            maxLines = 1,
-        )
-    }
+    FathomChip(
+        text = text,
+        color = color,
+        background = background,
+        shape = FathomChipShape.Row,
+        padding = FathomChipPadding.Normal,
+        textStyle = MaterialTheme.typography.labelSmall.copy(
+            fontFamily = FathomFonts.Mono,
+            fontWeight = FontWeight.Bold,
+        ),
+    )
 }
 
 private data class ModelGroup(

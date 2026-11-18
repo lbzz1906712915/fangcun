@@ -43,6 +43,8 @@ const 聊天宽 = 400;
 // 展开代码面板时给它的宽度（目录树 256 + 预览区）；上限就是聊天宽的两倍，
 // 窗口被拉得更宽时面板不再跟着长（见 App.css 的 .右.开 max-width）
 const 代码宽 = 800;
+/** 面板展开时窗口最窄留多少给代码区（再窄就只剩一条缝） */
+const 面板最窄 = 200;
 
 /** 顶栏代码面板开关的图标（参考 OpenCode 那种细线条图标）。 */
 function 代码图标() {
@@ -282,6 +284,8 @@ export default function App() {
    * 不去问系统接口——那条路被拒过一次，整段逻辑就哑了。
    */
   const 满屏 = () => {
+    // 全屏时宽度可能被锁窄，量尺寸会看错，以 resize 那边问到的状态为准
+    if (是全屏.current) return true;
     const s = window.screen;
     if (!s) return false;
     const 根 = document.documentElement;
@@ -334,6 +338,57 @@ export default function App() {
     }
   };
 
+  /**
+   * 锁/解锁左右缩放。代码面板收着时宽度就是聊天宽，只能上下拉；
+   * 面板展开才放开上限，宽度由 设窗宽 按需给。
+   * 全屏一律只解锁不上锁——全屏宽度是屏幕，锁 400 会把窗口挤成一条。
+   */
+  const 锁宽 = async (锁: boolean) => {
+    if (!("__TAURI_INTERNALS__" in window)) return;
+    try {
+      const { getCurrentWindow, LogicalSize } = await import("@tauri-apps/api/window");
+      const 窗 = getCurrentWindow();
+      if (!锁 || 满屏()) {
+        await 窗.setMaxSize(null);
+        return;
+      }
+      // 高度给个够大的值当"不限"，只卡宽度
+      await 窗.setMaxSize(new LogicalSize(聊天宽, 100000));
+    } catch {
+      // 旧版本或权限没给，退化成能自由缩放，不影响使用
+    }
+  };
+
+  /** 全屏里把窗口顶到屏幕宽（放开上限后，系统不会自己重新铺满）。 */
+  const 顶宽 = async () => {
+    const s = window.screen;
+    if (!s || !("__TAURI_INTERNALS__" in window)) return;
+    try {
+      const { getCurrentWindow, LogicalSize } = await import("@tauri-apps/api/window");
+      const 窗 = getCurrentWindow();
+      const 物理 = await 窗.innerSize();
+      const 缩放 = window.devicePixelRatio || 1;
+      await 窗.setSize(new LogicalSize(s.availWidth, Math.round(物理.height / 缩放)));
+    } catch {
+      // 顶不动就算了，别影响开面板
+    }
+  };
+
+  /**
+   * 面板展开时给窗口一个宽度下限：至少放得下聊天 + 一条代码区，
+   * 否则拖到 400 就把面板挤成一条缝，看着像坏了。
+   */
+  const 最窄 = async (开: boolean) => {
+    if (!("__TAURI_INTERNALS__" in window)) return;
+    try {
+      const { getCurrentWindow, LogicalSize } = await import("@tauri-apps/api/window");
+      const 窗 = getCurrentWindow();
+      await 窗.setMinSize(new LogicalSize(开 ? 聊天宽 + 面板最窄 : 聊天宽, 600));
+    } catch {
+      // 权限没给就退化成能拖到底
+    }
+  };
+
   /** 展开代码面板要的窗口宽度：屏幕不够宽就按屏幕来，聊天仍占 400。 */
   const 开面板宽 = () => {
     const 屏宽 = window.screen?.availWidth || 0;
@@ -347,16 +402,21 @@ export default function App() {
       // 先淡出面板，同时窗口往回收到聊天宽；收完再卸载，避免啪一下消失
       set看代码(false);
       set收中(true);
+      await 最窄(false); // 先松开下限，否则收窄动画被 600 卡住
       try {
         await 设窗宽(聊天宽, true);
       } finally {
         set收中(false);
       }
+      // 收完了再锁：先锁的话收窄动画会被上限卡住
+      await 锁宽(true);
       return;
     }
 
     set看代码(true);
+    await 锁宽(false);
     await 设窗宽(开面板宽(), true);
+    await 最窄(true);
     // setSize 被拒时别装作没事，至少让人知道
     if (
       "__TAURI_INTERNALS__" in window &&
@@ -372,10 +432,16 @@ export default function App() {
    * 热更新重载后窗口会保留旧宽度，不校一次右边就是一整块空白。
    */
   useEffect(() => {
-    const 校 = () => {
-      void 设窗宽(看代码 ? 开面板宽() : 聊天宽);
+    const 校 = async () => {
+      await 设窗宽(看代码 ? 开面板宽() : 聊天宽);
+      if (看代码) {
+        await 最窄(true);
+        return;
+      }
+      await 锁宽(true);
+      await 最窄(false);
     };
-    const 时 = window.setTimeout(校, 150);
+    const 时 = window.setTimeout(() => void 校(), 150);
     return () => window.clearTimeout(时);
     // 只在首帧校一次，之后的开合各有自己的处理
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -385,7 +451,9 @@ export default function App() {
     set目标({ 路径: path, 序: Date.now() });
     if (!看代码) {
       set看代码(true);
+      await 锁宽(false);
       await 设窗宽(开面板宽(), true);
+      await 最窄(true);
     }
   };
 
@@ -410,26 +478,49 @@ export default function App() {
     let 计时: number | undefined;
     let 补时: number | undefined;
 
-    const 查 = () => {
-      const fs = 满屏();
+    const 查 = async () => {
+      let fs = 满屏();
+      if ("__TAURI_INTERNALS__" in window) {
+        try {
+          // 锁着宽度时窗口铺不满屏幕，量尺寸会一直当成"没全屏"，直接问系统
+          const { getCurrentWindow } = await import("@tauri-apps/api/window");
+          fs = await getCurrentWindow().isFullscreen();
+        } catch {
+          // 问不到就退回量尺寸
+        }
+      }
       if (fs === 是全屏.current) return;
       是全屏.current = fs;
 
       if (fs) {
+        await 锁宽(false); // 先放开宽度，否则全屏也被卡在聊天宽
+        await 最窄(false); // 下限也放回聊天宽，全屏里不做限制
+        // 上限是进全屏之前设的，系统已经按 400 铺好了全屏空间：放开后要再顶一次屏宽
+        await 顶宽();
         set看代码(true); // 全屏宽度足够，直接铺开
       } else if (补时 === undefined) {
-        // 退出全屏时窗口在动画中，等它落定再补宽度
+        // 退出全屏时窗口在动画中，等它落定再补宽度；动画时长不定，补不进去就多试几次
         补时 = window.setTimeout(async () => {
           补时 = undefined;
-          if (!document.querySelector(".右")) return;
-          await 设窗宽(开面板宽());
+          if (!document.querySelector(".右.开")) {
+            await 锁宽(true); // 面板收着，退出全屏后照样不许左右拉
+            await 最窄(false);
+            return;
+          }
+          const 目标 = 开面板宽();
+          for (let i = 0; i < 6; i++) {
+            await 设窗宽(目标);
+            if (document.documentElement.clientWidth >= 目标 - 2) break;
+            await new Promise<void>((完) => window.setTimeout(完, 250));
+          }
+          await 最窄(true); // 至少别比 600 窄，面板不挤成一条
         }, 600);
       }
     };
 
     const 调度 = () => {
       if (计时) window.clearTimeout(计时);
-      计时 = window.setTimeout(查, 120);
+      计时 = window.setTimeout(() => void 查(), 120);
     };
 
     window.addEventListener("resize", 调度);

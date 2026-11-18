@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 读取文件：Lucide file-text（ISC 开源），过程行「读取文件」用。
+     与写入（文件 + 号）、修改（铅笔）分得开：这个只有纸与字行。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="20dp" android:height="20dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:pathData="M14,2.5 H6.5 A1.5,1.5 0 0,0 5,4 V20 A1.5,1.5 0 0,0 6.5,21.5 H17.5 A1.5,1.5 0 0,0 19,20 V7.5 Z"
+        android:strokeColor="#000000" android:strokeWidth="1.8"
+        android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
+    <path android:pathData="M14,2.5 V7.5 H19 M8.5,12 H15.5 M8.5,16 H15.5"
+        android:strokeColor="#000000" android:strokeWidth="1.8"
+        android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
+</vector>

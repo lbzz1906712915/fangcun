@@ -6,8 +6,6 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -32,7 +29,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.lbzz.guard.components.FathomCard
@@ -40,7 +36,7 @@ import com.lbzz.guard.components.FathomNoticeHost
 import com.lbzz.guard.components.FathomNoticeState
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomFontSizeRow
-import com.lbzz.guard.components.FathomRadius
+import com.lbzz.guard.components.FathomSegmented
 import com.lbzz.guard.components.FathomSlider
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.rememberFathomNotice
@@ -143,26 +139,12 @@ private fun ThemeRow(selected: ThemeMode, onSelect: (ThemeMode) -> Unit) {
             color = FathomColors.White,
         )
         Spacer(Modifier.height(FathomSpace.sm))
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm),
-        ) {
-            ThemeMode.entries.forEach { mode ->
-                val active = mode == selected
-                Text(
-                    text = mode.label,
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = if (active) FathomColors.AccentHi else FathomColors.FgSoft,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(FathomRadius.row))
-                        .background(if (active) FathomColors.AccentSoft else FathomColors.CardInner)
-                        .clickable { onSelect(mode) }
-                        .padding(vertical = FathomSpace.sm),
-                )
-            }
-        }
+        FathomSegmented(
+            items = ThemeMode.entries,
+            selected = selected,
+            onSelect = onSelect,
+            label = { it.label },
+        )
     }
 }
 

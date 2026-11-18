@@ -31,6 +31,8 @@ import java.util.Locale
 data class ChatSessionMeta(
     val id: String,
     val title: String,
+    /** 会话自己的 agent（build/plan）：切会话时按它刷模式按钮，空串＝守护没给。 */
+    val agent: String,
     val updatedAt: String,
     val messageCount: Int,
     /** 上下文用量百分比；守护没登记模型窗口时没有这个字段。 */
@@ -77,6 +79,7 @@ object ChatExtras {
                     ChatSessionMeta(
                         id = id,
                         title = s.optString("name").ifBlank { id },
+                        agent = s.optString("agent"),
                         updatedAt = s.optString("updatedAt"),
                         messageCount = s.optInt("messageCount"),
                         contextPct = if (s.has("contextPct")) s.optInt("contextPct") else null,

@@ -5,7 +5,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -25,6 +24,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -42,6 +42,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ripple
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -58,7 +59,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -68,6 +68,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -78,13 +79,22 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.lbzz.guard.components.FathomBar
 import com.lbzz.guard.components.FathomBreakpoint
+import com.lbzz.guard.components.FathomChip
+import com.lbzz.guard.components.FathomNoticeHost
+import com.lbzz.guard.components.rememberFathomNotice
+import com.lbzz.guard.components.FathomChipTone
+import com.lbzz.guard.components.FathomDivider
 import com.lbzz.guard.components.AnimatedNumber
 import com.lbzz.guard.components.FathomCard
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomPullRefresh
 import com.lbzz.guard.components.FathomRadius
+import com.lbzz.guard.components.fathomResize
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.FathomToggleSwitch
+import com.lbzz.guard.components.FathomVerticalDivider
+import com.lbzz.guard.components.Haptics
+import com.lbzz.guard.components.pressFeedback
 import com.lbzz.guard.components.FathomGridSlot
 import com.lbzz.guard.components.FathomReorderGrid
 import com.lbzz.guard.components.ScrollPause
@@ -109,7 +119,6 @@ import com.lbzz.servicemanager.ui.shell.LocalGuardNav
 import com.lbzz.servicemanager.ui.shell.Route
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -135,8 +144,8 @@ private val homeDefaultOrder = listOf(
 
 /** 端上顺序：只认已知卡 id；旧版的 mac_card / device_group 合并成 device_section。 */
 private fun loadHomeOrder(context: Context): List<FathomGridSlot> {
-    val raw = context.getSharedPreferences("home_order", Context.MODE_PRIVATE)
-        .getString("order", "").orEmpty()
+    val prefs = context.getSharedPreferences("home_order", Context.MODE_PRIVATE)
+    val raw = prefs.getString("order", "").orEmpty()
     if (raw.isBlank()) return homeDefaultOrder
     val parsed = raw.split("|").mapNotNull { piece ->
         val bits = piece.split(":")
@@ -148,20 +157,31 @@ private fun loadHomeOrder(context: Context): List<FathomGridSlot> {
         FathomGridSlot(id, bits.getOrElse(1) { "1" }.toIntOrNull()?.coerceIn(1, 3) ?: 1)
     }.distinctBy { it.id }
     val full = parsed + homeDefaultOrder.filter { d -> parsed.none { it.id == d.id } }
-    // 列信息丢失（旧格式只存 id，或某次写入把列全写成 1）会让所有卡挤进第 1 列：
+    // 列信息丢失（旧格式只存 id，或历史版本把列全写成 1）会让所有卡挤进第 1 列：
     // 三栏布局里第 2、3 列永远空着，拖过去没有目标卡可落，抬手又弹回原处——
     // 表现就是"拖不到别的列"，同时卡片被压成一列、看起来像不见了。
     // 修复只补列、不动顺序：顺序是用户的，列是布局的。
-    if (full.size > 1 && full.map { it.column }.distinct().size == 1) {
-        return full.map { it.copy(column = homeDefaultOrder.firstOrNull { d -> d.id == it.id }?.column ?: 1) }
+    // 只修补一次（format 升版后不再动）：用户真把卡片都排进一列也是合法排布，
+    // 每次启动都重写会把这份排布"秒改回去"，表现就是偶发的排序错乱。
+    if (prefs.getInt("format", 1) < HOME_ORDER_FORMAT) {
+        val repaired = if (full.size > 1 && full.map { it.column }.distinct().size == 1) {
+            full.map { it.copy(column = homeDefaultOrder.firstOrNull { d -> d.id == it.id }?.column ?: 1) }
+        } else {
+            full
+        }
+        saveHomeOrder(context, repaired)
+        return repaired
     }
     return full
 }
+
+private const val HOME_ORDER_FORMAT = 2
 
 private fun saveHomeOrder(context: Context, order: List<FathomGridSlot>) {
     context.getSharedPreferences("home_order", Context.MODE_PRIVATE)
         .edit()
         .putString("order", order.joinToString("|") { it.id + ":" + it.column })
+        .putInt("format", HOME_ORDER_FORMAT)
         .apply()
 }
 
@@ -207,7 +227,7 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
     var toolsError by remember { mutableStateOf<String?>(null) }
     var catalog by remember { mutableStateOf<ModelCatalog?>(null) }
     var tunnel by remember { mutableStateOf<TunnelUsage?>(null) }
-    var message by remember { mutableStateOf<String?>(null) }
+    val notice = rememberFathomNotice()
     var refreshing by remember { mutableStateOf(false) }
     var busyServices by remember { mutableStateOf<Set<String>>(emptySet()) }
     var autoRelaunchBusy by remember { mutableStateOf(false) }
@@ -228,7 +248,7 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
             .onSuccess { snapshot = it; statusError = null }
             .onFailure {
                 statusError = it.message ?: "读取失败"
-                message = "连接失败：${it.message ?: "无响应"}"
+                notice.show("连接失败：${it.message ?: "无响应"}", isError = true)
             }
     }
 
@@ -359,13 +379,6 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
         if ("service_list" !in collapsed && loadedOnce) loadTunnel()
     }
 
-    LaunchedEffect(message) {
-        if (message != null) {
-            delay(4000)
-            message = null
-        }
-    }
-
     // 从子页返回时补一次清单与额度：模型页改了选择、额度页刚刷新过，首页不该停在旧值。
     val stackDepth = nav.stack.size
     LaunchedEffect(stackDepth) {
@@ -374,6 +387,8 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
         } else if (wasCovered) {
             wasCovered = false
             loadModels()
+            // 工具坞的数量是即时值：刚从文件/定时任务页回来要重取，不能在首页停在旧数
+            loadTools()
             readBalance(force = true)
         }
     }
@@ -394,7 +409,7 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
         val search = Intent(Intent.ACTION_SEARCH)
             .setClassName("com.android.settings", "com.android.settings.Settings")
         if (runCatching { context.startActivity(search); true }.getOrDefault(false)) {
-            message = "在搜索框粘贴「无线」，第一条就是无线调试（已复制到剪贴板）"
+            notice.show("在搜索框粘贴「无线」，第一条就是无线调试（已复制到剪贴板）")
             return
         }
         val dev = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
@@ -411,17 +426,17 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
                     JSONObject().put("deviceSerial", device.key).put("busy", !checked).toString(),
                 )
             }.onSuccess { loadStatus() }
-                .onFailure { message = "切换失败：${it.message ?: "无响应"}" }
+                .onFailure { notice.show("切换失败：${it.message ?: "无响应"}", isError = true) }
         }
     }
 
     fun reconnect(device: GuardDevice) {
-        message = "正在尝试重连 ${device.name}…"
+        notice.show("正在尝试重连 ${device.name}…")
         scope.launch {
             runCatching {
                 GuardApi.json("/v1/android/reconnect", "POST", JSONObject().put("force", true).toString(), 120_000)
             }.onSuccess { loadStatus() }
-                .onFailure { message = "${device.name} 重连失败：${it.message}（也可能无线调试确实没开）" }
+                .onFailure { notice.show("${device.name} 重连失败：${it.message}（也可能无线调试确实没开）", isError = true) }
         }
     }
 
@@ -444,9 +459,9 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
             busyServices = busyServices - service.id
             if (ok) {
                 loadStatus()
-                message = if (want) "服务已启动" else "服务已停止"
+                notice.show(if (want) "服务已启动" else "服务已停止")
             } else {
-                message = "操作失败：后端未确认状态"
+                notice.show("操作失败：后端未确认状态", isError = true)
             }
         }
     }
@@ -463,7 +478,7 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
                 )
             }.isSuccess
             autoRelaunchBusy = false
-            if (ok) loadStatus() else message = "切换失败：无响应"
+            if (ok) loadStatus() else notice.show("切换失败：无响应", isError = true)
         }
     }
 
@@ -517,45 +532,51 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
         }
     }
 
-    FathomPullRefresh(
-        refreshing = refreshing,
-        onRefresh = { if (!editing) scope.launch { refreshAll() } },
-        modifier = modifier.fillMaxSize().statusBarsPadding(),
-    ) {
-        Column(Modifier.fillMaxSize()) {
-            HomeHeader(editing = editing, onDone = { editing = false })
-            message?.let { HomeMessage(it) }
-            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
-                val threeCol = maxWidth >= FathomBreakpoint.threeColumn
-                Column(
-                    Modifier
-                        .fillMaxSize()
-                        .verticalScroll(scroll, enabled = !editing)
-                        .padding(horizontal = HomeEdge),
-                ) {
-                    // 顶部留白放在列容器外面：三列时每列都从同一条基线开始，不能只给第一列加
-                    Spacer(Modifier.height(6.dp))
-                    // 三列/单列同一套拖动排序：长按卡片进编辑态，拖动换位、跨列落点由组件判
-                    FathomReorderGrid(
-                        slots = order,
-                        editing = editing,
-                        onEditingChange = { editing = it },
-                        onSlotsChange = { next ->
-                            order = next
-                            saveHomeOrder(context, next)
-                        },
-                        columns = if (threeCol) 3 else 1,
-                    ) { id -> slotBody(id) }
-                    ToolsSection(
-                        tools = tools,
-                        error = toolsError,
-                        columns = if (threeCol) 3 else 2,
-                        onOpen = { nav.push(Route(it.id, it.name)) },
-                    )
-                    Spacer(Modifier.height(24.dp))
+    Box(Modifier.fillMaxSize()) {
+        FathomPullRefresh(
+            refreshing = refreshing,
+            onRefresh = { if (!editing) scope.launch { refreshAll() } },
+            modifier = modifier.fillMaxSize().statusBarsPadding(),
+        ) {
+            Column(Modifier.fillMaxSize()) {
+                HomeHeader(editing = editing, onDone = { editing = false })
+                BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+                    val threeCol = maxWidth >= FathomBreakpoint.threeColumn
+                    Column(
+                        Modifier
+                            .fillMaxSize()
+                            .verticalScroll(scroll, enabled = !editing)
+                            .padding(horizontal = HomeEdge),
+                    ) {
+                        // 顶部留白放在列容器外面：三列时每列都从同一条基线开始，不能只给第一列加
+                        Spacer(Modifier.height(6.dp))
+                        // 三列/单列同一套拖动排序：长按卡片进编辑态，拖动换位、跨列落点由组件判
+                        FathomReorderGrid(
+                            slots = order,
+                            editing = editing,
+                            onEditingChange = { editing = it },
+                            onSlotsChange = { next ->
+                                order = next
+                                saveHomeOrder(context, next)
+                            },
+                            columns = if (threeCol) 3 else 1,
+                        ) { id -> slotBody(id) }
+                        ToolsSection(
+                            tools = tools,
+                            error = toolsError,
+                            columns = if (threeCol) 3 else 2,
+                            onOpen = { nav.push(Route(it.id, it.name)) },
+                        )
+                        Spacer(Modifier.height(24.dp))
+                    }
                 }
             }
         }
+        // 提示走组件库唯一出口：屏幕下方居中，不占布局、不推卡片
+        FathomNoticeHost(
+            state = notice,
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
     }
 }
 
@@ -589,16 +610,6 @@ private fun HomeHeader(editing: Boolean, onDone: () -> Unit) {
     }
 }
 
-@Composable
-private fun HomeMessage(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelSmall,
-        color = FathomColors.Red,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = HomeEdge, vertical = 2.dp),
-    )
-}
-
 /** 设备整体：Mac 指标 3×2 + 平板/手机行，一张卡里（旧 mac_card 与 device_group 合并）。 */
 @Composable
 private fun DeviceSectionCard(
@@ -614,7 +625,7 @@ private fun DeviceSectionCard(
     val devices = snapshot?.devices
     val mac = devices?.firstOrNull { it.key == "mac" }
     val rows = devices?.filter { it.key != "mac" }.orEmpty()
-    FathomCard(Modifier.animateContentSize()) {
+    FathomCard(Modifier.fathomResize()) {
         Row(
             Modifier
                 .fillMaxWidth()
@@ -671,7 +682,7 @@ private fun DeviceSectionCard(
                 }
                 if (rows.isNotEmpty()) {
                     rows.forEachIndexed { index, device ->
-                        if (index > 0) HomeDivider(Modifier.padding(top = 4.dp))
+                        if (index > 0) FathomDivider(Modifier.padding(top = 4.dp))
                         DeviceRow(
                             device = device,
                             onBusy = onBusy,
@@ -800,10 +811,10 @@ private fun DeviceRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (device.self) {
-                    TagPill("本机", FathomColors.GreenSoft, FathomColors.Green, Modifier.padding(start = 6.dp))
+                    FathomChip("本机", color = FathomColors.Green, background = FathomColors.GreenSoft, modifier = Modifier.padding(start = 6.dp))
                 }
                 if (device.discovered == false) {
-                    TagPill("未调试", FathomColors.AmberSoft, FathomColors.Amber, Modifier.padding(start = 6.dp))
+                    FathomChip("未调试", color = FathomColors.Amber, background = FathomColors.AmberSoft, modifier = Modifier.padding(start = 6.dp))
                 }
             }
             Text(
@@ -845,7 +856,7 @@ private fun ServiceSectionCard(
     val services = snapshot?.services.orEmpty()
     val running = services.count { it.running }
     val pct = ((running + 1) * 100) / (services.size + 1)
-    FathomCard(Modifier.animateContentSize()) {
+    FathomCard(Modifier.fathomResize()) {
         Row(
             Modifier
                 .fillMaxWidth()
@@ -886,7 +897,7 @@ private fun ServiceSectionCard(
                         onAutoRelaunch = onAutoRelaunch,
                     )
                     services.forEach { service ->
-                        HomeDivider(Modifier.padding(top = 2.dp))
+                        FathomDivider(Modifier.padding(top = 2.dp))
                         ServiceRow(
                             service = service,
                             autoRelaunch = snapshot.autoRelaunch,
@@ -934,7 +945,7 @@ private fun DaemonRow(
                     color = FathomColors.MutedDim,
                     modifier = Modifier.padding(start = 6.dp),
                 )
-                TagPill("运行中", FathomColors.GreenSoft, FathomColors.Green, Modifier.padding(start = 6.dp))
+                FathomChip("运行中", tone = FathomChipTone.Green, modifier = Modifier.padding(start = 6.dp))
             }
             Text(
                 "v${snapshot.version}",
@@ -969,13 +980,16 @@ private fun ServiceRow(
 ) {
     val isTunnel = service.id == "tunnel"
     val statusText = if (service.running) "运行中" else "已停止"
-    val statusColor = if (service.running) FathomColors.Green else FathomColors.Red
-    val statusBg = if (service.running) FathomColors.GreenSoft else FathomColors.RedSoft
-    val detail = tunnelDetail ?: serviceDetail(service)
+    // 没有日志的服务（无线保活、MCP 中枢、OpenCode 引擎）整行点不动：
+    // 点进去只会是空白页，入口不该装作可用。
+    val canOpen = isTunnel || service.hasLogs
+    val baseDetail = tunnelDetail ?: serviceDetail(service)
+    val detail = if (!canOpen) "$baseDetail · 无日志" else baseDetail
     Row(
         Modifier
             .fillMaxWidth()
             .combinedClickable(
+                enabled = canOpen,
                 onClick = { if (isTunnel) onTunnel() else onLogs() },
                 onLongClick = null,
             )
@@ -1016,7 +1030,10 @@ private fun ServiceRow(
             )
         }
         Spacer(Modifier.width(8.dp))
-        TagPill(statusText, statusBg, statusColor)
+        FathomChip(
+            statusText,
+            tone = if (service.running) FathomChipTone.Green else FathomChipTone.Red,
+        )
         // 总开关开着=全部服务归守护托管（手动停会被 409 拒），行上不给控制器；
         // 关掉总开关才逐行手动启停。排班支撑的服务（如无线设备保活）同样不在行上单独开关。
         val showSwitch = !isTunnel && autoRelaunch == false
@@ -1035,7 +1052,9 @@ private fun ServiceRow(
 }
 
 /**
- * 工具坞：清单 core=true 的核心条目按 dockRow 分行、一排最多四格。
+ * 工具坞：一张卡分成左右两区，左边文件、右边定时任务，各自可点，中间一条竖线分开。
+ * 每区只留名字＋当前数量：文件是临时区待处理条目，定时任务是正在排班的任务数；
+ * 数量由守护在 /api/v1/tools 的 core 条目上现算下发（count），拿不到就显示 --。
  */
 @Composable
 private fun CoreDockCard(
@@ -1043,41 +1062,93 @@ private fun CoreDockCard(
     error: String?,
     onOpen: (GuardTool) -> Unit,
 ) {
-    val core = tools?.filter { it.core }.orEmpty().sortedBy { it.dockRow }
-    FathomCard {
-        Column(Modifier.padding(horizontal = 6.dp, vertical = 10.dp)) {
-            when {
-                tools == null -> if (error != null) {
+    val core = tools?.filter { it.core }.orEmpty().sortedBy { it.dockRow }.take(2)
+    when {
+        tools == null -> FathomCard {
+            Column(Modifier.padding(vertical = FathomSpace.md)) {
+                if (error != null) {
                     CoreHint("核心功能读取失败：$error")
                 } else {
-                    // 加载提示落在宫格将来占的位置，不写成一整行文字
-                    Box(
-                        Modifier.fillMaxWidth().padding(vertical = 10.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        LoadingHint("正在读取核心功能…")
-                    }
+                    LoadingHint("正在读取核心功能…")
                 }
-                core.isEmpty() -> CoreHint("清单里没有核心功能")
-                else -> {
-                    val rows = core.groupBy { it.dockRow }.toSortedMap().values.toList()
-                    rows.forEachIndexed { index, items ->
-                        if (index > 0) Spacer(Modifier.height(10.dp))
-                        Row(Modifier.fillMaxWidth()) {
-                            items.forEach { tool ->
-                                CoreCell(tool.name, toolIconRes(tool.icon), Modifier.weight(1f)) {
-                                    onOpen(tool)
-                                }
-                            }
-                            repeat(4 - items.size) {
-                                Spacer(Modifier.weight(1f))
-                            }
-                        }
-                    }
+            }
+        }
+        core.isEmpty() -> FathomCard {
+            Column(Modifier.padding(vertical = FathomSpace.md)) {
+                CoreHint("清单里没有核心功能")
+            }
+        }
+        else -> FathomCard {
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                core.forEachIndexed { index, tool ->
+                    if (index > 0) FathomVerticalDivider()
+                    CoreStat(tool, Modifier.weight(1f)) { onOpen(tool) }
                 }
             }
         }
     }
+}
+
+/** 一区：图标＋名字在上，数量在下；整区可点，按下有缩放和触觉。 */
+@Composable
+private fun CoreStat(tool: GuardTool, modifier: Modifier, onClick: () -> Unit) {
+    val view = LocalView.current
+    val interaction = remember { MutableInteractionSource() }
+    Column(
+        modifier
+            .pressFeedback(interaction, 0.985f)
+            .clickable(
+                interactionSource = interaction,
+                indication = ripple(color = FathomColors.Accent),
+                role = Role.Button,
+            ) {
+                Haptics.tap(view)
+                onClick()
+            }
+            .padding(horizontal = FathomSpace.xl, vertical = FathomSpace.lg),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Image(
+                painter = painterResource(toolIconRes(tool.icon)),
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                colorFilter = ColorFilter.tint(FathomColors.FgSoft),
+            )
+            Spacer(Modifier.width(FathomSpace.sm))
+            Text(
+                tool.name,
+                style = MaterialTheme.typography.labelSmall,
+                color = FathomColors.FgSoft,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Row(
+            Modifier.padding(top = FathomSpace.sm),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            AnimatedNumber(
+                value = tool.count?.toString() ?: "--",
+                style = MaterialTheme.typography.headlineSmall,
+                color = FathomColors.White,
+            )
+            Text(
+                dockCountUnit(tool.id),
+                style = MaterialTheme.typography.labelSmall,
+                color = FathomColors.MutedDim,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 4.dp, bottom = 3.dp),
+            )
+        }
+    }
+}
+
+/** 数量的口径：只写「多少项什么」，不写解释句。 */
+private fun dockCountUnit(id: String): String = when (id) {
+    "files" -> "项临时文件"
+    "schedule" -> "项在排班"
+    else -> "项"
 }
 
 @Composable
@@ -1089,40 +1160,6 @@ private fun CoreHint(text: String) {
         textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
     )
-}
-
-@Composable
-private fun CoreCell(name: String, iconRes: Int, modifier: Modifier, onClick: () -> Unit) {
-    Column(
-        modifier
-            .clip(RoundedCornerShape(FathomRadius.row))
-            .clickable { onClick() }
-            .padding(vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(
-            Modifier
-                .size(42.dp)
-                .clip(RoundedCornerShape(FathomRadius.row))
-                .background(FathomColors.CardInner),
-            contentAlignment = Alignment.Center,
-        ) {
-            Image(
-                painter = painterResource(iconRes),
-                contentDescription = name,
-                modifier = Modifier.size(22.dp),
-                colorFilter = ColorFilter.tint(FathomColors.Accent),
-            )
-        }
-        Text(
-            name,
-            style = MaterialTheme.typography.labelSmall,
-            color = FathomColors.FgSoft,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 6.dp),
-        )
-    }
 }
 
 /** 模型 + 余额一张卡：上模型入口、下余额块（旧 model_balance_group）。 */
@@ -1141,7 +1178,7 @@ private fun ModelBalanceCard(
         modelName != null -> modelName
         else -> "未选择"
     }
-    FathomCard {
+    FathomCard(Modifier.fathomResize()) {
         Column(Modifier.padding(6.dp)) {
             Row(
                 Modifier
@@ -1192,7 +1229,7 @@ private fun ModelBalanceCard(
                     colorFilter = ColorFilter.tint(FathomColors.MutedDim),
                 )
             }
-            HomeDivider(Modifier.padding(horizontal = 8.dp))
+            FathomDivider(Modifier.padding(horizontal = 8.dp))
             // 余额不摆标题与分组名：数字自己说话，整块点开余额页（2026-11-14 用户定）
             Row(
                 Modifier
@@ -1439,27 +1476,6 @@ private fun modelEntrySub(catalog: ModelCatalog?, provider: String?): String = w
     catalog == null -> "模型 · 读取清单"
     provider.isNullOrBlank() -> "模型 · 点按选择"
     else -> "模型 · ${catalog.groupName(provider)} 分组"
-}
-
-/** 小号状态标签（运行中 / 本机 / 未调试）。 */
-@Composable
-private fun TagPill(text: String, bg: Color, fg: Color, modifier: Modifier = Modifier) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelSmall,
-        color = fg,
-        maxLines = 1,
-        modifier = modifier
-            .clip(RoundedCornerShape(FathomRadius.pill))
-            .background(bg)
-            .padding(horizontal = 7.dp, vertical = 1.dp),
-    )
-}
-
-/** 卡内 1dp 分隔线。 */
-@Composable
-private fun HomeDivider(modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxWidth().height(1.dp).background(FathomColors.Border))
 }
 
 /** 工具图标：清单只给名字，按 ic_tools_<icon> 找本地矢量图，找不到退回文档图标。 */

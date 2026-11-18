@@ -25,8 +25,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -48,6 +46,9 @@ import com.lbzz.guard.components.FathomDrawer
 import com.lbzz.guard.components.FathomDrawerSide
 import com.lbzz.guard.components.FathomDrawerToggle
 import com.lbzz.guard.components.FathomDuration
+import com.lbzz.guard.components.FathomMenu
+import com.lbzz.guard.components.FathomMenuAlign
+import com.lbzz.guard.components.FathomMenuItem
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.servicemanager.ui.feature.chat.ChatSessionMeta
@@ -168,65 +169,51 @@ private fun SessionDrawerRow(
     val canCompact = pct != null && pct >= GuardSettings.autoCompact && !compacting
     val title = (if (meta.sub) "SUB·" else "") + meta.title.ifBlank { meta.id }
 
-    Box {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(FathomRadius.row))
-                .background(if (active) FathomColors.AccentSoft else Color.Transparent)
-                .combinedClickable(onClick = onOpen, onLongClick = { menu = true })
-                .padding(horizontal = FathomSpace.sm, vertical = FathomSpace.sm),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (waiting || running) {
-                SessionDot(
-                    color = if (waiting) FathomColors.Amber else FathomColors.Accent,
-                    breathing = running && !waiting,
-                )
-                Spacer(Modifier.width(FathomSpace.xs))
-            }
-            Text(
-                text = if (compacting) "压缩中…$title" else title,
-                // 与聊天页正文同字号（bodyMedium 13.5sp），抽屉里不再是更小一档
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                ),
-                color = if (active) FathomColors.AccentHi else FathomColors.FgSoft,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+    // 长按行弹文字菜单：紧凑档由组件库统一（行高 30dp、宽度随文字、8dp 圆角），
+    // 不再用 Material DropdownMenu 那套 48dp 行高、最小 112dp 宽的板
+    val items = buildList {
+        if (canCompact) {
+            add(FathomMenuItem("压缩($pct%)") { ChatAgenda.compact(meta) })
         }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            if (canCompact) {
-                DropdownMenuItem(
-                    text = { MenuText("压缩($pct%)") },
-                    onClick = {
-                        menu = false
-                        ChatAgenda.compact(meta)
-                    },
-                )
-            }
-            DropdownMenuItem(
-                text = { MenuText("创建分支") },
-                onClick = {
-                    menu = false
-                    ChatAgenda.fork(meta)
-                },
-            )
-            DropdownMenuItem(
-                text = { MenuText("删除") },
-                onClick = {
-                    menu = false
-                    ChatAgenda.remove(meta)
-                },
-            )
-        }
+        add(FathomMenuItem("创建分支") { ChatAgenda.fork(meta) })
+        add(FathomMenuItem("删除", danger = true, separatorBefore = true) { ChatAgenda.remove(meta) })
     }
-}
 
-@Composable
-private fun MenuText(text: String) {
-    Text(text, style = MaterialTheme.typography.bodyMedium, color = FathomColors.White)
+    FathomMenu(
+        open = menu,
+        onDismiss = { menu = false },
+        items = items,
+        align = FathomMenuAlign.Start,
+        anchor = {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(FathomRadius.row))
+                    .background(if (active) FathomColors.AccentSoft else Color.Transparent)
+                    .combinedClickable(onClick = onOpen, onLongClick = { menu = true })
+                    .padding(horizontal = FathomSpace.sm, vertical = FathomSpace.sm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (waiting || running) {
+                    SessionDot(
+                        color = if (waiting) FathomColors.Amber else FathomColors.Accent,
+                        breathing = running && !waiting,
+                    )
+                    Spacer(Modifier.width(FathomSpace.xs))
+                }
+                Text(
+                    text = if (compacting) "压缩中…$title" else title,
+                    // 与聊天页正文同字号（bodyMedium 13.5sp），抽屉里不再是更小一档
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                    ),
+                    color = if (active) FathomColors.AccentHi else FathomColors.FgSoft,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        },
+    )
 }
 
 /** 会话状态点：等待中常亮琥珀，运行中做呼吸（与过程窗口那行同一档节奏）。 */

@@ -18,7 +18,10 @@ import org.json.JSONObject
 
 data class ChatTool(
     val id: String,
+    /** 展示名（守护已翻成中文动作名，如「读取文件」「检索记忆（guard_memory_search）」）。 */
     val name: String,
+    /** 引擎原名（read / guard_memory_search / mcp__…），过程行图标按它分类。 */
+    val raw: String = "",
     val detail: String,
     val state: String,   // running | done | error
 )
@@ -44,6 +47,8 @@ data class ChatEvent(
     val reason: String,
     val toolId: String,
     val toolName: String,
+    /** 引擎原名（read / bash / guard_memory_search），过程行图标按它分类。 */
+    val raw: String,
     val detail: String,
     val partId: String,
     val part: String,        // message 事件：text|reasoning
@@ -68,6 +73,7 @@ fun parseChatEvent(root: JSONObject): ChatEvent? {
         reason = root.optString("reason"),
         toolId = root.optString("toolId"),
         toolName = root.optString("name"),
+        raw = root.optString("raw"),
         detail = root.optString("detail"),
         partId = root.optString("partId"),
         part = root.optString("part"),
@@ -161,6 +167,7 @@ fun parseChatSnapshot(data: JSONObject): ChatSnapshot {
                         ChatTool(
                             id = t.optString("toolId"),
                             name = t.optString("name"),
+                            raw = t.optString("raw"),
                             detail = t.optString("detail"),
                             state = t.optString("state"),
                         ),

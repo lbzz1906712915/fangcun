@@ -3,7 +3,6 @@ package com.lbzz.servicemanager.ui.feature.tools
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,8 +12,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -36,6 +33,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.components.FathomMenu
+import com.lbzz.guard.components.FathomMenuAlign
+import com.lbzz.guard.components.FathomMenuItem
 import com.lbzz.guard.components.FathomButton
 import com.lbzz.guard.components.FathomButtonTone
 import com.lbzz.servicemanager.ui.components.GuardSubPage
@@ -244,48 +244,40 @@ private fun TextInput(
 private fun SelectInput(p: FathomParam, value: String, onValue: (String) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     val current = p.options.firstOrNull { it.value == value }
-    Box(Modifier.fillMaxWidth()) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(FathomRadius.row))
-                .background(FathomColors.PanelDark)
-                .clickable(role = Role.Button) { expanded = true }
-                .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.lg),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = current?.label ?: value,
-                style = MaterialTheme.typography.bodyMedium,
-                color = FathomColors.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+    FathomMenu(
+        open = expanded,
+        onDismiss = { expanded = false },
+        items = p.options.map { option ->
+            FathomMenuItem(
+                label = option.label,
+                selected = option.value == value,
+                onClick = { onValue(option.value) },
             )
-            Text("▾", style = MaterialTheme.typography.bodySmall, color = FathomColors.Muted)
-        }
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            containerColor = FathomColors.Card,
-        ) {
-            p.options.forEach { option ->
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = option.label,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (option.value == value) FathomColors.Accent else FathomColors.White,
-                        )
-                    },
-                    onClick = {
-                        onValue(option.value)
-                        expanded = false
-                    },
+        },
+        align = FathomMenuAlign.Start,
+        gap = FathomSpace.xs,
+        anchor = {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(FathomRadius.row))
+                    .background(FathomColors.PanelDark)
+                    .clickable(role = Role.Button) { expanded = true }
+                    .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.lg),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = current?.label ?: value,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = FathomColors.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
+                Text("▾", style = MaterialTheme.typography.bodySmall, color = FathomColors.Muted)
             }
-        }
-    }
+        },
+    )
 }
 
 /** 滑条：上一行当前值（去掉浮点长尾），下面按 step 分档拖动（替代旧 SeekBar）。 */

@@ -68,10 +68,14 @@ object GuardSettings {
 
     /**
      * 聊天模式：OpenCode 的 build / plan 两档，端上叫「执行 / 规划」。
-     * 逐条消息随请求带给守护（`agent` 字段），改档立即生效不用重建。
+     * 模式是**会话级**的（存在 OpenCode 会话的 agent 字段里）：切会话按会话自己的值刷，
+     * 改档立即生效不用重建；逐条消息随请求带给守护（`agent` 字段）落盘。
      */
     var agentMode by mutableStateOf(AgentMode.Build)
         private set
+
+    /** 会话级草稿：sessionId → 在该会话里选过的模式。点了还没发送就切走，回来仍按这档显示。 */
+    private val agentDrafts = mutableMapOf<String, AgentMode>()
 
     /** 重建后是否要自动回到设置页（由设置页在 recreate 前登记）。 */
     private var reopenSettings = false
@@ -124,10 +128,25 @@ object GuardSettings {
         prefs?.edit()?.putInt(KEY_AUTO_COMPACT, next)?.apply()
     }
 
-    fun updateAgentMode(value: AgentMode) {
+    /** 改档：记到该会话的草稿里；同时落全局偏好，新会话就沿用这一次选择。 */
+    fun updateAgentMode(value: AgentMode, sessionId: String? = null) {
+        if (!sessionId.isNullOrBlank()) agentDrafts[sessionId] = value
         if (value == agentMode) return
         agentMode = value
         prefs?.edit()?.putString(KEY_AGENT, value.key)?.apply()
+    }
+
+    /**
+     * 打开会话时刷按钮：本机草稿优先，其次用会话自己的 agent（守护 sessions 回包里的字段）。
+     * 新会话（sessionId 空）不动，沿用上一次选择；认不出的 agent 也不动，别把按钮刷成错的。
+     */
+    fun syncAgentMode(sessionId: String?, serverAgent: String?) {
+        if (sessionId.isNullOrBlank()) return
+        val next = agentDrafts[sessionId]
+            ?: AgentMode.entries.firstOrNull { it.key == serverAgent }
+            ?: return
+        if (next == agentMode) return
+        agentMode = next
     }
 
     fun requestReopenSettings() {

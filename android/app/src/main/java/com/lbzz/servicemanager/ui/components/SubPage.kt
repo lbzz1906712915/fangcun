@@ -28,7 +28,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lbzz.guard.components.FathomButtonShape
 import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomIconButtonSlot
 import com.lbzz.guard.components.FathomPullRefresh
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
@@ -116,21 +118,19 @@ private fun ColumnScope.SubPageBody(
 
 @Composable
 private fun BackChip(onBack: () -> Unit) {
-    Box(
-        Modifier
-            // 字号可调：给最小尺寸，字号放大时 chip 跟着长，别把「‹」裁掉
-            .defaultMinSize(minWidth = 28.dp, minHeight = 28.dp)
-            .clip(RoundedCornerShape(FathomRadius.row))
-            .background(FathomColors.Panel)
-            .clickable(role = Role.Button) { onBack() }
-            .semantics { contentDescription = "返回" },
-        contentAlignment = Alignment.Center,
-    ) {
+    // 壳只给最小边长（28dp），字号放大时 chip 跟着长，别把「‹」裁掉
+    FathomIconButtonSlot(
+        contentDescription = "返回",
+        onClick = onBack,
+        edge = 28.dp,
+        shape = FathomButtonShape.Square,
+        tint = FathomColors.FgSoft,
+    ) { tint, _ ->
         // 不引矢量图依赖：一个角标箭头，观感与旧 chip_back 一致
         Text(
             text = "‹",
             style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-            color = FathomColors.FgSoft,
+            color = tint,
             modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
         )
     }

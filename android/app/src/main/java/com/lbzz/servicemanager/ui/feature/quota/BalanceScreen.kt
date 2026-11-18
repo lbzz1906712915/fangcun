@@ -2,7 +2,6 @@ package com.lbzz.servicemanager.ui.feature.quota
 
 import android.os.Handler
 import android.os.Looper
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -40,12 +38,14 @@ import androidx.compose.ui.unit.dp
 import com.lbzz.guard.components.FathomBreakpoint
 import com.lbzz.guard.components.FathomBar
 import com.lbzz.guard.components.AnimatedNumber
+import com.lbzz.guard.components.FathomChip
+import com.lbzz.guard.components.FathomChipPadding
+import com.lbzz.guard.components.FathomChipShape
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomFonts
-import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.components.fathomResize
 import com.lbzz.guard.components.LoadingHint
-import com.lbzz.guard.components.Motion
 import com.lbzz.servicemanager.QuotaDirect
 import com.lbzz.servicemanager.ui.components.GuardSubPage
 import com.lbzz.servicemanager.ui.data.GuardApi
@@ -73,8 +73,6 @@ private val QuotaOrder = listOf("bai", "opencode-go", "cmd")
 
 /** 额度密钥的内存缓存（旧 quotaCreds）：冷启动后第一次进页面取一次，之后各家直连。 */
 private var quotaCreds: JSONObject? = null
-
-private val InnerShape = RoundedCornerShape(FathomRadius.row)
 
 @Composable
 fun BalanceScreen(
@@ -267,7 +265,7 @@ private fun QuotaSection(row: QuotaRow, last: Boolean) {
     Column(
         Modifier
             .fillMaxWidth()
-            .animateContentSize(animationSpec = Motion.spatialSize),
+            .fathomResize(),
     ) {
         QuotaHeader(row)
         when (val body = row.body) {
@@ -439,25 +437,20 @@ private fun WindowsBlock(body: QuotaBody.Windows) {
     }
 }
 
-/** 状态胶囊：文字 + 实底，规格与旧 pill_soft_* 一致。 */
+/** 状态胶囊：文字 + 软底，走组件库 FathomChip（等宽粗体、行圆角）。 */
 @Composable
 private fun StatusPill(text: String, color: Color, background: Color) {
-    Row(
-        Modifier
-            .clip(InnerShape)
-            .background(background)
-            .padding(horizontal = FathomSpace.md, vertical = FathomSpace.xxs),
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontFamily = FathomFonts.Mono,
-                fontWeight = FontWeight.Bold,
-            ),
-            color = color,
-            maxLines = 1,
-        )
-    }
+    FathomChip(
+        text = text,
+        color = color,
+        background = background,
+        shape = FathomChipShape.Row,
+        padding = FathomChipPadding.Normal,
+        textStyle = MaterialTheme.typography.labelSmall.copy(
+            fontFamily = FathomFonts.Mono,
+            fontWeight = FontWeight.Bold,
+        ),
+    )
 }
 
 // ---- 数据 -----------------------------------------------------------------
