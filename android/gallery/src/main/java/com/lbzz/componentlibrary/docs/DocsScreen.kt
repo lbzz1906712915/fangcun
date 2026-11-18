@@ -169,13 +169,13 @@ internal fun ApiDocsScreen(
     ) {
         Column(Modifier.fillMaxSize()) {
             DevTopBar(
-                title = "接口",
+                title = "功能模块",
                 onMenu = onMenu,
                 actions = {
                     if (compact) {
                         FathomIconButton(
                             icon = painterResource(R.drawable.ic_list),
-                            contentDescription = if (phoneNav) "收起接口目录" else "展开接口目录",
+                            contentDescription = if (phoneNav) "收起功能模块目录" else "展开功能模块目录",
                             active = phoneNav,
                             onClick = { phoneNav = !phoneNav },
                             size = FathomButtonSize.Small,
@@ -193,6 +193,7 @@ internal fun ApiDocsScreen(
                     scroll = articleScroll,
                     routeDocs = routeDocs,
                     routeDocErrors = routeDocErrors,
+                    onPickModule = { pick = ApiPick.Module(it) },
                     onPickRoute = { module, route -> pick = ApiPick.Route(module, route) },
                     onOpenCalls = { calls = it },
                 )
@@ -293,7 +294,6 @@ private fun ApiNavPane(
                             selected = (pick as? ApiPick.Route)?.route?.key == route.key,
                             depth = 1,
                             mono = true,
-                            dotColor = heatColor(route.heat),
                             onClick = { onRoute(module.name, route) },
                         )
                     }
@@ -322,7 +322,6 @@ private fun NavRow(
     mono: Boolean = false,
     trailingCount: Int? = null,
     opened: Boolean? = null,
-    dotColor: Color? = null,
     onClick: () -> Unit,
 ) {
     Row(
@@ -339,10 +338,6 @@ private fun NavRow(
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (dotColor != null) {
-            Box(Modifier.width(6.dp).height(6.dp).clip(RoundedCornerShape(FathomRadius.full)).background(dotColor))
-            Spacer(Modifier.width(FathomSpace.sm))
-        }
         Text(
             text = text,
             style = if (mono) {
@@ -387,6 +382,7 @@ private fun ApiArticle(
     scroll: androidx.compose.foundation.ScrollState,
     routeDocs: Map<String, String>,
     routeDocErrors: Map<String, String>,
+    onPickModule: (String) -> Unit,
     onPickRoute: (String, ApiRoute) -> Unit,
     onOpenCalls: (ApiRoute) -> Unit,
 ) {
@@ -415,10 +411,10 @@ private fun ApiArticle(
                 verticalArrangement = Arrangement.spacedBy(FathomSpace.md),
             ) {
                 when (pick) {
-                    null -> ApiOverview(modules, onPickRoute)
+                    null -> ApiOverview(modules, onPickModule, onPickRoute)
                     is ApiPick.Module -> {
                         val module = modules.firstOrNull { it.name == pick.name }
-                        if (module == null) ApiOverview(modules, onPickRoute)
+                        if (module == null) ApiOverview(modules, onPickModule, onPickRoute)
                         else ApiModuleDetail(module, onPickRoute)
                     }
                     is ApiPick.Route -> ApiRouteArticle(
@@ -434,40 +430,103 @@ private fun ApiArticle(
 }
 
 @Composable
-private fun ApiOverview(modules: List<ApiModule>, onPickRoute: (String, ApiRoute) -> Unit) {
+private fun ApiOverview(
+    modules: List<ApiModule>,
+    onPickModule: (String) -> Unit,
+    onPickRoute: (String, ApiRoute) -> Unit,
+) {
     val total = modules.sumOf { it.routes.size }
     val managed = modules.sumOf { m -> m.routes.count { it.plane == "管理面" } }
-    Text("接口文档", style = MaterialTheme.typography.titleMedium, color = FathomColors.White)
+    Text("功能模块", style = MaterialTheme.typography.titleMedium, color = FathomColors.White)
     Text(
-        text = "${modules.size} 个模块 · $total 条接口（管理面 $managed / 工具面 ${total - managed}）",
+        text = "${modules.size} 个功能模块 · $total 条接口（管理面 $managed / 工具面 ${total - managed}）",
         style = MaterialTheme.typography.bodySmall,
         color = FathomColors.Muted,
     )
     Text(
-        text = "左边按模块分组，点模块展开看它下面的接口；点具体接口看它的调用地址、入参、出参、" +
-            "调用示例与调用量。行首的色点是调用频率：越亮表示近 7 天被调得越多。",
+        text = "左边按功能模块分组，点模块展开看它下面的接口；点具体接口看它的调用地址、入参、出参与调用示例。" +
+            "调用量按功能模块统计，不给单条接口排热度。",
         style = MaterialTheme.typography.bodyMedium,
         color = FathomColors.FgSoft,
     )
-    val hot = modules.flatMap { m -> m.routes.map { m.name to it } }
-        .sortedByDescending { it.second.heat }
-        .take(5)
-    if (hot.isNotEmpty()) {
-        SectionLabel("近 7 天最热")
-        hot.forEach { (module, route) ->
-            RouteRow(route) { onPickRoute(module, route) }
+    // 功能维度统计：模块近 7 天调用量排序，条长按最高者取比例；没调用过的模块不进榜
+    val ranked = modules
+        .map { m -> m to m.routes.sumOf { it.recent7 } }
+        .filter { it.second > 0 }
+        .sortedByDescending { it.second }
+    if (ranked.isNotEmpty()) {
+        val peak = ranked.first().second
+        SectionLabel("近 7 天功能使用")
+        ranked.forEach { (module, recent) ->
+            ModuleStatRow(module, recent, peak) { onPickModule(module.name) }
         }
     }
 }
 
 @Composable
+private fun ModuleStatRow(
+    module: ApiModule,
+    recent: Int,
+    peak: Int,
+    onClick: () -> Unit,
+) {
+    val total = module.routes.sumOf { it.total }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(FathomRadius.row))
+            .background(FathomColors.Card)
+            .clickable(onClick = onClick)
+            .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md),
+        verticalArrangement = Arrangement.spacedBy(FathomSpace.xs),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = module.name,
+                style = MaterialTheme.typography.bodyMedium,
+                color = FathomColors.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = "近 7 天 $recent 次",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = FathomColors.Accent,
+            )
+        }
+        // 条长＝该模块占榜首的比例，只做体量对比，不引入热度分级
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(3.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(FathomColors.Track),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth(if (peak > 0) recent.toFloat() / peak else 0f)
+                    .height(3.dp)
+                    .background(FathomColors.Accent),
+            )
+        }
+        Text(
+            text = "${module.routes.size} 条接口 · 累计 $total 次",
+            style = MaterialTheme.typography.labelSmall,
+            color = FathomColors.Muted,
+        )
+    }
+}
+
+@Composable
 private fun ApiModuleDetail(module: ApiModule, onPickRoute: (String, ApiRoute) -> Unit) {
-    val maxHeat = module.routes.maxOfOrNull { it.heat } ?: 0f
+    val recent = module.routes.sumOf { it.recent7 }
+    val total = module.routes.sumOf { it.total }
     Text(module.name, style = MaterialTheme.typography.titleMedium, color = FathomColors.White)
     Text(
-        text = "${module.routes.size} 条接口 · ${heatLabel(maxHeat)}",
+        text = "${module.routes.size} 条接口 · 近 7 天 $recent 次 · 累计 $total 次",
         style = MaterialTheme.typography.bodySmall,
-        color = heatColor(maxHeat),
+        color = FathomColors.Muted,
     )
     SectionLabel("这个模块的接口")
     module.routes.forEach { route ->
@@ -476,7 +535,7 @@ private fun ApiModuleDetail(module: ApiModule, onPickRoute: (String, ApiRoute) -
 }
 
 /**
- * 接口详情：标题行（方法 + 路径 + 热度 + 复制）之后，一段一张卡片——
+ * 接口详情：标题行（方法 + 路径 + 调用量 + 复制）之后，一段一张卡片——
  * 调用地址的路径挂在标题行里（不含基址，基址在侧边栏「设置」里改），其余段落来自守护生成的静态 md。
  */
 @Composable
@@ -504,11 +563,10 @@ private fun ApiRouteArticle(
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(FathomSpace.sm))
-            HeatDot(route.heat)
             Text(
-                text = heatLabel(route.heat),
+                text = "近 7 天 ${route.recent7} 次 · 累计 ${route.total} 次",
                 style = MaterialTheme.typography.labelSmall,
-                color = heatColor(route.heat),
+                color = FathomColors.Muted,
             )
             // 只复制路径这段（基址由设置页管，地址里不写死在前面）
             CopyChip(
@@ -712,8 +770,6 @@ private fun RouteRow(route: ApiRoute, onClick: () -> Unit) {
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        Spacer(Modifier.width(FathomSpace.sm))
-        HeatDot(route.heat)
     }
 }
 

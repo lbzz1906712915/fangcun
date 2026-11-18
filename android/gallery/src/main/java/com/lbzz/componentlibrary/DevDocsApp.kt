@@ -389,7 +389,7 @@ private fun DevDrawerContent(
         }
         item {
             FathomDrawerItem(
-                text = "接口",
+                text = "功能模块",
                 selected = picked == PICK_API,
                 onClick = { onPick(PICK_API) },
             )
