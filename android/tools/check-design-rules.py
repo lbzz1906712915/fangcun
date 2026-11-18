@@ -9,7 +9,7 @@
    （需要原生 View 的东西留在 MainActivity 或自定义 View 层）；
 4. `:gallery:components` 模块里每个公开 `@Composable` 必须在 `FathomCatalog.kt` 登记，
    gallery 目录除外（那是组件库自己的展示页，不供页面引用）；
-5. 开发文档 App 的侧边栏清单不许按 id 过滤文档：服务端列出的每一份都得有入口，
+5. AI资产落地 App 的侧边栏清单不许按 id 过滤文档：服务端列出的每一份都得有入口，
    要换目标页就改 `picked` 的决议，不许 `continue` 掉（幽灵文档就是这么来的）。
 
 为什么是这四条：AI 写界面最容易失控的三处就是自造颜色、自造字号、绕过共享组件；

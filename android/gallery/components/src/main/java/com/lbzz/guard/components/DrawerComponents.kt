@@ -129,7 +129,7 @@ enum class FathomDrawerToggle { External, Handle }
  * （平板把会话栏钉在最左侧用），面板本体、内容与脚栏跟抽屉是同一份画法。
  *
  * 非 docked 的浮层形态是整屏覆盖层（fillMaxSize + 遮罩），必须摆在内容之上当兄弟层：
- * 塞进带 weight 的 Row 里会先吃掉整行宽度，正文只剩 0 宽（2026-11-18 开发文档白屏）。
+ * 塞进带 weight 的 Row 里会先吃掉整行宽度，正文只剩 0 宽（2026-11-18 AI资产落地白屏）。
  *
  * [toggle] 决定开合入口在哪：默认 [FathomDrawerToggle.External]（页面自己在顶栏放按钮）；
  * 传 [FathomDrawerToggle.Handle] 就把按钮做成挂在面板上边缘的一小块，随面板滑进滑出，

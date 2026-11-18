@@ -26,9 +26,9 @@ import com.lbzz.guard.components.FathomThemeState
 import com.lbzz.guard.components.LocalFathomFontFamily
 
 /**
- * 开发文档 App 的唯一入口。
+ * AI资产落地 App 的唯一入口。
  *
- * 两块内容：开发文档（接口文档 + `Document` 目录下的 md，数据由守护只读提供）与组件库
+ * 两块内容：文档（接口文档 + `Document` 目录下的 md，数据由守护只读提供）与组件库
  * （搜索 → 真样品，组件本体在 `:components` 模块，主 App 引同一份）。
  *
  * 外观偏好（主题/字号）在这里统一落生效：主题决定 [FathomThemeState] 的深浅，
