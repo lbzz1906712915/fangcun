@@ -144,6 +144,7 @@ import com.lbzz.servicemanager.ui.shell.ChatAgenda
 import com.lbzz.servicemanager.ui.shell.GuardSettings
 import com.lbzz.servicemanager.ui.shell.LocalGuardNav
 import com.lbzz.servicemanager.ui.shell.LinkDownload
+import com.lbzz.servicemanager.ui.shell.Route
 import com.lbzz.servicemanager.ui.shell.rememberLinkOpener
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -855,7 +856,9 @@ fun ChatScreen(
         val ready = ChatAttachments.readyItems
         if (text.isEmpty() && ready.isEmpty()) return
         chat.dropTrailingEndNote()
-        val tags = ready.joinToString("\n") { ChatExtras.attachTag(it.name) }
+        val tags = ready.joinToString("\n") {
+            ChatExtras.attachTag(it.name, image = it.image, path = it.macPath)
+        }
         val bubble = when {
             ready.isEmpty() -> text
             text.isEmpty() -> tags
@@ -2137,29 +2140,43 @@ private fun LoadMoreRow(text: String, onClick: () -> Unit) {
 
 @Composable
 private fun UserBubble(text: String) {
-    val (body, names) = remember(text) { ChatExtras.splitAttachTags(text) }
+    val nav = LocalGuardNav.current
+    val (body, marks) = remember(text) { ChatExtras.splitAttachTags(text) }
     Column(
         Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.End,
         verticalArrangement = Arrangement.spacedBy(FathomSpace.xs),
     ) {
         if (body.isNotBlank()) MessageBubble(body, mine = true)
-        names.forEach { name -> SentAttachmentChip(name) }
+        marks.forEach { mark ->
+            SentAttachmentChip(
+                name = mark.name,
+                image = mark.image,
+                onClick = mark.path?.let { path ->
+                    { nav.push(Route("reader:$path", mark.name.ifBlank { path.substringAfterLast('/') })) }
+                },
+            )
+        }
     }
 }
 
-/** 已发出去的附件：只展示，不带叉（发出去的不可摘）。 */
+/**
+ * 已发出去的附件：只展示，不带叉（发出去的不可摘）。
+ *
+ * 图片用「图」标并可点开阅读页预览（2026-11-18 用户定）；没有电脑侧路径的老记录只显示名字。
+ */
 @Composable
-private fun SentAttachmentChip(name: String) {
+private fun SentAttachmentChip(name: String, image: Boolean, onClick: (() -> Unit)? = null) {
     Row(
         Modifier
             .clip(RoundedCornerShape(FathomRadius.row))
             .background(FathomColors.Card)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = FathomSpace.md, vertical = FathomSpace.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            "文",
+            if (image) "图" else "文",
             style = MaterialTheme.typography.labelSmall,
             color = FathomColors.Accent,
         )
@@ -2174,7 +2191,6 @@ private fun SentAttachmentChip(name: String) {
         )
     }
 }
-
 // ---- 附件 ----
 
 @Composable

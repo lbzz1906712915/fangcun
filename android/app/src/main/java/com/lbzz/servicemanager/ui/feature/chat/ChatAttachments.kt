@@ -51,10 +51,16 @@ object ChatAttachments {
         items.add(
             ChatAttachment(
                 name = name.ifBlank { macPath.substringAfterLast('/').ifBlank { "附件" } },
+                // 引用来的图也要标「图」并可点开预览，类型按扩展名判（文件页不带 MIME）
+                image = looksImagePath(macPath),
                 macPath = macPath,
             ),
         )
     }
+
+    private fun looksImagePath(path: String): Boolean =
+        path.substringAfterLast('.', "").lowercase() in
+            setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif", "avif", "ico", "tif", "tiff")
 
     fun remove(item: ChatAttachment) {
         items.remove(item)

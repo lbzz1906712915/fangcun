@@ -246,23 +246,49 @@ object ChatExtras {
         return "$stem-$stamp$dot"
     }
 
-    /** 历史气泡与发送气泡同款附件标记：一行一个 `[附件 名字]`。 */
-    fun attachTag(name: String): String = "[附件 $name]"
-
-    /** 把 `[附件 名字]` 行从正文里拆出来（旧版 splitAttTags 的同一口径）。 */
-    fun splitAttachTags(text: String): Pair<String, List<String>> {
-        if (!text.contains("[附件 ")) return text to emptyList()
-        val body = StringBuilder()
-        val names = ArrayList<String>()
-        for (line in text.split("\n")) {
-            val trimmed = line.trim()
-            if (trimmed.startsWith("[附件 ") && trimmed.endsWith("]") && trimmed.length > 6) {
-                names.add(trimmed.removePrefix("[附件 ").removeSuffix("]"))
-            } else {
-                body.append(line).append('\n')
-            }
+    /** 历史气泡与发送气泡同款附件标记：一行一个 `[图片 名字](绝对路径)` / `[附件 名字]`。 */
+    fun attachTag(name: String, image: Boolean = false, path: String? = null): String =
+        if (path.isNullOrBlank()) {
+            "[附件 $name]"
+        } else {
+            "[${if (image) "图片" else "附件"} $name]($path)"
         }
-        return body.toString().trimEnd('\n') to names
+
+    /** 气泡里的一条附件：图片带电脑侧路径，点开进阅读页预览。 */
+    data class AttachMark(val name: String, val image: Boolean, val path: String?)
+
+    /** 把附件标记行从正文里拆出来（旧版 splitAttTags 的同一口径，2026-11-18 补图片与路径）。 */
+    fun splitAttachTags(text: String): Pair<String, List<AttachMark>> {
+        if ("[附件 " !in text && "[图片 " !in text) return text to emptyList()
+        val body = StringBuilder()
+        val marks = ArrayList<AttachMark>()
+        for (line in text.split("\n")) {
+            val mark = parseAttachLine(line)
+            if (mark != null) marks.add(mark) else body.append(line).append('\n')
+        }
+        return body.toString().trimEnd('\n') to marks
+    }
+
+    /**
+     * 单行附件标记：`[附件 名字]`（老记录只有名字）或 `[附件|图片 名字](绝对路径)`。
+     *
+     * 路径按最后一个 `](` 切：Mac 文件名里带括号也不至于把名字和路径搅在一起。
+     */
+    private fun parseAttachLine(line: String): AttachMark? {
+        val t = line.trim()
+        val image = t.startsWith("[图片 ")
+        if (!image && !t.startsWith("[附件 ")) return null
+        val rest = t.removePrefix(if (image) "[图片 " else "[附件 ")
+        val cut = rest.lastIndexOf("](")
+        if (cut > 0 && rest.endsWith(")")) {
+            val name = rest.substring(0, cut)
+            val path = rest.substring(cut + 2, rest.length - 1)
+            if (name.isNotBlank() && path.isNotBlank()) return AttachMark(name, image, path)
+            return null
+        }
+        if (!rest.endsWith("]")) return null
+        val name = rest.dropLast(1)
+        return if (name.isBlank()) null else AttachMark(name, image, null)
     }
 
     /**
