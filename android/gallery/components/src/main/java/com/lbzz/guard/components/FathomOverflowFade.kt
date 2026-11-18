@@ -1,15 +1,25 @@
 package com.lbzz.guard.components
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+/** 滚到头之后还剩几像素不算「还有内容」：内容内边距、动画余量常留下几像素差。 */
+private val OverflowFadeSlack = 1.dp
 
 /**
  * 溢出渐隐（唯一口径）：内容装不下、上面或下面还有东西时，在那一侧压一道向上/向下淡出的遮罩。
@@ -103,5 +113,69 @@ fun FathomOverflowFade(
             strength = strength,
         ),
         content = content,
+    )
+}
+
+/**
+ * 按滚动位置自动判上下边缘（[androidx.compose.foundation.verticalScroll] 用）。
+ *
+ * 页面正文一律在滚动容器上挂这一版，不要再自己算布尔值：滚到顶不画上边缘、
+ * 滚到底不画下边缘，中间上下一起画，与方寸消息流同一套口径。
+ */
+@Composable
+fun Modifier.fathomOverflowFade(
+    state: ScrollState,
+    color: Color = FathomColors.Bg,
+    fadeHeight: Dp = FathomSpace.xxxl,
+    strength: Float = 1f,
+): Modifier {
+    val slackPx = with(LocalDensity.current) { OverflowFadeSlack.roundToPx() }
+    val hasAbove by remember(state, slackPx) { derivedStateOf { state.value > slackPx } }
+    val hasBelow by remember(state, slackPx) {
+        derivedStateOf { state.value < state.maxValue - slackPx }
+    }
+    return fathomOverflowFade(
+        moreAbove = hasAbove,
+        moreBelow = hasBelow,
+        color = color,
+        fadeHeight = fadeHeight,
+        strength = strength,
+    )
+}
+
+/**
+ * 按滚动位置自动判上下边缘（[androidx.compose.foundation.lazy.LazyColumn] 用）。
+ *
+ * 判据量首/末一项真的越出视口多少，不用 `canScrollForward/canScrollBackward`：
+ * 它们把内容内边距和动画余量也算成「还有」，底边会一直糊着。
+ */
+@Composable
+fun Modifier.fathomOverflowFade(
+    state: LazyListState,
+    color: Color = FathomColors.Bg,
+    fadeHeight: Dp = FathomSpace.xxxl,
+    strength: Float = 1f,
+): Modifier {
+    val slackPx = with(LocalDensity.current) { OverflowFadeSlack.roundToPx() }
+    val hasAbove by remember(state, slackPx) {
+        derivedStateOf {
+            val info = state.layoutInfo
+            val first = info.visibleItemsInfo.firstOrNull() ?: return@derivedStateOf false
+            first.offset < info.viewportStartOffset - slackPx
+        }
+    }
+    val hasBelow by remember(state, slackPx) {
+        derivedStateOf {
+            val info = state.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull() ?: return@derivedStateOf false
+            last.offset + last.size > info.viewportEndOffset + slackPx
+        }
+    }
+    return fathomOverflowFade(
+        moreAbove = hasAbove,
+        moreBelow = hasBelow,
+        color = color,
+        fadeHeight = fadeHeight,
+        strength = strength,
     )
 }

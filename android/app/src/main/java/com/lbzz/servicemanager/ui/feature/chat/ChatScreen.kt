@@ -780,7 +780,10 @@ fun ChatScreen(
 
     suspend fun rebuild() {
         runCatching { ChatApi.snapshot() }.onSuccess { snap ->
-            if (snap.seq > chat.lastSeq) chat.lastSeq = snap.seq
+            // 序号以守护当前进程为准：守护重启后从 1 重新起数，端上留着上一进程的大序号，
+            // 续传条件（seq > since）就永远不成立——连接握手成功、心跳照跳，却一条业务事件
+            // 都不来（2026-11-18 用户报"会话完成后呼吸灯还在闪、暂停不切发送"的成因之一）。
+            chat.lastSeq = snap.seq
             chat.pending = snap.pending
             running = snap.sessions.filter { it.status == "busy" }.map { it.sessionId }.toSet()
             val mine = chat.sessionId ?: return@onSuccess
@@ -913,6 +916,23 @@ fun ChatScreen(
                 chat.addError(error.message ?: "连接失败，请稍后再试")
                 scope.launch { loadSessions() }
             }
+        }
+    }
+
+    /**
+     * 兜底收尾：事件流没把终态送到时（守护重启后序号错位、连接静默但心跳还在），
+     * 用权威快照把本会话的忙闲和抽屉呼吸灯一起收干净，再静默补一次正文与清单。
+     * 只清本会话——别的会话的呼吸灯由事件流或下一跳快照各自校正。
+     */
+    fun settleStaleTurn() {
+        chat.sessionId?.let { done ->
+            running = running - done
+            waiting = waiting - done
+        }
+        chat.finishTurn()
+        scope.launch {
+            refreshHistoryQuiet()
+            loadSessions()
         }
     }
 
@@ -1234,9 +1254,7 @@ fun ChatScreen(
                 lastEventAt.longValue = System.currentTimeMillis()
                 absentChecks = 0
                 if (live.status != "busy") {
-                    chat.finishTurn()
-                    refreshHistoryQuiet()
-                    scope.launch { loadSessions() }
+                    settleStaleTurn()
                     break
                 }
                 continue
@@ -1244,9 +1262,7 @@ fun ChatScreen(
             // 快照里认不到这个会话：桥重启后状态归零是常见现场。连续两次都认不到才收尾，
             // 免得新会话第一条事件还没到就被误判成已结束。
             if (++absentChecks >= 2) {
-                chat.finishTurn()
-                refreshHistoryQuiet()
-                scope.launch { loadSessions() }
+                settleStaleTurn()
                 break
             }
         }

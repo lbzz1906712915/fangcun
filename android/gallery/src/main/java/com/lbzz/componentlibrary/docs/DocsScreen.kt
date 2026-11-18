@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -45,6 +44,7 @@ import com.lbzz.componentlibrary.R
 import com.lbzz.guard.components.FathomBreakpoint
 import com.lbzz.guard.components.FathomCard
 import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.fathomOverflowFade
 import com.lbzz.guard.components.FathomDrawer
 import com.lbzz.guard.components.FathomDrawerSide
 import com.lbzz.guard.components.FathomDrawerWidth
@@ -63,9 +63,6 @@ import org.json.JSONObject
 
 /** 左栏宽度：平板固定这一档，跟正文之间一条 1dp 分隔线。 */
 private val ApiNavWidth = 260.dp
-
-/** 正文最大阅读宽度：平板横屏铺满一行太长，超宽就居中限宽。 */
-private val ApiTextMax = 880.dp
 
 /** 右栏当前看的东西：没有选择时是总览，点模块看模块，点接口看接口。 */
 internal sealed interface ApiPick {
@@ -159,15 +156,8 @@ internal fun ApiDocsScreen(
             .onFailure { routeDocErrors[route.key] = it.message ?: "读取失败" }
     }
 
-    FathomPullRefresh(
-        refreshing = refreshing,
-        onRefresh = {
-            refreshing = true
-            refreshToken++
-        },
-        modifier = modifier.fillMaxSize(),
-    ) {
-        Column(Modifier.fillMaxSize()) {
+    val page: @Composable () -> Unit = {
+        DocsPageColumn(Modifier.fillMaxSize()) {
             DevTopBar(
                 title = "功能模块",
                 onMenu = onMenu,
@@ -185,7 +175,7 @@ internal fun ApiDocsScreen(
                 },
             )
 
-            val article: @Composable () -> Unit = {
+            Box(Modifier.fillMaxWidth().weight(1f)) {
                 ApiArticle(
                     modules = modules,
                     error = error,
@@ -197,12 +187,9 @@ internal fun ApiDocsScreen(
                     onPickRoute = { module, route -> pick = ApiPick.Route(module, route) },
                     onOpenCalls = { calls = it },
                 )
-            }
 
-            if (compact) {
-                Box(Modifier.fillMaxSize()) {
-                    article()
-                    // 右上角的目录改成右侧边栏（与左侧 App 侧边栏同一套 FathomDrawer）
+                // 右上角的目录改成右侧边栏（与左侧 App 侧边栏同一套 FathomDrawer）
+                if (compact) {
                     FathomDrawer(
                         visible = phoneNav,
                         onDismiss = { phoneNav = false },
@@ -227,32 +214,46 @@ internal fun ApiDocsScreen(
                         },
                     )
                 }
-            } else {
-                FathomSideNav(
-                    side = FathomDrawerSide.End,
-                    width = ApiNavWidth,
-                    nav = {
-                        ApiNavPane(
-                            modules = modules,
-                            error = error,
-                            pick = pick,
-                            openModules = openModules,
-                            onModule = { name ->
-                                pick = ApiPick.Module(name)
-                                openModules = if (name in openModules) openModules - name else openModules + name
-                            },
-                            onRoute = { module, route ->
-                                pick = ApiPick.Route(module, route)
-                                openModules = openModules + module
-                            },
-                        )
-                    },
-                    content = { Box(Modifier.fillMaxSize()) { article() } },
-                )
             }
-
-            calls?.let { route -> ApiCallsDialog(route) { calls = null } }
         }
+    }
+
+    FathomPullRefresh(
+        refreshing = refreshing,
+        onRefresh = {
+            refreshing = true
+            refreshToken++
+        },
+        modifier = modifier.fillMaxSize(),
+    ) {
+        // 平板：模块树常驻右栏。整页放进正文栏，页头与接口正文才落在同一条左栏
+        if (compact) {
+            page()
+        } else {
+            FathomSideNav(
+                side = FathomDrawerSide.End,
+                width = ApiNavWidth,
+                nav = {
+                    ApiNavPane(
+                        modules = modules,
+                        error = error,
+                        pick = pick,
+                        openModules = openModules,
+                        onModule = { name ->
+                            pick = ApiPick.Module(name)
+                            openModules = if (name in openModules) openModules - name else openModules + name
+                        },
+                        onRoute = { module, route ->
+                            pick = ApiPick.Route(module, route)
+                            openModules = openModules + module
+                        },
+                    )
+                },
+                content = page,
+            )
+        }
+
+        calls?.let { route -> ApiCallsDialog(route) { calls = null } }
     }
 }
 
@@ -396,34 +397,27 @@ private fun ApiArticle(
                 modifier = Modifier.padding(start = FathomSpace.pageEdge, top = FathomSpace.md),
             )
         }
-        else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-            Column(
-                Modifier
-                    .widthIn(max = ApiTextMax)
-                    .fillMaxSize()
-                    .verticalScroll(scroll)
-                    .padding(
-                        start = FathomSpace.pageEdge,
-                        top = FathomSpace.xs,
-                        end = FathomSpace.pageEdge,
-                        bottom = FathomSpace.huge,
-                    ),
-                verticalArrangement = Arrangement.spacedBy(FathomSpace.md),
-            ) {
-                when (pick) {
-                    null -> ApiOverview(modules, onPickModule, onPickRoute)
-                    is ApiPick.Module -> {
-                        val module = modules.firstOrNull { it.name == pick.name }
-                        if (module == null) ApiOverview(modules, onPickModule, onPickRoute)
-                        else ApiModuleDetail(module, onPickRoute)
-                    }
-                    is ApiPick.Route -> ApiRouteArticle(
-                        route = pick.route,
-                        markdown = routeDocs[pick.route.key],
-                        error = routeDocErrors[pick.route.key],
-                        onOpenCalls = onOpenCalls,
-                    )
+        else -> Column(
+            Modifier
+                .fillMaxSize()
+                .fathomOverflowFade(scroll)
+                .verticalScroll(scroll)
+                .padding(top = DocsLayout.headerToBody, bottom = FathomSpace.huge),
+            verticalArrangement = Arrangement.spacedBy(FathomSpace.md),
+        ) {
+            when (pick) {
+                null -> ApiOverview(modules, onPickModule, onPickRoute)
+                is ApiPick.Module -> {
+                    val module = modules.firstOrNull { it.name == pick.name }
+                    if (module == null) ApiOverview(modules, onPickModule, onPickRoute)
+                    else ApiModuleDetail(module, onPickRoute)
                 }
+                is ApiPick.Route -> ApiRouteArticle(
+                    route = pick.route,
+                    markdown = routeDocs[pick.route.key],
+                    error = routeDocErrors[pick.route.key],
+                    onOpenCalls = onOpenCalls,
+                )
             }
         }
     }

@@ -236,9 +236,11 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
         }
         CompositionLocalProvider(
             LocalDocsChrome provides DocsChrome(
-                // 把手替掉了页头那个菜单按钮；它悬浮在页头最左（不占列宽），正文一律从它右边开始
+                // 把手替掉了页头那个菜单按钮：它悬浮在页头最左、不占列宽，正文照常从 pageEdge 起，
+                // 只有标题行让到把手右边。栏内已经有 pageEdge，这里只补差额，
+                // 结果＝标题左沿在把手右沿外 sm 处（跟方寸同一档）
                 showMenu = false,
-                startInset = FathomDrawerHandleWidth + FathomSpace.sm,
+                startInset = FathomDrawerHandleWidth + FathomSpace.sm - FathomSpace.pageEdge,
             ),
         ) {
             Row(Modifier.fillMaxSize()) {

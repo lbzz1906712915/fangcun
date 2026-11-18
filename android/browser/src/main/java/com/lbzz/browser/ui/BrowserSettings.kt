@@ -25,6 +25,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.lbzz.guard.components.FathomCard
 import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.fathomOverflowFade
 import com.lbzz.guard.components.FathomFontSizeRow
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
@@ -61,10 +62,13 @@ fun BrowserSettingsPage(
     }
 
     GuardSubPage(title = "设置", onBack = onBack, insetTop = insetTop) {
+        val scroll = rememberScrollState()
         Column(
             Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
+                // 设置页正文同样按公共口径：上下还有内容时边缘渐隐
+                .fathomOverflowFade(scroll)
+                .verticalScroll(scroll)
                 .padding(horizontal = FathomSpace.pageEdge),
         ) {
             Spacer(Modifier.height(FathomSpace.md))

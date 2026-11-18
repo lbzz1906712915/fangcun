@@ -64,6 +64,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -96,7 +97,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -107,6 +110,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -133,7 +137,11 @@ import com.lbzz.guard.components.FathomDrawerHandleWidth
 import com.lbzz.guard.components.FathomDrawerSide
 import com.lbzz.guard.components.FathomDrawerToggle
 import com.lbzz.guard.components.FathomDrawerWidth
+import com.lbzz.guard.components.fathomOverflowFade
 import com.lbzz.guard.components.FathomPageLayer
+import com.lbzz.guard.components.FathomPopupAction
+import com.lbzz.guard.components.FathomPopupActions
+import com.lbzz.guard.components.FathomPopupSide
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomPullRefresh
 import com.lbzz.guard.components.FathomSpace
@@ -669,6 +677,7 @@ fun BrowserScreen(
                                     session.reload()
                                 },
                                 onNewTab = { openBlankTab() },
+                                compactActions = !wide,
                                 notice = notice,
                                 suggestions = suggestions,
                                 onPickSuggestion = { go(it) },
@@ -730,6 +739,7 @@ fun BrowserScreen(
                                 onAdd = null,
                                 onReload = null,
                                 onNewTab = { openBlankTab() },
+                                compactActions = !wide,
                                 notice = notice,
                                 suggestions = suggestions,
                                 onPickSuggestion = { go(it) },
@@ -925,8 +935,10 @@ private fun TabDrawer(
             )
             return@Column
         }
+        val tabListState = rememberLazyListState()
         LazyColumn(
-            Modifier.weight(1f).fillMaxWidth(),
+            Modifier.weight(1f).fillMaxWidth().fathomOverflowFade(tabListState),
+            state = tabListState,
             contentPadding = PaddingValues(
                 start = FathomSpace.sm,
                 end = FathomSpace.sm,
@@ -1029,7 +1041,10 @@ private fun TabFavicon(icon: Bitmap?) {
  */
 private val AddressFieldHeight = 38.dp
 
-/** 地址栏横条（书签首页与网页页共用）：整页只有这一排操作，App 的返回钮就在这一排里。 */
+/**
+ * 地址栏横条（书签首页与网页页共用）：整页只有这一排操作，App 的返回钮就在这一排里。
+ * 手机档书签/刷新收进最右「＋」左边的向下箭头盒子里，平板平铺（2026-11-18 用户定）。
+ */
 @Composable
 private fun AddressStrip(
     value: TextFieldValue,
@@ -1042,8 +1057,13 @@ private fun AddressStrip(
     startInset: Dp,
     onAdd: (() -> Unit)?,
     onReload: (() -> Unit)?,
-    /** 新建标签：整排最右端那个加号（刷新右边）。 */
+    /** 新建标签：整排最右端那个加号（其余操作都在它左边）。 */
     onNewTab: (() -> Unit)?,
+    /**
+     * 手机档把书签/刷新这些普通操作收进一个向下箭头盒子里，点开才在地址条下方展开；
+     * 平板一排够宽，照旧平铺（2026-11-18 用户定）。
+     */
+    compactActions: Boolean,
     notice: String?,
     /** 输入框展开时的候选：最近输入的记录（空输入时全给，敲了字就按输入过滤）；空列表不展开。 */
     suggestions: List<String>,
@@ -1061,6 +1081,13 @@ private fun AddressStrip(
         withFrameNanos { }
         delay(60)
         onSelectAll()
+    }
+    // 手机档的「操作盒子」：向下箭头管开合，展开的按钮落在地址条下面（平板走平铺，不用这个）
+    val hasActions = onAdd != null || onReload != null
+    var actionsOpen by remember { mutableStateOf(false) }
+    // 输入时候选一出来就收起盒子，免得两块浮层上下叠着
+    LaunchedEffect(suggestions.isNotEmpty()) {
+        if (suggestions.isNotEmpty()) actionsOpen = false
     }
     Column(Modifier.fillMaxWidth()) {
         Row(
@@ -1130,9 +1157,60 @@ private fun AddressStrip(
                     }
                 },
             )
-            if (onAdd != null) GlyphButton(R.drawable.ic_bookmark, "加入书签", onAdd)
-            if (onReload != null) GlyphButton(R.drawable.ic_refresh, "刷新", onReload)
-            // 新建标签固定压在最右端：一排里最后一个钮，位置不随书签/刷新有无而变
+            // 普通操作：手机收进向下箭头盒子，平板平铺；新建标签永远压在最右端
+            if (hasActions) {
+                if (compactActions) {
+                    // 竖排弹出按钮走组件库同一份：右沿贴箭头、往下冒，进出动画与分层都由组件管。
+                    // 弹出方向按锚点位置给：地址条在页顶，所以往下排。
+                    FathomPopupActions(
+                        open = actionsOpen,
+                        onDismiss = { actionsOpen = false },
+                        side = FathomPopupSide.Below,
+                        actions = buildList {
+                            if (onAdd != null) {
+                                add(
+                                    FathomPopupAction(R.drawable.ic_bookmark, "加入书签") {
+                                        actionsOpen = false
+                                        onAdd()
+                                    },
+                                )
+                            }
+                            if (onReload != null) {
+                                add(
+                                    FathomPopupAction(R.drawable.ic_refresh, "刷新") {
+                                        actionsOpen = false
+                                        onReload()
+                                    },
+                                )
+                            }
+                        },
+                        modifier = Modifier.padding(start = FathomSpace.xs),
+                    ) {
+                        Box(
+                            Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(FathomRadius.row))
+                                .background(FathomColors.PanelDark)
+                                .clickable(role = Role.Button) { actionsOpen = !actionsOpen },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Image(
+                                painter = painterResource(R.drawable.ic_chevron_down),
+                                contentDescription = if (actionsOpen) "收起操作" else "更多操作",
+                                colorFilter = ColorFilter.tint(
+                                    if (actionsOpen) FathomColors.White else FathomColors.FgSoft,
+                                ),
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .rotate(if (actionsOpen) 180f else 0f),
+                            )
+                        }
+                    }
+                } else {
+                    if (onAdd != null) GlyphButton(R.drawable.ic_bookmark, "加入书签", onAdd)
+                    if (onReload != null) GlyphButton(R.drawable.ic_refresh, "刷新", onReload)
+                }
+            }
             if (onNewTab != null) GlyphButton(R.drawable.ic_tab_new, "新建标签", onNewTab)
         }
         // 输入时候选：空输入给最近 6 条，敲了字就按内容过滤。点一条直接打开
@@ -1224,7 +1302,7 @@ private fun BookmarkList(
         val hint = when {
             loading -> null
             error != null -> "书签读取失败：$error"
-            bookmarks.isEmpty() -> "还没有书签。在网页里点右上角「＋」把当前页存进来，书签存在电脑上、多设备共用。"
+            bookmarks.isEmpty() -> "还没有书签。在网页里点地址栏右边的箭头，再点「加入书签」，书签存在电脑上、多设备共用。"
             else -> null
         }
         LazyVerticalGrid(

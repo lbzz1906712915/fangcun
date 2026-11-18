@@ -74,6 +74,9 @@ import com.lbzz.guard.components.FathomNoticeBar
 import com.lbzz.guard.components.FathomNoticeHost
 import com.lbzz.guard.components.FathomPageLayer
 import com.lbzz.guard.components.FathomOverflowFade
+import com.lbzz.guard.components.FathomPopupAction
+import com.lbzz.guard.components.FathomPopupActions
+import com.lbzz.guard.components.FathomPopupSide
 import com.lbzz.guard.components.fathomOverflowFade
 import com.lbzz.guard.components.FathomPullRefresh
 import com.lbzz.guard.components.FathomRadius
@@ -121,6 +124,7 @@ val FathomSamples: Map<String, @Composable () -> Unit> = mapOf(
     "ToolLine" to { ToolLineSample() },
     "Composer" to { ComposerSample() },
     "FathomOverflowFade" to { FathomOverflowFadeSample() },
+    "FathomPopupActions" to { FathomPopupActionsSample() },
     "EmptyHint" to { EmptyHintSample() },
     "LoadingHint" to { LoadingHintSample() },
     "LoadingBlock" to { LoadingBlockSample() },
@@ -597,8 +601,58 @@ private fun FathomOverflowFadeSample() {
     }
 }
 
-/** 空态提示：一句灰字居中。 */
+/** 弹出按钮：点锚点从边上竖着冒一列，方向可切；每颗自带投影，进出都有动画。 */
 @Composable
+private fun FathomPopupActionsSample() {
+    var open by remember { mutableStateOf(false) }
+    var above by remember { mutableStateOf(false) }
+    var last by remember { mutableStateOf("还没点过") }
+    Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.md)) {
+        FathomSwitchRow(
+            title = "向上弹出",
+            subtitle = "锚点靠屏幕底部往上排、靠顶部往下排；默认往下，两颗按钮自带投影与进出动画",
+            checked = above,
+            onCheckedChange = { above = it },
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm),
+        ) {
+            FathomPopupActions(
+                open = open,
+                onDismiss = { open = false },
+                side = if (above) FathomPopupSide.Above else FathomPopupSide.Below,
+                actions = listOf(
+                    FathomPopupAction(R.drawable.ic_settings, "设置") { last = "点了设置" },
+                    FathomPopupAction(R.drawable.ic_list, "列表") { last = "点了列表" },
+                ),
+            ) {
+                Box(
+                    Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(FathomRadius.row))
+                        .background(FathomColors.PanelDark)
+                        .clickable(role = Role.Button) { open = !open },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_list),
+                        contentDescription = if (open) "收起操作" else "展开操作",
+                        tint = if (open) FathomColors.White else FathomColors.FgSoft,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+            Text(
+                text = last,
+                style = MaterialTheme.typography.bodySmall,
+                color = FathomColors.MutedDim,
+            )
+        }
+    }
+}
+
+/** 空态提示：一句灰字居中。 */@Composable
 private fun EmptyHintSample() {
     EmptyHint("还没有对话")
 }

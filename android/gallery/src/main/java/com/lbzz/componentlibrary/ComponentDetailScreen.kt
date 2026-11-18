@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -35,12 +34,18 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.lbzz.componentlibrary.docs.DevHeaderRow
+import com.lbzz.componentlibrary.docs.DocsLayout
+import com.lbzz.guard.components.fathomOverflowFade
+import com.lbzz.componentlibrary.docs.DocsPageColumn
+import com.lbzz.componentlibrary.docs.DocsSubtitle
 import com.lbzz.componentlibrary.docs.LocalDocsChrome
 import com.lbzz.guard.components.FathomButtonShape
 import com.lbzz.guard.components.FathomButtonSize
 import com.lbzz.guard.components.FathomCard
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomComponentEntry
+import com.lbzz.guard.components.FathomDrawerHandleHeight
 import com.lbzz.guard.components.FathomFonts
 import com.lbzz.guard.components.FathomIconButton
 import com.lbzz.guard.components.FathomParam
@@ -70,7 +75,8 @@ fun ComponentDetailScreen(
         var notesOpen by rememberSaveable { mutableStateOf(false) }
         var descOpen by rememberSaveable { mutableStateOf(true) }
 
-        Column(modifier.fillMaxSize()) {
+        // 页头、副标题、正文同一条左栏；正文从标题（或副标题）下 [DocsLayout.headerToBody] 起
+        DocsPageColumn(modifier) {
             PageHeader(
                 // 与清单页同口径：中文名当标题，英文名作次要标题跟在下面
                 title = entry.zh.ifEmpty { entry.name },
@@ -78,13 +84,15 @@ fun ComponentDetailScreen(
                 onBack = onBack,
                 onMenu = onMenu,
             )
+            val scroll = rememberScrollState()
             Column(
                 Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = FathomSpace.pageEdge),
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .fathomOverflowFade(scroll)
+                    .verticalScroll(scroll)
+                    .padding(top = DocsLayout.headerToBody),
             ) {
-                Spacer(Modifier.height(FathomSpace.xxl))
                 val sample = FathomSamples[entry.name]
                 if (sample != null) {
                     // 样品直接摆在页面上，不套卡片：卡片会把按钮衬出一圈多余的底色
@@ -162,7 +170,8 @@ fun ComponentDetailScreen(
     }
 }
 
-/** 页头：返回 chip + 组件名（中文主标题、英文名次要）+ 侧边栏开关，尺寸照抄主 App 的页头。 */
+/** 页头：返回 chip + 组件名（中文主标题、英文名作副标题）+ 侧边栏开关，横向栏由 [DocsPageColumn] 给；
+ *  让位与中线对齐交给 [DevHeaderRow]，跟其余页头一致。 */
 @Composable
 private fun PageHeader(
     title: String,
@@ -171,31 +180,25 @@ private fun PageHeader(
     subtitle: String? = null,
 ) {
     val chrome = LocalDocsChrome.current
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(start = FathomSpace.pageEdge + chrome.startInset, top = FathomSpace.md, end = FathomSpace.pageEdge, bottom = FathomSpace.sm),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    DevHeaderRow {
         BackChip(onBack)
         Spacer(Modifier.width(FathomSpace.md))
         Column(Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = FathomColors.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (subtitle != null) {
+            // 标题单独占一行高，副标题另起一行：带副标题时标题中线仍与把手对齐
+            Box(
+                Modifier.height(FathomDrawerHandleHeight),
+                contentAlignment = Alignment.CenterStart,
+            ) {
                 Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = FathomColors.Muted,
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = FathomColors.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            // 副标题紧贴标题下方，与正文同栏（[DocsLayout.titleToSubtitle]）
+            if (subtitle != null) DocsSubtitle(subtitle)
         }
         Spacer(Modifier.width(FathomSpace.sm))
         if (chrome.showMenu) {

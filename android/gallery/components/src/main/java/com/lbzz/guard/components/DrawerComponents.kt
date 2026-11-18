@@ -102,12 +102,18 @@ val FathomDrawerActionIconSize = 22.dp
 /**
  * 把手（[FathomDrawerToggle.Handle]）的宽度。
  *
- * 页面顶栏要给它让位时用这个值，别自己写死；把手贴边时它同时是屏幕边到内容的距离。
+ * 页头标题行要给它让位时用这个值，别自己写死；把手贴边时它同时是屏幕边到内容的距离。
+ * 正文整列不让位——把手是浮层，让位只发生在页头标题那一行。
  */
 val FathomDrawerHandleWidth = 40.dp
 
-/** 把手的长度（竖直方向）：44dp 显得太长，收到 38dp，和 40dp 的宽度基本成方块。 */
-private val DrawerHandleLength = 38.dp
+/**
+ * 把手的长度（竖直方向）：44dp 显得太长，收到 38dp，和 40dp 的宽度基本成方块。
+ *
+ * 页头用它对齐：把手顶边距 [FathomSpace.sm] + 本高度的一半就是屏幕坐标里的把手中线，
+ * 页头行高不低于本值、标题垂直居中，中线就自然重合。别在页面里另写 38.dp。
+ */
+val FathomDrawerHandleHeight = 38.dp
 
 /**
  * 侧边栏开合入口的两种形态（2026-11-17 用户定，两种都保留，由参数选）。
@@ -411,7 +417,7 @@ private fun DrawerHandle(
             .statusBarsPadding()
             .padding(top = FathomSpace.sm)
             .width(FathomDrawerHandleWidth)
-            .height(DrawerHandleLength)
+            .height(FathomDrawerHandleHeight)
             .clip(shape)
             .background(FathomColors.Panel)
             .drawBehind {

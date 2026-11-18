@@ -1,13 +1,11 @@
 package com.lbzz.componentlibrary.docs
 
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -18,15 +16,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.lbzz.guard.components.DocArticle
 import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.fathomOverflowFade
 import com.lbzz.guard.components.FathomSpace
-
-/** 正文最大阅读宽度：和平板上的文档页同一个口径。 */
-private val SnippetTextMax = 880.dp
 
 /**
  * 搜索命中的那一段：只有来源、标题、段标题和命中段正文，不取整份文件。
@@ -70,38 +65,29 @@ internal fun DocSnippetScreen(
     onMenu: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier.fillMaxSize()) {
+    DocsPageColumn(modifier.fillMaxSize()) {
         DevTopBar(title = state.label.ifBlank { "命中" }, onMenu = onMenu)
 
-        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.TopCenter) {
-            Column(
-                Modifier
-                    .widthIn(max = SnippetTextMax)
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(
-                        start = FathomSpace.pageEdge,
-                        top = FathomSpace.xs,
-                        end = FathomSpace.pageEdge,
-                        bottom = FathomSpace.huge,
-                    ),
-            ) {
-                Text(
-                    text = state.title,
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = FathomColors.White,
-                )
-                if (state.subtitle.isNotBlank()) {
-                    Spacer(Modifier.height(FathomSpace.xxs))
-                    Text(
-                        text = state.subtitle,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = FathomColors.MutedDim,
-                    )
-                }
-                Spacer(Modifier.height(FathomSpace.md))
-                DocArticle(markdown = withBase(state.body, base))
+        val scroll = rememberScrollState()
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .fathomOverflowFade(scroll)
+                .verticalScroll(scroll)
+                .padding(top = DocsLayout.headerToBody, bottom = FathomSpace.huge),
+        ) {
+            // 命中段的主标题：这是正文里的第一层标题（与页头那个来源名不是一回事）
+            Text(
+                text = state.title,
+                style = MaterialTheme.typography.titleLarge,
+                color = FathomColors.White,
+            )
+            if (state.subtitle.isNotBlank()) {
+                DocsSubtitle(state.subtitle)
             }
+            Spacer(Modifier.height(DocsLayout.headerToBody))
+            DocArticle(markdown = withBase(state.body, base))
         }
     }
 }

@@ -76,21 +76,29 @@ fun MarkdownView(
         modifier,
         verticalArrangement = Arrangement.spacedBy(FathomSpace.md),
     ) {
-        blocks.forEach { block ->
+        blocks.forEachIndexed { index, block ->
             when (block) {
                 is MdBlock.Heading -> {
                     val report = onHeadingOffset
                     MdText(
                         markdown = block.text,
+                        // 三级标题一律半粗：md 标题本身就是分段，字重比字号更能拉开层次
                         style = when (block.level) {
                             1 -> MaterialTheme.typography.titleLarge
                             2 -> MaterialTheme.typography.titleMedium
                             else -> MaterialTheme.typography.titleSmall
-                        },
+                        }.copy(fontWeight = FontWeight.SemiBold),
                         color = if (block.level <= 2) FathomColors.White else FathomColors.FgSoft,
                         onLink = onLink,
                         modifier = Modifier
-                            .padding(top = if (block.level == 1) FathomSpace.xs else FathomSpace.sm)
+                            // 段前留白按层级分档，首块不留（页头已经给过标题到正文的间距）
+                            .padding(
+                                top = when {
+                                    index == 0 -> 0.dp
+                                    block.level == 1 -> FathomSpace.xl
+                                    else -> FathomSpace.lg
+                                },
+                            )
                             .then(
                                 if (report == null) Modifier
                                 else Modifier.onGloballyPositioned {

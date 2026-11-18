@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -28,6 +27,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lbzz.guard.components.FathomCard
 import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.fathomOverflowFade
 import com.lbzz.guard.components.FathomFonts
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
@@ -42,15 +42,18 @@ import com.lbzz.guard.components.FathomSpace
 @Composable
 fun DocsFontScreen(onMenu: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    val scroll = rememberScrollState()
 
-    Column(modifier.fillMaxSize()) {
+    // 页头与正文同一条左栏（[DocsPageColumn]），副标题紧贴标题，正文从 [DocsLayout.headerToBody] 起
+    DocsPageColumn(modifier) {
         DevTopBar(title = "字体", onMenu = onMenu)
         Column(
             Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = FathomSpace.pageEdge, vertical = FathomSpace.sm),
+                .fathomOverflowFade(scroll)
+                .verticalScroll(scroll)
+                .padding(top = DocsLayout.headerToBody, bottom = FathomSpace.xxl),
             verticalArrangement = Arrangement.spacedBy(FathomSpace.md),
         ) {
             Label("预览")

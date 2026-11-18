@@ -4,12 +4,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -39,6 +44,7 @@ import com.lbzz.componentlibrary.R
 import com.lbzz.guard.components.FathomButtonShape
 import com.lbzz.guard.components.FathomButtonSize
 import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomDrawerHandleHeight
 import com.lbzz.guard.components.FathomIconButton
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
@@ -58,9 +64,98 @@ internal data class DocsChrome(
 
 internal val LocalDocsChrome = compositionLocalOf { DocsChrome() }
 
+/** 正文最大阅读宽度：文档、记忆、接口、字体各页同一档，超宽居中限宽。 */
+internal val DocsTextMax = 880.dp
+
+/**
+ * 文档页版式（唯一口径，2026-11-18 用户定）：
+ *
+ * 1. **标题位只有页头一处**：文档名在 [DevTopBar]，正文里与页名重复的一级标题不再渲染；
+ * 2. **副标题紧贴标题**：类型、来源、更新时间这类一行元信息放在标题正下方 [titleToSubtitle]，
+ *    与正文同一条左栏，没有内容就不占位；
+ * 3. **正文从标题下 [headerToBody] 起**：页头与正文之间必须有这一档空白，不许首行顶到标题；
+ * 4. **正文不让位，只有标题行让位**：把手是悬浮的、不占列宽，正文左端只留 [FathomSpace.pageEdge]，
+ *    不被推到把手右边；页头在标题前补 [DocsChrome.startInset]，让标题落在把手右侧，行高按
+ *    [FathomDrawerHandleHeight] 撑开，标题中线与把手中线重合（方寸同款，2026-11-18 用户定）。
+ */
+internal object DocsLayout {
+    /** 页头标题到底下那行副标题。 */
+    val titleToSubtitle = FathomSpace.xxs
+
+    /** 页头（或副标题）到正文首行。 */
+    val headerToBody = FathomSpace.xl
+}
+
+/**
+ * 正文的横向栏：只让开 `pageEdge`，超宽居中限宽。
+ *
+ * 侧栏把手是悬浮层、不参与布局，所以正文不被它推右；让位只在页头标题行做（见 [DevTopBar]）。
+ * 页面自己只负责纵向滚动与上下间距，不再写 `pageEdge` 或 `widthIn`。
+ */
+@Composable
+internal fun DocsPageColumn(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Column(
+            Modifier
+                .widthIn(max = DocsTextMax + FathomSpace.pageEdge * 2)
+                .fillMaxSize()
+                .padding(start = FathomSpace.pageEdge, end = FathomSpace.pageEdge),
+            content = content,
+        )
+    }
+}
+
+/** 页头副标题：与标题同一栏，紧贴其下 [DocsLayout.titleToSubtitle]；空串不要调用。 */
+@Composable
+internal fun DocsSubtitle(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        color = FathomColors.MutedDim,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = DocsLayout.titleToSubtitle),
+    )
+}
+
+/**
+ * 页头行：各页第一行统一走这里，别各自拼 `Row`。
+ *
+ * - 上边距 [FathomSpace.sm] ＋ 最小行高 [FathomDrawerHandleHeight]，标题垂直居中后
+ *   中线正好落在把手中线（把手顶边距 sm + 半高 19dp）上，横着也不会被把手压住；
+ * - 左侧先让出 [DocsChrome.startInset]：这是把手占的横向位置，正文不让、只有这一行让；
+ * - `showMenu` 形态（老页面顶栏放菜单按钮）由调用方自己塞按钮，这里不管。
+ */
+@Composable
+internal fun DevHeaderRow(
+    modifier: Modifier = Modifier,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val chrome = LocalDocsChrome.current
+    Row(
+        modifier
+            .fillMaxWidth()
+            .padding(top = FathomSpace.sm)
+            .heightIn(min = FathomDrawerHandleHeight),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (chrome.startInset > 0.dp) Spacer(Modifier.width(chrome.startInset))
+        content()
+    }
+}
+
 /**
  * AI资产各页共用的页头条：左上角是侧边栏入口（把手形态下不出现），右边放当前页自己的动作。
  * 页面标题只在这里出现一次，正文里不再重复。
+ *
+ * 横向边距由 [DocsPageColumn] 给（pageEdge），标题额外让开 [DocsChrome.startInset]，
+ * 让标题左沿落在把手右沿之外；正文不跟着让位。
+ * 行高由 [DevHeaderRow] 撑开，标题中线与把手中线重合（方寸同款，2026-11-18 用户定）。
  */
 @Composable
 internal fun DevTopBar(
@@ -70,17 +165,7 @@ internal fun DevTopBar(
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val chrome = LocalDocsChrome.current
-    Row(
-        modifier
-            .fillMaxWidth()
-            .padding(
-                start = FathomSpace.sm + chrome.startInset,
-                top = FathomSpace.sm,
-                end = FathomSpace.pageEdge,
-                bottom = FathomSpace.xs,
-            ),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    DevHeaderRow(modifier) {
         if (chrome.showMenu) {
             FathomIconButton(
                 icon = painterResource(R.drawable.ic_menu),

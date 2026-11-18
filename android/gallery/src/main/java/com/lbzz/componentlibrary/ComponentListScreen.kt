@@ -10,12 +10,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
+import com.lbzz.componentlibrary.docs.DocsLayout
+import com.lbzz.guard.components.fathomOverflowFade
 import com.lbzz.guard.components.FathomCard
 import com.lbzz.guard.components.FathomCatalog
 import com.lbzz.guard.components.FathomColors
@@ -35,11 +38,16 @@ fun ComponentListScreen(
 ) {
     Column(
         modifier
-            .fillMaxSize()
-            .padding(horizontal = FathomSpace.pageEdge),
+            .fillMaxSize(),
     ) {
-        Spacer(Modifier.height(FathomSpace.md))
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(FathomSpace.sm)) {
+        // 页头在上一层（[ComponentLibraryApp]）：正文从标题下 [DocsLayout.headerToBody] 起，横向栏已由它给
+        Spacer(Modifier.height(DocsLayout.headerToBody))
+        val listState = rememberLazyListState()
+        LazyColumn(
+            modifier = Modifier.weight(1f).fathomOverflowFade(listState),
+            state = listState,
+            verticalArrangement = Arrangement.spacedBy(FathomSpace.sm),
+        ) {
             items(FathomCatalog.entries, key = { it.name }) { entry ->
                 CandidateRow(entry = entry, onClick = { onPick(entry.name) })
             }

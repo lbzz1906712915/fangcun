@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -36,6 +35,7 @@ import com.lbzz.guard.components.FathomButtonShape
 import com.lbzz.guard.components.FathomButtonSize
 import com.lbzz.guard.components.FathomCard
 import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.fathomOverflowFade
 import com.lbzz.guard.components.FathomDrawer
 import com.lbzz.guard.components.FathomDrawerSide
 import com.lbzz.guard.components.FathomDrawerWidth
@@ -158,15 +158,8 @@ internal fun MemoryScreen(
         scope.launch { listState.animateScrollToItem(index) }
     }
 
-    FathomPullRefresh(
-        refreshing = refreshing,
-        onRefresh = {
-            refreshing = true
-            token++
-        },
-        modifier = modifier.fillMaxSize(),
-    ) {
-        Column(Modifier.fillMaxSize()) {
+    val page: @Composable () -> Unit = {
+        DocsPageColumn(Modifier.fillMaxSize()) {
             DevTopBar(
                 title = "记忆",
                 onMenu = onMenu,
@@ -185,13 +178,13 @@ internal fun MemoryScreen(
                 },
             )
 
-            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.TopCenter) {
+            Box(Modifier.fillMaxWidth().weight(1f)) {
                 when {
                     error != null && catalog == null -> Text(
                         text = "记忆读取失败：$error",
                         style = MaterialTheme.typography.bodySmall,
                         color = FathomColors.Red,
-                        modifier = Modifier.padding(start = FathomSpace.pageEdge, top = FathomSpace.md),
+                        modifier = Modifier.padding(top = DocsLayout.headerToBody),
                     )
 
                     catalog == null -> LoadingBlock("正在读取记忆…")
@@ -200,34 +193,15 @@ internal fun MemoryScreen(
                         text = "记忆目录是空的",
                         style = MaterialTheme.typography.bodySmall,
                         color = FathomColors.Muted,
-                        modifier = Modifier.padding(start = FathomSpace.pageEdge, top = FathomSpace.md),
+                        modifier = Modifier.padding(top = DocsLayout.headerToBody),
                     )
 
                     else -> {
-                        val list: @Composable () -> Unit = {
-                            MemoryList(
-                                sections = sections,
-                                listState = listState,
-                                compact = compact,
-                                onOpen = onOpen,
-                            )
-                        }
-                        if (!compact && sections.isNotEmpty()) {
-                            FathomSideNav(
-                                side = FathomDrawerSide.End,
-                                width = 220.dp,
-                                nav = {
-                                    MemoryGroupNav(
-                                        sections = sections,
-                                        onJump = { jump(it) },
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                },
-                                content = list,
-                            )
-                        } else {
-                            list()
-                        }
+                        MemoryList(
+                            sections = sections,
+                            listState = listState,
+                            onOpen = onOpen,
+                        )
 
                         // 手机：右上角分类改成右侧边栏（与文档页的目录同一个 FathomDrawer）
                         if (compact) {
@@ -248,6 +222,33 @@ internal fun MemoryScreen(
                     }
                 }
             }
+        }
+    }
+
+    FathomPullRefresh(
+        refreshing = refreshing,
+        onRefresh = {
+            refreshing = true
+            token++
+        },
+        modifier = modifier.fillMaxSize(),
+    ) {
+        // 平板：分类栏常驻右栏。整页放进正文栏，页头与列表才是同一条左栏
+        if (!compact && sections.isNotEmpty()) {
+            FathomSideNav(
+                side = FathomDrawerSide.End,
+                width = 220.dp,
+                nav = {
+                    MemoryGroupNav(
+                        sections = sections,
+                        onJump = { jump(it) },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                },
+                content = page,
+            )
+        } else {
+            page()
         }
     }
 }
@@ -284,21 +285,20 @@ private fun memorySections(catalog: MemoryCatalog?): List<MemorySection> {
     return out
 }
 
-/** 分类列表本体：按分类摆表头与条目。 */
+/** 分类列表本体：按分类摆表头与条目。横向栏由页面 [DocsPageColumn] 统一给。 */
 @Composable
 private fun MemoryList(
     sections: List<MemorySection>,
     listState: LazyListState,
-    compact: Boolean,
     onOpen: (MemoryEntry) -> Unit,
 ) {
     // 条目按分类重新取一份：sections 只带名字与篇数，具体条目仍在调用方那份目录里
     LazyColumn(
         state = listState,
         modifier = Modifier
-            .widthIn(max = if (compact) 720.dp else 880.dp)
             .fillMaxSize()
-            .padding(horizontal = FathomSpace.pageEdge),
+            .fathomOverflowFade(listState)
+            .padding(top = DocsLayout.headerToBody),
         contentPadding = PaddingValues(bottom = FathomSpace.huge),
         verticalArrangement = Arrangement.spacedBy(FathomSpace.xs),
     ) {

@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.fathomOverflowFade
 import com.lbzz.guard.components.FathomFonts
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
@@ -322,22 +323,32 @@ private fun ReadingPane(body: DocState.Body, scroll: ScrollState, modifier: Modi
         )
         body.markdown -> Column(
             modifier
-                .background(FathomColors.CardInner, RoundedCornerShape(FathomRadius.row))
+                .clip(RoundedCornerShape(FathomRadius.row))
+                .background(FathomColors.CardInner)
+                // 正文溢出上下界都渐隐，卡片内部用卡片底色接住
+                .fathomOverflowFade(scroll, color = FathomColors.CardInner)
                 .verticalScroll(scroll)
                 .padding(FathomSpace.lg),
         ) {
             MarkdownView(body.text, onLink = openLink)
         }
-        else -> SelectionContainer {
-            Text(
-                text = body.text,
-                style = readerTextStyle(),
-                color = FathomColors.FgSoft,
-                modifier = modifier
-                    .background(FathomColors.CardInner, RoundedCornerShape(FathomRadius.row))
-                    .verticalScroll(scroll)
-                    .padding(FathomSpace.lg),
-            )
+        else -> Box(
+            modifier
+                .clip(RoundedCornerShape(FathomRadius.row))
+                .background(FathomColors.CardInner)
+                .fathomOverflowFade(scroll, color = FathomColors.CardInner),
+        ) {
+            SelectionContainer {
+                Text(
+                    text = body.text,
+                    style = readerTextStyle(),
+                    color = FathomColors.FgSoft,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(scroll)
+                        .padding(FathomSpace.lg),
+                )
+            }
         }
     }
 }

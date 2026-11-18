@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -43,6 +42,7 @@ import com.lbzz.guard.components.FathomButtonSize
 import com.lbzz.guard.components.FathomButtonTone
 import com.lbzz.guard.components.FathomCard
 import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.fathomOverflowFade
 import com.lbzz.guard.components.FathomFontSizeRow
 import com.lbzz.guard.components.FathomFonts
 import com.lbzz.guard.components.FathomIconButton
@@ -216,7 +216,7 @@ fun DocsAddressScreen(
     }
 }
 
-/** 设置页共用的外框：返回 + 标题 + 可滚动的正文列。 */
+/** 设置页共用的外框：返回 + 标题 + 可滚动的正文列，与文档页同一条左栏、同一套纵向间距。 */
 @Composable
 private fun SettingsScaffold(
     title: String,
@@ -224,14 +224,10 @@ private fun SettingsScaffold(
     modifier: Modifier = Modifier,
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
-    Column(modifier.fillMaxSize()) {
-        val chrome = LocalDocsChrome.current
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(start = FathomSpace.sm + chrome.startInset, top = FathomSpace.sm, end = FathomSpace.pageEdge, bottom = FathomSpace.xs),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+    // 页头与正文一起放进 [DocsPageColumn]：标题行让开把手、中线对齐，正文从 pageEdge 起
+    DocsPageColumn(modifier) {
+        val scroll = rememberScrollState()
+        DevHeaderRow {
             FathomIconButton(
                 icon = painterResource(R.drawable.ic_back),
                 contentDescription = "返回",
@@ -250,8 +246,9 @@ private fun SettingsScaffold(
             Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = FathomSpace.pageEdge, vertical = FathomSpace.md),
+                .fathomOverflowFade(scroll)
+                .verticalScroll(scroll)
+                .padding(top = DocsLayout.headerToBody, bottom = FathomSpace.xxl),
             verticalArrangement = Arrangement.spacedBy(FathomSpace.md),
         ) {
             content()

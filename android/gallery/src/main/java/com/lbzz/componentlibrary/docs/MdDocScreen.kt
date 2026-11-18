@@ -1,19 +1,14 @@
 package com.lbzz.componentlibrary.docs
 
 import android.net.Uri
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -28,7 +23,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
@@ -41,6 +35,7 @@ import com.lbzz.guard.components.FathomBreakpoint
 import com.lbzz.guard.components.FathomButtonShape
 import com.lbzz.guard.components.FathomButtonSize
 import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.fathomOverflowFade
 import com.lbzz.guard.components.FathomDrawer
 import com.lbzz.guard.components.FathomDrawerSide
 import com.lbzz.guard.components.FathomDrawerWidth
@@ -52,12 +47,13 @@ import com.lbzz.guard.components.LoadingBlock
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** 正文最大阅读宽度：平板横屏一行太长，超宽居中限宽。 */
-private val DocTextMax = 880.dp
-
 /**
  * 一份 md 文档（开发规范等）：正文来自 `/api/v1/documents/{id}`，页面只负责取数与排版。
  * 记忆板块复用同一页：传 `loader` 换取数来源（整篇记忆）、传 `meta` 在标题下补一行类型与更新时间。
+ *
+ * 标题位置按 [DocsLayout] 的统一口径：文档名只在页头出现一次，正文里与页名重复的一级标题
+ * 不再渲染；副标题（[meta]）紧贴标题下方；正文从标题下 16dp 起，并和页头共用 [DocsPageColumn]
+ * 的同一条左栏——把手形态下标题与正文一起让开把手，不会出现标题在把手右边、正文压在把手底下。
  *
  * 电脑上改了文件端上自己跟上：每 5 秒静默重取一次，内容没变不动界面；下拉刷新是手动口。
  * 大类切换交给 App 侧边栏；文档内部的标题跳转仍在页内：手机上右上角「目录」抽屉，
@@ -127,9 +123,11 @@ fun MdDocScreen(
     // 页头那行元信息：调用方给了就用（记忆列表），记忆详情从搜索直接进来时从 frontmatter 现取
     val metaLine = meta?.takeIf { it.isNotBlank() }
         ?: if (loader != null) memoryMetaFrom(text.orEmpty()) else null
-    // 从搜索结果点进来：只摊开命中的那一段，不把整份文件摆出来；顶栏留「全文」入口
-    val body = remember(full, anchor, sectionOnly) {
-        if (sectionOnly && anchor != null) sliceSection(full, anchor) ?: full else full
+    // 从搜索结果点进来：只摊开命中的那一段，不把整份文件摆出来；顶栏留「全文」入口。
+    // 整份文档：页头已经显示文档名，正文首个同名一级标题去掉，避免同屏两个标题紧挨着。
+    val body = remember(full, anchor, sectionOnly, title) {
+        val shown = if (sectionOnly && anchor != null) sliceSection(full, anchor) ?: full else full
+        if (sectionOnly) shown else dropPageTitle(shown, title)
     }
     val headings = remember(body, sectionOnly) { if (sectionOnly) emptyList() else docHeadings(body) }
 
@@ -145,15 +143,8 @@ fun MdDocScreen(
         scroll.scrollTo(anchorOffset ?: return@LaunchedEffect)
     }
 
-    FathomPullRefresh(
-        refreshing = refreshing,
-        onRefresh = {
-            refreshing = true
-            refreshToken++
-        },
-        modifier = modifier.fillMaxSize(),
-    ) {
-        Column(Modifier.fillMaxSize()) {
+    val page: @Composable () -> Unit = {
+        DocsPageColumn(Modifier.fillMaxSize()) {
             DevTopBar(
                 title = title,
                 onMenu = onMenu,
@@ -181,72 +172,32 @@ fun MdDocScreen(
                 },
             )
 
-            // 记忆详情在标题下补一行：类型 / 作用域 / 更新时间（文档页不传，不占位）
-            if (!metaLine.isNullOrBlank()) {
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-                    Text(
-                        text = metaLine.orEmpty(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = FathomColors.MutedDim,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .widthIn(max = DocTextMax)
-                            .fillMaxWidth()
-                            .padding(horizontal = FathomSpace.pageEdge),
-                    )
-                }
-            }
+            // 副标题只在页头正下方出现一行：类型 / 作用域 / 更新时间（文档页不传，不占位）
+            if (!metaLine.isNullOrBlank()) DocsSubtitle(metaLine)
 
             Box(Modifier.fillMaxWidth().weight(1f)) {
-                val article: @Composable () -> Unit = {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                        when {
-                            text != null -> Column(
-                                Modifier
-                                    .widthIn(max = DocTextMax)
-                                    .fillMaxSize()
-                                    .verticalScroll(scroll)
-                                    .padding(
-                                        start = FathomSpace.pageEdge,
-                                        top = FathomSpace.xs,
-                                        end = FathomSpace.pageEdge,
-                                        bottom = FathomSpace.huge,
-                                    ),
-                            ) {
-                                DocArticle(
-                                    markdown = body,
-                                    onHeadingOffset = { heading, y -> offsets[heading] = y },
-                                )
-                            }
-
-                            error != null -> Text(
-                                text = "文档读取失败：$error",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = FathomColors.Red,
-                                modifier = Modifier.padding(start = FathomSpace.pageEdge, top = FathomSpace.md),
-                            )
-
-                            else -> LoadingBlock("正在读取文档…")
-                        }
+                when {
+                    text != null -> Column(
+                        Modifier
+                            .fillMaxSize()
+                            .fathomOverflowFade(scroll)
+                            .verticalScroll(scroll)
+                            .padding(top = DocsLayout.headerToBody, bottom = FathomSpace.huge),
+                    ) {
+                        DocArticle(
+                            markdown = body,
+                            onHeadingOffset = { heading, y -> offsets[heading] = y },
+                        )
                     }
-                }
-                // 平板：目录常驻右栏（组件默认在左，这页要右侧），正文居中限宽
-                if (!compact && headings.isNotEmpty()) {
-                    FathomSideNav(
-                        side = FathomDrawerSide.End,
-                        width = 220.dp,
-                        nav = {
-                            DocTocPane(
-                                headings = headings,
-                                onJump = { jump(it) },
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        },
-                        content = article,
+
+                    error != null -> Text(
+                        text = "文档读取失败：$error",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = FathomColors.Red,
+                        modifier = Modifier.padding(top = DocsLayout.headerToBody),
                     )
-                } else {
-                    article()
+
+                    else -> LoadingBlock("正在读取文档…")
                 }
 
                 // 手机：右上角目录改成右侧边栏（与左侧 App 侧边栏同一套 FathomDrawer）
@@ -269,6 +220,33 @@ fun MdDocScreen(
                     )
                 }
             }
+        }
+    }
+
+    FathomPullRefresh(
+        refreshing = refreshing,
+        onRefresh = {
+            refreshing = true
+            refreshToken++
+        },
+        modifier = modifier.fillMaxSize(),
+    ) {
+        // 平板：目录常驻右栏（组件默认在左，这页要右侧）。把整页放进正文栏里，页头与正文才同一条竖线
+        if (!compact && headings.isNotEmpty()) {
+            FathomSideNav(
+                side = FathomDrawerSide.End,
+                width = 220.dp,
+                nav = {
+                    DocTocPane(
+                        headings = headings,
+                        onJump = { jump(it) },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                },
+                content = page,
+            )
+        } else {
+            page()
         }
     }
 }
@@ -316,6 +294,22 @@ private fun docHeadings(markdown: String): List<String> =
             if (name.isEmpty()) null else name
         }
         .toList()
+
+/**
+ * 去掉文件开头与页名重复的一级标题：页头已经是这份文档的唯一标题位，
+ * 正文再摆一遍就变成两行标题挤在一起。只处理开头这一处，正文中间的同名标题照常保留。
+ */
+private fun dropPageTitle(markdown: String, title: String): String {
+    val lines = markdown.lines()
+    var at = 0
+    while (at < lines.size && lines[at].isBlank()) at++
+    val line = lines.getOrNull(at)?.trim().orEmpty()
+    if (!line.startsWith("# ")) return markdown
+    if (line.removePrefix("# ").trim() != title.trim()) return markdown
+    var end = at + 1
+    while (end < lines.size && lines[end].isBlank()) end++
+    return lines.subList(end, lines.size).joinToString("\n")
+}
 
 /**
  * 按标题名切出一段：从该标题行到下一个同级或更高级标题之前（含标题行本身）。

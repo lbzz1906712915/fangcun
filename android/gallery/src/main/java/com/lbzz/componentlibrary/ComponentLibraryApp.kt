@@ -7,8 +7,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -17,6 +15,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.lbzz.componentlibrary.docs.DevTopBar
+import com.lbzz.componentlibrary.docs.DocsPageColumn
 import com.lbzz.guard.components.FathomCatalog
 
 /**
@@ -38,7 +37,8 @@ fun ComponentLibraryApp(
 
     BackHandler(enabled = picked != null) { pickedName = null }
 
-    Column(modifier.fillMaxSize()) {
+    // 页头与清单/详情共用 [DocsPageColumn] 的同一条左栏：把手形态下一起让开把手
+    DocsPageColumn(modifier) {
         if (picked == null) {
             DevTopBar(title = "组件库", onMenu = onMenu)
         }
