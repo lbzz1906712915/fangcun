@@ -59,7 +59,7 @@ internal data class DocsChrome(
 internal val LocalDocsChrome = compositionLocalOf { DocsChrome() }
 
 /**
- * AI资产落地各页共用的页头条：左上角是侧边栏入口（把手形态下不出现），右边放当前页自己的动作。
+ * AI资产各页共用的页头条：左上角是侧边栏入口（把手形态下不出现），右边放当前页自己的动作。
  * 页面标题只在这里出现一次，正文里不再重复。
  */
 @Composable

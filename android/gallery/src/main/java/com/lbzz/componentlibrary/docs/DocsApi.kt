@@ -9,7 +9,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * AI资产落地 APP 的取数客户端：只读 `/api/v1/documents*` 与 `/api/v1/api-docs*`。
+ * AI资产 APP 的取数客户端：只读 `/api/v1/documents*` 与 `/api/v1/api-docs*`。
  *
  * 接口地址（基址）不再写死在文档里，也不再只认本机：设置页里可以改，存在端上
  * `dev_docs` 偏好里；没设置时仍按旧口径先局域网、失败退到隧道。文档正文里的

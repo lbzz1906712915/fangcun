@@ -59,7 +59,7 @@ fun DocsFontScreen(onMenu: () -> Unit, modifier: Modifier = Modifier) {
                     Modifier.fillMaxWidth().padding(FathomSpace.lg),
                     verticalArrangement = Arrangement.spacedBy(FathomSpace.md),
                 ) {
-                    PreviewRow("标题 17", "AI资产落地 · 接口与规范", MaterialTheme.typography.titleLarge, FathomColors.White)
+                    PreviewRow("标题 17", "AI资产 · 接口与规范", MaterialTheme.typography.titleLarge, FathomColors.White)
                     PreviewRow("页面 15", "接口列表与模块分组", MaterialTheme.typography.titleMedium, FathomColors.White)
                     PreviewRow(
                         "正文 13.5",
