@@ -38,26 +38,43 @@ internal data class MemoryEntry(
     val description: String,
     val type: String,
     val updated: String,
+    /** 大分类：README.md 登记簿里的 `##` 分组名，未登记为空串。 */
+    val group: String = "",
 ) {
-    /** 列表次行：类型 + 更新时间，一眼分清纪律、项目与流水。 */
+    /** 列表次行：类型 + 更新时间（大分类已经由分组表头交代，这里不重复）。 */
     val meta: String
         get() = listOf(memoryTypeLabel(type), updated.takeIf { it.isNotBlank() }?.let { "更新 $it" })
             .filterNotNull()
             .joinToString(" · ")
 }
 
-/** 类型分组顺序固定：先讲怎么做事，再是项目与参考，最后是用户偏好与流水笔记。 */
-private val MemoryGroups = listOf(
-    "feedback" to "纪律与反馈",
+/** 一次 index 回包：条目 + 大分类顺序（顺序以 README.md 为准，不在这边另编一套）。 */
+internal data class MemoryCatalog(
+    val entries: List<MemoryEntry>,
+    val groups: List<String>,
+)
+
+/** 大分类缺失时的兜底顺序：与 README 六组一致。 */
+private val FallbackGroups = listOf(
+    "用户与协作方式",
+    "执行纪律",
+    "工程项目",
+    "投资决策",
+    "备考",
+    "登记流水",
+)
+
+/** 服务端 type 的中文短标签（只做列表次行，不承担大分类）。 */
+private val TypeLabels = mapOf(
+    "feedback" to "纪律",
     "project" to "项目",
-    "reference" to "参考口径",
-    "user" to "用户偏好",
-    "note" to "笔记与流水",
+    "reference" to "参考",
+    "user" to "偏好",
+    "note" to "笔记",
 )
 
 /** 服务端 type 的中文标签；未登记的类型原样显示，不丢内容。 */
-internal fun memoryTypeLabel(type: String): String =
-    MemoryGroups.firstOrNull { it.first == type }?.second ?: type
+internal fun memoryTypeLabel(type: String): String = TypeLabels[type] ?: type
 
 /**
  * 从正文 frontmatter 里读一行元信息（类型 · 作用域 · 更新时间）。
@@ -85,7 +102,7 @@ internal fun memoryMetaFrom(markdown: String): String? {
 /**
  * 「记忆」板块：只看不改。
  *
- * 一次拉 `kind=index` 的全目录（服务端已给名字、摘要、类型、更新时间），按类型分组摆出来；
+ * 一次拉 `kind=index` 的全目录（服务端已给名字、摘要、类型、更新时间与大分类），按大分类分组摆出来；
  * 点一条进整篇（复用 [MdDocScreen] 的渲染与目录），首页搜索命中记忆也落到同一页并停在命中段。
  * 不在这里再放第二个搜索框——找记忆走首页搜索（全 App 只有一个输入框）。
  */
@@ -97,7 +114,7 @@ internal fun MemoryScreen(
     modifier: Modifier = Modifier,
 ) {
     val compact = LocalConfiguration.current.screenWidthDp.dp < FathomBreakpoint.tablet
-    var entries by remember { mutableStateOf<List<MemoryEntry>?>(null) }
+    var catalog by remember { mutableStateOf<MemoryCatalog?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var refreshing by remember { mutableStateOf(false) }
     var token by remember { mutableStateOf(0) }
@@ -105,10 +122,10 @@ internal fun MemoryScreen(
     LaunchedEffect(base, token) {
         runCatching { parseMemory(DocsApi.memoryIndex()) }
             .onSuccess {
-                entries = it
+                catalog = it
                 error = null
             }
-            .onFailure { if (entries == null) error = it.message ?: "读取失败" }
+            .onFailure { if (catalog == null) error = it.message ?: "读取失败" }
         refreshing = false
     }
 
@@ -125,16 +142,16 @@ internal fun MemoryScreen(
 
             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.TopCenter) {
                 when {
-                    error != null && entries == null -> Text(
+                    error != null && catalog == null -> Text(
                         text = "记忆读取失败：$error",
                         style = MaterialTheme.typography.bodySmall,
                         color = FathomColors.Red,
                         modifier = Modifier.padding(start = FathomSpace.pageEdge, top = FathomSpace.md),
                     )
 
-                    entries == null -> LoadingBlock("正在读取记忆…")
+                    catalog == null -> LoadingBlock("正在读取记忆…")
 
-                    entries.isNullOrEmpty() -> Text(
+                    catalog?.entries.isNullOrEmpty() -> Text(
                         text = "记忆目录是空的",
                         style = MaterialTheme.typography.bodySmall,
                         color = FathomColors.Muted,
@@ -148,14 +165,22 @@ internal fun MemoryScreen(
                             .padding(horizontal = FathomSpace.pageEdge),
                         verticalArrangement = Arrangement.spacedBy(FathomSpace.xs),
                     ) {
-                        val groups = entries.orEmpty().groupBy { it.type }
-                        val order = MemoryGroups.map { it.first } +
-                            groups.keys.filter { key -> MemoryGroups.none { it.first == key } }.sorted()
-                        order.forEach { type ->
-                            val list = groups[type].orEmpty()
-                            if (list.isEmpty()) return@forEach
-                            item(key = "g:$type") { GroupTitle(memoryTypeLabel(type), list.size) }
+                        // 大分类 = README.md 的六个 ## 分组（服务端按登记簿给出顺序）
+                        val groups = catalog?.entries.orEmpty().groupBy { it.group }
+                        val known = (catalog?.groups.orEmpty().ifEmpty { FallbackGroups })
+                            .filter { groups.containsKey(it) }
+                        val unknown = groups.keys.filter { it.isNotBlank() && it !in known }.sorted()
+                        val ungrouped = groups[""].orEmpty()
+                        (known + unknown).forEach { group ->
+                            val list = groups[group].orEmpty()
+                            item(key = "g:$group") { GroupTitle(group, list.size) }
                             items(list, key = { "m:${it.file}" }) { entry ->
+                                MemoryRow(entry) { onOpen(entry) }
+                            }
+                        }
+                        if (ungrouped.isNotEmpty()) {
+                            item(key = "g:未归类") { GroupTitle("未归类", ungrouped.size) }
+                            items(ungrouped, key = { "m:${it.file}" }) { entry ->
                                 MemoryRow(entry) { onOpen(entry) }
                             }
                         }
@@ -214,11 +239,12 @@ private fun MemoryRow(entry: MemoryEntry, onClick: () -> Unit) {
 }
 
 /**
- * 服务端 index 回包 → 列表项。
+ * 服务端 index 回包 → 条目与大分类顺序。
  *
  * README 是登记簿不是记忆本体，不摆进列表；`archive/` 下的历史归档也不列（与检索口径一致）。
+ * 大分类由服务端按 README.md 的 `##` 分组建好，这里只读不改。
  */
-private fun parseMemory(root: org.json.JSONObject): List<MemoryEntry> {
+private fun parseMemory(root: org.json.JSONObject): MemoryCatalog {
     val arr: JSONArray = root.optJSONArray("docs") ?: JSONArray()
     val out = ArrayList<MemoryEntry>(arr.length())
     for (i in 0 until arr.length()) {
@@ -232,8 +258,15 @@ private fun parseMemory(root: org.json.JSONObject): List<MemoryEntry> {
                 description = item.optString("description").trim(),
                 type = item.optString("type").trim().ifEmpty { "note" },
                 updated = item.optString("updated").trim(),
+                group = item.optString("group").trim(),
             ),
         )
     }
-    return out
+    val groupsArr = root.optJSONArray("groups") ?: JSONArray()
+    val order = ArrayList<String>(groupsArr.length())
+    for (i in 0 until groupsArr.length()) {
+        val name = groupsArr.optString(i).trim()
+        if (name.isNotEmpty()) order.add(name)
+    }
+    return MemoryCatalog(out, order)
 }
