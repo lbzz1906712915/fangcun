@@ -1,15 +1,19 @@
 package com.lbzz.componentlibrary.docs
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -17,18 +21,30 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.lbzz.componentlibrary.R
 import com.lbzz.guard.components.FathomBreakpoint
+import com.lbzz.guard.components.FathomButtonShape
+import com.lbzz.guard.components.FathomButtonSize
 import com.lbzz.guard.components.FathomCard
 import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomDrawer
+import com.lbzz.guard.components.FathomDrawerSide
+import com.lbzz.guard.components.FathomDrawerWidth
+import com.lbzz.guard.components.FathomIconButton
 import com.lbzz.guard.components.FathomPullRefresh
+import com.lbzz.guard.components.FathomSideNav
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.LoadingBlock
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 
 /** 记忆根里的一篇（`/api/v1/memory?kind=index` 的 docs[] 去掉正文后的元数据）。 */
@@ -103,6 +119,7 @@ internal fun memoryMetaFrom(markdown: String): String? {
  * 「记忆」板块：只看不改。
  *
  * 一次拉 `kind=index` 的全目录（服务端已给名字、摘要、类型、更新时间与大分类），按大分类分组摆出来；
+ * 右上角是分类导航（手机抽屉、平板常驻右栏，与文档页同一套），点一下跳到那一组。
  * 点一条进整篇（复用 [MdDocScreen] 的渲染与目录），首页搜索命中记忆也落到同一页并停在命中段。
  * 不在这里再放第二个搜索框——找记忆走首页搜索（全 App 只有一个输入框）。
  */
@@ -118,6 +135,9 @@ internal fun MemoryScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var refreshing by remember { mutableStateOf(false) }
     var token by remember { mutableStateOf(0) }
+    var tocOpen by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(base, token) {
         runCatching { parseMemory(DocsApi.memoryIndex()) }
@@ -129,6 +149,15 @@ internal fun MemoryScreen(
         refreshing = false
     }
 
+    // 导航与列表用同一份分组结果：分类、篇数、表头在列表里的下标（点一下滚到那一组）
+    val sections = remember(catalog) { memorySections(catalog) }
+
+    fun jump(group: String) {
+        val index = sections.firstOrNull { it.group == group }?.index ?: return
+        tocOpen = false
+        scope.launch { listState.animateScrollToItem(index) }
+    }
+
     FathomPullRefresh(
         refreshing = refreshing,
         onRefresh = {
@@ -138,7 +167,23 @@ internal fun MemoryScreen(
         modifier = modifier.fillMaxSize(),
     ) {
         Column(Modifier.fillMaxSize()) {
-            DevTopBar(title = "记忆", onMenu = onMenu)
+            DevTopBar(
+                title = "记忆",
+                onMenu = onMenu,
+                actions = {
+                    // 平板上分类栏常驻，页头不再给入口；手机走右上角抽屉
+                    if (compact && sections.isNotEmpty()) {
+                        FathomIconButton(
+                            icon = painterResource(R.drawable.ic_list),
+                            contentDescription = if (tocOpen) "收起分类" else "展开分类",
+                            active = tocOpen,
+                            onClick = { tocOpen = !tocOpen },
+                            size = FathomButtonSize.Small,
+                            shape = FathomButtonShape.Square,
+                        )
+                    }
+                },
+            )
 
             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.TopCenter) {
                 when {
@@ -158,34 +203,147 @@ internal fun MemoryScreen(
                         modifier = Modifier.padding(start = FathomSpace.pageEdge, top = FathomSpace.md),
                     )
 
-                    else -> LazyColumn(
-                        modifier = Modifier
-                            .widthIn(max = if (compact) 720.dp else 880.dp)
-                            .fillMaxSize()
-                            .padding(horizontal = FathomSpace.pageEdge),
-                        verticalArrangement = Arrangement.spacedBy(FathomSpace.xs),
-                    ) {
-                        // 大分类 = README.md 的六个 ## 分组（服务端按登记簿给出顺序）
-                        val groups = catalog?.entries.orEmpty().groupBy { it.group }
-                        val known = (catalog?.groups.orEmpty().ifEmpty { FallbackGroups })
-                            .filter { groups.containsKey(it) }
-                        val unknown = groups.keys.filter { it.isNotBlank() && it !in known }.sorted()
-                        val ungrouped = groups[""].orEmpty()
-                        (known + unknown).forEach { group ->
-                            val list = groups[group].orEmpty()
-                            item(key = "g:$group") { GroupTitle(group, list.size) }
-                            items(list, key = { "m:${it.file}" }) { entry ->
-                                MemoryRow(entry) { onOpen(entry) }
-                            }
+                    else -> {
+                        val list: @Composable () -> Unit = {
+                            MemoryList(
+                                sections = sections,
+                                listState = listState,
+                                compact = compact,
+                                onOpen = onOpen,
+                            )
                         }
-                        if (ungrouped.isNotEmpty()) {
-                            item(key = "g:未归类") { GroupTitle("未归类", ungrouped.size) }
-                            items(ungrouped, key = { "m:${it.file}" }) { entry ->
-                                MemoryRow(entry) { onOpen(entry) }
-                            }
+                        if (!compact && sections.isNotEmpty()) {
+                            FathomSideNav(
+                                side = FathomDrawerSide.End,
+                                width = 220.dp,
+                                nav = {
+                                    MemoryGroupNav(
+                                        sections = sections,
+                                        onJump = { jump(it) },
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                },
+                                content = list,
+                            )
+                        } else {
+                            list()
+                        }
+
+                        // 手机：右上角分类改成右侧边栏（与文档页的目录同一个 FathomDrawer）
+                        if (compact) {
+                            FathomDrawer(
+                                visible = tocOpen && sections.isNotEmpty(),
+                                onDismiss = { tocOpen = false },
+                                side = FathomDrawerSide.End,
+                                width = FathomDrawerWidth.of(LocalConfiguration.current.screenWidthDp.dp),
+                                content = {
+                                    MemoryGroupNav(
+                                        sections = sections,
+                                        onJump = { jump(it) },
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                },
+                            )
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** 一个分类在列表里的位置：分类名、篇数、表头那条 item 的下标。 */
+private data class MemorySection(
+    val group: String,
+    val entries: List<MemoryEntry>,
+    val index: Int,
+) {
+    val count: Int get() = entries.size
+}
+
+/**
+ * 分类与列表位置一起算：列表是扁平的「表头 + 若干条」，这里把每组的表头下标标出来，
+ * 导航点一下直接滚到那一组，不用按像素估算。
+ */
+private fun memorySections(catalog: MemoryCatalog?): List<MemorySection> {
+    val entries = catalog?.entries.orEmpty()
+    if (entries.isEmpty()) return emptyList()
+    val groups = entries.groupBy { it.group }
+    // 大分类顺序以 README.md 为准（服务端给），登记簿改了顺序列表与导航一起变
+    val known = (catalog?.groups.orEmpty().ifEmpty { FallbackGroups }).filter { groups.containsKey(it) }
+    val unknown = groups.keys.filter { it.isNotBlank() && it !in known }.sorted()
+    val out = ArrayList<MemorySection>(known.size + unknown.size + 1)
+    var index = 0
+    (known + unknown).forEach { group ->
+        val list = groups[group].orEmpty()
+        out.add(MemorySection(group, list, index))
+        index += list.size + 1
+    }
+    val ungrouped = groups[""].orEmpty()
+    if (ungrouped.isNotEmpty()) out.add(MemorySection("未归类", ungrouped, index))
+    return out
+}
+
+/** 分类列表本体：按分类摆表头与条目。 */
+@Composable
+private fun MemoryList(
+    sections: List<MemorySection>,
+    listState: LazyListState,
+    compact: Boolean,
+    onOpen: (MemoryEntry) -> Unit,
+) {
+    // 条目按分类重新取一份：sections 只带名字与篇数，具体条目仍在调用方那份目录里
+    LazyColumn(
+        state = listState,
+        modifier = Modifier
+            .widthIn(max = if (compact) 720.dp else 880.dp)
+            .fillMaxSize()
+            .padding(horizontal = FathomSpace.pageEdge),
+        contentPadding = PaddingValues(bottom = FathomSpace.huge),
+        verticalArrangement = Arrangement.spacedBy(FathomSpace.xs),
+    ) {
+        sections.forEach { section ->
+            item(key = "g:${section.group}") { GroupTitle(section.group, section.count) }
+            items(section.entries, key = { "m:${it.file}" }) { entry ->
+                MemoryRow(entry) { onOpen(entry) }
+            }
+        }
+    }
+}
+
+/** 分类导航：每行「名字 + 篇数」，点一下滚到那一组（结构同文档页的目录）。 */
+@Composable
+private fun MemoryGroupNav(
+    sections: List<MemorySection>,
+    onJump: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyColumn(
+        modifier.padding(horizontal = FathomSpace.sm, vertical = FathomSpace.xs),
+        contentPadding = PaddingValues(vertical = FathomSpace.xs),
+        verticalArrangement = Arrangement.spacedBy(FathomSpace.xxs),
+    ) {
+        items(sections, key = { "nav:${it.group}" }) { section ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onJump(section.group) }
+                    .padding(horizontal = FathomSpace.sm, vertical = FathomSpace.xs),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = section.group,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = FathomColors.Muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = section.count.toString(),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Normal),
+                    color = FathomColors.MutedDim,
+                )
             }
         }
     }
