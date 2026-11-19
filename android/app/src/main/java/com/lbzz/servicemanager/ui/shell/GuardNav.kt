@@ -33,6 +33,7 @@ import com.lbzz.servicemanager.ui.feature.quota.BalanceScreen
 import com.lbzz.servicemanager.ui.feature.quota.ModelsScreen
 import com.lbzz.servicemanager.ui.feature.reader.ReaderScreen
 import com.lbzz.servicemanager.ui.feature.schedule.ScheduleScreen
+import com.lbzz.servicemanager.ui.feature.services.ServicesScreen
 import com.lbzz.servicemanager.ui.feature.settings.EnvScreen
 import com.lbzz.servicemanager.ui.feature.settings.SettingsScreen
 import com.lbzz.servicemanager.ui.feature.tools.ToolFormScreen
@@ -137,6 +138,8 @@ private fun GuardScreenHost(route: Route, onBack: () -> Unit) {
         route.id == "quota" || route.id == "models" -> ModelsScreen(onBack = onBack)
         route.id == "balance" -> BalanceScreen(onBack = onBack)
         route.id == "schedule" -> ScheduleScreen(onBack = onBack)
+        // 服务清单：首页 2×2 汇总卡的「服务」格进来
+        route.id == "services" -> ServicesScreen(onBack = onBack)
         route.id == "tunnel" -> TunnelScreen(onBack = onBack)
         route.id == "pomodoro" -> PomodoroScreen(onBack = onBack)
         route.id == "script_audio" -> ScriptAudioScreen(onBack = onBack)

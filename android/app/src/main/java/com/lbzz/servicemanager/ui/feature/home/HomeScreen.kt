@@ -104,15 +104,12 @@ import com.lbzz.guard.components.FathomIconButton
 import com.lbzz.servicemanager.QuotaDirect
 import com.lbzz.servicemanager.R
 import com.lbzz.servicemanager.ui.data.GuardApi
-import com.lbzz.servicemanager.ui.data.GuardService
 import com.lbzz.servicemanager.ui.data.GuardSnapshot
 import com.lbzz.servicemanager.ui.data.GuardTool
 import com.lbzz.servicemanager.ui.data.ModelCatalog
-import com.lbzz.servicemanager.ui.data.TunnelUsage
 import com.lbzz.servicemanager.ui.data.parseModels
 import com.lbzz.servicemanager.ui.data.parseSnapshot
 import com.lbzz.servicemanager.ui.data.parseTools
-import com.lbzz.servicemanager.ui.data.parseTunnel
 import com.lbzz.servicemanager.ui.shell.LocalGuardNav
 import com.lbzz.servicemanager.ui.shell.Route
 import kotlinx.coroutines.Dispatchers
@@ -126,22 +123,25 @@ import kotlin.coroutines.resume
 /**
  * 首页（Compose 版，对应旧 page_services）。
  *
- * 形态与旧首页一致：设备（Mac 指标）→ 工具坞（核心功能）→ 模型/余额组 → 服务整体，
- * 末尾是清单驱动的常用工具宫格。卡片顺序存端上偏好（home_order），长按进编辑态可拖动换序。
+ * 形态：设备（Mac 指标，常驻不折叠）→ 2×2 汇总卡（文件/定时任务/服务/环境）→ 模型/余额组，
+ * 末尾是清单驱动的常用工具宫格。服务清单与环境管理都是点汇总卡进子页面。
+ * 卡片顺序存端上偏好（home_order），长按进编辑态可拖动换序。
  *
- * 数据全部来自守护：/api/v1/snapshot（资产面一次取全）、/api/v1/tools、/api/v1/models、/api/v1/tunnel/overview、
+ * 数据全部来自守护：/api/v1/snapshot（资产面一次取全）、/api/v1/tools、/api/v1/models、
  * /api/v1/providers/credentials。读不到就如实写"读取中/读取失败：原因"，不拿假数据占位。
  */
 
 private val homeDefaultOrder = listOf(
     FathomGridSlot("device_section", 1),
-    FathomGridSlot("core_tools_dock", 1),
+    FathomGridSlot("quick_dock", 1),
     FathomGridSlot("model_balance_group", 2),
-    FathomGridSlot("service_env_dock", 3),
-    FathomGridSlot("service_list", 3),
 )
 
-/** 端上顺序：只认已知卡 id；旧版的 mac_card / device_group 合并成 device_section。 */
+/**
+ * 端上顺序：只认已知卡 id；旧版的 mac_card / device_group 合并成 device_section，
+ * 旧版分开的 core_tools_dock + service_env_dock 合并成一张 2×2 的 quick_dock，
+ * 旧版 service_list（服务清单）已独立成子页面，不再占首页格子。
+ */
 private fun loadHomeOrder(context: Context): List<FathomGridSlot> {
     val prefs = context.getSharedPreferences("home_order", Context.MODE_PRIVATE)
     val raw = prefs.getString("order", "").orEmpty()
@@ -150,23 +150,13 @@ private fun loadHomeOrder(context: Context): List<FathomGridSlot> {
         val bits = piece.split(":")
         val id = when (val rawId = bits.getOrElse(0) { "" }) {
             "mac_card", "device_group" -> "device_section"
+            "core_tools_dock", "service_env_dock" -> "quick_dock"
             else -> rawId
         }
         if (homeDefaultOrder.none { it.id == id }) return@mapNotNull null
         FathomGridSlot(id, bits.getOrElse(1) { "1" }.toIntOrNull()?.coerceIn(1, 3) ?: 1)
     }.distinctBy { it.id }
-    val full = parsed + homeDefaultOrder.filter { d -> parsed.none { it.id == d.id } }
-    // 服务/环境卡是新加的：老用户存过的顺序里没有它，直接追加会落到服务清单下面。
-    // 首次出现时插到服务清单前面（列跟服务清单一致），用户拖过之后就以存的顺序为准。
-    val merged = full.toMutableList()
-    if (parsed.none { it.id == "service_env_dock" }) {
-        val at = merged.indexOfFirst { it.id == "service_list" }
-        val me = merged.indexOfFirst { it.id == "service_env_dock" }
-        if (at >= 0 && me > at) {
-            val card = merged.removeAt(me).copy(column = merged[at].column)
-            merged.add(at, card)
-        }
-    }
+    val merged = (parsed + homeDefaultOrder.filter { d -> parsed.none { it.id == d.id } }).toMutableList()
     // 列信息丢失（旧格式只存 id，或历史版本把列全写成 1）会让所有卡挤进第 1 列：
     // 三栏布局里第 2、3 列永远空着，拖过去没有目标卡可落，抬手又弹回原处——
     // 表现就是"拖不到别的列"，同时卡片被压成一列、看起来像不见了。
@@ -185,7 +175,7 @@ private fun loadHomeOrder(context: Context): List<FathomGridSlot> {
     return merged
 }
 
-private const val HOME_ORDER_FORMAT = 2
+private const val HOME_ORDER_FORMAT = 3
 
 private fun saveHomeOrder(context: Context, order: List<FathomGridSlot>) {
     context.getSharedPreferences("home_order", Context.MODE_PRIVATE)
@@ -236,20 +226,13 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
     var tools by remember { mutableStateOf<List<GuardTool>?>(null) }
     var toolsError by remember { mutableStateOf<String?>(null) }
     var catalog by remember { mutableStateOf<ModelCatalog?>(null) }
-    var tunnel by remember { mutableStateOf<TunnelUsage?>(null) }
     val notice = rememberFathomNotice()
     var refreshing by remember { mutableStateOf(false) }
-    var busyServices by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var autoRelaunchBusy by remember { mutableStateOf(false) }
     var balance by remember { mutableStateOf(BalanceState(loading = true, note = "读取中…")) }
     var balanceKey by remember { mutableStateOf<String?>(null) }
 
     var editing by remember { mutableStateOf(false) }
     var order by remember { mutableStateOf(loadHomeOrder(context)) }
-    var collapsed by remember {
-        // 折叠栏默认全收起（2026-11-14 用户定）：卡片自己的身体不展开就不取数，页面先立起来
-        mutableStateOf<Set<String>>(setOf("device_section", "service_list"))
-    }
     var loadedOnce by remember { mutableStateOf(false) }
     var wasCovered by remember { mutableStateOf(false) }
 
@@ -271,11 +254,6 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
     suspend fun loadModels() {
         runCatching { withContext(Dispatchers.IO) { parseModels(GuardApi.json("/api/v1/models")) } }
             .onSuccess { catalog = it }
-    }
-
-    suspend fun loadTunnel() {
-        runCatching { withContext(Dispatchers.IO) { parseTunnel(GuardApi.json("/api/v1/tunnel/overview")) } }
-            .onSuccess { tunnel = it }
     }
 
     /** 当前聊天用的模型：端上偏好优先，库里没这个模型时按旧 ensureChatModelSelection 的口径回退。 */
@@ -357,8 +335,6 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
                 launch { loadStatus() }
                 launch { loadTools() }
                 launch { loadModels() }
-                // 隧道用量只在服务卡展开时取（收起着看不见，白占一次接口）
-                if ("service_list" !in collapsed) launch { loadTunnel() }
             }
         } finally {
             // 下拉指示只等这一轮要点亮卡片的接口，不等额度隧道
@@ -376,17 +352,11 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
             refreshAll()
         } else {
             loadStatus()
-            if ("service_list" !in collapsed) loadTunnel()
             // 首轮刷新被翻页取消时清单会停在 null，回来必须补拉，
             // 否则「正在读取工具清单」会一直挂着（连续两次取消就永久加载）。
             if (tools == null) loadTools()
             if (catalog == null) loadModels()
         }
-    }
-
-    // 服务卡展开的那一刻才去拿隧道用量（收起/展开的布尔变化才触发，设备卡折叠不会连带重取）
-    LaunchedEffect("service_list" in collapsed) {
-        if ("service_list" !in collapsed && loadedOnce) loadTunnel()
     }
 
     // 从子页返回时补一次清单与额度：模型页改了选择、额度页刚刷新过，首页不该停在旧值。
@@ -407,77 +377,25 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
     val selectionKey = selected?.let { "${it.first}/${it.second}" }.orEmpty()
     LaunchedEffect(selectionKey, catalog) { readBalance(force = false) }
 
-    fun openLogs(id: String, name: String, port: Int, running: Boolean) {
-        nav.push(Route("logs:$id", "$name 日志", extra = "$id|$name|$port|$running"))
-    }
-
-    fun toggleService(service: GuardService, want: Boolean) {
-        if (service.id in busyServices) return
-        busyServices = busyServices + service.id
-        scope.launch {
-            val ok = runCatching {
-                if (service.taskId.isNotBlank()) {
-                    // 常驻能力型服务（无线设备保活）的启停落在排班单元上
-                    GuardApi.json(
-                        "/api/v1/units/${service.id}/actions/${if (want) "enable" else "disable"}",
-                        "POST",
-                        "{}",
-                    ).optBoolean("ok", true)
-                } else {
-                    GuardApi.json(
-                        "/api/v1/units/${service.id}/actions/${if (want) "start" else "stop"}",
-                        "POST",
-                        "{}",
-                    ).optBoolean("ok", true)
-                }
-            }.getOrDefault(false)
-            busyServices = busyServices - service.id
-            if (ok) {
-                loadStatus()
-                notice.show(if (want) "服务已启动" else "服务已停止")
-            } else {
-                notice.show("操作失败：后端未确认状态", isError = true)
-            }
-        }
-    }
-
-    fun toggleAutoRelaunch(want: Boolean) {
-        if (autoRelaunchBusy) return
-        autoRelaunchBusy = true
-        scope.launch {
-            val ok = runCatching {
-                GuardApi.json(
-                    "/api/v1/settings",
-                    "POST",
-                    JSONObject().put("autoRelaunch", want).toString(),
-                )
-            }.isSuccess
-            autoRelaunchBusy = false
-            if (ok) loadStatus() else notice.show("切换失败：无响应", isError = true)
-        }
-    }
-
     // 长按进编辑态的那一下松手，卡片内部的点击照样会触发（Compose 的 tap 不认「up 已被消费」），
-    // 所以编辑态里把卡片上的动作一律当空操作：拖动排序不该顺手把折叠栏翻开或跳页。
+    // 所以编辑态里把卡片上的动作一律当空操作：拖动排序不该顺手翻开或跳页。
     fun idle(block: () -> Unit): () -> Unit = { if (!editing) block() }
     fun <T> idleOn(block: (T) -> Unit): (T) -> Unit = { if (!editing) block(it) }
-    fun <A, B> idleOn2(block: (A, B) -> Unit): (A, B) -> Unit = { a, b -> if (!editing) block(a, b) }
 
     val slotBody: @Composable (String) -> Unit = { id ->
         when (id) {
             "device_section" -> DeviceSectionCard(
                 snapshot = snapshot,
                 error = statusError,
-                collapsed = "device_section" in collapsed,
-                onToggle = idle {
-                    collapsed = if ("device_section" in collapsed) collapsed - "device_section" else collapsed + "device_section"
-                },
                 onOpenMac = idle { nav.push(Route("mac_processes", "Mac 进程")) },
             )
-            "core_tools_dock" -> CoreDockCard(
+            "quick_dock" -> QuickDockCard(
                 tools = tools,
-                error = toolsError,
-                onOpen = idleOn { nav.push(Route(it.id, it.name)) },
+                snapshot = snapshot,
+                statusError = statusError,
+                onOpenTool = idleOn { nav.push(Route(it.id, it.name)) },
+                onServices = idle { nav.push(Route("services", "服务")) },
+                onEnv = idle { nav.push(Route("env", "环境管理")) },
             )
             "model_balance_group" -> ModelBalanceCard(
                 catalog = catalog,
@@ -485,26 +403,6 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
                 balance = balance,
                 onOpenModels = idle { nav.push(Route("quota", "模型")) },
                 onOpenBalance = idle { nav.push(Route("balance", "余额")) },
-            )
-            "service_env_dock" -> ServiceEnvCard(
-                snapshot = snapshot,
-                onServices = idle { collapsed = collapsed - "service_list" },
-                onEnv = idle { nav.push(Route("env", "环境管理")) },
-            )
-            "service_list" -> ServiceSectionCard(
-                snapshot = snapshot,
-                autoRelaunchBusy = autoRelaunchBusy,
-                busyServices = busyServices,
-                tunnel = tunnel,
-                collapsed = "service_list" in collapsed,
-                onToggle = idle {
-                    collapsed = if ("service_list" in collapsed) collapsed - "service_list" else collapsed + "service_list"
-                },
-                onDaemonLogs = idle { openLogs("daemon", "守护程序", 8888, true) },
-                onAutoRelaunch = idleOn(::toggleAutoRelaunch),
-                onServiceLogs = idleOn { openLogs(it.id, it.name, it.port, it.running) },
-                onServiceToggle = idleOn2(::toggleService),
-                onTunnel = idle { nav.push(Route("tunnel", "88FRP 隧道")) },
             )
         }
     }
@@ -587,13 +485,11 @@ private fun HomeHeader(editing: Boolean, onDone: () -> Unit) {
     }
 }
 
-/** 设备整体：只有 Mac 指标 3×2（旧 mac_card 与 device_group 合并）。 */
+/** 设备整体：Mac 指标 3×2，常驻展示（2026-11-19 用户定：不再做折叠栏，指标直接摆在外面）。 */
 @Composable
 private fun DeviceSectionCard(
     snapshot: GuardSnapshot?,
     error: String?,
-    collapsed: Boolean,
-    onToggle: () -> Unit,
     onOpenMac: () -> Unit,
 ) {
     val mac = snapshot?.devices?.firstOrNull { it.key == "mac" }
@@ -601,8 +497,7 @@ private fun DeviceSectionCard(
         Row(
             Modifier
                 .fillMaxWidth()
-                .clickable { onToggle() }
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(start = 14.dp, top = 12.dp, end = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -612,57 +507,54 @@ private fun DeviceSectionCard(
                 modifier = Modifier.weight(1f),
             )
             Text(
-                if (collapsed) "展开" else "收起",
+                "Mac",
                 style = MaterialTheme.typography.labelSmall,
-                color = FathomColors.Accent,
+                color = FathomColors.MutedDim,
             )
         }
-        if (!collapsed) {
-            Column(
-                Modifier
-                    .padding(horizontal = 8.dp)
-                    // 展开后第一排 Mac 指标要离折叠栏头留一口气，别贴着控制器下沿
-                    .padding(top = FathomSpace.md, bottom = 6.dp),
-            ) {
-                Row(Modifier.fillMaxWidth().clickable { onOpenMac() }) {
-                    MetricBox("CPU", R.drawable.ic_cpu, mac?.metrics?.cpu, "%", Modifier.weight(1f))
-                    Spacer(Modifier.width(8.dp))
-                    MetricBox("内存", R.drawable.ic_memory, mac?.metrics?.memory, "%", Modifier.weight(1f))
-                }
-                Spacer(Modifier.height(8.dp))
-                Row(Modifier.fillMaxWidth().clickable { onOpenMac() }) {
-                    MetricBox("磁盘", R.drawable.ic_disk, mac?.metrics?.disk, "%", Modifier.weight(1f))
-                    Spacer(Modifier.width(8.dp))
-                    MetricBox("温度", R.drawable.ic_temp, mac?.metrics?.temperature, "°C", Modifier.weight(1f))
-                }
-                Spacer(Modifier.height(8.dp))
-                Row(Modifier.fillMaxWidth().clickable { onOpenMac() }) {
-                    MetricBox("电量", R.drawable.ic_battery, mac?.metrics?.battery, "%", Modifier.weight(1f))
-                    Spacer(Modifier.width(8.dp))
-                    // 开机时长不是占比：条位留空只占高，值按天/小时折算（与其他格底边齐平）
-                    MetricBox(
-                        "开机",
-                        R.drawable.ic_clock,
-                        mac?.metrics?.uptimeSeconds,
-                        "",
-                        Modifier.weight(1f),
-                        bar = false,
-                        text = fmtUptime(mac?.metrics?.uptimeSeconds),
-                    )
-                }
-                if (snapshot == null && error == null) {
-                    LoadingHint(
-                        "正在读取设备…",
-                        Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
-                    )
-                } else if (error != null) {
-                    Text(
-                        "设备读取失败：$error",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = FathomColors.MutedDim,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
-                    )
-                }
+        Column(
+            Modifier
+                .padding(horizontal = 8.dp)
+                .padding(top = FathomSpace.md, bottom = 6.dp),
+        ) {
+            Row(Modifier.fillMaxWidth().clickable { onOpenMac() }) {
+                MetricBox("CPU", R.drawable.ic_cpu, mac?.metrics?.cpu, "%", Modifier.weight(1f))
+                Spacer(Modifier.width(8.dp))
+                MetricBox("内存", R.drawable.ic_memory, mac?.metrics?.memory, "%", Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth().clickable { onOpenMac() }) {
+                MetricBox("磁盘", R.drawable.ic_disk, mac?.metrics?.disk, "%", Modifier.weight(1f))
+                Spacer(Modifier.width(8.dp))
+                MetricBox("温度", R.drawable.ic_temp, mac?.metrics?.temperature, "°C", Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth().clickable { onOpenMac() }) {
+                MetricBox("电量", R.drawable.ic_battery, mac?.metrics?.battery, "%", Modifier.weight(1f))
+                Spacer(Modifier.width(8.dp))
+                // 开机时长不是占比：条位留空只占高，值按天/小时折算（与其他格底边齐平）
+                MetricBox(
+                    "开机",
+                    R.drawable.ic_clock,
+                    mac?.metrics?.uptimeSeconds,
+                    "",
+                    Modifier.weight(1f),
+                    bar = false,
+                    text = fmtUptime(mac?.metrics?.uptimeSeconds),
+                )
+            }
+            if (snapshot == null && error == null) {
+                LoadingHint(
+                    "正在读取设备…",
+                    Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+                )
+            } else if (error != null) {
+                Text(
+                    "设备读取失败：$error",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = FathomColors.MutedDim,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+                )
             }
         }
     }
@@ -741,374 +633,86 @@ private fun fmtUptime(seconds: Double?): String {
     }
 }
 
-/** 服务整体：守护行（保活开关）+ 服务行（含隧道）。 */
-@Composable
-private fun ServiceSectionCard(
-    snapshot: GuardSnapshot?,
-    autoRelaunchBusy: Boolean,
-    busyServices: Set<String>,
-    tunnel: TunnelUsage?,
-    collapsed: Boolean,
-    onToggle: () -> Unit,
-    onDaemonLogs: () -> Unit,
-    onAutoRelaunch: (Boolean) -> Unit,
-    onServiceLogs: (GuardService) -> Unit,
-    onServiceToggle: (GuardService, Boolean) -> Unit,
-    onTunnel: () -> Unit,
-) {
-    val services = snapshot?.services.orEmpty()
-    val running = services.count { it.running }
-    val pct = ((running + 1) * 100) / (services.size + 1)
-    FathomCard(Modifier.fathomResize()) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clickable { onToggle() }
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                "服务",
-                style = MaterialTheme.typography.titleSmall,
-                color = FathomColors.White,
-                modifier = Modifier.weight(1f),
-            )
-            AnimatedNumber(
-                value = if (snapshot == null) "读取中…" else "$pct% 运行中",
-                style = MaterialTheme.typography.labelSmall,
-                color = FathomColors.MutedDim,
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                if (collapsed) "展开" else "收起",
-                style = MaterialTheme.typography.labelSmall,
-                color = FathomColors.Accent,
-            )
-        }
-        if (!collapsed) {
-            Column(Modifier.padding(bottom = 4.dp)) {
-                if (snapshot == null) {
-                    LoadingHint(
-                        "正在读取 /status",
-                        Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    )
-                } else {
-                    DaemonRow(
-                        snapshot = snapshot,
-                        autoRelaunchBusy = autoRelaunchBusy,
-                        onLogs = onDaemonLogs,
-                        onAutoRelaunch = onAutoRelaunch,
-                    )
-                    services.forEach { service ->
-                        FathomDivider(Modifier.padding(top = 2.dp))
-                        ServiceRow(
-                            service = service,
-                            autoRelaunch = snapshot.autoRelaunch,
-                            busy = service.id in busyServices,
-                            tunnelDetail = if (service.id == "tunnel") tunnelDetailText(tunnel) else null,
-                            onLogs = { onServiceLogs(service) },
-                            onToggle = { onServiceToggle(service, it) },
-                            onTunnel = onTunnel,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DaemonRow(
-    snapshot: GuardSnapshot,
-    autoRelaunchBusy: Boolean,
-    onLogs: () -> Unit,
-    onAutoRelaunch: (Boolean) -> Unit,
-) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clickable { onLogs() }
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            Modifier
-                .width(3.dp)
-                .height(30.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(FathomColors.Green),
-        )
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("守护", style = MaterialTheme.typography.titleSmall, color = FathomColors.White)
-                Text(
-                    "8888",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = FathomColors.MutedDim,
-                    modifier = Modifier.padding(start = 6.dp),
-                )
-                FathomChip("运行中", tone = FathomChipTone.Green, modifier = Modifier.padding(start = 6.dp))
-            }
-            Text(
-                "v${snapshot.version}",
-                style = MaterialTheme.typography.labelSmall,
-                color = FathomColors.MutedDim,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Spacer(Modifier.width(8.dp))
-        when (val auto = snapshot.autoRelaunch) {
-            null -> Text("读取中…", style = MaterialTheme.typography.labelSmall, color = FathomColors.MutedDim)
-            else -> FathomToggleSwitch(
-                checked = auto,
-                onCheckedChange = onAutoRelaunch,
-                enabled = !autoRelaunchBusy,
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun ServiceRow(
-    service: GuardService,
-    autoRelaunch: Boolean?,
-    busy: Boolean,
-    tunnelDetail: String?,
-    onLogs: () -> Unit,
-    onToggle: (Boolean) -> Unit,
-    onTunnel: () -> Unit,
-) {
-    val isTunnel = service.id == "tunnel"
-    val statusText = if (service.running) "运行中" else "已停止"
-    // 没有日志的服务（无线保活、MCP 中枢、OpenCode 引擎）整行点不动：
-    // 点进去只会是空白页，入口不该装作可用。
-    val canOpen = isTunnel || service.hasLogs
-    val baseDetail = tunnelDetail ?: serviceDetail(service)
-    val detail = if (!canOpen) "$baseDetail · 无日志" else baseDetail
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .combinedClickable(
-                enabled = canOpen,
-                onClick = { if (isTunnel) onTunnel() else onLogs() },
-                onLongClick = null,
-            )
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            Modifier
-                .width(3.dp)
-                .height(30.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(if (service.running) FathomColors.Green else FathomColors.Red),
-        )
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    service.name.ifBlank { service.id },
-                    style = MaterialTheme.typography.titleSmall,
-                    color = FathomColors.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    if (isTunnel) "88FRP" else serviceTag(service),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = FathomColors.MutedDim,
-                    modifier = Modifier.padding(start = 6.dp),
-                    maxLines = 1,
-                )
-            }
-            Text(
-                detail,
-                style = MaterialTheme.typography.labelSmall,
-                color = FathomColors.MutedDim,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Spacer(Modifier.width(8.dp))
-        FathomChip(
-            statusText,
-            tone = if (service.running) FathomChipTone.Green else FathomChipTone.Red,
-        )
-        // 总开关开着=全部服务归守护托管（手动停会被 409 拒），行上不给控制器；
-        // 关掉总开关才逐行手动启停。排班支撑的服务（如无线设备保活）同样不在行上单独开关。
-        val showSwitch = !isTunnel && autoRelaunch == false
-        if (showSwitch) {
-            Spacer(Modifier.width(6.dp))
-            FathomToggleSwitch(
-                checked = service.running,
-                onCheckedChange = onToggle,
-                enabled = !busy,
-            )
-        } else if (!isTunnel && autoRelaunch == null) {
-            Spacer(Modifier.width(6.dp))
-            Text("读取中…", style = MaterialTheme.typography.labelSmall, color = FathomColors.MutedDim)
-        }
-    }
-}
-
 /**
- * 工具坞：一张卡分成左右两区，左边文件、右边定时任务，各自可点，中间一条竖线分开。
- * 每区只留名字＋当前数量：文件是临时区待处理条目，定时任务是正在排班的任务数；
- * 数量由守护在 /api/v1/tools 的 core 条目上现算下发（count），拿不到就显示 --。
- */
-@Composable
-private fun CoreDockCard(
-    tools: List<GuardTool>?,
-    error: String?,
-    onOpen: (GuardTool) -> Unit,
-) {
-    val core = tools?.filter { it.core }.orEmpty().sortedBy { it.dockRow }.take(2)
-    when {
-        tools == null -> FathomCard {
-            Column(Modifier.padding(vertical = FathomSpace.md)) {
-                if (error != null) {
-                    CoreHint("核心功能读取失败：$error")
-                } else {
-                    LoadingHint("正在读取核心功能…")
-                }
-            }
-        }
-        core.isEmpty() -> FathomCard {
-            Column(Modifier.padding(vertical = FathomSpace.md)) {
-                CoreHint("清单里没有核心功能")
-            }
-        }
-        else -> FathomCard {
-            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-                core.forEachIndexed { index, tool ->
-                    if (index > 0) FathomVerticalDivider()
-                    CoreStat(tool, Modifier.weight(1f)) { onOpen(tool) }
-                }
-            }
-        }
-    }
-}
-
-/** 一区：图标＋名字在上，数量在下；整区可点，按下有缩放和触觉。 */
-@Composable
-private fun CoreStat(tool: GuardTool, modifier: Modifier, onClick: () -> Unit) {
-    val view = LocalView.current
-    val interaction = remember { MutableInteractionSource() }
-    Column(
-        modifier
-            .pressFeedback(interaction, 0.985f)
-            .clickable(
-                interactionSource = interaction,
-                indication = ripple(color = FathomColors.Accent),
-                role = Role.Button,
-            ) {
-                Haptics.tap(view)
-                onClick()
-            }
-            .padding(horizontal = FathomSpace.xl, vertical = FathomSpace.lg),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Image(
-                painter = painterResource(toolIconRes(tool.icon)),
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-                colorFilter = ColorFilter.tint(FathomColors.FgSoft),
-            )
-            Spacer(Modifier.width(FathomSpace.sm))
-            Text(
-                tool.name,
-                style = MaterialTheme.typography.labelSmall,
-                color = FathomColors.FgSoft,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Row(
-            Modifier.padding(top = FathomSpace.sm),
-            verticalAlignment = Alignment.Bottom,
-        ) {
-            AnimatedNumber(
-                value = tool.count?.toString() ?: "--",
-                style = MaterialTheme.typography.headlineSmall,
-                color = FathomColors.White,
-            )
-            Text(
-                dockCountUnit(tool.id),
-                style = MaterialTheme.typography.labelSmall,
-                color = FathomColors.MutedDim,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = 4.dp, bottom = 3.dp),
-            )
-        }
-    }
-}
-
-/** 数量的口径：只写「多少项什么」，不写解释句。 */
-private fun dockCountUnit(id: String): String = when (id) {
-    "files" -> "项临时文件"
-    "schedule" -> "项在排班"
-    else -> "项"
-}
-
-/**
- * 服务 + 环境一张卡：左服务（正常/全部），右环境（运行时个数），
- * 与「文件 / 定时任务」工具坞同一套左右分区，中间一条竖线。
+ * 首页 2×2 汇总卡：上排文件 / 定时任务，下排服务 / 环境。
  *
- * 服务半区点了把下面的服务清单展开（它默认收起）；环境半区进环境管理页。
- * 数据都出自同一份 snapshot：服务正常＝running，环境数＝units 里 kind=runtime 的条数。
+ * 每格只留「名字 + 数字 + 一句说明」：文件与定时任务的数字由 /api/v1/tools 的 core 条目现算，
+ * 服务是 running/总数、环境是运行时个数（同一份 snapshot）。整格可点：
+ * 文件/定时任务进各自页面，服务进服务清单页，环境进环境管理页。
  */
 @Composable
-private fun ServiceEnvCard(
+private fun QuickDockCard(
+    tools: List<GuardTool>?,
     snapshot: GuardSnapshot?,
+    statusError: String?,
+    onOpenTool: (GuardTool) -> Unit,
     onServices: () -> Unit,
     onEnv: () -> Unit,
 ) {
+    val core = remember(tools) { tools?.filter { it.core }?.sortedBy { it.dockRow }?.take(2).orEmpty() }
+    val files = core.firstOrNull { it.id == "files" } ?: core.getOrNull(0)
+    val schedule = core.firstOrNull { it.id == "schedule" } ?: core.getOrNull(1)
     val services = snapshot?.services.orEmpty()
     val normal = services.count { it.running }
     val abnormal = services.size - normal
     FathomCard {
-        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-            EnvServiceStat(
-                icon = R.drawable.ic_server,
-                title = "服务",
-                value = if (snapshot == null) "--" else "$normal/${services.size}",
-                valueColor = if (abnormal > 0) FathomColors.Amber else FathomColors.White,
-                note = when {
-                    snapshot == null -> "读取中…"
-                    services.isEmpty() -> "暂无服务"
-                    abnormal > 0 -> "正常 $normal · 异常 $abnormal"
-                    else -> "全部正常"
-                },
-                modifier = Modifier.weight(1f),
-                onClick = onServices,
-            )
-            FathomVerticalDivider()
-            EnvServiceStat(
-                icon = R.drawable.ic_tool_package,
-                title = "环境",
-                value = snapshot?.runtimes?.toString() ?: "--",
-                valueColor = FathomColors.White,
-                note = "个运行时",
-                modifier = Modifier.weight(1f),
-                onClick = onEnv,
-            )
+        Column {
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                QuickStat(
+                    icon = files?.let { toolIconRes(it.icon) },
+                    title = files?.name ?: "文件",
+                    value = files?.count?.toString() ?: "--",
+                    note = "项临时文件",
+                    modifier = Modifier.weight(1f),
+                ) { if (files != null) onOpenTool(files) }
+                FathomVerticalDivider()
+                QuickStat(
+                    icon = schedule?.let { toolIconRes(it.icon) },
+                    title = schedule?.name ?: "定时任务",
+                    value = schedule?.count?.toString() ?: "--",
+                    note = "项在排班",
+                    modifier = Modifier.weight(1f),
+                ) { if (schedule != null) onOpenTool(schedule) }
+            }
+            FathomDivider()
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                QuickStat(
+                    icon = R.drawable.ic_server,
+                    title = "服务",
+                    value = if (snapshot == null) "--" else "$normal/${services.size}",
+                    valueColor = if (abnormal > 0) FathomColors.Amber else FathomColors.White,
+                    note = when {
+                        snapshot == null -> if (statusError != null) "读取失败" else "读取中…"
+                        services.isEmpty() -> "暂无服务"
+                        abnormal > 0 -> "正常 $normal · 异常 $abnormal"
+                        else -> "全部正常"
+                    },
+                    modifier = Modifier.weight(1f),
+                    onClick = onServices,
+                )
+                FathomVerticalDivider()
+                QuickStat(
+                    icon = R.drawable.ic_tool_package,
+                    title = "环境",
+                    value = snapshot?.runtimes?.toString() ?: "--",
+                    note = "个运行时",
+                    modifier = Modifier.weight(1f),
+                    onClick = onEnv,
+                )
+            }
         }
     }
 }
 
-/** 左右半区的一格：图标＋名字、大数字、下方一句现状。整格可点。 */
+/** 2×2 里的一格：图标＋名字在上，大数字与说明同一排，整格可点。 */
 @Composable
-private fun EnvServiceStat(
-    icon: Int,
+private fun QuickStat(
+    icon: Int?,
     title: String,
     value: String,
-    valueColor: Color,
     note: String,
     modifier: Modifier,
+    valueColor: Color = FathomColors.White,
     onClick: () -> Unit,
 ) {
     val view = LocalView.current
@@ -1127,18 +731,21 @@ private fun EnvServiceStat(
             .padding(horizontal = FathomSpace.xl, vertical = FathomSpace.lg),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Image(
-                painter = painterResource(icon),
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-                colorFilter = ColorFilter.tint(FathomColors.FgSoft),
-            )
-            Spacer(Modifier.width(FathomSpace.sm))
+            if (icon != null) {
+                Image(
+                    painter = painterResource(icon),
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    colorFilter = ColorFilter.tint(FathomColors.FgSoft),
+                )
+                Spacer(Modifier.width(FathomSpace.sm))
+            }
             Text(
                 title,
                 style = MaterialTheme.typography.labelSmall,
                 color = FathomColors.FgSoft,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
         Row(
@@ -1156,21 +763,10 @@ private fun EnvServiceStat(
                 color = FathomColors.MutedDim,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = 4.dp, bottom = 3.dp),
+                modifier = Modifier.padding(start = 4.dp, bottom = 3.dp).weight(1f, fill = false),
             )
         }
     }
-}
-
-@Composable
-private fun CoreHint(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.labelSmall,
-        color = FathomColors.MutedDim,
-        textAlign = TextAlign.Center,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-    )
 }
 
 /** 模型 + 余额一张卡：上模型入口、下余额块（旧 model_balance_group）。 */
@@ -1435,31 +1031,6 @@ private fun fmtMetric(value: Double?, unit: String): String {
     if (value == null) return "不可用"
     val text = if (value == value.toLong().toDouble()) value.toLong().toString() else String.format("%.1f", value)
     return text + unit
-}
-
-/** 服务副行：优先守护下发的 detail，其次「进程 · 生命周期」，内置服写明归属。 */
-/** 行副行只报这个服务用什么写的（python3/node/frpc…），不塞巡检、说明类长句。 */
-private fun serviceDetail(service: GuardService): String =
-    when (service.process.lowercase()) {
-        "python3", "python", "guard" -> "Python3"
-        "node", "nodejs" -> "Node"
-        "frpc" -> "Go"
-        "opencode" -> "TypeScript"
-        "" -> "—"
-        else -> service.process
-    }
-
-/** 服务名旁的短标签：有 tag 用 tag，否则报端口，没端口报「进程」。 */
-private fun serviceTag(service: GuardService): String =
-    service.tag.ifBlank { if (service.port > 0) service.port.toString() else "进程" }
-
-/** 隧道行副行：已用 / 总量，总量未知就写 -- 而不是编一个数。 */
-private fun tunnelDetailText(tunnel: TunnelUsage?): String {
-    if (tunnel == null) return "读取流量中…"
-    if (!tunnel.ok && tunnel.message.isNotBlank()) return tunnel.message
-    val used = String.format("%.3f", tunnel.usedGb)
-    val limit = if (tunnel.limitGb > 0) String.format("%.0f", tunnel.limitGb) else "--"
-    return "已用 $used / $limit GB"
 }
 
 /** 额度窗口百分比：回包里没有 percent 就返回 null，渲染成「--」。 */
