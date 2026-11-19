@@ -73,11 +73,9 @@ class GuardNavState {
 
     fun push(route: Route) {
         if (stack.lastOrNull() == route) return
-        // 预览页只留一层（2026-11-18 用户定）：在一份文档里点开另一份，直接顶掉旧页。
-        // 叠起来既要点好几次返回，旧的 WebView/播放器/PDF 也白占内存。
-        val replacingPreview = route.id.startsWith(ReaderRoutePrefix) &&
-            stack.lastOrNull()?.id?.startsWith(ReaderRoutePrefix) == true
-        stack = if (replacingPreview) stack.dropLast(1) + route else stack + route
+        // 工具页只留一层子页面（2026-11-19 用户定）：在任何子页面里再点开别的页面，
+        // 直接顶掉当前页，不在上面叠嵌套。返回一下就是首页，不用连按几次返回。
+        stack = listOf(route)
     }
 
     /** 返回一层；栈已空返回 false（交给系统退出）。 */

@@ -494,28 +494,10 @@ private fun DeviceSectionCard(
 ) {
     val mac = snapshot?.devices?.firstOrNull { it.key == "mac" }
     FathomCard(Modifier.fathomResize()) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(start = 14.dp, top = 12.dp, end = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                "设备",
-                style = MaterialTheme.typography.titleSmall,
-                color = FathomColors.White,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                "Mac",
-                style = MaterialTheme.typography.labelSmall,
-                color = FathomColors.MutedDim,
-            )
-        }
         Column(
             Modifier
                 .padding(horizontal = 8.dp)
-                .padding(top = FathomSpace.md, bottom = 6.dp),
+                .padding(top = 10.dp, bottom = 6.dp),
         ) {
             Row(Modifier.fillMaxWidth().clickable { onOpenMac() }) {
                 MetricBox("CPU", R.drawable.ic_cpu, mac?.metrics?.cpu, "%", Modifier.weight(1f))
