@@ -70,9 +70,11 @@ import java.util.Locale
 /**
  * 定时任务页（原 page_schedule）。
  *
- * 口径照旧（2026-11-07 改版）：清单来自 GET /api/v1/schedule/tasks；点整张卡看运行流水
- * （GET /api/v1/schedule/tasks/{id}）。管理四件事——开关（点开关本身）、改时刻（时刻框右端笔）、
- * 立即运行（时刻框右端闪电）、以及清单之外的删除/恢复不在这里做（任务本体归守护代码）。
+ * 口径（2026-11-19 资产面）：清单来自 GET /api/v1/units?kind=task（unit.detail 就是任务行，
+ * hidden/removed 不展示）；点整张卡看运行流水（GET /api/v1/units/{id} 的 runs/runStats）。
+ * 管理四件事——开关、改时刻、立即运行都走同一动作通道
+ * POST /api/v1/units/{id}/actions/{enable|disable|set-time|run}；
+ * 删除/恢复不在这里做（任务本体归守护代码）。
  *
  * 点击分工照抄旧实现：开关=启停，笔=改时刻，卡片其余地方（含时刻那一格）=执行情况。
  * 平板按宽度横向铺卡（每列至少 330dp、最多 4 列），手机单列。
@@ -94,7 +96,7 @@ fun ScheduleScreen(
 
     /** 拉排班清单：首次先挂"读取中"，失败不清旧行，只在顶部说明这次没刷上。 */
     suspend fun load() {
-        runCatching { parseTasks(GuardApi.json("/api/v1/schedule/tasks")) }
+        runCatching { parseTasks(GuardApi.json("/api/v1/units?kind=task")) }
             .onSuccess { tasks = it; error = null }
             .onFailure { error = it.message ?: "读取失败" }
         refreshing = false
@@ -107,9 +109,9 @@ fun ScheduleScreen(
         scope.launch {
             val e = runCatching {
                 GuardApi.json(
-                    "/api/v1/schedule/tasks/${task.id}/enabled",
+                    "/api/v1/units/${task.id}/actions/${if (on) "enable" else "disable"}",
                     method = "POST",
-                    body = JSONObject().put("enabled", on).toString(),
+                    body = "{}",
                 )
             }.exceptionOrNull()
             busy.remove(key)
@@ -125,7 +127,7 @@ fun ScheduleScreen(
         scope.launch {
             val res = runCatching {
                 GuardApi.json(
-                    "/api/v1/schedule/tasks/${task.id}/time",
+                    "/api/v1/units/${task.id}/actions/set-time",
                     method = "POST",
                     body = JSONObject().put("time", value).toString(),
                 )
@@ -146,7 +148,7 @@ fun ScheduleScreen(
         scope.launch {
             val res = runCatching {
                 GuardApi.json(
-                    "/api/v1/schedule/tasks/${task.id}/run",
+                    "/api/v1/units/${task.id}/actions/run",
                     method = "POST",
                     body = "{}",
                     readTimeoutMs = 320_000,
@@ -286,10 +288,13 @@ private data class ScheduleRun(val line: String, val result: String, val ok: Boo
 private data class ScheduleDetail(val state: String, val runs: List<ScheduleRun>)
 
 private fun parseTasks(root: JSONObject): List<ScheduleTask> {
-    val arr = root.optJSONArray("tasks") ?: JSONArray()
+    val arr = root.optJSONArray("units") ?: JSONArray()
     val out = ArrayList<ScheduleTask>(arr.length())
     for (i in 0 until arr.length()) {
-        out.add((arr.optJSONObject(i) ?: continue).toTask())
+        val unit = arr.optJSONObject(i) ?: continue
+        // 常驻能力型任务（无线设备保活）在服务卡里，已删除的排班也不进清单
+        if (unit.optBoolean("hidden") || unit.optBoolean("removed")) continue
+        out.add((unit.optJSONObject("detail") ?: continue).toTask())
     }
     return out
 }
@@ -504,7 +509,7 @@ private fun GlyphChip(
 }
 
 /**
- * 点任务卡看执行情况：清单只带最后一次，完整流水走 GET /api/v1/schedule/tasks/{id}。
+ * 点任务卡看执行情况：清单只带最后一次，完整流水走 GET /api/v1/units/{id} 的 runs/runStats。
  * 打开即先挂"正在读"，回包前不给任何结论。
  */
 @Composable
@@ -513,7 +518,16 @@ private fun ScheduleDetailDialog(task: ScheduleTask, onDismiss: () -> Unit) {
     var loadError by remember(task.id) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(task.id) {
-        runCatching { parseScheduleDetail(GuardApi.json("/api/v1/schedule/tasks/${task.id}")) }
+        runCatching {
+            val unit = GuardApi.json("/api/v1/units/${task.id}").optJSONObject("unit")
+                ?: error("守护没有这个任务单元")
+            parseScheduleDetail(
+                JSONObject()
+                    .put("task", unit.optJSONObject("detail") ?: JSONObject())
+                    .put("runs", unit.optJSONArray("runs") ?: JSONArray())
+                    .put("runStats", unit.optJSONObject("runStats") ?: JSONObject()),
+            )
+        }
             .onSuccess { detail = it }
             .onFailure { loadError = it.message ?: "读取失败" }
     }

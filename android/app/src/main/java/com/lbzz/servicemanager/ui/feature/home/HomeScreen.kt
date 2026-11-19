@@ -404,14 +404,18 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
         scope.launch {
             val ok = runCatching {
                 if (service.taskId.isNotBlank()) {
+                    // 常驻能力型服务（无线设备保活）的启停落在排班单元上
                     GuardApi.json(
-                        "/api/v1/schedule/tasks/${service.taskId}/enabled",
+                        "/api/v1/units/${service.id}/actions/${if (want) "enable" else "disable"}",
                         "POST",
-                        JSONObject().put("enabled", want).toString(),
+                        "{}",
                     ).optBoolean("ok", true)
                 } else {
-                    GuardApi.json("/api/v1/services/${service.id}/${if (want) "start" else "stop"}", "POST")
-                        .optBoolean("ok", true)
+                    GuardApi.json(
+                        "/api/v1/units/${service.id}/actions/${if (want) "start" else "stop"}",
+                        "POST",
+                        "{}",
+                    ).optBoolean("ok", true)
                 }
             }.getOrDefault(false)
             busyServices = busyServices - service.id
@@ -430,9 +434,9 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
         scope.launch {
             val ok = runCatching {
                 GuardApi.json(
-                    "/api/v1/services/auto-relaunch",
+                    "/api/v1/settings",
                     "POST",
-                    JSONObject().put("enabled", want).toString(),
+                    JSONObject().put("autoRelaunch", want).toString(),
                 )
             }.isSuccess
             autoRelaunchBusy = false

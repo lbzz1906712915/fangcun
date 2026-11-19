@@ -21,7 +21,7 @@ import org.json.JSONObject
 object NetAnnouncer {
 
     private const val MIN_INTERVAL_MS = 30_000L
-    private const val RUN_PATH = "/api/v1/schedule/tasks/android_keepalive/run"
+    private const val RUN_PATH = "/api/v1/units/android-keepalive/actions/run"
     private const val READ_TIMEOUT_MS = 90_000
 
     @Volatile private var started = false
