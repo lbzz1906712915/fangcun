@@ -55,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -136,6 +137,7 @@ private val homeDefaultOrder = listOf(
     FathomGridSlot("device_section", 1),
     FathomGridSlot("core_tools_dock", 1),
     FathomGridSlot("model_balance_group", 2),
+    FathomGridSlot("service_env_dock", 3),
     FathomGridSlot("service_list", 3),
 )
 
@@ -154,6 +156,17 @@ private fun loadHomeOrder(context: Context): List<FathomGridSlot> {
         FathomGridSlot(id, bits.getOrElse(1) { "1" }.toIntOrNull()?.coerceIn(1, 3) ?: 1)
     }.distinctBy { it.id }
     val full = parsed + homeDefaultOrder.filter { d -> parsed.none { it.id == d.id } }
+    // 服务/环境卡是新加的：老用户存过的顺序里没有它，直接追加会落到服务清单下面。
+    // 首次出现时插到服务清单前面（列跟服务清单一致），用户拖过之后就以存的顺序为准。
+    val merged = full.toMutableList()
+    if (parsed.none { it.id == "service_env_dock" }) {
+        val at = merged.indexOfFirst { it.id == "service_list" }
+        val me = merged.indexOfFirst { it.id == "service_env_dock" }
+        if (at >= 0 && me > at) {
+            val card = merged.removeAt(me).copy(column = merged[at].column)
+            merged.add(at, card)
+        }
+    }
     // 列信息丢失（旧格式只存 id，或历史版本把列全写成 1）会让所有卡挤进第 1 列：
     // 三栏布局里第 2、3 列永远空着，拖过去没有目标卡可落，抬手又弹回原处——
     // 表现就是"拖不到别的列"，同时卡片被压成一列、看起来像不见了。
@@ -161,15 +174,15 @@ private fun loadHomeOrder(context: Context): List<FathomGridSlot> {
     // 只修补一次（format 升版后不再动）：用户真把卡片都排进一列也是合法排布，
     // 每次启动都重写会把这份排布"秒改回去"，表现就是偶发的排序错乱。
     if (prefs.getInt("format", 1) < HOME_ORDER_FORMAT) {
-        val repaired = if (full.size > 1 && full.map { it.column }.distinct().size == 1) {
-            full.map { it.copy(column = homeDefaultOrder.firstOrNull { d -> d.id == it.id }?.column ?: 1) }
+        val repaired = if (merged.size > 1 && merged.map { it.column }.distinct().size == 1) {
+            merged.map { it.copy(column = homeDefaultOrder.firstOrNull { d -> d.id == it.id }?.column ?: 1) }
         } else {
-            full
+            merged
         }
         saveHomeOrder(context, repaired)
         return repaired
     }
-    return full
+    return merged
 }
 
 private const val HOME_ORDER_FORMAT = 2
@@ -472,6 +485,11 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
                 balance = balance,
                 onOpenModels = idle { nav.push(Route("quota", "模型")) },
                 onOpenBalance = idle { nav.push(Route("balance", "余额")) },
+            )
+            "service_env_dock" -> ServiceEnvCard(
+                snapshot = snapshot,
+                onServices = idle { collapsed = collapsed - "service_list" },
+                onEnv = idle { nav.push(Route("env", "环境管理")) },
             )
             "service_list" -> ServiceSectionCard(
                 snapshot = snapshot,
@@ -1034,6 +1052,112 @@ private fun dockCountUnit(id: String): String = when (id) {
     "files" -> "项临时文件"
     "schedule" -> "项在排班"
     else -> "项"
+}
+
+/**
+ * 服务 + 环境一张卡：左服务（正常/全部），右环境（运行时个数），
+ * 与「文件 / 定时任务」工具坞同一套左右分区，中间一条竖线。
+ *
+ * 服务半区点了把下面的服务清单展开（它默认收起）；环境半区进环境管理页。
+ * 数据都出自同一份 snapshot：服务正常＝running，环境数＝units 里 kind=runtime 的条数。
+ */
+@Composable
+private fun ServiceEnvCard(
+    snapshot: GuardSnapshot?,
+    onServices: () -> Unit,
+    onEnv: () -> Unit,
+) {
+    val services = snapshot?.services.orEmpty()
+    val normal = services.count { it.running }
+    val abnormal = services.size - normal
+    FathomCard {
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+            EnvServiceStat(
+                icon = R.drawable.ic_server,
+                title = "服务",
+                value = if (snapshot == null) "--" else "$normal/${services.size}",
+                valueColor = if (abnormal > 0) FathomColors.Amber else FathomColors.White,
+                note = when {
+                    snapshot == null -> "读取中…"
+                    services.isEmpty() -> "暂无服务"
+                    abnormal > 0 -> "正常 $normal · 异常 $abnormal"
+                    else -> "全部正常"
+                },
+                modifier = Modifier.weight(1f),
+                onClick = onServices,
+            )
+            FathomVerticalDivider()
+            EnvServiceStat(
+                icon = R.drawable.ic_tool_package,
+                title = "环境",
+                value = snapshot?.runtimes?.toString() ?: "--",
+                valueColor = FathomColors.White,
+                note = "个运行时",
+                modifier = Modifier.weight(1f),
+                onClick = onEnv,
+            )
+        }
+    }
+}
+
+/** 左右半区的一格：图标＋名字、大数字、下方一句现状。整格可点。 */
+@Composable
+private fun EnvServiceStat(
+    icon: Int,
+    title: String,
+    value: String,
+    valueColor: Color,
+    note: String,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    val view = LocalView.current
+    val interaction = remember { MutableInteractionSource() }
+    Column(
+        modifier
+            .pressFeedback(interaction, 0.985f)
+            .clickable(
+                interactionSource = interaction,
+                indication = ripple(color = FathomColors.Accent),
+                role = Role.Button,
+            ) {
+                Haptics.tap(view)
+                onClick()
+            }
+            .padding(horizontal = FathomSpace.xl, vertical = FathomSpace.lg),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Image(
+                painter = painterResource(icon),
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                colorFilter = ColorFilter.tint(FathomColors.FgSoft),
+            )
+            Spacer(Modifier.width(FathomSpace.sm))
+            Text(
+                title,
+                style = MaterialTheme.typography.labelSmall,
+                color = FathomColors.FgSoft,
+                maxLines = 1,
+            )
+        }
+        Text(
+            value,
+            style = MaterialTheme.typography.headlineSmall,
+            color = valueColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = FathomSpace.sm),
+        )
+        Text(
+            note,
+            style = MaterialTheme.typography.labelSmall,
+            color = FathomColors.MutedDim,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 2.dp),
+        )
+    }
 }
 
 @Composable

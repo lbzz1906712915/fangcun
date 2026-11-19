@@ -54,7 +54,7 @@ import org.json.JSONObject
 /**
  * 环境管理：运行时版本的查看、检查、更新、回滚与通道切换。
  *
- * 入口在工具主页宫格（`/api/v1/tools` 的 client=env），不占设置页。
+ * 入口在首页「服务 / 环境」卡的右半区（左半是服务正常比例，右半点这里进来）。
  *
  * 口径（2026-11-19 资产面）：
  * - 清单来自 `GET /api/v1/units?kind=runtime`，版本真相在 `assets/runtime/runtime.json`；

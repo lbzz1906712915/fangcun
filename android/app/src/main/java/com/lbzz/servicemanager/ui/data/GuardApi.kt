@@ -301,6 +301,8 @@ data class GuardSnapshot(
     val autoRelaunch: Boolean?,
     val services: List<GuardService>,
     val devices: List<GuardDevice>,
+    /** 环境数（snapshot.units 里 kind=runtime 的条数），首页「服务 / 环境」卡用。 */
+    val runtimes: Int = 0,
 )
 
 /** 工具执行端点：清单里 `endpoint{method,path}` 原样声明，App 不猜。 */
@@ -649,5 +651,9 @@ fun parseSnapshot(root: JSONObject): GuardSnapshot {
     base.put("services", services)
     base.put("servicesOrder", order)
     root.optJSONArray("devices")?.let { base.put("devices", it) }
-    return parseStatus(base)
+    var runtimes = 0
+    for (i in 0 until units.length()) {
+        if (units.optJSONObject(i)?.optString("kind") == "runtime") runtimes++
+    }
+    return parseStatus(base).copy(runtimes = runtimes)
 }
