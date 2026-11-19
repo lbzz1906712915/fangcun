@@ -2,7 +2,7 @@
 set -euo pipefail
 
 APK="${1:-$(cd "$(dirname "$0")" && pwd)/app/build/outputs/apk/debug/app-debug.apk}"
-ADB="${ADB:-/opt/homebrew/bin/adb}"
+ADB="${ADB:-$HOME/AI/assets/runtime/android-sdk/15641748/platform-tools/adb}"
 PACKAGE="com.lbzz.servicemanager"
 
 if [[ ! -f "$APK" ]]; then

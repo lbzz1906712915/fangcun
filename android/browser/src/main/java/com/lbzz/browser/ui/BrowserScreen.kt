@@ -43,7 +43,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -106,6 +105,8 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -127,6 +128,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.lbzz.guard.components.FathomBreakpoint
 import com.lbzz.guard.components.FathomButton
 import com.lbzz.guard.components.FathomButtonSize
@@ -194,6 +198,10 @@ fun BrowserScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
+    val view = LocalView.current
+
+    // 全屏：地址条与系统栏都让开，网页独占整屏；返回键或右上角浮钮退出
+    var immersive by remember { mutableStateOf(false) }
 
     // 书签首页数据
     var bookmarks by remember { mutableStateOf<List<BrowserBookmark>>(emptyList()) }
@@ -247,6 +255,26 @@ fun BrowserScreen(
     var settingsOpen by remember { mutableStateOf(startInSettings) }
 
     val session = remember { BrowserSession(context, BrowserTheme.incognito) }
+
+    // 全屏开关落到系统栏：进入时藏状态栏/导航栏（下滑可临时唤出），退出或离开页面时还回去
+    LaunchedEffect(immersive) {
+        val activity = context.findActivity() ?: return@LaunchedEffect
+        val controller = WindowCompat.getInsetsController(activity.window, view)
+        if (immersive) {
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            val activity = context.findActivity() ?: return@onDispose
+            WindowCompat.getInsetsController(activity.window, view)
+                .show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
 
     // 新建标签后把光标直接送进地址栏：等一帧（这时页面已经切到网页态）再请求焦点
     val addressRequester = remember { FocusRequester() }
@@ -308,6 +336,7 @@ fun BrowserScreen(
     /** 把界面恢复成书签首页的样子（不动 WebView，标签由会话自己收）。 */
     fun backToBookmarks() {
         showingWeb = false
+        immersive = false
         currentUrl = ""
         loading = false
         tapLoading = false
@@ -573,8 +602,9 @@ fun BrowserScreen(
 
     // 返回优先级：先收抽屉，再退设置页，网页里先退历史；退不动就收起网页回书签首页。
     // 标签永远不因为"返回"被关掉——只有抽屉里的 X 和网页自己的 window.close 才关标签。
-    BackHandler(enabled = drawerOpen || settingsOpen || showingWeb || external) {
+    BackHandler(enabled = drawerOpen || settingsOpen || showingWeb || external || immersive) {
         when {
+            immersive -> immersive = false
             drawerOpen -> drawerOpen = false
             settingsOpen -> settingsOpen = false
             // 网页内还有上一级就先退一级（站外进来的也一样：点进去好几层了却直接退出 App 会很意外）
@@ -649,53 +679,62 @@ fun BrowserScreen(
                         Modifier
                             .fillMaxSize()
                             .background(FathomColors.Bg)
-                            .let { if (insetTop) it.statusBarsPadding() else it },
+                            .let { if (insetTop && !immersive) it.statusBarsPadding() else it },
                     ) {
-                        // 地址栏与加载条叠在同一个 Box 里：进度条贴下沿、不占布局高度，
-                        // 加载开始/结束时页面区不再被顶一下（以前它是 Column 里的一行，会推挤内容）。
-                        Box(Modifier.fillMaxWidth()) {
-                            AddressStrip(
-                                value = address,
-                                onValueChange = { address = it },
-                                onFocus = { focus ->
-                                    addressFocused = focus
-                                },
-                                // 读的永远是"此刻"的地址，不是组合时捕获的旧值
-                                onSelectAll = {
-                                    if (address.text.isNotEmpty()) {
-                                        address = address.copy(selection = TextRange(0, address.text.length))
-                                    }
-                                },
-                                onGo = { go(address.text) },
-                                // 手机上把手浮在页面最左，整排从它右边开始；平板侧栏常驻，不用让
-                                startInset = FathomDrawerHandleWidth + FathomSpace.sm,
-                                onAdd = if (currentUrl.isNotEmpty() && !bookmarked) {
-                                    { scope.launch { saveBookmark(null, currentUrl, pageTitle, "已加入书签") } }
-                                } else null,
-                                onReload = {
-                                    loading = true
-                                    session.reload()
-                                },
-                                onNewTab = { openBlankTab() },
-                                compactActions = !wide,
-                                notice = notice,
-                                suggestions = suggestions,
-                                onPickSuggestion = { go(it) },
-                                focusRequester = addressRequester,
-                            )
-                            // 悬浮细线：只画进度本身，没有轨道底色，也不占一行高度。
-                            // 不做淡入：页面几百毫秒就到位时，淡入等于整段动画都被吃掉。
-                            if (loadingShown || tapLoading) {
-                                LinearProgressIndicator(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(3.dp)
-                                        .align(Alignment.BottomCenter),
-                                    color = FathomColors.Accent,
-                                    trackColor = Color.Transparent,
-                                    strokeCap = StrokeCap.Butt,
-                                    gapSize = 0.dp,
+                        // 全屏时不占地址条这一行：整屏都交给网页
+                        if (!immersive) {
+                            // 地址栏与加载条叠在同一个 Box 里：进度条贴下沿、不占布局高度，
+                            // 加载开始/结束时页面区不再被顶一下（以前它是 Column 里的一行，会推挤内容）。
+                            Box(Modifier.fillMaxWidth()) {
+                                AddressStrip(
+                                    value = address,
+                                    onValueChange = { address = it },
+                                    onFocus = { focus ->
+                                        addressFocused = focus
+                                    },
+                                    // 读的永远是"此刻"的地址，不是组合时捕获的旧值
+                                    onSelectAll = {
+                                        if (address.text.isNotEmpty()) {
+                                            address = address.copy(selection = TextRange(0, address.text.length))
+                                        }
+                                    },
+                                    onGo = { go(address.text) },
+                                    // 手机上把手浮在页面最左，整排从它右边开始；平板侧栏常驻，不用让
+                                    startInset = FathomDrawerHandleWidth + FathomSpace.sm,
+                                    onAdd = if (currentUrl.isNotEmpty() && !bookmarked) {
+                                        { scope.launch { saveBookmark(null, currentUrl, pageTitle, "已加入书签") } }
+                                    } else null,
+                                    onReload = {
+                                        loading = true
+                                        session.reload()
+                                    },
+                                    onFullscreen = {
+                                        // 进全屏先把侧栏收掉，免得把手压在网页上
+                                        drawerOpen = false
+                                        focus.clearFocus()
+                                        immersive = true
+                                    },
+                                    onNewTab = { openBlankTab() },
+                                    compactActions = !wide,
+                                    notice = notice,
+                                    suggestions = suggestions,
+                                    onPickSuggestion = { go(it) },
+                                    focusRequester = addressRequester,
                                 )
+                                // 悬浮细线：只画进度本身，没有轨道底色，也不占一行高度。
+                                // 不做淡入：页面几百毫秒就到位时，淡入等于整段动画都被吃掉。
+                                if (loadingShown || tapLoading) {
+                                    LinearProgressIndicator(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(3.dp)
+                                            .align(Alignment.BottomCenter),
+                                        color = FathomColors.Accent,
+                                        trackColor = Color.Transparent,
+                                        strokeCap = StrokeCap.Butt,
+                                        gapSize = 0.dp,
+                                    )
+                                }
                             }
                         }
                         Box(Modifier.fillMaxWidth().weight(1f)) {
@@ -704,6 +743,26 @@ fun BrowserScreen(
                                 factory = { ctx -> session.attachHost(ctx) },
                                 modifier = Modifier.fillMaxSize(),
                             )
+                            // 全屏没有地址条了，右上角留一颗小浮钮专门退出（返回键也认）
+                            if (immersive) {
+                                Box(
+                                    Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(top = 10.dp, end = 12.dp)
+                                        .size(34.dp)
+                                        .clip(RoundedCornerShape(FathomRadius.row))
+                                        .background(FathomColors.PanelDark.copy(alpha = 0.72f))
+                                        .clickable(role = Role.Button) { immersive = false },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Image(
+                                        painter = painterResource(R.drawable.ic_fullscreen_exit),
+                                        contentDescription = "退出全屏",
+                                        colorFilter = ColorFilter.tint(FathomColors.FgSoft),
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -738,6 +797,7 @@ fun BrowserScreen(
                                 startInset = FathomDrawerHandleWidth + FathomSpace.sm,
                                 onAdd = null,
                                 onReload = null,
+                                onFullscreen = null,
                                 onNewTab = { openBlankTab() },
                                 compactActions = !wide,
                                 notice = notice,
@@ -787,7 +847,7 @@ fun BrowserScreen(
         }
 
         // 手机：浮层侧栏，默认收起；入口与平板同一套把手
-        if (!wide) {
+        if (!wide && !immersive) {
             FathomDrawer(
                 visible = drawerOpen,
                 onDismiss = { drawerOpen = false },
@@ -1057,6 +1117,8 @@ private fun AddressStrip(
     startInset: Dp,
     onAdd: (() -> Unit)?,
     onReload: (() -> Unit)?,
+    /** 地址条下拉菜单里的「全屏」：只有网页页给，首页传 null。 */
+    onFullscreen: (() -> Unit)?,
     /** 新建标签：整排最右端那个加号（其余操作都在它左边）。 */
     onNewTab: (() -> Unit)?,
     /**
@@ -1071,9 +1133,10 @@ private fun AddressStrip(
     /** 新建标签后要把光标送进输入框。 */
     focusRequester: FocusRequester,
 ) {
-    // 点进地址栏就全选。但 BasicTextField 在同一次点击里还会把光标挪到点击落点，
-    // 那一步晚于 onFocusChanged，只写一次会被当场折成一根光标——所以进焦点后先选一次，
-    // 等一小会儿再补一次（这时点击自己的定位已经落地）。只补一次，之后手动点光标照常。
+    // 点进地址栏就全选，之后再点就取消全选、光标落到点击处（2026-11-19 用户定）。
+    // 首次点击时 BasicTextField 自己的定位晚于 onFocusChanged，只写一次会被当场折成一根光标，
+    // 所以进焦点后先选一次，等一小会儿再补一次（这时点击自己的定位已经落地）。
+    // 已聚焦状态下的点击不进这里，不拦也不重选。
     var fieldFocused by remember { mutableStateOf(false) }
     LaunchedEffect(fieldFocused) {
         if (!fieldFocused) return@LaunchedEffect
@@ -1083,7 +1146,7 @@ private fun AddressStrip(
         onSelectAll()
     }
     // 手机档的「操作盒子」：向下箭头管开合，展开的按钮落在地址条下面（平板走平铺，不用这个）
-    val hasActions = onAdd != null || onReload != null
+    val hasActions = onAdd != null || onReload != null || onFullscreen != null
     var actionsOpen by remember { mutableStateOf(false) }
     // 输入时候选一出来就收起盒子，免得两块浮层上下叠着
     LaunchedEffect(suggestions.isNotEmpty()) {
@@ -1136,11 +1199,17 @@ private fun AddressStrip(
                             .height(AddressFieldHeight)
                             .clip(RoundedCornerShape(FathomRadius.row))
                             .background(FathomColors.PanelDark)
-                            // 输入框只认自己那段文字：点框里没字的空白处也该进焦点（并全选）
+                            // 输入框只认自己那段文字：点框里没字的空白处也该进焦点（并全选）。
+                            // 只在没聚焦时补一次聚焦，且不消费手势——已聚焦后的点击一律交给输入框
+                            // 自己处理：取消全选、光标落到点击处（2026-11-19 用户定）。
                             .pointerInput(Unit) {
-                                detectTapGestures {
-                                    focusRequester.requestFocus()
-                                    onSelectAll()
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        if (event.type == PointerEventType.Press && !fieldFocused) {
+                                            focusRequester.requestFocus()
+                                        }
+                                    }
                                 }
                             }
                             .padding(horizontal = FathomSpace.md),
@@ -1180,6 +1249,14 @@ private fun AddressStrip(
                                     FathomPopupAction(R.drawable.ic_refresh, "刷新") {
                                         actionsOpen = false
                                         onReload()
+                                    },
+                                )
+                            }
+                            if (onFullscreen != null) {
+                                add(
+                                    FathomPopupAction(R.drawable.ic_fullscreen, "全屏") {
+                                        actionsOpen = false
+                                        onFullscreen()
                                     },
                                 )
                             }

@@ -31,8 +31,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lbzz.componentlibrary.R
 import com.lbzz.guard.components.FathomBreakpoint
+import com.lbzz.guard.components.FathomButton
 import com.lbzz.guard.components.FathomButtonShape
 import com.lbzz.guard.components.FathomButtonSize
+import com.lbzz.guard.components.FathomButtonTone
 import com.lbzz.guard.components.FathomCard
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.fathomOverflowFade
@@ -129,6 +131,8 @@ internal fun MemoryScreen(
     onMenu: () -> Unit,
     onOpen: (MemoryEntry) -> Unit,
     modifier: Modifier = Modifier,
+    /** 进「梦境」：它是记忆的二级页，入口只在这里给，不占侧栏一格。 */
+    onOpenDreams: (() -> Unit)? = null,
 ) {
     val compact = LocalConfiguration.current.screenWidthDp.dp < FathomBreakpoint.tablet
     var catalog by remember { mutableStateOf<MemoryCatalog?>(null) }
@@ -164,6 +168,16 @@ internal fun MemoryScreen(
                 title = "记忆",
                 onMenu = onMenu,
                 actions = {
+                    // 梦境是记忆的二级页：入口就摆在这一行，侧边栏不占一格
+                    if (onOpenDreams != null) {
+                        FathomButton(
+                            text = "梦境",
+                            onClick = onOpenDreams,
+                            tone = FathomButtonTone.Ghost,
+                            size = FathomButtonSize.Small,
+                            shape = FathomButtonShape.Square,
+                        )
+                    }
                     // 平板上分类栏常驻，页头不再给入口；手机走右上角抽屉
                     if (compact && sections.isNotEmpty()) {
                         FathomIconButton(

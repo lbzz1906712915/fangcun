@@ -142,7 +142,7 @@ private fun GuardScreenHost(route: Route, onBack: () -> Unit) {
         route.id == "pomodoro" -> PomodoroScreen(onBack = onBack)
         route.id == "script_audio" -> ScriptAudioScreen(onBack = onBack)
         route.id == "settings" -> SettingsScreen(onBack = onBack)
-        // 环境管理（运行时版本/通道/回滚）：工具主页宫格 client=env 进来的页面
+        // 环境（运行时版本查看与检查，只读）：首页「服务 / 环境」卡右半进来
         route.id == "env" -> EnvScreen(onBack = onBack)
 
         // ---- 带参数页面 ----

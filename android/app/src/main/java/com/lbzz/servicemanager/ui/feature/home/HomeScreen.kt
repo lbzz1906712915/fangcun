@@ -124,7 +124,7 @@ import kotlin.coroutines.resume
  * 首页（Compose 版，对应旧 page_services）。
  *
  * 形态：设备（Mac 指标，常驻不折叠）→ 2×2 汇总卡（文件/定时任务/服务/环境）→ 模型/余额组，
- * 末尾是清单驱动的常用工具宫格。服务清单与环境管理都是点汇总卡进子页面。
+ * 末尾是清单驱动的常用工具宫格。服务清单与环境都是点汇总卡进子页面。
  * 卡片顺序存端上偏好（home_order），长按进编辑态可拖动换序。
  *
  * 数据全部来自守护：/api/v1/snapshot（资产面一次取全）、/api/v1/tools、/api/v1/models、
@@ -395,7 +395,7 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
                 statusError = statusError,
                 onOpenTool = idleOn { nav.push(Route(it.id, it.name)) },
                 onServices = idle { nav.push(Route("services", "服务")) },
-                onEnv = idle { nav.push(Route("env", "环境管理")) },
+                onEnv = idle { nav.push(Route("env", "环境")) },
             )
             "model_balance_group" -> ModelBalanceCard(
                 catalog = catalog,
@@ -620,7 +620,7 @@ private fun fmtUptime(seconds: Double?): String {
  *
  * 每格只留「名字 + 数字 + 一句说明」：文件与定时任务的数字由 /api/v1/tools 的 core 条目现算，
  * 服务是 running/总数、环境是运行时个数（同一份 snapshot）。整格可点：
- * 文件/定时任务进各自页面，服务进服务清单页，环境进环境管理页。
+ * 文件/定时任务进各自页面，服务进服务清单页，环境进环境页。
  */
 @Composable
 private fun QuickDockCard(

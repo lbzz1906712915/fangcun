@@ -180,7 +180,16 @@ fun ScheduleScreen(
         modifier = modifier,
         insetTop = insetTop,
         refreshing = refreshing,
-        onRefresh = { refreshing = true; scope.launch { load() } },
+        onRefresh = {
+            refreshing = true
+            scope.launch {
+                try {
+                    load()
+                } finally {
+                    refreshing = false
+                }
+            }
+        },
     ) {
         Box(Modifier.fillMaxSize()) {
             val list = tasks
@@ -278,6 +287,8 @@ private data class ScheduleTask(
     val time: String,
     val timeEditable: Boolean,
     val scheduleLabel: String,
+    /** 巡检类任务的周期（秒）；每日点分任务为 null。 */
+    val intervalSeconds: Long?,
     val nextRunAt: Long?,
     val lastRunAt: Long,
     val lastOk: Boolean,
@@ -311,6 +322,7 @@ private fun JSONObject.toTask(): ScheduleTask {
         time = optString("time", "--:--"),
         timeEditable = optBoolean("timeEditable"),
         scheduleLabel = optString("scheduleLabel"),
+        intervalSeconds = if (isNull("everySeconds")) null else optLong("everySeconds"),
         nextRunAt = if (isNull("nextRunAt")) null else optLong("nextRunAt"),
         lastRunAt = if (isNull("lastRunAt")) 0L else optLong("lastRunAt"),
         lastOk = optBoolean("lastOk"),
@@ -322,6 +334,21 @@ private fun nextCaption(task: ScheduleTask): String = when {
     !task.enabled -> "已停用"
     task.nextRunAt == null -> task.scheduleLabel.ifBlank { "排班未知" }
     else -> "下次 ${fmtTs(task.nextRunAt)}"
+}
+
+/**
+ * 卡片左侧的大字：每日点分任务写时刻（03:40），巡检任务写周期（每 1.5 小时）。
+ * 巡检类没有「每天几点」这回事，写时刻会让人误以为它每天只跑一次。
+ */
+private fun cycleText(task: ScheduleTask): String {
+    val sec = task.intervalSeconds ?: return task.time
+    val hours = sec / 3600.0
+    return when {
+        sec % 1800 == 0L && hours % 1.0 == 0.0 -> "每 ${hours.toInt()} 小时"
+        sec % 1800 == 0L -> "每 ${hours} 小时"
+        sec % 60 == 0L -> "每 ${sec / 60} 分钟"
+        else -> "每 $sec 秒"
+    }
 }
 
 private fun parseScheduleDetail(o: JSONObject): ScheduleDetail {
@@ -442,7 +469,7 @@ private fun ScheduleCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = task.time,
+                    text = cycleText(task),
                     style = MaterialTheme.typography.titleMedium.copy(fontFamily = FathomFonts.Mono),
                     color = if (task.enabled) FathomColors.White else FathomColors.White.copy(alpha = 0.45f),
                     maxLines = 1,

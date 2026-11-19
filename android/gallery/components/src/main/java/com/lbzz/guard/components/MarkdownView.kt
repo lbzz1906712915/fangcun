@@ -51,7 +51,7 @@ import androidx.compose.ui.unit.sp
  * 精简 Markdown 渲染（Compose 侧唯一入口）。
  *
  * 只支持文档页真用到的语法：标题 / 段落 / 列表 / 引用 / 代码块 / 表格，行内 `**粗体**`、`` `代码` ``、
- * `[文字](链接)`，以及裸写的十六进制 `#83C9F4`（配色表要直接看见颜色，不是读一串编码）。链接染色；宿主传了 [onLink] 就能点（聊天页与阅读页传法见各自调用处），
+ * `[文字](链接)`、裸写的 `https://…` / `file:///…` / `~/…`，以及裸写的十六进制 `#83C9F4`（配色表要直接看见颜色，不是读一串编码）。链接染色；宿主传了 [onLink] 就能点（聊天页与阅读页传法见各自调用处），
  * 不传则只显示文字——渲染器不认识"文件在哪里"，落点归宿主。
  * 不做通用解析器：需要新语法先看文档里有没有，没有就改文档，别让渲染器长成第二个 Markwon。
  */
@@ -542,7 +542,7 @@ private fun parseMarkdown(src: String): List<MdBlock> {
 private fun splitRow(line: String): List<String> =
     line.trim().removePrefix("|").removeSuffix("|").split("|").map { it.trim() }
 
-/** 行内语法：`**粗体**`、`` `代码` ``、`[文字](链接)`、裸 `#RRGGBB` 色块；链接的区间记下来给点击用。 */
+/** 行内语法：`**粗体**`、`` `代码` ``、`[文字](链接)`、裸写的网址/路径、裸 `#RRGGBB` 色块；链接的区间记下来给点击用。 */
 private fun inlineMarkdown(text: String): MdInline {
     val links = ArrayList<MdLink>(2)
     val swatches = ArrayList<String>(2)
@@ -568,13 +568,22 @@ private fun inlineMarkdown(text: String): MdInline {
                         withStyle(SpanStyle(fontFamily = FathomFonts.Mono, color = FathomColors.AccentHi)) {
                             append(code)
                         }
-                        // 反引号里的绝对路径也当链接：回答里常把产物写成 `~/AI/output/x.md`，
+                        // 反引号里的绝对路径/网址也当链接：回答里常把产物写成 `~/AI/output/x.md`，
                         // 用户点它就是"打开这份文件"，和 Markdown 链接同一个落点。
-                        if (looksLikePath(code)) {
+                        if (looksLikeLink(code)) {
                             links.add(MdLink(code, start, start + code.length))
                         }
                         i = end + 1
                     } else { append(text[i]); i++ }
+                }
+
+                bareTargetAt(text, i) != null -> {
+                    // 裸写的链接（https://… / file:///… / ~/… / /Users/…）：没有 Markdown 语法也要能点
+                    val target = bareTargetAt(text, i)!!
+                    val start = length
+                    withStyle(SpanStyle(color = FathomColors.Accent)) { append(target) }
+                    links.add(MdLink(target, start, start + target.length))
+                    i += target.length
                 }
 
                 swatchHexAt(text, i) != null -> {
@@ -637,4 +646,29 @@ private fun looksLikePath(code: String): Boolean {
     if (code.startsWith("/v1/") || code.startsWith("/api/")) return false
     if ('?' in code || '#' in code) return false
     return code.startsWith("/") || code.startsWith("~/")
+}
+
+/** 反引号里整段就是链接（网址或绝对路径）时也算可点。 */
+private fun looksLikeLink(code: String): Boolean {
+    if (code.length !in 3..300) return false
+    if (code.any { it.isWhitespace() }) return false
+    return bareTargetAt(code, 0) == code || looksLikePath(code)
+}
+
+/**
+ * 正文里没有 Markdown 语法的链接：`https://…`、`file:///…`、`~/AI/…`、`/Users/…`。
+ *
+ * 只在词首认（前面是空白或左括号），遇到空白或右引号/句读就截断，末尾的句点冒号不算网址。
+ * 回答里大量链接是裸写的；不补这一条，用户点了只会看到"没反应"（2026-11-19 报聊天页链接不可点）。
+ */
+private fun bareTargetAt(text: String, i: Int): String? {
+    if (text[i] !in "hf~/") return null
+    val head = text.startsWith("http://", i, true) || text.startsWith("https://", i, true) ||
+        text.startsWith("file://", i, true) || text.startsWith("~/", i) || text.startsWith("/Users/", i)
+    if (!head) return null
+    if (i > 0 && !text[i - 1].isWhitespace() && text[i - 1] !in "([<{（「【'\"*>_|") return null
+    var end = i
+    while (end < text.length && !text[end].isWhitespace() && text[end] !in ")]}）>」】,，。；;！!？?\"'") end++
+    while (end > i && text[end - 1] in ".,:：") end--
+    return if (end - i > 6) text.substring(i, end) else null
 }

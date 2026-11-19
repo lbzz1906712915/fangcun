@@ -151,7 +151,16 @@ fun TunnelScreen(
         modifier = modifier,
         insetTop = insetTop,
         refreshing = refreshing,
-        onRefresh = { refreshing = true; scope.launch { load() } },
+        onRefresh = {
+            refreshing = true
+            scope.launch {
+                try {
+                    load()
+                } finally {
+                    refreshing = false
+                }
+            }
+        },
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             // 平板通道卡横向铺开、手机单列：与旧 applyCardFlow(list, 300, 3) 同一判定

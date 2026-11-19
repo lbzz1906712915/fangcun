@@ -94,6 +94,36 @@ object DocsApi {
     suspend fun memoryDoc(file: String): String =
         json("/api/v1/memory?kind=doc&file=${Uri.encode(file)}").optString("content")
 
+    /** 「梦境」页清单（`/api/v1/dreams`）：按日期倒序，每条带一行摘要与当天指标。 */
+    suspend fun dreamsIndex(limit: Int = 60): JSONObject = json("/api/v1/dreams?limit=$limit")
+
+    /**
+     * 某一天的梦境报告正文（`/api/v1/dreams/{date}`）；同样只读。
+     *
+     * 取 body 不取 markdown：frontmatter 是指标，页头已经单独摆过一行，
+     * 塞进正文只会渲染成一串 `key: value` 和两条横线。
+     */
+    suspend fun dreamDoc(date: String): String =
+        json("/api/v1/dreams/${Uri.encode(date)}").optString("body")
+
+    /**
+     * 梦境整篇页头的那一行：当天指标（处理会话、晋升、合并、归档、待裁决、健康分）。
+     * 与列表页同一套数，不另编口径；全为 0 时返回 null，页头不占位。
+     */
+    suspend fun dreamDocMeta(date: String): String? {
+        val root = json("/api/v1/dreams/${Uri.encode(date)}")
+        val metrics = root.optJSONObject("metrics") ?: return null
+        val parts = listOfNotNull(
+            metrics.optInt("sessions").takeIf { it > 0 }?.let { "处理 $it 条会话" },
+            metrics.optInt("promoted").takeIf { it > 0 }?.let { "晋升 $it" },
+            metrics.optInt("merged").takeIf { it > 0 }?.let { "合并 $it" },
+            metrics.optInt("archived").takeIf { it > 0 }?.let { "归档 $it" },
+            metrics.optInt("disputed").takeIf { it > 0 }?.let { "待裁决 $it" },
+            metrics.optInt("health").takeIf { it > 0 }?.let { "健康 $it" },
+        )
+        return parts.joinToString(" · ").takeIf { it.isNotBlank() }
+    }
+
     private fun bases(): List<String> = configured?.let { listOf(it) } ?: fallbackBases
 
     /** 取 JSON 并在 IO 线程解析；失败抛异常，调用方按"如实文案"展示。 */

@@ -18,9 +18,9 @@ APK="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
 REQUESTED_SERIAL=""
 INSTALL=1
 
-ADB="${ADB:-/opt/homebrew/bin/adb}"
-JAVA_HOME="${JAVA_HOME:-/opt/homebrew/opt/temurin-17.jdk/Contents/Home}"
-ANDROID_HOME="${ANDROID_HOME:-/opt/homebrew/share/android-commandlinetools}"
+ADB="${ADB:-$HOME/AI/assets/runtime/android-sdk/15641748/platform-tools/adb}"
+JAVA_HOME="${JAVA_HOME:-$HOME/AI/assets/runtime/jdk/temurin-17.0.21+9/Contents/Home}"
+ANDROID_HOME="${ANDROID_HOME:-$HOME/AI/assets/runtime/android-sdk/15641748}"
 
 usage() {
   cat <<'EOF'

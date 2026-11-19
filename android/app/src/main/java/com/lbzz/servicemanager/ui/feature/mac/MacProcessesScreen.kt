@@ -90,7 +90,16 @@ fun MacProcessesScreen(
         modifier = modifier,
         insetTop = insetTop,
         refreshing = refreshing,
-        onRefresh = { refreshing = true; scope.launch { load() } },
+        onRefresh = {
+            refreshing = true
+            scope.launch {
+                try {
+                    load()
+                } finally {
+                    refreshing = false
+                }
+            }
+        },
         subHeader = {
             SubPageStrip {
                 FathomButton(
