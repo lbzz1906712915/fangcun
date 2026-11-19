@@ -136,6 +136,7 @@ fun EnvScreen(
                 val out = postAction(pending.unit.id, "update", body.toString(), 300_000)
                 val to = out.optString("to").ifBlank { pending.target ?: "" }
                 notice.show(if (to.isNotBlank()) "已切到 $to" else out.optString("message").ifBlank { "已更新" })
+                checks.remove(pending.unit.id)
                 load()
             } catch (e: Exception) {
                 notice.show(e.message ?: "更新失败")
@@ -153,6 +154,7 @@ fun EnvScreen(
                 val out = postAction(unit.id, "rollback", null, 120_000)
                 val to = out.optString("to").ifBlank { unit.rollbackTo.orEmpty() }
                 notice.show(if (to.isNotBlank()) "已回滚到 $to" else "已回滚")
+                checks.remove(unit.id)
                 load()
             } catch (e: Exception) {
                 notice.show(e.message ?: "回滚失败")
@@ -169,6 +171,7 @@ fun EnvScreen(
             try {
                 postAction(unit.id, "channel", JSONObject().put("channel", channel).toString(), 15_000)
                 notice.show("${unit.label} 通道改为${channelLabel(channel)}")
+                checks.remove(unit.id)
                 load()
             } catch (e: Exception) {
                 notice.show(e.message ?: "切换通道失败")
@@ -379,13 +382,16 @@ private fun RuntimeCard(
                     tone = FathomButtonTone.Ghost,
                     enabled = !busy && unit.missing == null,
                 )
-                FathomButton(
-                    text = "更新",
-                    onClick = onUpdate,
-                    size = FathomButtonSize.Small,
-                    tone = FathomButtonTone.Secondary,
-                    enabled = !busy && unit.missing == null,
-                )
+                val canUpdate = check?.updateAvailable == true && check.latest != null
+                if (canUpdate) {
+                    FathomButton(
+                        text = "更新",
+                        onClick = onUpdate,
+                        size = FathomButtonSize.Small,
+                        tone = FathomButtonTone.Secondary,
+                        enabled = !busy,
+                    )
+                }
                 if (unit.rollbackTo != null) {
                     FathomButton(
                         text = "回滚",
