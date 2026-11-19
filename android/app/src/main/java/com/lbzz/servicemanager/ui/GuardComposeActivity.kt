@@ -28,6 +28,7 @@ import com.lbzz.servicemanager.ui.shell.GuardApp
 import com.lbzz.servicemanager.ui.shell.GuardLaunch
 import com.lbzz.servicemanager.ui.shell.GuardSettings
 import com.lbzz.servicemanager.ui.shell.LinkDownload
+import com.lbzz.servicemanager.ui.shell.ForceUpdateGate
 import com.lbzz.servicemanager.update.UpdateCenter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -87,7 +88,8 @@ class GuardComposeActivity : ComponentActivity() {
         setContent {
             FathomTheme {
                 Box(Modifier.fillMaxSize().background(FathomColors.Bg)) {
-                    GuardApp()
+                    // 启动先过强更闸门：低于守护要求的最低版本就整屏拦住，只有下载安装一条路。
+                    ForceUpdateGate { GuardApp() }
                 }
             }
         }

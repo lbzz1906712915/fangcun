@@ -29,6 +29,8 @@ data class UpdateItem(
     val url: String,
     val size: Long,
     val sha256: String,
+    /** 最低可用版本：低于它的 App 启动就被拦下（缺失时按 [versionCode] 算，旧清单也能拦）。 */
+    val minVersionCode: Long = 0,
 )
 
 /** 检查更新的一趟状态机。设置页直接读 [UpdateCenter.state] 渲染，不自己维护第二份。 */
@@ -116,6 +118,21 @@ object UpdateCenter {
         }
     }
 
+    /**
+     * 启动页强更判定：null = 可以继续用；非空 = 本机版本低于守护给出的最低可用版本。
+     *
+     * 只认守护明确写下的下限：连不上、清单读不到、没有本项目一律放行——断网时把 App
+     * 锁死在启动页是最糟的结果。会阻塞网络，调用方必须在 IO 线程执行。
+     */
+    fun requiredUpdate(context: Context): UpdateItem? {
+        val app = context.applicationContext
+        val base = ControlLink.base(app) ?: return null
+        val item = runCatching { fetchItem(app, base, app.packageName) }.getOrNull() ?: return null
+        val (code, _) = installed(app)
+        val floor = if (item.minVersionCode > 0) item.minVersionCode else item.versionCode
+        return if (code < floor) item else null
+    }
+
     private fun fetchItem(context: Context, base: String, packageName: String): UpdateItem? {
         val conn = (URL("$base/dl/versions.json").openConnection() as HttpURLConnection).apply {
             connectTimeout = 4000
@@ -135,6 +152,7 @@ object UpdateCenter {
                     url = if (rawUrl.startsWith("http")) rawUrl else base + rawUrl,
                     size = o.optLong("size"),
                     sha256 = o.optString("sha256"),
+                    minVersionCode = o.optLong("minVersionCode", o.optLong("versionCode")),
                 )
             }
             return null

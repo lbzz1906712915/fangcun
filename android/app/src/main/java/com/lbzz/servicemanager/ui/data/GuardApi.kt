@@ -608,3 +608,44 @@ fun parseTunnel(root: JSONObject): TunnelUsage = TunnelUsage(
     limitGb = root.optDouble("limitGb", 0.0),
     message = root.optString("message"),
 )
+
+/**
+ * 资产面快照（GET /api/v1/snapshot）→ 首页同一种 [GuardSnapshot]。
+ *
+ * 守护 2026-11-19 起把服务/任务/运行时收成同一张单元表：这里只挑 servicesOrder 里的
+ * 服务槽位（纯排班任务不进首页服务卡），单元 detail 本身就是 /status 的整行状态，
+ * 所以解析仍走 [parseStatus]，不另立一套字段口径。
+ */
+fun parseSnapshot(root: JSONObject): GuardSnapshot {
+    val units = root.optJSONArray("units") ?: JSONArray()
+    val byId = HashMap<String, JSONObject>()
+    for (i in 0 until units.length()) {
+        val u = units.optJSONObject(i) ?: continue
+        val id = u.optString("id")
+        if (id.isNotBlank()) byId[id] = u
+    }
+    val services = JSONObject()
+    val order = JSONArray()
+    val rawOrder = root.optJSONArray("servicesOrder") ?: JSONArray()
+    for (i in 0 until rawOrder.length()) {
+        val id = rawOrder.optString(i)
+        val unit = byId[id] ?: continue
+        val row = unit.optJSONObject("detail")?.let { JSONObject(it.toString()) } ?: JSONObject()
+        row.put("id", id)
+        row.put("name", unit.optString("name"))
+        if (row.optInt("port") == 0) row.put("port", unit.optInt("port"))
+        row.put("running", unit.optString("status") != "stopped" &&
+            unit.optString("status") != "disabled")
+        row.put("healthy", unit.optBoolean("healthy"))
+        unit.optString("taskId").takeIf { it.isNotBlank() }?.let { row.put("taskId", it) }
+        services.put(id, row)
+        order.put(id)
+    }
+    val base = JSONObject()
+    base.put("version", root.optString("version"))
+    if (root.has("autoRelaunch")) base.put("autoRelaunch", root.optBoolean("autoRelaunch"))
+    base.put("services", services)
+    base.put("servicesOrder", order)
+    root.optJSONArray("devices")?.let { base.put("devices", it) }
+    return parseStatus(base)
+}

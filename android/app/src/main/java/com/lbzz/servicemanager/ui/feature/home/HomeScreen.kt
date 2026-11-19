@@ -1,10 +1,6 @@
 package com.lbzz.servicemanager.ui.feature.home
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
-import android.provider.Settings
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -66,12 +62,14 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -105,14 +103,13 @@ import com.lbzz.guard.components.FathomIconButton
 import com.lbzz.servicemanager.QuotaDirect
 import com.lbzz.servicemanager.R
 import com.lbzz.servicemanager.ui.data.GuardApi
-import com.lbzz.servicemanager.ui.data.GuardDevice
 import com.lbzz.servicemanager.ui.data.GuardService
 import com.lbzz.servicemanager.ui.data.GuardSnapshot
 import com.lbzz.servicemanager.ui.data.GuardTool
 import com.lbzz.servicemanager.ui.data.ModelCatalog
 import com.lbzz.servicemanager.ui.data.TunnelUsage
 import com.lbzz.servicemanager.ui.data.parseModels
-import com.lbzz.servicemanager.ui.data.parseStatus
+import com.lbzz.servicemanager.ui.data.parseSnapshot
 import com.lbzz.servicemanager.ui.data.parseTools
 import com.lbzz.servicemanager.ui.data.parseTunnel
 import com.lbzz.servicemanager.ui.shell.LocalGuardNav
@@ -128,10 +125,10 @@ import kotlin.coroutines.resume
 /**
  * 首页（Compose 版，对应旧 page_services）。
  *
- * 形态与旧首页一致：设备（Mac 指标 + 平板/手机）→ 工具坞（核心功能）→ 模型/余额组 → 服务整体，
+ * 形态与旧首页一致：设备（Mac 指标）→ 工具坞（核心功能）→ 模型/余额组 → 服务整体，
  * 末尾是清单驱动的常用工具宫格。卡片顺序存端上偏好（home_order），长按进编辑态可拖动换序。
  *
- * 数据全部来自守护：/status、/api/v1/tools、/api/v1/models、/api/v1/tunnel/overview、
+ * 数据全部来自守护：/api/v1/snapshot（资产面一次取全）、/api/v1/tools、/api/v1/models、/api/v1/tunnel/overview、
  * /api/v1/providers/credentials。读不到就如实写"读取中/读取失败：原因"，不拿假数据占位。
  */
 
@@ -244,7 +241,7 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
     var wasCovered by remember { mutableStateOf(false) }
 
     suspend fun loadStatus() {
-        runCatching { withContext(Dispatchers.IO) { parseStatus(GuardApi.json("/status")) } }
+        runCatching { withContext(Dispatchers.IO) { parseSnapshot(GuardApi.json("/api/v1/snapshot")) } }
             .onSuccess { snapshot = it; statusError = null }
             .onFailure {
                 statusError = it.message ?: "读取失败"
@@ -374,7 +371,7 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
         }
     }
 
-    // 服务卡展开的那一刻才去拿隧道用量（收起/展开的布尔变化才触发，设备卡开关不会连带重取）
+    // 服务卡展开的那一刻才去拿隧道用量（收起/展开的布尔变化才触发，设备卡折叠不会连带重取）
     LaunchedEffect("service_list" in collapsed) {
         if ("service_list" !in collapsed && loadedOnce) loadTunnel()
     }
@@ -399,45 +396,6 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
 
     fun openLogs(id: String, name: String, port: Int, running: Boolean) {
         nav.push(Route("logs:$id", "$name 日志", extra = "$id|$name|$port|$running"))
-    }
-
-    fun openWirelessSettings() {
-        runCatching {
-            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("sa", "无线"))
-        }
-        val search = Intent(Intent.ACTION_SEARCH)
-            .setClassName("com.android.settings", "com.android.settings.Settings")
-        if (runCatching { context.startActivity(search); true }.getOrDefault(false)) {
-            notice.show("在搜索框粘贴「无线」，第一条就是无线调试（已复制到剪贴板）")
-            return
-        }
-        val dev = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
-        if (runCatching { context.startActivity(dev); true }.getOrDefault(false)) return
-        runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }
-    }
-
-    fun setDeviceBusy(device: GuardDevice, checked: Boolean) {
-        scope.launch {
-            runCatching {
-                GuardApi.json(
-                    "/v1/android/busy",
-                    "POST",
-                    JSONObject().put("deviceSerial", device.key).put("busy", !checked).toString(),
-                )
-            }.onSuccess { loadStatus() }
-                .onFailure { notice.show("切换失败：${it.message ?: "无响应"}", isError = true) }
-        }
-    }
-
-    fun reconnect(device: GuardDevice) {
-        notice.show("正在尝试重连 ${device.name}…")
-        scope.launch {
-            runCatching {
-                GuardApi.json("/v1/android/reconnect", "POST", JSONObject().put("force", true).toString(), 120_000)
-            }.onSuccess { loadStatus() }
-                .onFailure { notice.show("${device.name} 重连失败：${it.message}（也可能无线调试确实没开）", isError = true) }
-        }
     }
 
     fun toggleService(service: GuardService, want: Boolean) {
@@ -498,9 +456,6 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
                     collapsed = if ("device_section" in collapsed) collapsed - "device_section" else collapsed + "device_section"
                 },
                 onOpenMac = idle { nav.push(Route("mac_processes", "Mac 进程")) },
-                onBusy = idleOn2(::setDeviceBusy),
-                onReconnect = idleOn(::reconnect),
-                onWirelessSettings = idle(::openWirelessSettings),
             )
             "core_tools_dock" -> CoreDockCard(
                 tools = tools,
@@ -610,7 +565,7 @@ private fun HomeHeader(editing: Boolean, onDone: () -> Unit) {
     }
 }
 
-/** 设备整体：Mac 指标 3×2 + 平板/手机行，一张卡里（旧 mac_card 与 device_group 合并）。 */
+/** 设备整体：只有 Mac 指标 3×2（旧 mac_card 与 device_group 合并）。 */
 @Composable
 private fun DeviceSectionCard(
     snapshot: GuardSnapshot?,
@@ -618,13 +573,8 @@ private fun DeviceSectionCard(
     collapsed: Boolean,
     onToggle: () -> Unit,
     onOpenMac: () -> Unit,
-    onBusy: (GuardDevice, Boolean) -> Unit,
-    onReconnect: (GuardDevice) -> Unit,
-    onWirelessSettings: () -> Unit,
 ) {
-    val devices = snapshot?.devices
-    val mac = devices?.firstOrNull { it.key == "mac" }
-    val rows = devices?.filter { it.key != "mac" }.orEmpty()
+    val mac = snapshot?.devices?.firstOrNull { it.key == "mac" }
     FathomCard(Modifier.fathomResize()) {
         Row(
             Modifier
@@ -639,8 +589,6 @@ private fun DeviceSectionCard(
                 color = FathomColors.White,
                 modifier = Modifier.weight(1f),
             )
-            Text(deviceSummary(devices), style = MaterialTheme.typography.labelSmall, color = FathomColors.MutedDim)
-            Spacer(Modifier.width(6.dp))
             Text(
                 if (collapsed) "展开" else "收起",
                 style = MaterialTheme.typography.labelSmall,
@@ -680,24 +628,14 @@ private fun DeviceSectionCard(
                         text = fmtUptime(mac?.metrics?.uptimeSeconds),
                     )
                 }
-                if (rows.isNotEmpty()) {
-                    rows.forEachIndexed { index, device ->
-                        if (index > 0) FathomDivider(Modifier.padding(top = 4.dp))
-                        DeviceRow(
-                            device = device,
-                            onBusy = onBusy,
-                            onReconnect = onReconnect,
-                            onWirelessSettings = onWirelessSettings,
-                        )
-                    }
-                } else if (snapshot == null && error == null) {
+                if (snapshot == null && error == null) {
                     LoadingHint(
                         "正在读取设备…",
                         Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
                     )
-                } else {
+                } else if (error != null) {
                     Text(
-                        if (error != null) "设备读取失败：$error" else "没有设备",
+                        "设备读取失败：$error",
                         style = MaterialTheme.typography.labelSmall,
                         color = FathomColors.MutedDim,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
@@ -720,13 +658,27 @@ private fun MetricBox(
     /** 值文本：默认按 value+unit 拼；非百分比的指标自己折算后传进来。 */
     text: String = fmtMetric(value, unit),
 ) {
+    // 六格必须等高：汉字回退字体的行盒比数字高（「8天1时」那格会高出约 2dp），
+    // 行高按本机字体实测的最大行盒定死，不跟着每格内容走。
+    val measurer = rememberTextMeasurer()
+    val labelStyle = MaterialTheme.typography.labelSmall
+    val valueStyle = MaterialTheme.typography.titleMedium
+    val density = LocalDensity.current
+    val rowHeight = remember(measurer, density, labelStyle, valueStyle) {
+        with(density) {
+            listOf(
+                measurer.measure("天", labelStyle, maxLines = 1).size.height,
+                measurer.measure("天", valueStyle, maxLines = 1).size.height,
+            ).max().toDp()
+        }
+    }
     Column(
         modifier
             .clip(RoundedCornerShape(FathomRadius.row))
             .background(FathomColors.CardInner)
             .padding(9.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.height(rowHeight), verticalAlignment = Alignment.CenterVertically) {
             Image(
                 painter = painterResource(icon),
                 contentDescription = null,
@@ -764,77 +716,6 @@ private fun fmtUptime(seconds: Double?): String {
         hours < 24 -> "${hours}小时"
         hours % 24 == 0L -> "${hours / 24}天"
         else -> "${hours / 24}天${hours % 24}时"
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun DeviceRow(
-    device: GuardDevice,
-    onBusy: (GuardDevice, Boolean) -> Unit,
-    onReconnect: (GuardDevice) -> Unit,
-    onWirelessSettings: () -> Unit,
-) {
-    val detail = listOf(device.statusText, device.hint)
-        .filter { it.isNotBlank() }
-        .joinToString(" · ")
-        .ifBlank { device.serial }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .combinedClickable(
-                onClick = {
-                    when (device.discovered) {
-                        false -> if (device.self) onWirelessSettings() else onReconnect(device)
-                        else -> Unit
-                    }
-                },
-                onLongClick = null,
-            )
-            .padding(horizontal = 6.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Image(
-            painter = painterResource(if (device.key == "phone") R.drawable.ic_phone else R.drawable.ic_tablet),
-            contentDescription = null,
-            modifier = Modifier.size(18.dp),
-            colorFilter = ColorFilter.tint(FathomColors.Muted),
-        )
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    device.name.ifBlank { device.key },
-                    style = MaterialTheme.typography.titleSmall,
-                    color = FathomColors.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (device.self) {
-                    FathomChip("本机", color = FathomColors.Green, background = FathomColors.GreenSoft, modifier = Modifier.padding(start = 6.dp))
-                }
-                if (device.discovered == false) {
-                    FathomChip("未调试", color = FathomColors.Amber, background = FathomColors.AmberSoft, modifier = Modifier.padding(start = 6.dp))
-                }
-            }
-            Text(
-                detail,
-                style = MaterialTheme.typography.labelSmall,
-                color = FathomColors.MutedDim,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Spacer(Modifier.width(8.dp))
-        if (device.discovered == null) {
-            Text("读取中…", style = MaterialTheme.typography.labelSmall, color = FathomColors.MutedDim)
-        } else {
-            FathomToggleSwitch(
-                checked = !device.busy,
-                onCheckedChange = { onBusy(device, it) },
-                enabled = true,
-            )
-        }
     }
 }
 
@@ -1417,16 +1298,6 @@ private fun ToolCard(tool: GuardTool, modifier: Modifier, onClick: () -> Unit) {
             }
         }
     }
-}
-
-/** 设备副标题：非 mac 设备里离线/未出结果的计数。读取中如实写「读取中…」。 */
-private fun deviceSummary(devices: List<GuardDevice>?): String {
-    if (devices == null) return "读取中…"
-    val rows = devices.filter { it.key != "mac" }
-    if (rows.isEmpty()) return "没有设备"
-    if (rows.any { it.discovered == null }) return "读取中…"
-    val offline = rows.count { it.discovered == false }
-    return if (offline == 0) "${rows.size} 台 · 全部在线" else "${rows.size} 台 · $offline 离线"
 }
 
 /** 指标值：整数不带小数点（18%），其余保留一位（25.5°C）；没有数据写「不可用」。 */
