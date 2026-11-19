@@ -33,6 +33,7 @@ import com.lbzz.servicemanager.ui.feature.quota.BalanceScreen
 import com.lbzz.servicemanager.ui.feature.quota.ModelsScreen
 import com.lbzz.servicemanager.ui.feature.reader.ReaderScreen
 import com.lbzz.servicemanager.ui.feature.schedule.ScheduleScreen
+import com.lbzz.servicemanager.ui.feature.settings.EnvScreen
 import com.lbzz.servicemanager.ui.feature.settings.SettingsScreen
 import com.lbzz.servicemanager.ui.feature.tools.ToolFormScreen
 import com.lbzz.servicemanager.ui.feature.tunnel.TunnelScreen
@@ -139,7 +140,12 @@ private fun GuardScreenHost(route: Route, onBack: () -> Unit) {
         route.id == "tunnel" -> TunnelScreen(onBack = onBack)
         route.id == "pomodoro" -> PomodoroScreen(onBack = onBack)
         route.id == "script_audio" -> ScriptAudioScreen(onBack = onBack)
-        route.id == "settings" -> SettingsScreen(onBack = onBack)
+        route.id == "settings" -> SettingsScreen(
+            onBack = onBack,
+            onOpenEnv = { nav.push(Route("env", "环境管理")) },
+        )
+        // 环境管理（运行时版本/通道/回滚）：从设置页进来的一层
+        route.id == "env" -> EnvScreen(onBack = onBack)
 
         // ---- 带参数页面 ----
         // 阅读页不参与嵌套（2026-11-18 用户定）：它是从文件清单点进来的一层，

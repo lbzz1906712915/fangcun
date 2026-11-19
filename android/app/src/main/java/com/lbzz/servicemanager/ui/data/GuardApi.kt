@@ -186,7 +186,9 @@ object GuardApi {
         val stream = if (code in 200..299) c.inputStream else c.errorStream
         val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
         if (code in 200..299) return text
-        throw IllegalStateException("HTTP $code")
+        // 守护把失败原因写在 message 里（如 pinned 通道必须指定版本），别只回一个裸状态码
+        val message = runCatching { JSONObject(text).optString("message") }.getOrDefault("")
+        throw IllegalStateException(if (message.isNotBlank()) message else "HTTP $code")
     }
 
     /** /help 里声明过的接口版本号，用于界面标注"接口自述版本"。 */

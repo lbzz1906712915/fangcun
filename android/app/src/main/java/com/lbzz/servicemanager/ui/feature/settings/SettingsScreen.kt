@@ -64,6 +64,8 @@ fun SettingsScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     insetTop: Boolean = true,
+    /** 打开「环境管理」子页（运行时版本 / 通道 / 回滚），页面内容不塞进设置页。 */
+    onOpenEnv: () -> Unit = {},
 ) {
     val scale = GuardSettings.fontScale
     val theme = GuardSettings.themeMode
@@ -113,6 +115,8 @@ fun SettingsScreen(
                     )
                     AutoCompactRow()
                 }
+                Spacer(Modifier.height(FathomSpace.md))
+                EnvEntryCard(onClick = onOpenEnv)
                 Spacer(Modifier.height(FathomSpace.md))
                 UpdateCard(notice)
                 Spacer(Modifier.height(FathomSpace.xxxl))
@@ -196,6 +200,41 @@ private fun AutoCompactRow() {
 }
 
 /** 浏览器角色判断与「默认浏览器」卡片已移除（2026-11-16 用户定）：设置页不再摆这一项。 */
+
+/**
+ * 环境管理入口：设置页只留一行，点进去是运行时清单子页。
+ *
+ * 不在这里列版本——设置页是偏好页，运行时有十个，摊开会把「显示」与版本卡挤掉。
+ */
+@Composable
+private fun EnvEntryCard(onClick: () -> Unit) {
+    FathomCard(onClick = onClick) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "环境管理",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = FathomColors.White,
+                )
+                Text(
+                    "运行时版本 · 通道 · 回滚",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FathomColors.Muted,
+                )
+            }
+            Text(
+                "›",
+                style = MaterialTheme.typography.titleLarge,
+                color = FathomColors.MutedDim,
+            )
+        }
+    }
+}
 
 /**
  * 「版本 + 检查更新」卡片：只有一行，左边「版本」、右边版本号，整张卡点一下就检查。
