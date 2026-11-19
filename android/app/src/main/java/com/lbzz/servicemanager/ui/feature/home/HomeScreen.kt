@@ -1141,22 +1141,24 @@ private fun EnvServiceStat(
                 maxLines = 1,
             )
         }
-        Text(
-            value,
-            style = MaterialTheme.typography.headlineSmall,
-            color = valueColor,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = FathomSpace.sm),
-        )
-        Text(
-            note,
-            style = MaterialTheme.typography.labelSmall,
-            color = FathomColors.MutedDim,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 2.dp),
-        )
+        Row(
+            Modifier.padding(top = FathomSpace.sm),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            AnimatedNumber(
+                value = value,
+                style = MaterialTheme.typography.headlineSmall,
+                color = valueColor,
+            )
+            Text(
+                note,
+                style = MaterialTheme.typography.labelSmall,
+                color = FathomColors.MutedDim,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 4.dp, bottom = 3.dp),
+            )
+        }
     }
 }
 
