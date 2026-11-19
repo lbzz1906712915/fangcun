@@ -9,8 +9,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -30,7 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
 import com.lbzz.guard.components.FathomBreakpoint
 import com.lbzz.guard.components.FathomButton
 import com.lbzz.guard.components.FathomButtonSize
@@ -53,6 +53,8 @@ import org.json.JSONObject
 
 /**
  * 环境管理：运行时版本的查看、检查、更新、回滚与通道切换。
+ *
+ * 入口在工具主页宫格（`/api/v1/tools` 的 client=env），不占设置页。
  *
  * 口径（2026-11-19 资产面）：
  * - 清单来自 `GET /api/v1/units?kind=runtime`，版本真相在 `assets/runtime/runtime.json`；
@@ -309,8 +311,8 @@ fun EnvScreen(
 }
 
 /**
- * 一张运行时卡：名字与版本、通道胶囊（点了换通道）、来源与回滚点，底部三个动作。
- * 检查结果就地显示，不弹条：同一页有十个运行时，弹出式提示分不清是哪一个的结果。
+ * 一张运行时卡：一行读完（名字＋版本、状态提示），动作贴在右边，检查永远在最右。
+ * 「更新」只在检查到新版本后出现；没有回滚点不画回滚；通道胶囊点了换通道。
  */
 @Composable
 private fun RuntimeCard(
@@ -323,25 +325,47 @@ private fun RuntimeCard(
     onChannel: (String) -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
+    val canUpdate = check?.updateAvailable == true && check.latest != null
     FathomCard {
-        Column(
+        Row(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         unit.label,
                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = FathomColors.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
+                    Spacer(Modifier.width(FathomSpace.sm))
                     Text(
                         unit.missing?.let { "未安装" } ?: unit.version,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.labelSmall,
                         color = if (unit.missing != null) FathomColors.Amber else FathomColors.Muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
+                val hint = cardHint(unit, check)
+                if (hint != null) {
+                    Text(
+                        hint.text,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = hint.color,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 FathomMenu(
                     open = menu,
                     onDismiss = { menu = false },
@@ -363,35 +387,6 @@ private fun RuntimeCard(
                         )
                     },
                 )
-            }
-            val hint = cardHint(unit, check)
-            if (hint != null) {
-                Spacer(Modifier.height(FathomSpace.xs))
-                Text(
-                    hint.text,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = hint.color,
-                )
-            }
-            Spacer(Modifier.height(FathomSpace.sm))
-            Row(horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm)) {
-                FathomButton(
-                    text = if (busy) "处理中…" else "检查",
-                    onClick = onCheck,
-                    size = FathomButtonSize.Small,
-                    tone = FathomButtonTone.Ghost,
-                    enabled = !busy && unit.missing == null,
-                )
-                val canUpdate = check?.updateAvailable == true && check.latest != null
-                if (canUpdate) {
-                    FathomButton(
-                        text = "更新",
-                        onClick = onUpdate,
-                        size = FathomButtonSize.Small,
-                        tone = FathomButtonTone.Secondary,
-                        enabled = !busy,
-                    )
-                }
                 if (unit.rollbackTo != null) {
                     FathomButton(
                         text = "回滚",
@@ -401,6 +396,22 @@ private fun RuntimeCard(
                         enabled = !busy,
                     )
                 }
+                if (canUpdate) {
+                    FathomButton(
+                        text = "更新",
+                        onClick = onUpdate,
+                        size = FathomButtonSize.Small,
+                        tone = FathomButtonTone.Secondary,
+                        enabled = !busy,
+                    )
+                }
+                FathomButton(
+                    text = if (busy) "处理中…" else "检查",
+                    onClick = onCheck,
+                    size = FathomButtonSize.Small,
+                    tone = FathomButtonTone.Ghost,
+                    enabled = !busy && unit.missing == null,
+                )
             }
         }
     }

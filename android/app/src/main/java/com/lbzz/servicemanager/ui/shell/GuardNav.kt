@@ -140,11 +140,8 @@ private fun GuardScreenHost(route: Route, onBack: () -> Unit) {
         route.id == "tunnel" -> TunnelScreen(onBack = onBack)
         route.id == "pomodoro" -> PomodoroScreen(onBack = onBack)
         route.id == "script_audio" -> ScriptAudioScreen(onBack = onBack)
-        route.id == "settings" -> SettingsScreen(
-            onBack = onBack,
-            onOpenEnv = { nav.push(Route("env", "环境管理")) },
-        )
-        // 环境管理（运行时版本/通道/回滚）：从设置页进来的一层
+        route.id == "settings" -> SettingsScreen(onBack = onBack)
+        // 环境管理（运行时版本/通道/回滚）：工具主页宫格 client=env 进来的页面
         route.id == "env" -> EnvScreen(onBack = onBack)
 
         // ---- 带参数页面 ----
