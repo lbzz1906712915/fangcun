@@ -46,7 +46,7 @@ data class ChatSessions(
     val compactThreshold: Int,
 )
 
-/** 一页历史：守护按 rounds=N&roundPage=k 切片，older 是切片前还剩的条数。 */
+/** 一次历史回包：默认 all=1 整段全取；旧口径按 rounds=N&roundPage=k 切片时 older 是切片前还剩的条数。 */
 data class ChatHistoryPage(
     val lines: List<ChatHistoryLine>,
     val total: Int,
@@ -92,20 +92,25 @@ object ChatExtras {
     }
 
     /**
-     * 一页会话历史：旧聊天页「只看最近三轮 + 加载更早」的同一接口。
+     * 会话历史：默认整段全取（`all=1`，2026-11-20 用户定「APP 不再限制三轮，全部展示」）。
      *
-     * page=0 是最近 [rounds] 轮；page>=1 每次往前翻一页。`older` 是切片前还剩的条数，
-     * 端上据此决定顶部「加载更早（还有 N 条）」是否要露。
+     * [all]=false 才退回旧口径「最近 [rounds] 轮 + page 往前翻页」，`older` 是切片前还剩的条数；
+     * 全取时守护回 olderMessages=0，顶部「加载更早（还有 N 条）」自然不出现。
      */
     suspend fun historyPage(
         sessionId: String,
-        page: Int,
+        page: Int = 0,
         rounds: Int = 3,
         keepRunning: Boolean = false,
+        all: Boolean = true,
     ): ChatHistoryPage = withContext(Dispatchers.IO) {
         val id = java.net.URLEncoder.encode(sessionId, "UTF-8")
         val keep = if (keepRunning) "&keepRunning=1" else ""
-        val url = "/api/v1/bridge/session?id=$id&rounds=$rounds&roundPage=$page$keep"
+        val url = if (all) {
+            "/api/v1/bridge/session?id=$id&all=1$keep"
+        } else {
+            "/api/v1/bridge/session?id=$id&rounds=$rounds&roundPage=$page$keep"
+        }
         val data = GuardApi.json(url, readTimeoutMs = 12000).body()
         val base = parseHistory(data)
         ChatHistoryPage(
@@ -316,6 +321,19 @@ object ChatExtras {
     fun isAbortError(raw: String): Boolean {
         val s = raw.lowercase(Locale.US)
         return "aborted" in s || "step interrupted" in s || "messageaborted" in s
+    }
+
+    /**
+     * 熔断终态：桥把「本轮被 loop-fuse 主动打断」翻成带 `[执行熔断]` 的终止错误，
+     * 与用户自己按的停止区分开，端上落「—— 已熔断 ——」。
+     */
+    fun isFuseError(raw: String): Boolean =
+        raw.contains("执行熔断") || raw.contains("LoopFuse", true)
+
+    /** 熔断原因：`[执行熔断]` 之后那句（如「本轮 shell 已调用 81 次」）。 */
+    fun fuseReason(raw: String): String {
+        val text = extractMessage(raw).substringAfter("执行熔断", "").trim()
+        return text.removePrefix("]").trim().removePrefix("：").trim().take(120)
     }
 
     private fun extractMessage(raw: String): String {

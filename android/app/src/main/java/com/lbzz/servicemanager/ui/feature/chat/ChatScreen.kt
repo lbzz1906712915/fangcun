@@ -230,6 +230,9 @@ private class ChatSession {
     /** 本轮是否被打断：打断是终态，收尾时不再补"已结束"，避免两条标记并排。 */
     private var turnAborted by mutableStateOf(false)
 
+    /** 本轮出现过执行熔断：正文已落「已熔断」，引擎随后若补 aborted 终错就不再叠「已打断」。 */
+    private var turnFused by mutableStateOf(false)
+
     /** 历史行的 key 序号：翻页前插时不能和已有行重号。 */
     private var histSeq = 0L
 
@@ -289,7 +292,7 @@ private class ChatSession {
         for (index in rows.indices.reversed()) {
             val row = rows[index]
             when (row.role) {
-                "user", "note", "abort" -> seen.clear()
+                "user", "note", "abort", "fuse" -> seen.clear()
                 "assistant" -> {
                     val body = row.text.trim()
                     if (body.isNotEmpty() && !seen.add(body)) skip.add(index)
@@ -428,6 +431,7 @@ private class ChatSession {
         permissions.clear()
         turnErrored = false
         turnAborted = false
+        turnFused = false
         histSeq = 0
         busy = false
         inTurn = false
@@ -438,12 +442,14 @@ private class ChatSession {
         lines.add(Line("error:${System.nanoTime()}", "error", text))
     }
 
-    /** 上一轮的「已结束/已打断」不能压在新发言下面继续杵着。 */
+    /** 上一轮的「已结束/已打断/已熔断」不能压在新发言下面继续杵着。 */
     fun dropTrailingEndNote() {
         while (true) {
             val last = lines.lastOrNull() ?: return
-            val terminal = last.role == "note" || last.role == "abort"
-            if (terminal && (last.text == "—— 已结束 ——" || last.text == "—— 已打断 ——")) {
+            val terminal = last.role == "note" || last.role == "abort" || last.role == "fuse"
+            val mark = last.role == "fuse" ||
+                last.text == "—— 已结束 ——" || last.text == "—— 已打断 ——"
+            if (terminal && mark) {
                 lines.remove(last)
             } else {
                 return
@@ -472,6 +478,7 @@ private class ChatSession {
                     if (!busy) {
                         turnErrored = false
                         turnAborted = false
+                        turnFused = false
                         dropTrailingEndNote()
                     }
                     busy = true
@@ -481,7 +488,22 @@ private class ChatSession {
                 "error" -> {
                     busy = false
                     turnErrored = true
-                    if (ChatExtras.isAbortError(event.error)) {
+                    if (ChatExtras.isFuseError(event.error)) {
+                        // 执行熔断刹的车：与「已打断」同款终态，但要让人看出是自动刹的
+                        turnAborted = true
+                        turnFused = true
+                        dropTrailingEndNote()
+                        val shown = lines.lastOrNull()?.role == "fuse"
+                        if (!shown) {
+                            lines.add(
+                                Line(
+                                    "fuse:${System.nanoTime()}",
+                                    "fuse",
+                                    ChatExtras.fuseReason(event.error),
+                                ),
+                            )
+                        }
+                    } else if (ChatExtras.isAbortError(event.error) && !turnFused) {
                         // 被打断（含电脑端触发）：与「已结束」同款标记，红字；本地已落过就不叠
                         turnAborted = true
                         dropTrailingEndNote()
@@ -496,6 +518,13 @@ private class ChatSession {
                     }
                     finishTurn(errored = true)
                 }
+            }
+            "fuse" -> {
+                // 执行熔断只拦了这一次工具调用，模型拿到原因后同一轮接着干：
+                // 正文里插一行「已熔断」+ 原因，busy/inTurn 一律不动，不能当终态收尾。
+                inTurn = true
+                turnFused = true
+                lines.add(Line("fuse:${System.nanoTime()}", "fuse", event.reason))
             }
             "tool" -> {
                 inTurn = true
@@ -724,7 +753,7 @@ fun ChatScreen(
         restoreDraft()
         scope.launch {
             val result = runCatching {
-                // 只看最近三轮（旧版口径），更早的走顶部「加载更早」按页往前翻
+                // 整段全取（2026-11-20 用户定：不再限制三轮，全部展示）
                 ChatExtras.historyPage(meta.id, 0, keepRunning = running.contains(meta.id))
             }
             result.onSuccess { page ->
@@ -2211,6 +2240,7 @@ private fun ChatLine(line: Line) {
             color = FathomColors.Red,
         )
         "abort" -> AbortMark()
+        "fuse" -> FuseMark(line.text)
         "note" -> if (line.text == "—— 已打断 ——") AbortMark() else EmptyHint(line.text)
         else -> EmptyHint(line.text)
     }
@@ -2226,6 +2256,30 @@ private fun AbortMark() {
         textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth(),
     )
+}
+
+/** 熔断终态：红字居中，下面补一句原因（老记录/没带原因时只留标记）。 */
+@Composable
+private fun FuseMark(reason: String) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            "—— 已熔断 ——",
+            style = MaterialTheme.typography.bodySmall,
+            color = FathomColors.Red,
+            textAlign = TextAlign.Center,
+        )
+        if (reason.isNotBlank()) {
+            Text(
+                reason,
+                style = MaterialTheme.typography.bodySmall,
+                color = FathomColors.MutedDim,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
 }
 
 /** 顶部「加载更早」：点一下往守护翻一页更早的轮次。 */

@@ -2,7 +2,7 @@
 
 ## 统一构建入口
 
-APK 构建、打包和安装统一使用 Guard 工具 `guard_android_build_install`，项目 ID 为 `service-manager`。底层服务地址为 `http://127.0.0.1:8888`（工具路由 /v1/*，仅本机回环可调），接口为 `POST /v1/android/build`。
+APK 构建、打包和安装统一走 Guard 的普通 HTTP 接口 `POST /v1/android/build`（`http://127.0.0.1:8888`，仅本机回环可调），项目 ID 为 `service-manager`。该接口不进 MCP，不占模型上下文。
 
 ## 独立构建与安装
 
@@ -37,7 +37,7 @@ APK 构建、打包和安装统一使用 Guard 工具 `guard_android_build_insta
 
 装机包一律 `isDebuggable = false`，理由、默认值位置与验收命令见开发文档「工程细则·设备与装机」；本节只留脚本用法。
 
-- 日常：`./build-install-debug.sh`（或 `guard_android_build_install(project=service-manager)`）。
+- 日常：`./build-install-debug.sh`（或 `POST /v1/android/build`，body `{"project":"service-manager"}`）。
 - 临时断点/布局检查：`./gradlew :app:assembleDebug -Pdebuggable=true`，用完立刻按默认参数重装。
 
 ## 状态显示约定

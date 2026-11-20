@@ -12,7 +12,7 @@ import org.json.JSONObject
  * 聊天域契约的端侧模型（守护侧实现见 guard/chat_contract.py）。
  *
  * 端上不再解析 opencode 的事件形状：守护已经把 `session.status` / `message.part.*`
- * 归类成 `status|tool|message|question|permission|session|resync`，轮次与工具的动作名也在
+ * 归类成 `status|tool|message|question|permission|session|fuse|resync`，轮次与工具的动作名也在
  * 那一侧算好。这里只做三件事——解析、在本地重建状态、把用户操作翻译成现有接口调用。
  */
 

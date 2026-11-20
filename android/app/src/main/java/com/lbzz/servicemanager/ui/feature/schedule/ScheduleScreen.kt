@@ -26,8 +26,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -39,9 +37,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -59,7 +54,6 @@ import com.lbzz.guard.components.LoadingBlock
 import com.lbzz.servicemanager.ui.components.GuardSubPage
 import com.lbzz.servicemanager.ui.components.SubPageHint
 import com.lbzz.servicemanager.ui.data.GuardApi
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -76,7 +70,7 @@ import java.util.Locale
  * POST /api/v1/units/{id}/actions/{enable|disable|set-time|run}；
  * 删除/恢复不在这里做（任务本体归守护代码）。
  *
- * 点击分工照抄旧实现：开关=启停，笔=改时刻，卡片其余地方（含时刻那一格）=执行情况。
+ * 点击分工：整张卡看执行情况，右侧只留「立即运行」；时刻不在 App 上改。
  * 平板按宽度横向铺卡（每列至少 330dp、最多 4 列），手机单列。
  */
 @Composable
@@ -89,7 +83,6 @@ fun ScheduleScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var refreshing by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
-    var editTarget by remember { mutableStateOf<ScheduleTask?>(null) }
     var detailTarget by remember { mutableStateOf<ScheduleTask?>(null) }
     val busy = remember { mutableStateMapOf<String, Boolean>() }
     val scope = rememberCoroutineScope()
@@ -116,26 +109,6 @@ fun ScheduleScreen(
             }.exceptionOrNull()
             busy.remove(key)
             if (e != null) notice = "「${task.name}」开关没改成：${e.message ?: "网络错误"}"
-            load()
-        }
-    }
-
-    fun postTime(task: ScheduleTask, value: String) {
-        val key = "${task.id}:time"
-        if (busy[key] == true) return
-        busy[key] = true
-        scope.launch {
-            val res = runCatching {
-                GuardApi.json(
-                    "/api/v1/units/${task.id}/actions/set-time",
-                    method = "POST",
-                    body = JSONObject().put("time", value).toString(),
-                )
-            }
-            busy.remove(key)
-            val why = res.exceptionOrNull()?.let { it.message ?: "网络错误" }
-                ?: runCatching { res.getOrNull()?.optString("message").orEmpty() }.getOrDefault("")
-            if (why.isNotBlank()) notice = "时刻没改成：$why"
             load()
         }
     }
@@ -241,7 +214,6 @@ fun ScheduleScreen(
                                 enabledBusy = busy["${task.id}:enabled"] == true,
                                 runBusy = busy["${task.id}:run"] == true,
                                 onToggle = { on -> postEnabled(task, on) },
-                                onEditTime = { editTarget = task },
                                 onRun = { postRun(task) },
                                 onOpenDetail = { detailTarget = task },
                             )
@@ -255,18 +227,6 @@ fun ScheduleScreen(
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
-    }
-
-    val editing = editTarget
-    if (editing != null) {
-        ScheduleTimeDialog(
-            task = editing,
-            onDismiss = { editTarget = null },
-            onSubmit = { value ->
-                editTarget = null
-                postTime(editing, value)
-            },
-        )
     }
 
     val watching = detailTarget
@@ -285,7 +245,6 @@ private data class ScheduleTask(
     val ai: Boolean,
     val purpose: String,
     val time: String,
-    val timeEditable: Boolean,
     val scheduleLabel: String,
     /** 巡检类任务的周期（秒）；每日点分任务为 null。 */
     val intervalSeconds: Long?,
@@ -320,7 +279,6 @@ private fun JSONObject.toTask(): ScheduleTask {
         ai = optBoolean("ai"),
         purpose = optString("purpose"),
         time = optString("time", "--:--"),
-        timeEditable = optBoolean("timeEditable"),
         scheduleLabel = optString("scheduleLabel"),
         intervalSeconds = if (isNull("everySeconds")) null else optLong("everySeconds"),
         nextRunAt = if (isNull("nextRunAt")) null else optLong("nextRunAt"),
@@ -414,7 +372,7 @@ private fun fmtSeconds(sec: Double): String =
 // ---- 组件 ----
 
 /**
- * 一任务一张紧凑卡：左侧两行（名字＋AI 角标 / 时刻＋下次运行），右侧改时刻与立即运行。
+ * 一任务一张紧凑卡：左侧两行（名字＋AI 角标 / 时刻＋下次运行），右侧只留立即运行。
  * 用途、分类、上次触发方式与结果这些长描述不进清单，点卡片在详情里看。
  *
  * 启停开关不进列表（2026-11-18 用户定）：[onToggle] 与 [enabledBusy] 保留在签名里，
@@ -427,7 +385,6 @@ private fun ScheduleCard(
     enabledBusy: Boolean,
     runBusy: Boolean,
     onToggle: (Boolean) -> Unit,
-    onEditTime: () -> Unit,
     onRun: () -> Unit,
     onOpenDetail: () -> Unit,
 ) {
@@ -495,10 +452,6 @@ private fun ScheduleCard(
                 }
             }
         }
-        if (task.timeEditable) {
-            Spacer(Modifier.width(FathomSpace.md))
-            GlyphChip(glyph = "✎", label = "改时刻", sizeDp = 28, onClick = onEditTime)
-        }
         Spacer(Modifier.width(FathomSpace.md))
         GlyphChip(
             glyph = "▶",
@@ -510,7 +463,7 @@ private fun ScheduleCard(
     }
 }
 
-/** 时刻框右端的小圆片动作：改时刻（笔）／立即运行（▶），忙时压暗且不可点。 */
+/** 右侧的小圆片动作：立即运行（▶），忙时压暗且不可点。 */
 @Composable
 private fun GlyphChip(
     glyph: String,
@@ -643,85 +596,6 @@ private fun ScheduleDetailDialog(task: ScheduleTask, onDismiss: () -> Unit) {
         },
         confirmButton = {
             TextButton(onClick = onDismiss) { Text("关闭", color = FathomColors.Accent) }
-        },
-    )
-}
-
-/** 改时刻：校验交给守护（它才知道这个任务能不能改时刻），失败原因原样上屏。 */
-@Composable
-private fun ScheduleTimeDialog(
-    task: ScheduleTask,
-    onDismiss: () -> Unit,
-    onSubmit: (String) -> Unit,
-) {
-    var text by remember(task.id) { mutableStateOf(task.time) }
-    var hint by remember(task.id) { mutableStateOf<String?>(null) }
-    val focus = remember { FocusRequester() }
-
-    LaunchedEffect(task.id) {
-        delay(120)
-        runCatching { focus.requestFocus() }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = FathomColors.Panel,
-        shape = RoundedCornerShape(FathomRadius.card),
-        title = {
-            Text(
-                text = "运行时刻 · ${task.name}",
-                style = MaterialTheme.typography.titleLarge,
-                color = FathomColors.White,
-            )
-        },
-        text = {
-            Column {
-                TextField(
-                    value = text,
-                    onValueChange = { if (it.length <= 5) { text = it; hint = null } },
-                    singleLine = true,
-                    placeholder = {
-                        Text(
-                            text = "HH:MM，24 小时制，例如 03:30",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = FathomColors.MutedDim,
-                        )
-                    },
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FathomFonts.Mono),
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = FathomColors.CardInner,
-                        unfocusedContainerColor = FathomColors.CardInner,
-                        focusedIndicatorColor = FathomColors.Accent,
-                        unfocusedIndicatorColor = Color.Transparent,
-                        focusedTextColor = FathomColors.White,
-                        unfocusedTextColor = FathomColors.White,
-                        cursorColor = FathomColors.Accent,
-                        focusedPlaceholderColor = FathomColors.MutedDim,
-                        unfocusedPlaceholderColor = FathomColors.MutedDim,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(focus),
-                )
-                val warn = hint
-                if (warn != null) {
-                    Text(
-                        text = warn,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = FathomColors.Red,
-                        modifier = Modifier.padding(top = FathomSpace.sm),
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                val value = text.trim()
-                if (value.isEmpty()) hint = "先填上时刻，例如 03:30" else onSubmit(value)
-            }) { Text("保存", color = FathomColors.Accent) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消", color = FathomColors.Muted) }
         },
     )
 }

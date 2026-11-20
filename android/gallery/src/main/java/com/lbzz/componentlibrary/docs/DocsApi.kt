@@ -117,7 +117,6 @@ object DocsApi {
             metrics.optInt("sessions").takeIf { it > 0 }?.let { "处理 $it 条会话" },
             metrics.optInt("promoted").takeIf { it > 0 }?.let { "晋升 $it" },
             metrics.optInt("merged").takeIf { it > 0 }?.let { "合并 $it" },
-            metrics.optInt("archived").takeIf { it > 0 }?.let { "归档 $it" },
             metrics.optInt("disputed").takeIf { it > 0 }?.let { "待裁决 $it" },
             metrics.optInt("health").takeIf { it > 0 }?.let { "健康 $it" },
         )

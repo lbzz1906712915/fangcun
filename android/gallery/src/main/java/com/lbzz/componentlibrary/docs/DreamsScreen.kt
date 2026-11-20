@@ -50,7 +50,6 @@ internal data class DreamEntry(
     val sessions: Int,
     val promoted: Int,
     val merged: Int,
-    val archived: Int,
     val disputed: Int,
     val health: Int,
 ) {
@@ -61,7 +60,6 @@ internal data class DreamEntry(
             if (sessions > 0) parts.add("处理 $sessions 条会话")
             if (promoted > 0) parts.add("晋升 $promoted")
             if (merged > 0) parts.add("合并 $merged")
-            if (archived > 0) parts.add("归档 $archived")
             if (disputed > 0) parts.add("待裁决 $disputed")
             if (parts.isEmpty()) parts.add("今夜无晋升")
             if (health > 0) parts.add("健康 $health")
@@ -208,7 +206,6 @@ private fun parseDreams(root: JSONObject): List<DreamEntry> {
                 sessions = metrics.optInt("sessions"),
                 promoted = metrics.optInt("promoted"),
                 merged = metrics.optInt("merged"),
-                archived = metrics.optInt("archived"),
                 disputed = metrics.optInt("disputed"),
                 health = metrics.optInt("health"),
             ),
