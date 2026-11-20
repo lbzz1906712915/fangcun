@@ -125,6 +125,8 @@ import com.lbzz.guard.components.FathomButtonTone
 import com.lbzz.guard.components.FathomIconButton
 import com.lbzz.guard.components.FathomInput
 import com.lbzz.guard.components.FathomIconButtonSlot
+import com.lbzz.guard.components.rememberFathomBackdrop
+import com.lbzz.guard.components.fathomBackdropSource
 import com.lbzz.guard.components.FathomNoticeHost
 import com.lbzz.guard.components.ToolLine
 import com.lbzz.servicemanager.R
@@ -231,6 +233,27 @@ private class ChatSession {
     /** 历史行的 key 序号：翻页前插时不能和已有行重号。 */
     private var histSeq = 0L
 
+    /**
+     * 本轮里已经画过的同一段助手正文。
+     *
+     * 列表里正文只有一行才是对的；可它有三条来路——历史回填、翻页前插、流式续写——
+     * key 又分 `hist:n` 与 `part:<partId>` 两套，彼此认不出来，于是同一段正文能站两次。
+     * 按内容认人最稳，但只在「本轮」范围里认（上一次用户发言之后），
+     * 免得把上一轮一句「好的」和新说的一句「好的」也并掉。
+     */
+    private fun duplicateAssistantLine(text: String): Line? {
+        val body = text.trim()
+        if (body.isEmpty()) return null
+        var turnStart = 0
+        lines.forEachIndexed { index, line -> if (line.role == "user") turnStart = index + 1 }
+        for (index in lines.indices.reversed()) {
+            if (index < turnStart) break
+            val line = lines[index]
+            if (line.role == "assistant" && line.text.trim() == body) return line
+        }
+        return null
+    }
+
     fun addHistoryLine(role: String, text: String) {
         // 回放把一轮里的工具调用合并成一条文本（每行「⚙ 动作：目标 · 完成」），
         // 原样当一行渲染会全用同一个兜底图标，这里拆回逐条工具行各配自己的图标。
@@ -251,14 +274,44 @@ private class ChatSession {
             }
             return
         }
+        // 同一段正文本轮已经站着（流式刚写完／上一页刚回填过），别再落第二行
+        if (role == "assistant" && duplicateAssistantLine(text) != null) return
         lines.add(Line("hist:${histSeq++}", role, text))
     }
 
     fun nextHistKey(): Long = histSeq++
 
+    /** 一轮里同一段助手正文只留一份：回填与翻页切片都可能把同一条带两遍。 */
+    fun dropDuplicateAssistantRows(rows: List<Line>): List<Line> {
+        val skip = HashSet<Int>()
+        val seen = HashSet<String>()
+        // 倒着扫：同一段留靠后那份，靠前那份才是重复插进来的
+        for (index in rows.indices.reversed()) {
+            val row = rows[index]
+            when (row.role) {
+                "user", "note", "abort" -> seen.clear()
+                "assistant" -> {
+                    val body = row.text.trim()
+                    if (body.isNotEmpty() && !seen.add(body)) skip.add(index)
+                }
+            }
+        }
+        if (skip.isEmpty()) return rows
+        return rows.filterIndexed { index, _ -> index !in skip }
+    }
+
     private fun find(key: String): Line? = byKey[key]
 
     private fun track(line: Line) {
+        // 正文占位/落盘同理：本轮已有同文行就把 key 指过去，后续增量接着写那一行，
+        // 不能再起一行（否则就是截图里正文上下各一份、中间夹着工具面板）。
+        if (line.role == "assistant") {
+            val same = duplicateAssistantLine(line.text)
+            if (same != null) {
+                byKey[line.key] = same
+                return
+            }
+        }
         lines.add(line)
         byKey[line.key] = line
     }
@@ -293,15 +346,62 @@ private class ChatSession {
             sb.setLength(0)
             val line = find(key)
             if (line != null) line.text += text else track(Line(key, streamRole[key] ?: "assistant", text))
+            // 正文落地这一帧就顺手收重：历史回填与流式续写都写过同一段时，
+            // 靠前那份删掉、key 改指靠后那份，后续增量才不会写进没人画的孤儿行。
+            find(key)?.let { unifyAssistantBody(key, it) }
             wrote = true
         }
         return wrote
+    }
+
+    /**
+     * 同一段助手正文只留一份，留靠后的、也就是按事件顺序站好的那份。
+     *
+     * 靠前那份往往是历史回填早了一步：正文后来又从流里整段写了一遍，
+     * 于是列表成了「正文 · 工具面板 · 同一段正文」（2026-11-20 用户截图）。
+     */
+    private fun unifyAssistantBody(key: String?, line: Line) {
+        val body = line.text.trim()
+        if (body.isEmpty()) return
+        val turnStart = lines.indexOfLast { it.role == "user" } + 1
+        val same = lines.filterIndexed { index, row ->
+            if (index < turnStart || row.role != "assistant") return@filterIndexed false
+            if (row === line) return@filterIndexed true
+            // 长度先过一遍：正文动辄上千字，不必每帧对整段做 trim
+            val near = row.text.length - line.text.length
+            near in -4..4 && row.text.trim() == body
+        }
+        if (same.size < 2) return
+        val keep = same.last()
+        same.dropLast(1).forEach { drop(it) }
+        if (key != null) byKey[key] = keep
     }
 
     /** 换会话/断线重连时丢掉半截缓冲，别把上一段正文接到新列表上。 */
     fun dropStreamBuffers() {
         streamBuf.clear()
         streamRole.clear()
+    }
+
+    /**
+     * 整表换成守护原文（resync 静默回填走这里）。
+     *
+     * 只清列表不够：`byKey` 还指着已经不在列表里的旧行，之后同 partID 的增量会写进
+     * 一个没人画的孤儿行——正文既看不见又不会停，下一条来路还能再立一行，重复就是这么攒出来的。
+     */
+    fun replaceHistory(newLines: List<Line>) {
+        resetLines()
+        newLines.forEach { line ->
+            lines.add(line)
+            byKey[line.key] = line
+        }
+    }
+
+    /** 清空列表连同 key 索引与半截缓冲：三者必须一起清，否则增量会写到没人画的旧行上。 */
+    fun resetLines() {
+        lines.clear()
+        byKey.clear()
+        dropStreamBuffers()
     }
 
     fun seedTool(tool: ChatTool) {
@@ -473,6 +573,18 @@ private class ChatSession {
         lines.filter { it.role == "assistant" && it.text.isBlank() }.forEach { drop(it) }
         lines.lastOrNull { it.role == "assistant" }?.let { it.text = it.text.trim() }
         lines.filter { it.role == "assistant" && it.text.isBlank() }.forEach { drop(it) }
+        // 收尾兜底：本轮同一段正文只留一份。历史上它是上下各画一遍、中间夹着工具面板的来源之一。
+        val turnStart = lines.indexOfLast { it.role == "user" } + 1
+        val keptText = HashSet<String>()
+        val repeated = ArrayList<Line>()
+        for (index in lines.lastIndex downTo turnStart) {
+            val line = lines[index]
+            if (line.role != "assistant") continue
+            val body = line.text.trim()
+            if (body.isEmpty()) continue
+            if (!keptText.add(body)) repeated.add(line)
+        }
+        repeated.forEach { drop(it) }
         val replied = lines.any { it.role == "assistant" && it.text.isNotBlank() }
         if (!replied && !bad) {
             lines.add(Line("note:${System.nanoTime()}", "note", "（本轮没有回复）"))
@@ -503,6 +615,8 @@ fun ChatScreen(
     val scope = rememberCoroutineScope()
     val chat = remember { ChatSession() }
     val listState = rememberLazyListState()
+    // 玻璃采样源：消息区录一次，「回到最新」那枚玻璃取正下方的一段来透出（见 FathomGlass）
+    val glassBackdrop = rememberFathomBackdrop()
     // 跟随=锁存开关：滑到真底就打开，用户把内容滑离底部就关。程序化落底期间不按位置改开关。
     var follow by remember { mutableStateOf(true) }
     val autoScrollDepth = remember { java.util.concurrent.atomic.AtomicInteger(0) }
@@ -615,7 +729,7 @@ fun ChatScreen(
             }
             result.onSuccess { page ->
                 if (chat.sessionId != meta.id) return@onSuccess
-                chat.lines.clear()
+                chat.resetLines()
                 histPages = 1
                 if (page.older > 0) {
                     chat.lines.add(
@@ -668,6 +782,17 @@ fun ChatScreen(
                         it.role == "note" && it.text == "—— 已结束 ——"
                     }
                     chat.lines.removeAll { it.role == "loadmore" }
+                    // 页边界可能与已装内容重叠（守护按轮切片，边界那一轮两边都带）：
+                    // 尾部这几行已经在列表里就不再前插，否则整段历史会第二次出现在对话里。
+                    var cut = sliced.size
+                    while (cut > 0) {
+                        val row = sliced[cut - 1]
+                        val loaded = chat.lines.any {
+                            it.role == row.role && it.text.trim() == row.text.trim()
+                        }
+                        if (!loaded) break
+                        cut--
+                    }
                     val head = ArrayList<Line>()
                     if (page.hasMore && page.older > 0) {
                         head.add(
@@ -678,7 +803,7 @@ fun ChatScreen(
                             ),
                         )
                     }
-                    sliced.forEach { head.add(Line("hist:${chat.nextHistKey()}", it.role, it.text)) }
+                    sliced.take(cut).forEach { head.add(Line("hist:${chat.nextHistKey()}", it.role, it.text)) }
                     if (head.isNotEmpty()) chat.lines.addAll(0, head)
                     histPages = next + 1
                 }
@@ -729,10 +854,8 @@ fun ChatScreen(
             list.joinToString("\u0001") { "${it.role}\u0002${it.text}" }
         }
         if (signature(chat.lines) == signature(merged)) return
-        // 整段换成守护原文：缓冲里指向旧行的半截文字一并丢掉
-        chat.dropStreamBuffers()
-        chat.lines.clear()
-        chat.lines.addAll(merged)
+        // 整段换成守护原文：key 索引与半截缓冲一并丢掉，别让增量写到已不在列表里的旧行上
+        chat.replaceHistory(chat.dropDuplicateAssistantRows(merged))
         fetched.lastOrNull()?.let { last ->
             chat.pending = last.pending
             if (last.title.isNotBlank()) chat.title = last.title
@@ -1484,7 +1607,12 @@ fun ChatScreen(
                     LazyColumn(
                         state = listState,
                         // 宽度变化期间轻微淡出：文字重排的那几帧藏在这层过渡里，不硬跳
-                        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = reflowAlpha },
+                        // 录区挂在列表本体上（不含上下边缘渐隐）：玻璃取到的就是真实亮度，
+                        // 渐隐是黑底上的一层遮罩，录进去会把玻璃压成一片黑
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = reflowAlpha }
+                            .fathomBackdropSource(glassBackdrop),
                         contentPadding = PaddingValues(
                             horizontal = FathomSpace.pageEdge,
                             vertical = FathomSpace.md,
@@ -1545,6 +1673,7 @@ fun ChatScreen(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .padding(FathomSpace.lg),
+                        backdrop = glassBackdrop,
                     )
                 }
                 // 工具区浮层画在页面级（见函数收尾）：消息区只管消息与提示

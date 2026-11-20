@@ -108,7 +108,8 @@ import java.net.URLEncoder
  *   prepared 即自动播，SeekBar 等价为 Compose Slider；退场 reset+release；
  * - 图片：raw 拉字节落 cacheDir，BitmapFactory 按 2048px 上限采样，ImageDecoder 兜底，
  *   捏合/双击/拖拽缩放，退场删缓存并回收位图；
- * - SVG：raw 拉原文交 WebView 矢量渲染（同 openSvgFile）；
+ * - SVG：同一个 [ImagePane]，只是字节来自 /api/v1/files/preview（守护侧已截成 PNG）——
+ *   看图只有一套逻辑，缩放/居中/拖动跟位图完全一致；
  * - PDF：接口回 base64，落 cacheDir 后用 PdfPageView 分页渲染（同 openFile 的 pdf 分支）。
  *
  * 连接口径走 [ControlLink]：raw 与 MediaPlayer 都要基址 + 设备标识，旧页也是这一套；
@@ -215,7 +216,12 @@ fun ReaderScreen(
                         modifier = Modifier.fillMaxSize().padding(top = FathomSpace.md),
                     )
                     ReaderMode.Image -> ImagePane(path = path, modifier = Modifier.fillMaxSize())
-                    ReaderMode.Svg -> SvgPane(path = path, modifier = Modifier.fillMaxSize())
+                    // SVG 走守护侧预览位图，端上同一条「图片预览」腿（见 ImagePane）
+                    ReaderMode.Svg -> ImagePane(
+                        path = path,
+                        modifier = Modifier.fillMaxSize(),
+                        svg = true,
+                    )
                     ReaderMode.Document -> when (val state = doc) {
                         is DocState.Loading -> LoadingBlock("正在读取文档…")
                         is DocState.Failed -> FailureHint(state.message)
@@ -404,7 +410,7 @@ private fun readerTextStyle() = MaterialTheme.typography.bodySmall.copy(
     lineHeight = FathomText.micro.sp * 1.8f,
 )
 
-/** HTML 与 SVG 共用的 WebView 壳：配置照旧页（JS 按用途开关，文件/内容访问一律关）。 */
+/** HTML 用的 WebView 壳：配置照旧页（JS 按用途开关，文件/内容访问一律关）。 */
 @Composable
 private fun WebPane(mime: String, data: String, javaScript: Boolean, modifier: Modifier) {
     val holder = remember { WebViewHolder() }
@@ -418,6 +424,8 @@ private fun WebPane(mime: String, data: String, javaScript: Boolean, modifier: M
                 settings.allowContentAccess = false
                 settings.builtInZoomControls = true
                 settings.displayZoomControls = false
+                // 双指缩放走 WebView 原生手势；不放缩放按钮，也不拦手势
+                settings.setSupportZoom(true)
                 // 宽内容横向可滑：让页面自己的 viewport 生效，且不自动缩到屏宽
                 settings.useWideViewPort = true
                 settings.loadWithOverviewMode = false
@@ -583,9 +591,15 @@ private fun AudioPane(path: String, name: String, modifier: Modifier) {
     }
 }
 
-/** 图片预览：raw 落 cache 再采样解码，退场删文件＋回收位图（旧页在 onLeave 删 cacheFile/convFile）。 */
+/**
+ * 图片预览：raw 落 cache 再采样解码，退场删文件＋回收位图（旧页在 onLeave 删 cacheFile/convFile）。
+ *
+ * SVG 也走这一条：[svg] = true 时字节来自 /api/v1/files/preview——守护侧已把矢量图
+ * 截成 PNG。端上只有「图片预览」一套看图逻辑（见 [ZoomableImage]），不再为 SVG 单开
+ * 一条 WebView 腿：那套原生手势缩小后不居中，还会跟外层翻页抢手势。
+ */
 @Composable
-private fun ImagePane(path: String, modifier: Modifier) {
+private fun ImagePane(path: String, modifier: Modifier, svg: Boolean = false) {
     val context = LocalContext.current
     var bitmap by remember(path) { mutableStateOf<Bitmap?>(null) }
     var cacheFile by remember(path) { mutableStateOf<File?>(null) }
@@ -594,8 +608,8 @@ private fun ImagePane(path: String, modifier: Modifier) {
     LaunchedEffect(path) {
         runCatching {
             withContext(Dispatchers.IO) {
-                val suffix = path.substringAfterLast('.', "").lowercase()
-                val file = downloadRawImage(context, path, suffix)
+                val suffix = if (svg) "png" else path.substringAfterLast('.', "").lowercase()
+                val file = downloadRawImage(context, path, suffix, preview = svg)
                 file to decodePreviewBitmap(file)
             }
         }.onSuccess { pair ->
@@ -623,31 +637,6 @@ private fun ImagePane(path: String, modifier: Modifier) {
         error != null -> FailureHint(error!!, modifier)
         bitmap == null -> LoadingBlock("正在加载图片…")
         else -> ZoomableImage(bitmap = bitmap!!, modifier = modifier)
-    }
-}
-
-/** SVG 单独一条腿：位图解码器不吃矢量，取原文交 WebView 画（同 openSvgFile）。 */
-@Composable
-private fun SvgPane(path: String, modifier: Modifier) {
-    val context = LocalContext.current
-    var svg by remember(path) { mutableStateOf<String?>(null) }
-    var error by remember(path) { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(path) {
-        runCatching { withContext(Dispatchers.IO) { fetchRawText(context, path) } }
-            .onSuccess { svg = it }
-            .onFailure { error = "图片加载失败：${it.message ?: "未知错误"}" }
-    }
-
-    when {
-        error != null -> FailureHint(error!!, modifier)
-        svg == null -> LoadingBlock("正在加载图形…")
-        else -> WebPane(
-            mime = "image/svg+xml",
-            data = svg!!,
-            javaScript = false,
-            modifier = modifier,
-        )
     }
 }
 
@@ -764,8 +753,13 @@ private fun FailureHint(message: String, modifier: Modifier = Modifier) {
 // ---- 数据面：raw 与内容接口 ----
 
 /** 落一份图片副本到 cacheDir；失败时把半截文件删掉，不留垃圾。 */
-private fun downloadRawImage(context: Context, path: String, suffix: String): File {
-    val conn = openRaw(context, path)
+private fun downloadRawImage(
+    context: Context,
+    path: String,
+    suffix: String,
+    preview: Boolean = false,
+): File {
+    val conn = openRaw(context, path, preview)
     try {
         val code = conn.responseCode
         if (code !in 200..299) throw IllegalStateException(rawErrorMessage(conn, code))
@@ -786,21 +780,16 @@ private fun downloadRawImage(context: Context, path: String, suffix: String): Fi
     }
 }
 
-private fun fetchRawText(context: Context, path: String): String {
-    val conn = openRaw(context, path)
-    try {
-        val code = conn.responseCode
-        if (code !in 200..299) throw IllegalStateException(rawErrorMessage(conn, code))
-        return conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
-    } finally {
-        runCatching { conn.disconnect() }
-    }
-}
-
-private fun openRaw(context: Context, path: String): HttpURLConnection {
+private fun openRaw(context: Context, path: String, preview: Boolean = false): HttpURLConnection {
     val base = ControlLink.base(context) ?: throw IllegalStateException("未连接守护程序")
-    val conn = URL("$base/api/v1/files/raw?path=" + URLEncoder.encode(path, "UTF-8"))
-        .openConnection() as HttpURLConnection
+    // 矢量图先让守护侧截成 PNG（2048 宽，够放大两倍不糊）；位图照旧走 raw
+    val encoded = URLEncoder.encode(path, "UTF-8")
+    val url = if (preview) {
+        "$base/api/v1/files/preview?width=2048&path=$encoded"
+    } else {
+        "$base/api/v1/files/raw?path=$encoded"
+    }
+    val conn = URL(url).openConnection() as HttpURLConnection
     conn.requestMethod = "GET"
     conn.connectTimeout = 3000
     conn.readTimeout = 60000

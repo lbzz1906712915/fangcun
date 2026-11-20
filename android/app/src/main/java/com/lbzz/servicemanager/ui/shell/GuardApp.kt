@@ -118,10 +118,14 @@ fun GuardApp(modifier: Modifier = Modifier) {
                 LaunchedEffect(pager.currentPage) {
                     if (pager.currentPage != 0) drawer = false
                 }
+                // 阅读页里的图片/SVG/PDF/网页自己要吃横向手势（拖动看图、双指缩放）：
+                // 这时先关掉翻页，否则捏合到一半就被翻到聊天页，手势全断。
+                val readerOpen = nav.top?.id?.startsWith(ReaderRoutePrefix) == true
                 HorizontalPager(
                     state = pager,
                     modifier = Modifier.fillMaxSize(),
                     beyondViewportPageCount = 1,
+                    userScrollEnabled = !readerOpen,
                 ) { index ->
                     when (index) {
                         // 聊天模块：左边一栏会话侧栏（平板常驻、手机是抽屉），右边聊天正文

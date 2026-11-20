@@ -57,6 +57,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -153,9 +154,13 @@ import com.lbzz.guard.components.Haptics
 import com.lbzz.guard.components.LoadingHint
 import com.lbzz.guard.components.R as GuardR
 import com.lbzz.browser.R
+import com.lbzz.browser.data.BrowserHistory
 import com.lbzz.browser.data.GuardApi
 import com.lbzz.browser.data.H5App
 import com.lbzz.browser.data.H5Apps
+import com.lbzz.browser.data.HistoryEntry
+import com.lbzz.browser.data.PhoneDownload
+import com.lbzz.browser.data.PhoneDownloads
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -254,6 +259,24 @@ fun BrowserScreen(
     var drawerOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(startInSettings) }
 
+    // ---- 下载：文件直接落手机「下载」目录，主页「下载」折叠框按台账列（2026-11-20 用户定）----
+    // 没有下载时整块折叠框不出现；长按进多选，删除连文件一起删。
+    var phoneDownloads by remember { mutableStateOf<List<PhoneDownload>>(emptyList()) }
+    var downloadsOpen by remember { mutableStateOf(true) }
+    var downloadMarked by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var downloadBusy by remember { mutableStateOf(false) }
+    var downloadDeleting by remember { mutableStateOf(false) }
+    // 正在下的数量：落盘是 IO，折叠框要先有这个数才敢空着也显示
+    var downloadPending by remember { mutableStateOf(0) }
+
+    // ---- 历史：只留 48 小时，无痕不记（2026-11-20 用户定）----
+    // 和下载栏同一套折叠框：没有历史就整块不出现；长按进多选，可批量删。
+    var historyItems by remember { mutableStateOf<List<HistoryEntry>>(emptyList()) }
+    var historyOpen by remember { mutableStateOf(false) }
+    var historyMarked by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var historyBusy by remember { mutableStateOf(false) }
+    var historyDeleting by remember { mutableStateOf(false) }
+
     val session = remember { BrowserSession(context, BrowserTheme.incognito) }
 
     // 全屏开关落到系统栏：进入时藏状态栏/导航栏（下滑可临时唤出），退出或离开页面时还回去
@@ -350,6 +373,14 @@ fun BrowserScreen(
         session.park()
         backToBookmarks()
         focus.clearFocus()
+    }
+
+    /** 地址条上的下载入口：回书签首页并把「下载」栏展开（没有下载时这颗钮不出现）。 */
+    fun gotoDownloads() {
+        drawerOpen = false
+        downloadMarked = emptySet()
+        downloadsOpen = true
+        parkHome()
     }
 
     /** 抽屉标题行那个加号：新建一个空白标签，光标直接落在地址栏。 */
@@ -475,6 +506,98 @@ fun BrowserScreen(
         }
     }
 
+    /**
+     * 点一条下载：选择态里是切换勾选，平时是交给系统按类型打开。
+     * 打开失败（卸载了能读它的 App、或文件被移走）如实说明，不静默。
+     */
+    fun openOrMarkDownload(item: PhoneDownload) {
+        if (downloadMarked.isNotEmpty()) {
+            downloadMarked = if (item.id in downloadMarked) downloadMarked - item.id
+            else downloadMarked + item.id
+            return
+        }
+        if (!PhoneDownloads.open(context, item)) {
+            notice = "打不开「${item.name}」：手机上可能没有能打开它的应用"
+        }
+    }
+
+    fun markDownload(item: PhoneDownload) {
+        downloadMarked = downloadMarked + item.id
+    }
+
+    fun deleteMarkedDownloads() {
+        val targets = phoneDownloads.filter { it.id in downloadMarked }
+        if (targets.isEmpty() || downloadBusy) return
+        downloadBusy = true
+        scope.launch {
+            try {
+                val failed = PhoneDownloads.delete(context, targets)
+                notice = when {
+                    failed.isEmpty() -> "已删除 ${targets.size} 个文件"
+                    failed.size == targets.size -> "删除失败：${failed.first()}"
+                    else -> "删掉了 ${targets.size - failed.size} 个，失败：${failed.joinToString("、")}"
+                }
+                downloadMarked = emptySet()
+                phoneDownloads = PhoneDownloads.load(context)
+            } catch (e: Exception) {
+                notice = "删除失败：${e.message ?: "未知错误"}"
+            } finally {
+                downloadBusy = false
+                downloadDeleting = false
+            }
+        }
+    }
+
+    /** 历史：点一条＝切回网页并打开它；多选态下点一下＝切换勾选。 */
+    fun openOrMarkHistory(item: HistoryEntry) {
+        if (historyMarked.isNotEmpty()) {
+            historyMarked = if (item.url in historyMarked) historyMarked - item.url
+            else historyMarked + item.url
+            return
+        }
+        openExact(item.url)
+    }
+
+    fun markHistory(item: HistoryEntry) {
+        historyMarked = historyMarked + item.url
+    }
+
+    fun deleteMarkedHistory() {
+        val targets = historyMarked
+        if (targets.isEmpty() || historyBusy) return
+        historyBusy = true
+        scope.launch {
+            try {
+                BrowserHistory.remove(context, targets)
+                historyItems = BrowserHistory.load(context)
+                notice = "已删除 ${targets.size} 条历史"
+                historyMarked = emptySet()
+            } catch (e: Exception) {
+                notice = "删除失败：${e.message ?: "未知错误"}"
+            } finally {
+                historyBusy = false
+                historyDeleting = false
+            }
+        }
+    }
+
+    fun clearHistory() {
+        if (historyBusy) return
+        historyBusy = true
+        scope.launch {
+            try {
+                BrowserHistory.clear(context)
+                historyItems = emptyList()
+                historyMarked = emptySet()
+                notice = "历史已清空"
+            } catch (e: Exception) {
+                notice = "清空失败：${e.message ?: "未知错误"}"
+            } finally {
+                historyBusy = false
+            }
+        }
+    }
+
     // 应用页要相机而权限还没给：先弹系统授权框，回来后按这一位绑前/后置
     val cameraPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -505,6 +628,23 @@ fun BrowserScreen(
             }
         }
         session.onNotice = { notice = it }
+        session.onDownloadsChanged = { count ->
+            downloadPending = count
+            scope.launch { phoneDownloads = PhoneDownloads.load(context) }
+        }
+        // 历史：普通标签访问一页就落一条，标题晚到再补；无痕标签会话层就不回这里
+        session.onVisit = { url, title ->
+            scope.launch {
+                BrowserHistory.record(context, url, title)
+                historyItems = BrowserHistory.load(context)
+            }
+        }
+        session.onRetitle = { url, title ->
+            scope.launch {
+                BrowserHistory.retitle(context, url, title)
+                historyItems = BrowserHistory.load(context)
+            }
+        }
         session.onLoginFound = { loginFound = it }
         session.onTabs = { list, active, inPage ->
             // 切了标签：地址栏归新页。上一页光标里留着的半截地址会把回填挡住
@@ -539,6 +679,8 @@ fun BrowserScreen(
     LaunchedEffect(Unit) {
         loadBookmarks()
         loadApps()
+        phoneDownloads = PhoneDownloads.load(context)
+        historyItems = BrowserHistory.load(context)
     }
 
     // 书签图标：先把磁盘缓存整批铺上（重启后不必等网络），剩下的站点再各抓一次。
@@ -600,12 +742,14 @@ fun BrowserScreen(
         onDispose { session.close() }
     }
 
-    // 返回优先级：先收抽屉，再退设置页，网页里先退历史；退不动就收起网页回书签首页。
+    // 返回优先级：先收抽屉/选择态，再退设置页，网页里先退历史；退不动就收起网页回书签首页。
     // 标签永远不因为"返回"被关掉——只有抽屉里的 X 和网页自己的 window.close 才关标签。
-    BackHandler(enabled = drawerOpen || settingsOpen || showingWeb || external || immersive) {
+    BackHandler(enabled = drawerOpen || settingsOpen || downloadMarked.isNotEmpty() || historyMarked.isNotEmpty() || showingWeb || external || immersive) {
         when {
             immersive -> immersive = false
             drawerOpen -> drawerOpen = false
+            downloadMarked.isNotEmpty() -> downloadMarked = emptySet()
+            historyMarked.isNotEmpty() -> historyMarked = emptySet()
             settingsOpen -> settingsOpen = false
             // 网页内还有上一级就先退一级（站外进来的也一样：点进去好几层了却直接退出 App 会很意外）
             session.canGoBack() -> session.goBack()
@@ -714,6 +858,9 @@ fun BrowserScreen(
                                         focus.clearFocus()
                                         immersive = true
                                     },
+                                    onDownloads = if (phoneDownloads.isNotEmpty()) {
+                                        { gotoDownloads() }
+                                    } else null,
                                     onNewTab = { openBlankTab() },
                                     compactActions = !wide,
                                     notice = notice,
@@ -798,6 +945,8 @@ fun BrowserScreen(
                                 onAdd = null,
                                 onReload = null,
                                 onFullscreen = null,
+                                // 首页本身就有「下载」折叠框，不再挂这颗钮（避免两个入口）
+                                onDownloads = null,
                                 onNewTab = { openBlankTab() },
                                 compactActions = !wide,
                                 notice = notice,
@@ -819,6 +968,40 @@ fun BrowserScreen(
                                     appsDownloaded = appsDownloaded,
                                     appsUpdatable = appsUpdatable,
                                     appsError = appsError,
+                                    downloads = phoneDownloads,
+                                    downloadsOpen = downloadsOpen,
+                                    downloadsMarked = downloadMarked,
+                                    downloadsBusy = downloadBusy,
+                                    downloadingCount = downloadPending,
+                                    onToggleDownloads = { downloadsOpen = !downloadsOpen },
+                                    onOpenDownload = { openOrMarkDownload(it) },
+                                    onMarkDownload = { markDownload(it) },
+                                    onSelectAllDownloads = {
+                                        downloadMarked = if (downloadMarked.size == phoneDownloads.size) {
+                                            emptySet()
+                                        } else {
+                                            phoneDownloads.map { it.id }.toSet()
+                                        }
+                                    },
+                                    onDeleteDownloads = { downloadDeleting = true },
+                                    onCancelDownloadMarks = { downloadMarked = emptySet() },
+                                    history = historyItems,
+                                    historyOpen = historyOpen,
+                                    historyMarked = historyMarked,
+                                    historyBusy = historyBusy,
+                                    onToggleHistory = { historyOpen = !historyOpen },
+                                    onOpenHistory = { openOrMarkHistory(it) },
+                                    onMarkHistory = { markHistory(it) },
+                                    onSelectAllHistory = {
+                                        historyMarked = if (historyMarked.size == historyItems.size) {
+                                            emptySet()
+                                        } else {
+                                            historyItems.map { it.url }.toSet()
+                                        }
+                                    },
+                                    onDeleteHistory = { historyDeleting = true },
+                                    onCancelHistoryMarks = { historyMarked = emptySet() },
+                                    onClearHistory = { clearHistory() },
                                     onOpen = { openExact(it) },
                                     onLongPress = { editing = it },
                                     onToggleApps = {
@@ -843,6 +1026,24 @@ fun BrowserScreen(
             BrowserSettingsPage(
                 onBack = { settingsOpen = false },
                 insetTop = insetTop,
+            )
+        }
+
+        // 删除下载：确认后才连手机里的文件一起删（多选时一次删完）
+        if (downloadDeleting) {
+            DownloadDeleteDialog(
+                count = downloadMarked.size,
+                onConfirm = { deleteMarkedDownloads() },
+                onDismiss = { downloadDeleting = false },
+            )
+        }
+
+        // 删除历史：只清记录，不碰文件与书签
+        if (historyDeleting) {
+            HistoryDeleteDialog(
+                count = historyMarked.size,
+                onConfirm = { deleteMarkedHistory() },
+                onDismiss = { historyDeleting = false },
             )
         }
 
@@ -1119,6 +1320,8 @@ private fun AddressStrip(
     onReload: (() -> Unit)?,
     /** 地址条下拉菜单里的「全屏」：只有网页页给，首页传 null。 */
     onFullscreen: (() -> Unit)?,
+    /** 地址条下拉菜单里的「下载」：回首页并展开下载栏；没有下载时调用方传 null（就不出现）。 */
+    onDownloads: (() -> Unit)?,
     /** 新建标签：整排最右端那个加号（其余操作都在它左边）。 */
     onNewTab: (() -> Unit)?,
     /**
@@ -1146,7 +1349,7 @@ private fun AddressStrip(
         onSelectAll()
     }
     // 手机档的「操作盒子」：向下箭头管开合，展开的按钮落在地址条下面（平板走平铺，不用这个）
-    val hasActions = onAdd != null || onReload != null || onFullscreen != null
+    val hasActions = onAdd != null || onReload != null || onFullscreen != null || onDownloads != null
     var actionsOpen by remember { mutableStateOf(false) }
     // 输入时候选一出来就收起盒子，免得两块浮层上下叠着
     LaunchedEffect(suggestions.isNotEmpty()) {
@@ -1252,6 +1455,14 @@ private fun AddressStrip(
                                     },
                                 )
                             }
+                            if (onDownloads != null) {
+                                add(
+                                    FathomPopupAction(R.drawable.ic_download, "下载") {
+                                        actionsOpen = false
+                                        onDownloads()
+                                    },
+                                )
+                            }
                             if (onFullscreen != null) {
                                 add(
                                     FathomPopupAction(R.drawable.ic_fullscreen, "全屏") {
@@ -1286,6 +1497,8 @@ private fun AddressStrip(
                 } else {
                     if (onAdd != null) GlyphButton(R.drawable.ic_bookmark, "加入书签", onAdd)
                     if (onReload != null) GlyphButton(R.drawable.ic_refresh, "刷新", onReload)
+                    // 平板没有下拉菜单，下载管理不能因此没有入口：与其他操作一起平铺
+                    if (onDownloads != null) GlyphButton(R.drawable.ic_download, "下载", onDownloads)
                 }
             }
             if (onNewTab != null) GlyphButton(R.drawable.ic_tab_new, "新建标签", onNewTab)
@@ -1359,6 +1572,28 @@ private fun BookmarkList(
     icons: Map<String, Bitmap?>,
     marksOpen: Boolean,
     onToggleMarks: () -> Unit,
+    downloads: List<PhoneDownload>,
+    downloadsOpen: Boolean,
+    downloadsMarked: Set<String>,
+    downloadsBusy: Boolean,
+    downloadingCount: Int,
+    onToggleDownloads: () -> Unit,
+    onOpenDownload: (PhoneDownload) -> Unit,
+    onMarkDownload: (PhoneDownload) -> Unit,
+    onSelectAllDownloads: () -> Unit,
+    onDeleteDownloads: () -> Unit,
+    onCancelDownloadMarks: () -> Unit,
+    history: List<HistoryEntry>,
+    historyOpen: Boolean,
+    historyMarked: Set<String>,
+    historyBusy: Boolean,
+    onToggleHistory: () -> Unit,
+    onOpenHistory: (HistoryEntry) -> Unit,
+    onMarkHistory: (HistoryEntry) -> Unit,
+    onSelectAllHistory: () -> Unit,
+    onDeleteHistory: () -> Unit,
+    onCancelHistoryMarks: () -> Unit,
+    onClearHistory: () -> Unit,
     apps: List<H5App>,
     appsOpen: Boolean,
     appsBusy: Set<String>,
@@ -1429,6 +1664,107 @@ private fun BookmarkList(
                     )
                 }
             }
+            // 下载栏：没有任何下载（也没在下的）就整栏不出现——空折叠框只会占地方
+            if (downloads.isNotEmpty() || downloadingCount > 0) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    FoldHeader(
+                        title = "下载",
+                        open = downloadsOpen,
+                        count = downloads.size,
+                        onToggle = onToggleDownloads,
+                        status = if (downloadingCount > 0) "下载中 $downloadingCount" else null,
+                    )
+                }
+                if (downloadsOpen) {
+                    if (downloadsMarked.isNotEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            DownloadSelectBar(
+                                count = downloadsMarked.size,
+                                allSelected = downloadsMarked.size == downloads.size,
+                                busy = downloadsBusy,
+                                onSelectAll = onSelectAllDownloads,
+                                onDelete = onDeleteDownloads,
+                                onCancel = onCancelDownloadMarks,
+                                modifier = Modifier.padding(horizontal = FathomSpace.sm),
+                            )
+                        }
+                    }
+                    if (downloadingCount > 0 && downloads.isEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            DownloadHint("正在保存到手机「下载」目录…")
+                        }
+                    }
+                    items(
+                        items = downloads,
+                        key = { "dl-" + it.id },
+                        span = { GridItemSpan(maxLineSpan) },
+                    ) { item ->
+                        DownloadRow(
+                            item = item,
+                            selecting = downloadsMarked.isNotEmpty(),
+                            checked = item.id in downloadsMarked,
+                            onClick = { onOpenDownload(item) },
+                            onLongClick = { onMarkDownload(item) },
+                        )
+                    }
+                }
+            }
+            // 历史栏：没有记录就整块不出现；只留 48 小时，无痕不记（2026-11-20 用户定）
+            if (history.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    FoldHeader(
+                        title = "历史",
+                        open = historyOpen,
+                        count = history.size,
+                        onToggle = onToggleHistory,
+                    )
+                }
+                if (historyOpen) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = FathomSpace.sm),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            HistoryRetentionHint()
+                            Spacer(Modifier.weight(1f))
+                            FathomButton(
+                                text = "清空",
+                                onClick = onClearHistory,
+                                tone = FathomButtonTone.Ghost,
+                                size = FathomButtonSize.Small,
+                            )
+                        }
+                    }
+                    if (historyMarked.isNotEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            DownloadSelectBar(
+                                count = historyMarked.size,
+                                allSelected = historyMarked.size == history.size,
+                                busy = historyBusy,
+                                onSelectAll = onSelectAllHistory,
+                                onDelete = onDeleteHistory,
+                                onCancel = onCancelHistoryMarks,
+                                modifier = Modifier.padding(horizontal = FathomSpace.sm),
+                            )
+                        }
+                    }
+                    items(
+                        items = history,
+                        key = { "his-" + it.url },
+                        span = { GridItemSpan(maxLineSpan) },
+                    ) { item ->
+                        HistoryRow(
+                            item = item,
+                            selecting = historyMarked.isNotEmpty(),
+                            checked = item.url in historyMarked,
+                            onClick = { onOpenHistory(item) },
+                            onLongClick = { onMarkHistory(item) },
+                        )
+                    }
+                }
+            }
             item(span = { GridItemSpan(maxLineSpan) }) {
                 FoldHeader(title = "应用", open = appsOpen, count = apps.size, onToggle = onToggleApps)
             }
@@ -1479,7 +1815,13 @@ private fun BookmarkList(
 
 /** 「应用」折叠栏标题：点一下开合；收起时只占一行，不挤书签。 */
 @Composable
-private fun FoldHeader(title: String, open: Boolean, count: Int, onToggle: () -> Unit) {
+private fun FoldHeader(
+    title: String,
+    open: Boolean,
+    count: Int,
+    onToggle: () -> Unit,
+    status: String? = null,
+) {
     val view = LocalView.current
     Row(
         Modifier
@@ -1498,6 +1840,10 @@ private fun FoldHeader(title: String, open: Boolean, count: Int, onToggle: () ->
             color = FathomColors.White,
             modifier = Modifier.weight(1f),
         )
+        if (status != null) {
+            DownloadInlineStatus(status)
+            Spacer(Modifier.width(FathomSpace.sm))
+        }
         if (count > 0) {
             Text(
                 text = "$count",
@@ -2012,6 +2358,18 @@ private class BrowserSession(
     var onTabs: (List<TabInfo>, Int, Boolean) -> Unit = { _, _, _ -> }
     /** 最后一个标签被关掉：界面该回书签首页了。 */
     var onEmpty: () -> Unit = {}
+
+    /** 下载落盘完成/删掉了/在下载中：界面层据此重读台账（网页态下也在跑，不必等人回首页）。 */
+    var onDownloadsChanged: (Int) -> Unit = {}
+
+    /** 访问了一个普通标签的页面：界面层据此写一条历史（无痕标签不会走到这里）。 */
+    var onVisit: (String, String) -> Unit = { _, _ -> }
+
+    /** 页面标题晚到：把历史里那条的标题补上。 */
+    var onRetitle: (String, String) -> Unit = { _, _ -> }
+
+    /** 当前有几条下载还在落盘：首页「下载」栏据此在还没有条目时也显示「下载中」。 */
+    private var downloading = 0
 
     /** 应用页（`window.GuardNative`）要相机：由界面层先确认权限，再来 [bindCamera]。 */
     var onCameraRequest: (Boolean) -> Unit = {}
@@ -2590,6 +2948,18 @@ private class BrowserSession(
                 }
             }
 
+            /**
+             * 主文档一提交就记历史：书签、抽屉、地址栏、页内链接、重定向，只要真的打开了页面就落一条。
+             *
+             * 不靠 onPageFinished：有的页面一直转圈、或者中途被下一次跳转顶掉，finished 根本不回来，
+             * 那样"点书签打开的页"就一条都记不上。标题这时多半还没到，先存网址，onReceivedTitle 再补。
+             */
+            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                val real = url?.takeIf { isHttp(it) } ?: return
+                // 标题留空：此刻 tab.title 还是上一页的，存进去就是错的，等 onReceivedTitle 补
+                if (!tab.incognito) onVisit(real, "")
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 if (isActive(tab)) {
                     clearTapProbe()
@@ -2605,6 +2975,8 @@ private class BrowserSession(
                 autoFill(tab, real)
                 if (!tab.incognito) installSaveHook(view)
                 ensureIcon(tab, view, real)
+                // 无痕标签不进历史（2026-11-20 用户定）；普通标签在这里落一条，标题晚到再补
+                if (!tab.incognito) onVisit(real, tab.title)
             }
 
             /** 证书有问题（自签、链不全、被代理改写）也照常打开：用户明确不要"不安全"警告。
@@ -2727,6 +3099,8 @@ private class BrowserSession(
                 tab.title = clean
                 if (isActive(tab)) onTitle(clean)
                 publishTabs()
+                // 标题比 onPageFinished 晚到：历史里那条补上标题，否则列表全是网址
+                if (!tab.incognito) onRetitle(tab.url, clean)
             }
 
             /** 网页图标（favicon）：抽屉里每行标签前面那一张小图。硬件位图不能直接拷，退化成同一个引用。 */
@@ -2766,31 +3140,38 @@ private class BrowserSession(
             }
             false
         }
-        // 下载交电脑：走 /api/v1/browser/download（守护侧限公网 80/443、128MB/60s），落 ~/AI/.tmp/
-        w.setDownloadListener { url, _, contentDisposition, mimeType, _ ->
+        // 下载直接落这台手机的「下载」目录（MediaStore.Downloads，免存储权限），主页折叠框按台账列
+        w.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
             if (url.startsWith("blob:") || url.startsWith("data:")) {
-                onNotice("这类链接（blob/data）没法交给电脑下载")
+                onNotice("这类链接（blob/data）存不了本地文件")
                 return@setDownloadListener
             }
             if (mimeType?.startsWith("text/html") == true && contentDisposition == null) {
                 return@setDownloadListener   // 网页自己打开的内容不当下载
             }
-            onNotice("已交给电脑下载…")
+            // 站点登录态要把 cookie 一起带过去，否则多半下到一张登录页
+            val cookie = runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
+            downloading += 1
+            onDownloadsChanged(downloading)
+            onNotice("正在下载…")
             scope.launch {
-                runCatching {
-                    GuardApi.json(
-                        "/api/v1/browser/download",
-                        "POST",
-                        JSONObject().put("url", url).toString(),
-                        readTimeoutMs = 75_000,
+                val result = runCatching {
+                    PhoneDownloads.download(
+                        context = context,
+                        url = url,
+                        userAgent = userAgent,
+                        contentDisposition = contentDisposition,
+                        mimeType = mimeType,
+                        cookie = cookie,
                     )
-                }.onSuccess { r ->
-                    val name = r.optString("name").ifBlank { "文件" }
-                    val days = r.optInt("expiresDays", 0)
-                    onNotice("已存到电脑 .tmp/$name" + if (days > 0) "（$days 天后自动清理）" else "")
+                }
+                downloading = (downloading - 1).coerceAtLeast(0)
+                result.onSuccess { item ->
+                    onNotice("已存到手机「下载」：${item.name}")
                 }.onFailure { e ->
                     onNotice("下载失败：${e.message ?: "网络错误"}")
                 }
+                onDownloadsChanged(downloading)
             }
         }
     }
