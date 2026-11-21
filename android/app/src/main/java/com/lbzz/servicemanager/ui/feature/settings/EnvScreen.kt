@@ -41,6 +41,8 @@ import com.lbzz.guard.components.rememberFathomNotice
 import com.lbzz.servicemanager.ui.components.GuardSubPage
 import com.lbzz.servicemanager.ui.components.SubPageHint
 import com.lbzz.servicemanager.ui.data.GuardApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -66,6 +68,7 @@ fun EnvScreen(
     var units by remember { mutableStateOf<List<RuntimeUnit>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var refreshing by remember { mutableStateOf(false) }
+    var checkingAll by remember { mutableStateOf(false) }
     val notice = rememberFathomNotice()
     val busy = remember { mutableStateMapOf<String, Boolean>() }
     val checks = remember { mutableStateMapOf<String, CheckInfo>() }
@@ -79,21 +82,39 @@ fun EnvScreen(
 
     LaunchedEffect(Unit) { load() }
 
-    fun check(id: String) {
+    /** 单个运行时的检查；并发安全：同一 id 已在跑就跳过。 */
+    suspend fun checkOne(id: String) {
         if (busy[id] == true) return
         busy[id] = true
+        try {
+            val out = postAction(id, "check", null, 30_000)
+            checks[id] = CheckInfo(
+                latest = out.optString("latest").takeIf { it.isNotBlank() && it != "null" },
+                updateAvailable = out.optBoolean("updateAvailable"),
+                note = out.optString("note").takeIf { it.isNotBlank() },
+            )
+        } catch (e: Exception) {
+            notice.show(e.message ?: "检查失败")
+        } finally {
+            busy[id] = false
+        }
+    }
+
+    fun check(id: String) {
+        scope.launch { checkOne(id) }
+    }
+
+    /** 检查全部：只查已安装的，全部并发发出，各自回流各自落卡，全部回来后放按钮。 */
+    fun checkAll() {
+        if (checkingAll) return
+        val targets = units.orEmpty().filter { it.missing == null }
+        if (targets.isEmpty()) return
+        checkingAll = true
         scope.launch {
             try {
-                val out = postAction(id, "check", null, 30_000)
-                checks[id] = CheckInfo(
-                    latest = out.optString("latest").takeIf { it.isNotBlank() && it != "null" },
-                    updateAvailable = out.optBoolean("updateAvailable"),
-                    note = out.optString("note").takeIf { it.isNotBlank() },
-                )
-            } catch (e: Exception) {
-                notice.show(e.message ?: "检查失败")
+                targets.map { unit -> async { checkOne(unit.id) } }.awaitAll()
             } finally {
-                busy[id] = false
+                checkingAll = false
             }
         }
     }
@@ -103,6 +124,19 @@ fun EnvScreen(
         onBack = onBack,
         modifier = modifier,
         insetTop = insetTop,
+        actions = {
+            val installed = units.orEmpty().count { it.missing == null }
+            FathomButton(
+                text = when {
+                    checkingAll -> "检查中…"
+                    else -> "检查全部"
+                },
+                onClick = ::checkAll,
+                size = FathomButtonSize.Small,
+                tone = FathomButtonTone.Ghost,
+                enabled = !checkingAll && installed > 0,
+            )
+        },
         refreshing = refreshing,
         onRefresh = {
             refreshing = true
@@ -144,14 +178,6 @@ fun EnvScreen(
                                 check = checks[unit.id],
                                 busy = busy[unit.id] == true,
                                 onCheck = { check(unit.id) },
-                            )
-                        }
-                        item {
-                            Text(
-                                "这里只做检查；升级由后台 AI 执行（下载校验后原子切换，失败自动还原）。",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = FathomColors.MutedDim,
-                                modifier = Modifier.padding(top = FathomSpace.sm),
                             )
                         }
                     }

@@ -567,8 +567,8 @@ private fun FathomInputSample() {
 /** 溢出渐隐：列表、输入框、限高卡片共用一个容器；开关关掉就只剩干净裁切。 */
 private const val SAMPLE_COMPOSER_MAX_LINES = 2
 
-/** 输入框渐隐浓度：和组件库 Composer 一致，压到六成。 */
-private const val SAMPLE_COMPOSER_FADE_STRENGTH = 0.55f
+/** 输入框渐隐浓度：和组件库 Composer 一致，压到九成——底色是卡面灰，淡了就看不出来。 */
+private const val SAMPLE_COMPOSER_FADE_STRENGTH = 0.9f
 
 @Composable
 private fun FathomOverflowFadeSample() {
@@ -581,7 +581,7 @@ private fun FathomOverflowFadeSample() {
     Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.md)) {
         FathomSwitchRow(
             title = "溢出渐隐",
-            subtitle = "哪边还有内容就淡哪边，输入框浓度压到六成；关掉后只剩干净裁切",
+            subtitle = "哪边还有内容就淡哪边，输入框浓度九成；关掉后只剩干净裁切",
             checked = enabled,
             onCheckedChange = { enabled = it },
         )
@@ -601,7 +601,7 @@ private fun FathomOverflowFadeSample() {
                     moreBelow = fieldScroll.value < fieldScroll.maxValue,
                     enabled = enabled,
                     color = FathomColors.Card,
-                    fadeHeight = FathomSpace.xl,
+                    fadeHeight = FathomSpace.lg,
                     strength = SAMPLE_COMPOSER_FADE_STRENGTH,
                 ),
             ) {

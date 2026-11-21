@@ -358,7 +358,8 @@ NOTES = {
         '滚到头（`canScrollBackward` 为 false）就不画，遮罩不许一直挂着。',
         '输入框用带 `scrollState` 的 `BasicTextField`（`TextFieldState` + `TextFieldLineLimits.MultiLine`），滚动位置直接读，不测量也不猜光标。',
         '输入框上/下边缘按它自己的 `ScrollState` 决定：`value > 0` 淡上沿、`value < maxValue` 淡下沿。',
-        '输入框用 `strength = 0.55f`，满浓度在胶囊里像一块脏斑。',
+        '输入框用 `strength = 0.9f`：底色是卡面灰，六成浓度肉眼几乎看不出边缘糊了。',
+        '渐隐带要比内边距长（输入框 16dp 对 12dp 内边距）：只铺在粉饰区等于卡面叠卡面，画的看不见。',
         '边缘渐隐只看“首/末一项真的越出视口”，不要用 `canScrollForward` 判：它把内边距和键盘动画余量也算进去，底边会一直糊着。',
     ],
     'MarkdownView': [

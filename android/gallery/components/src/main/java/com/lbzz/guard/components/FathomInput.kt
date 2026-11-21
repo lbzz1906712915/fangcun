@@ -27,8 +27,8 @@ import androidx.compose.ui.unit.dp
 /** 输入框默认最多显示行数：再多就在框内自己滚，上下边缘渐隐提示那边还有内容。 */
 private const val INPUT_MAX_LINES = 2
 
-/** 渐隐浓度：输入框面积小，满浓度像一块脏斑，统一压到约六成。 */
-private const val INPUT_FADE_STRENGTH = 0.55f
+/** 渐隐浓度：输入框面积小，压到九成——六成在深浅两套卡面底色上几乎看不出边缘糊掉。 */
+private const val INPUT_FADE_STRENGTH = 0.9f
 
 /**
  * 判断"还有内容"的余量：只留一像素级的舍入余地。
@@ -84,7 +84,9 @@ fun FathomInput(
                 moreBelow = scroll.value < scroll.maxValue - slackPx,
                 enabled = fade,
                 color = FathomColors.Card,
-                fadeHeight = FathomSpace.md,
+                // 渐隐带必须越过 12dp 内边距压到第一行字上：只铺在内边距里就是卡面叠卡面，
+                // 画的等于没有，用户看到的就是「看不出溢出」
+                fadeHeight = FathomSpace.xl,
                 strength = INPUT_FADE_STRENGTH,
             ),
         ) {
