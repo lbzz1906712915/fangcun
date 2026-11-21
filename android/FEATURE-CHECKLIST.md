@@ -52,7 +52,7 @@
   请求的标签完全不存在只写 `warnings`，只给标签不给检索词回 400。同时**搜索框去掉 placeholder**
   （用户要求，空态不再显示提示语），本地组件兜底检索先剥掉 `#标签` 词（0.4.6 / versionCode 23）。
 - 2026-11-16：**首页搜索改成一把搜全**：六源统一检索（文档、记忆、组件、技能、接口文档、工具清单）
-  接入 `/api/v1/search/all`（AI 侧同一实现的 `/v1/search/all`，MCP `guard_search_all`）。每组固定顺序
+  接入 `/api/v1/search/all`（AI 侧同一实现的 `/v1/search/all`，MCP `guard(op="search")`）。每组固定顺序
   文档→记忆→组件→技能→接口→工具，结果按来源插表头、每条只给命中的那一段（`body` 超 1200 字截断）
   与 `ref`；组件仍先用本地登记表摆出来（断网可搜），网络回来换成服务端结果。点组件进组件页，
   其余来源进新的片段页（`DocSnippetScreen`）只渲染这一段，不取整份文件（0.4.5 / versionCode 22）。
@@ -415,3 +415,8 @@
 - 2026-11-21 环境页「检查全部」改真并发（1.3.0 / versionCode 30）：上一版是逐个串行等回流，
   点位多时排队明显；现在每个运行时各自 async 同时发出，谁先回来谁先落卡，全部回来才把按钮从
   「检查中…」恢复；单个卡片自己点「检查」与批量共用同一路径，同一 id 在跑时跳过，不重复发。
+- 2026-11-21 额度页 Command Code 卡片的「本月」一行补上截止时刻（守护侧零改动，App 改 `QuotaDirect`）：
+  月度池 `/alpha/billing/credits` 只回 fiveHour/weekly 两个窗口的 resetAt，没有月度重置字段，
+  所以此前那一行只有百分比、右边空白。现在多打一跳 `GET /alpha/billing/subscriptions` 取
+  `currentPeriodEnd`（本计费周期末，如 2026-12-15 02:15 UTC）写进 monthly.resetsAt；
+  取不到就空着不猜，不拿周期起点或订阅创建时间冒充。

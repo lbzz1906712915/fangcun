@@ -181,16 +181,23 @@ fun FathomDrawer(
             )
             return
         }
-        Column(
-            modifier
+        FathomGlassSurface(
+            modifier = modifier
                 .width(width)
-                .fillMaxHeight()
-                .background(FathomColors.Panel)
-                .statusBarsPadding(),
+                .fillMaxHeight(),
+            shape = RoundedCornerShape(0.dp),
+            blurRadius = FathomGlass.sheetBlurRadius,
+            fallback = FathomColors.Panel,
         ) {
-            Box(Modifier.weight(1f).fillMaxWidth()) { content() }
-            if (onSettings != null) {
-                DrawerActionsBar(onSettings = onSettings, actions = footerActions)
+            Column(
+                Modifier
+                    .fillMaxHeight()
+                    .statusBarsPadding(),
+            ) {
+                Box(Modifier.weight(1f).fillMaxWidth()) { content() }
+                if (onSettings != null) {
+                    DrawerActionsBar(onSettings = onSettings, actions = footerActions)
+                }
             }
         }
         return
@@ -290,20 +297,30 @@ private fun DrawerBody(
     onSettings: (() -> Unit)?,
     footerActions: (@Composable RowScope.() -> Unit)?,
 ) {
-    Column(
-        Modifier
+    // 面板就是玻璃：系统原生 backdrop 把下层页面糊掉，面板本身不再铺实心底。
+    // 形状保持方角（改造前就是这样），只换材质，不改版式。
+    FathomGlassSurface(
+        modifier = Modifier
             .width(width)
-            .fillMaxHeight()
-            .background(FathomColors.Panel)
-            // 抽屉顶到屏幕两端：内容让开状态栏，底色仍然铺满
-            .statusBarsPadding(),
+            .fillMaxHeight(),
+        shape = RoundedCornerShape(0.dp),
+        blurRadius = FathomGlass.sheetBlurRadius,
+        // 系统不支持原生 backdrop（老设备、独立窗口）时退回原来的实心底
+        fallback = FathomColors.Panel,
     ) {
-        Box(Modifier.weight(1f).fillMaxWidth()) { content() }
-        if (onSettings != null) {
-            DrawerActionsBar(onSettings = onSettings, actions = footerActions)
+        Column(
+            Modifier
+                .fillMaxHeight()
+                // 抽屉顶到屏幕两端：内容让开状态栏，底色仍然铺满
+                .statusBarsPadding(),
+        ) {
+            Box(Modifier.weight(1f).fillMaxWidth()) { content() }
+            if (onSettings != null) {
+                DrawerActionsBar(onSettings = onSettings, actions = footerActions)
+            }
+            // 手机档再让开底部手势条；平板任务栏是自动隐藏的，让出来就是一条空带
+            if (!wide) Spacer(Modifier.fillMaxWidth().navigationBarsPadding())
         }
-        // 手机档再让开底部手势条；平板任务栏是自动隐藏的，让出来就是一条空带
-        if (!wide) Spacer(Modifier.fillMaxWidth().navigationBarsPadding())
     }
 }
 

@@ -127,19 +127,20 @@ private fun NoticeShell(
         exit = fadeOut() + slideOutVertically { it / 2 },
         modifier = modifier.padding(bottom = FathomNoticeBottomGap + extraBottom),
     ) {
-        Box(
-            Modifier
-                .padding(horizontal = FathomSpace.pageEdge)
-                .clip(NoticeShape)
-                .background(FathomColors.Panel)
-                .padding(horizontal = FathomSpace.xl, vertical = FathomSpace.md),
+        FathomGlassSurface(
+            modifier = Modifier.padding(horizontal = FathomSpace.pageEdge),
+            shape = NoticeShape,
+            // 系统支持原生 backdrop 时是真玻璃；不支持（老设备、独立窗口）就退回原来的实心底
+            fallback = FathomColors.Panel,
         ) {
-            Text(
-                text = text.orEmpty(),
-                style = MaterialTheme.typography.labelSmall,
-                color = if (isError) FathomColors.Red else FathomColors.FgSoft,
-                textAlign = TextAlign.Center,
-            )
+            Box(Modifier.padding(horizontal = FathomSpace.xl, vertical = FathomSpace.md)) {
+                Text(
+                    text = text.orEmpty(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (isError) FathomColors.Red else FathomColors.FgSoft,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
     }
 }

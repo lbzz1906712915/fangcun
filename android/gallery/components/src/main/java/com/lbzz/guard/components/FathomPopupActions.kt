@@ -141,22 +141,28 @@ fun FathomPopupActions(
 /** 浮层里的一颗图标按钮：34dp 触区、20dp 图标，与工具栏同位按钮一致。 */
 @Composable
 private fun FathomPopupActionButton(action: FathomPopupAction, onClick: () -> Unit) {
-    Box(
-        Modifier
+    FathomGlassSurface(
+        modifier = Modifier
             .size(34.dp)
             // 投影让按钮从页面上"浮"起来，别用描边找存在感
-            .shadow(6.dp, RoundedCornerShape(FathomRadius.row))
-            .clip(RoundedCornerShape(FathomRadius.row))
-            .background(FathomColors.PanelDark)
-            .clickable(role = Role.Button) { onClick() },
-        contentAlignment = Alignment.Center,
+            .shadow(6.dp, RoundedCornerShape(FathomRadius.row)),
+        shape = RoundedCornerShape(FathomRadius.row),
+        blurRadius = FathomGlass.iconBlurRadius,
+        tint = FathomColors.Sheet,
+        tintAlpha = 0.7f,
+        fallback = FathomColors.Sheet,
     ) {
-        Image(
-            painter = painterResource(action.iconRes),
-            contentDescription = action.label,
-            colorFilter = ColorFilter.tint(FathomColors.FgSoft),
-            modifier = Modifier.size(20.dp),
-        )
+        Box(
+            Modifier.matchParentSize().clickable(role = Role.Button) { onClick() },
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(
+                painter = painterResource(action.iconRes),
+                contentDescription = action.label,
+                colorFilter = ColorFilter.tint(FathomColors.FgSoft),
+                modifier = Modifier.size(20.dp),
+            )
+        }
     }
 }
 

@@ -132,6 +132,8 @@ object QuotaDirect {
      *   外加剩余月度 credits（monthlyCredits，单位是 plan 的 credit 值，不是美元）。
      * - `GET /alpha/usage/summary`：本计费周期从月度池里划走的 credits（totalMonthlyCredits）。
      *   月度总数只在"已用 + 剩余"里现算，不照抄上游套餐表——套餐档位会随活动变，抄一份就会漂。
+     * - `GET /alpha/billing/subscriptions`：月度池自己没有 resetAt，截止时刻取订阅的
+     *   currentPeriodEnd（2026-11-21 补：月额度那一行此前空白，就是漏了这一跳）。
      *
      * 三个窗只报已用百分比与重置时刻，与 OpenCode Go 那张卡同一种读法：数字自己说话，不折算成金额。
      */
@@ -151,12 +153,15 @@ object QuotaDirect {
         val used = getJson("$base/alpha/usage/summary", auth)
             ?.let { numOrNull(it.opt("totalMonthlyCredits")) }
         val monthlyTotal = if (remaining != null && used != null) remaining + used else null
+        // 月度池没有自己的 resetAt：额度周期末就是订阅的 currentPeriodEnd，取不到就空着不猜
+        val periodEnd = monthlyPeriodEnd(base, auth)
         return ok(id, name)
             .put("fiveHour", windowOf(windows?.optJSONObject("fiveHour")))
             .put("weekly", windowOf(windows?.optJSONObject("weekly")))
             .put("monthly", JSONObject()
                 .put("percent", if (monthlyTotal != null && monthlyTotal > 0)
-                    round(used!! / monthlyTotal * 100, 0).toInt().coerceIn(0, 100) else JSONObject.NULL))
+                    round(used!! / monthlyTotal * 100, 0).toInt().coerceIn(0, 100) else JSONObject.NULL)
+                .put("resetsAt", periodEnd ?: JSONObject.NULL))
             .put("credits", JSONObject()
                 .put("monthlyRemaining", remaining ?: JSONObject.NULL)
                 .put("monthlyUsed", used ?: JSONObject.NULL))
@@ -172,6 +177,14 @@ object QuotaDirect {
         return JSONObject()
             .put("percent", percent ?: JSONObject.NULL)
             .put("resetsAt", resetMs?.let { isoFromMs(it) } ?: JSONObject.NULL)
+    }
+
+    /** 月度额度截止＝订阅当前周期末（GET /alpha/billing/subscriptions 的 currentPeriodEnd，UTC ISO）。 */
+    private fun monthlyPeriodEnd(base: String, auth: Map<String, String>): String? {
+        val d = getJson("$base/alpha/billing/subscriptions", auth) ?: return null
+        val sub = d.optJSONObject("data") ?: return null
+        val end = sub.optString("currentPeriodEnd")
+        return end.ifBlank { null }
     }
 
     private fun isoFromMs(ms: Long): String =

@@ -48,6 +48,9 @@ private class FathomPalette(
     val amber: Color,
     val amberSoft: Color,
     val track: Color,
+    /** 玻璃在设备不支持原生 backdrop 时的兜底面：中性暗纱，不是主题的卡面色。 */
+    val glassFallback: Color,
+    val sheet: Color,
     val heatIce: Color,
     val heatCold: Color,
     val heatCool: Color,
@@ -82,6 +85,8 @@ private val DarkPalette = FathomPalette(
     amber = Color(0xFFE5BD71),
     amberSoft = Color(0x1FE5BD71),
     track = Color(0xFF242424),
+    glassFallback = Color(0xCC111111),
+    sheet = Color(0xFF1E1E1E),
     // 接口热度六档（冰点→沸点，股市口径）：照抄旧外壳 heatStops，蓝→红渐次
     heatIce = Color(0xFF2B4C8C),
     heatCold = Color(0xFF3D7EF4),
@@ -120,6 +125,8 @@ private val LightPalette = FathomPalette(
     amber = Color(0xFFA6761B),
     amberSoft = Color(0x1AA6761B),
     track = Color(0xFFE0DCD5),
+    glassFallback = Color(0xE6F7F5F1),
+    sheet = Color(0xFFF7F5F1),
     heatIce = Color(0xFF2B4C8C),
     heatCold = Color(0xFF2A6FD6),
     heatCool = Color(0xFF4FA8DE),
@@ -129,21 +136,86 @@ private val LightPalette = FathomPalette(
 )
 
 /**
- * 当前主题。Compose 侧读 [dark] 会订阅重组；原生 View / WebView 取的是创建时的颜色，
+ * 第三套：透明档。底色让位给页面自己的背景（封面光晕、壁纸、视频），
+ * 卡片/面板只留一层薄雾，文字与强调色照抄深色档——所以白字仍然读得清。
+ *
+ * 这一档不是"半透明黑卡"的变体：[bg] 只用于需要压暗底图的地方（可读性），
+ * 不要拿它去铺页面底；页面底该是全透的，透出什么由页面自己决定。
+ */
+private val TransparentPalette = FathomPalette(
+    bg = Color(0x59000000),
+    // 面一律用"中性暗纱"而不是白雾：真玻璃没有颜色，白雾压在暗背景上会显得发灰发白，
+    // 和整屏深色主题打架。层次靠玻璃模糊 + 边光区分，不靠给面上色。
+    panel = Color(0x2E000000),
+    panelDark = Color(0x3D000000),
+    card = Color(0x33000000),
+    cardInner = Color(0x1F000000),
+    border = Color(0x40FFFFFF),
+    borderSoft = Color(0x24FFFFFF),
+    white = Color(0xFFEAF0F6),
+    fgSoft = Color(0xFFC6D2DC),
+    muted = Color(0xFF91A2AF),
+    mutedDim = Color(0xFF748A9A),
+    accent = Color(0xFF83C9F4),
+    accentHi = Color(0xFFA6DBF8),
+    accentSoft = Color(0x2483C9F4),
+    accentInk = Color(0xFF04121D),
+    purple = Color(0xFFC5A0F5),
+    purpleSoft = Color(0x24C5A0F5),
+    green = Color(0xFF70DEA7),
+    greenSoft = Color(0x2170DEA7),
+    greenInk = Color(0xFF05130D),
+    red = Color(0xFFF06A75),
+    redSoft = Color(0x21F06A75),
+    amber = Color(0xFFE5BD71),
+    amberSoft = Color(0x1FE5BD71),
+    track = Color(0x26FFFFFF),
+    // 透明档取不到下层画面时（老设备、独立窗口）压一层很淡的暗纱就够，
+    // 不能拿卡面色兜底——那一档卡面是白雾，铺 86% 会变成一块白板
+    glassFallback = Color(0x40101014),
+    // 独立窗口（Dialog / Popup）取不到宿主的页面画面，用近不透明的深底兜住
+    sheet = Color(0xF21A1A20),
+    heatIce = Color(0xFF2B4C8C),
+    heatCold = Color(0xFF3D7EF4),
+    heatCool = Color(0xFF83C9F4),
+    heatWarm = Color(0xFFE5BD71),
+    heatHot = Color(0xFFF08A5F),
+    heatBoil = Color(0xFFF06A75),
+)
+
+/** 主题档：深色（默认）、浅色、透明。透明档只改底与面的透明度，前景色与深色同一套。 */
+enum class FathomThemeMode { Dark, Light, Transparent }
+
+/**
+ * 当前主题。Compose 侧读 [mode] 会订阅重组；原生 View / WebView 取的是创建时的颜色，
  * 所以切换主题要重建 Activity（与字号同一套口径）。
  */
 object FathomThemeState {
-    var dark by mutableStateOf(true)
+    var mode by mutableStateOf(FathomThemeMode.Dark)
         private set
 
+    /**
+     * 老口径：true = 深色底（透明档也算深色底）。原生 View 与不认透明档的老代码
+     * 用它判断"背景深浅"，据此选浅色前景；透明档如果报成 false，白字会配浅色前景。
+     */
+    val dark: Boolean get() = mode != FathomThemeMode.Light
+
     fun applyDark(value: Boolean) {
-        if (dark == value) return
-        dark = value
+        mode = if (value) FathomThemeMode.Dark else FathomThemeMode.Light
+    }
+
+    /** 切到透明档：组件只留薄雾，页面自己画的背景透上来。 */
+    fun applyTransparent() {
+        mode = FathomThemeMode.Transparent
     }
 }
 
 private val Palette: FathomPalette
-    get() = if (FathomThemeState.dark) DarkPalette else LightPalette
+    get() = when (FathomThemeState.mode) {
+        FathomThemeMode.Dark -> DarkPalette
+        FathomThemeMode.Light -> LightPalette
+        FathomThemeMode.Transparent -> TransparentPalette
+    }
 
 /**
  * 取色入口。属性是 getter 而不是常量：切主题后所有调用点自动拿到新配色。
@@ -174,6 +246,12 @@ object FathomColors {
     val Amber: Color get() = Palette.amber
     val AmberSoft: Color get() = Palette.amberSoft
     val Track: Color get() = Palette.track
+
+    /** 独立窗口（Dialog / Popup）的面：取不到下层画面时用它，介于卡面与实底之间。 */
+    val Sheet: Color get() = Palette.sheet
+
+    /** 玻璃不支持时的兜底面：中性暗纱，跟当前档的面色无关。 */
+    val GlassFallback: Color get() = Palette.glassFallback
     val HeatIce: Color get() = Palette.heatIce
     val HeatCold: Color get() = Palette.heatCold
     val HeatCool: Color get() = Palette.heatCool
@@ -261,7 +339,8 @@ fun FathomTheme(content: @Composable () -> Unit) {
     val family = LocalFathomFontFamily.current
     val typography = androidx.compose.runtime.remember(family) { fathomTypography(family) }
     MaterialTheme(
-        colorScheme = if (FathomThemeState.dark) DarkColorScheme else LightColorScheme,
+        // 透明档的前景/强调色与深色档完全相同，只是面变薄，所以共用深色 ColorScheme
+        colorScheme = if (FathomThemeState.mode == FathomThemeMode.Light) LightColorScheme else DarkColorScheme,
         typography = typography,
         content = content,
     )

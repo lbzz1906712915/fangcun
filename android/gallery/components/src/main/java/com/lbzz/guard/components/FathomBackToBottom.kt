@@ -71,7 +71,7 @@ fun FathomBackToBottom(
                 content = ::BackToBottomChevron,
             )
         } else {
-            // 没有录区就别硬做玻璃：透明圆 + 一圈 1dp、14% 白的断光线，指到哪儿都成立
+            // 不传录区的宿主（独立窗口、桌面端）别硬做玻璃：透明圆 + 一圈 1dp、14% 白的断光线，指到哪儿都成立
             FathomIconButtonSlot(
                 contentDescription = contentDescription,
                 onClick = onClick,

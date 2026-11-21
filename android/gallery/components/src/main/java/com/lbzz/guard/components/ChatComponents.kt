@@ -52,13 +52,16 @@ fun MessageBubble(text: String, mine: Boolean, modifier: Modifier = Modifier) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val maxBubbleWidth = maxWidth * 0.88f
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            Box(
-                Modifier
-                    .widthIn(max = maxBubbleWidth)
-                    .background(FathomColors.Card, RoundedCornerShape(FathomRadius.card))
-                    .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md),
+            // 气泡也是玻璃面：贴着对话流做原生 backdrop 模糊，宽度仍跟着内容走（短句不撑满整条）
+            FathomGlassSurface(
+                modifier = Modifier.widthIn(max = maxBubbleWidth),
+                shape = RoundedCornerShape(FathomRadius.card),
+                blurRadius = FathomGlass.iconBlurRadius,
+                fallback = FathomColors.Card,
             ) {
-                Text(text, style = MaterialTheme.typography.bodyMedium, color = FathomColors.White)
+                Box(Modifier.padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md)) {
+                    Text(text, style = MaterialTheme.typography.bodyMedium, color = FathomColors.White)
+                }
             }
         }
     }

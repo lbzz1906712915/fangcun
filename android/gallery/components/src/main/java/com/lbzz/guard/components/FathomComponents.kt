@@ -66,18 +66,26 @@ import androidx.compose.foundation.selection.toggleable
 private val CardShape = RoundedCornerShape(FathomRadius.card)
 private val PillCorner = RoundedCornerShape(FathomRadius.pill)
 
-/** 卡片：黑底上的 1px 描边 + 18dp 圆角，和旧 View 布局里的卡片同观感。 */
+/**
+ * 卡片：1px 描边 + 18dp 圆角。
+ *
+ * 透明主题（[FathomThemeState.applyTransparent]）下整张卡就是一块真玻璃：
+ * 走 [FathomGlassSurface]——系统原生 backdrop 模糊 + 断光边，面板本身不着色，
+ * 所以看上去就是透过一块磨砂玻璃看到后面的封面光晕。
+ *
+ * @param solid 给独立窗口（Dialog / Popup）用：原生 backdrop 只在同一窗口内取到下层画面，
+ *              跨窗口会退化成不明底色的薄纱，改用近不透明的 Sheet 面。
+ */
 @Composable
 fun FathomCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
+    solid: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val view = LocalView.current
     val interaction = remember { MutableInteractionSource() }
-    val base = modifier
-        .clip(CardShape)
-        .background(FathomColors.Card)
+    val clickable = Modifier
         .then(if (onClick != null) Modifier.pressFeedback(interaction) else Modifier)
         .then(
             if (onClick != null) {
@@ -91,6 +99,25 @@ fun FathomCard(
                 }
             } else Modifier,
         )
+
+    if (!solid && FathomThemeState.mode == FathomThemeMode.Transparent) {
+        FathomGlassSurface(
+            modifier = modifier.then(clickable),
+            shape = CardShape,
+        ) {
+            Column { content() }
+        }
+        return
+    }
+
+    val base = modifier
+        .clip(CardShape)
+        .background(if (solid) FathomColors.Sheet else FathomColors.Card)
+        .then(
+            if (solid) Modifier.border(1.dp, FathomColors.BorderSoft, CardShape)
+            else Modifier
+        )
+        .then(clickable)
     Column(base) { content() }
 }
 
@@ -315,6 +342,39 @@ private fun IconButtonShell(
     val alpha by animateFloatAsState(if (enabled) 1f else 0.45f, label = "iconAlpha")
     val bg = background ?: if (active) FathomColors.AccentSoft else FathomColors.Panel
     val fg = tint ?: if (active) FathomColors.AccentHi else FathomColors.FgSoft
+    // 默认那一档（Panel / 选中态柔色）就是"面"：默认走原生 backdrop 玻璃，不支持时退回原底色。
+    // 调用点显式给了别的底色（透明、危险色这类）仍然是平涂——那是语义色，不是玻璃。
+    val glass = background == null || background == FathomColors.Panel
+    val tap = Modifier
+        .clickable(
+            interactionSource = interaction,
+            indication = ripple(color = fg),
+            enabled = enabled,
+            role = Role.Button,
+            onClickLabel = contentDescription,
+        ) {
+            Haptics.tap(view)
+            onClick()
+        }
+        .semantics { this.contentDescription = contentDescription }
+
+    if (glass) {
+        FathomGlassSurface(
+            modifier = modifier.defaultMinSize(minWidth = side, minHeight = side).pressFeedback(interaction),
+            shape = corner,
+            blurRadius = FathomGlass.iconBlurRadius,
+            fallback = bg,
+        ) {
+            Box(
+                Modifier.matchParentSize().then(tap),
+                contentAlignment = Alignment.Center,
+            ) {
+                content(fg.copy(alpha = alpha), side * 0.5f)
+            }
+        }
+        return
+    }
+
     Box(
         modifier
             // 只给最小边长：图标是固定 dp，边长就等于 side；放进文字（返回角标这类）时
@@ -323,17 +383,7 @@ private fun IconButtonShell(
             .pressFeedback(interaction)
             .clip(corner)
             .background(bg)
-            .clickable(
-                interactionSource = interaction,
-                indication = ripple(color = fg),
-                enabled = enabled,
-                role = Role.Button,
-                onClickLabel = contentDescription,
-            ) {
-                Haptics.tap(view)
-                onClick()
-            }
-            .semantics { this.contentDescription = contentDescription },
+            .then(tap),
         contentAlignment = Alignment.Center,
     ) {
         content(fg.copy(alpha = alpha), side * 0.5f)

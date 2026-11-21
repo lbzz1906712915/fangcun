@@ -154,9 +154,10 @@ fun FathomMenu(
                 onDismissRequest = onDismiss,
                 properties = PopupProperties(focusable = true),
             ) {
-                // 出现＝从锚点那一角长出来：位移 + 缩放 + 淡入共用同一个进度，收起只淡出
-                Column(
-                    Modifier
+                // 菜单自己是一个窗口：原生 backdrop 只能在同一个窗口内取到下层画面，
+                // Popup 里通常取不到宿主页面，所以这里保留 Sheet 面做底色，玻璃只负责叠一层模糊。
+                FathomGlassSurface(
+                    modifier = Modifier
                         .graphicsLayer {
                             alpha = reveal.value
                             val grow = 0.94f + 0.06f * reveal.value
@@ -172,17 +173,21 @@ fun FathomMenu(
                             )
                         }
                         .shadow(MenuShadow, RoundedCornerShape(MenuCorner))
-                        .clip(RoundedCornerShape(MenuCorner))
-                        .background(FathomColors.Card)
                         .width(menuWidth)
-                        .heightIn(max = MenuMaxHeight)
-                        .verticalScroll(rememberScrollState()),
+                        .heightIn(max = MenuMaxHeight),
+                    shape = RoundedCornerShape(MenuCorner),
+                    blurRadius = FathomGlass.sheetBlurRadius,
+                    tint = FathomColors.Sheet,
+                    tintAlpha = 0.72f,
+                    fallback = FathomColors.Sheet,
                 ) {
-                    items.forEach { item ->
-                        if (item.separatorBefore) MenuSeparator()
-                        MenuItemRow(item) {
-                            onDismiss()
-                            item.onClick()
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        items.forEach { item ->
+                            if (item.separatorBefore) MenuSeparator()
+                            MenuItemRow(item) {
+                                onDismiss()
+                                item.onClick()
+                            }
                         }
                     }
                 }

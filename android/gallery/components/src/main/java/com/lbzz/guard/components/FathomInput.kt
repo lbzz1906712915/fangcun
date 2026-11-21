@@ -70,48 +70,55 @@ fun FathomInput(
     }
     // 溢出判定按实测量出来的滚动范围走，不猜光标位置
     val slackPx = with(density) { INPUT_OVERFLOW_SLACK.toPx() }
-    Box(
-        modifier
-            .clip(RoundedCornerShape(FathomRadius.pill))
-            .background(FathomColors.Card, RoundedCornerShape(FathomRadius.pill))
-            .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.lg)
-            // 一行↔多行的高度走弹簧：框是长出来的，不是跳过去的
+    // 胶囊本体是玻璃面：贴着下层的对话/封面做原生 backdrop 模糊，不支持时退回原来的 Card 底。
+    FathomGlassSurface(
+        modifier = modifier
             .fathomResize(),
+        shape = RoundedCornerShape(FathomRadius.pill),
+        blurRadius = FathomGlass.iconBlurRadius,
+        fallback = FathomColors.Card,
     ) {
         Box(
-            Modifier.fathomOverflowFade(
-                moreAbove = scroll.value > slackPx,
-                moreBelow = scroll.value < scroll.maxValue - slackPx,
-                enabled = fade,
-                color = FathomColors.Card,
-                // 渐隐带必须越过 12dp 内边距压到第一行字上：只铺在内边距里就是卡面叠卡面，
-                // 画的等于没有，用户看到的就是「看不出溢出」
-                fadeHeight = FathomSpace.xl,
-                strength = INPUT_FADE_STRENGTH,
-            ),
+            Modifier
+                .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.lg),
         ) {
-            if (state.text.isEmpty() && placeholder.isNotEmpty()) {
-                Text(
-                    text = placeholder,
-                    style = textStyle,
-                    color = FathomColors.MutedDim,
+            Box(
+                Modifier.fathomOverflowFade(
+                    moreAbove = scroll.value > slackPx,
+                    moreBelow = scroll.value < scroll.maxValue - slackPx,
+                    enabled = fade,
+                    // 渐隐要压在输入框自己的玻璃上，玻璃本身不着色，所以取不到"底色"时
+                    // 用主题里那层薄纱——和真玻璃叠出来的浓淡一致
+                    color = FathomColors.GlassFallback,
+                    // 渐隐带必须越过 12dp 内边距压到第一行字上：只铺在内边距里就是卡面叠卡面，
+                    // 画的等于没有，用户看到的就是「看不出溢出」
+                    fadeHeight = FathomSpace.xl,
+                    strength = INPUT_FADE_STRENGTH,
+                ),
+            ) {
+                if (state.text.isEmpty() && placeholder.isNotEmpty()) {
+                    Text(
+                        text = placeholder,
+                        style = textStyle,
+                        color = FathomColors.MutedDim,
+                    )
+                }
+                BasicTextField(
+                    state = state,
+                    textStyle = textStyle.copy(color = FathomColors.White),
+                    cursorBrush = SolidColor(FathomColors.Accent),
+                    keyboardOptions = KeyboardOptions(
+                        imeAction = if (onImeSend != null) ImeAction.Send else ImeAction.Default,
+                    ),
+                    onKeyboardAction = { onImeSend?.invoke() },
+                    // 行数上限交给高度约束：放开行数、用实测高度卡住，超过才在框内滚
+                    lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1),
+                    scrollState = scroll,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = maxHeight + FathomSpace.xxs),
                 )
             }
-            BasicTextField(
-                state = state,
-                textStyle = textStyle.copy(color = FathomColors.White),
-                cursorBrush = SolidColor(FathomColors.Accent),
-                keyboardOptions = KeyboardOptions(
-                    imeAction = if (onImeSend != null) ImeAction.Send else ImeAction.Default,
-                ),
-                onKeyboardAction = { onImeSend?.invoke() },
-                // 行数上限交给高度约束：放开行数、用实测高度卡住，超过才在框内滚
-                lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1),
-                scrollState = scroll,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = maxHeight + FathomSpace.xxs),
-            )
         }
     }
 }
