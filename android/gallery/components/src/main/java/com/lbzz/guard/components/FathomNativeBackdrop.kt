@@ -3,8 +3,11 @@ package com.lbzz.guard.components
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.os.Build
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import kotlin.math.roundToInt
@@ -39,7 +42,7 @@ internal object FathomNativeBackdrop {
     /** 半径 → 模糊效果，全 App 共用，别在 draw 里现建。 */
     private val effects = HashMap<Int, RenderEffect>()
 
-    private fun effect(radiusPx: Int): RenderEffect? {
+    internal fun effect(radiusPx: Int): RenderEffect? {
         if (radiusPx <= 0) return null
         return effects.getOrPut(radiusPx) {
             RenderEffect.createBlurEffect(
@@ -50,7 +53,18 @@ internal object FathomNativeBackdrop {
         }
     }
 
-    /** 一块可复用的空节点：每帧重设尺寸与效果，不逐帧 new。 */
+    internal fun setBackdrop(node: RenderNode, effect: RenderEffect): Boolean =
+        runCatching { backdropSetter?.invoke(node, effect) }.getOrNull() != null
+}
+
+/**
+ * 一块玻璃自己的 backdrop 节点。
+ *
+ * **不能全 App 共用一个 [RenderNode]**：同一个节点一帧里被画到多个位置时，只有其中一处
+ * 能拿到 backdrop 模糊，其余几处是空白——设置抽屉里卡片多，表现就是"整块面板完全没有模糊"。
+ * 所以每个玻璃自己持有一个节点，随 Composable 一起存活，逐帧复用。
+ */
+internal class FathomBackdropNode {
     private var node: RenderNode? = null
 
     private fun node(): RenderNode = node ?: RenderNode("FathomBackdrop").also { node = it }
@@ -59,9 +73,9 @@ internal object FathomNativeBackdrop {
      * 在节点自己的矩形范围内糊掉真实背景。调用点的画布原点必须是这块玻璃的左上角，
      * 这样节点坐标 (0,0,w,h) 就等于玻璃在窗口里的那块区域。
      */
-    fun draw(scope: androidx.compose.ui.graphics.drawscope.DrawScope, radiusPx: Float) {
-        val setter = backdropSetter ?: return
-        val effect = effect(radiusPx.roundToInt()) ?: return
+    fun draw(scope: DrawScope, radiusPx: Float) {
+        if (!FathomNativeBackdrop.isSupported) return
+        val effect = FathomNativeBackdrop.effect(radiusPx.roundToInt()) ?: return
         val w = scope.size.width.roundToInt()
         val h = scope.size.height.roundToInt()
         if (w <= 0 || h <= 0) return
@@ -69,7 +83,7 @@ internal object FathomNativeBackdrop {
         val node = node()
         node.setPosition(0, 0, w, h)
         node.setAlpha(1f)
-        runCatching { setter.invoke(node, effect) }.getOrNull() ?: return
+        if (!FathomNativeBackdrop.setBackdrop(node, effect)) return
         // 只留一个透明绘制指令：节点本身看不见，但 backdrop 滤镜会被合成。
         // 用 CLEAR 反而会在部分版本上把滤镜丢掉，所以显式画一层全透明。
         node.beginRecording(w, h).drawColor(android.graphics.Color.TRANSPARENT)
@@ -77,7 +91,6 @@ internal object FathomNativeBackdrop {
 
         scope.drawIntoCanvas { canvas -> canvas.nativeCanvas.drawRenderNode(node) }
     }
-
 }
 
 /**
@@ -85,7 +98,11 @@ internal object FathomNativeBackdrop {
  * 想压深/压亮由调用点在它上面再叠一层 tint。
  *
  * 系统不支持时什么都不画（调用点自己退实底）。
+ *
+ * 节点按调用点各建一个（`composed` 里的 `remember`）：同一个 RenderNode 一帧画多处时，
+ * 除了一处以外都拿不到 backdrop，抽屉里一堆玻璃叠在一起就会像没开模糊。
  */
-fun Modifier.fathomBackdropBlur(radiusPx: Float): Modifier = this.drawBehind {
-    FathomNativeBackdrop.draw(this, radiusPx)
+fun Modifier.fathomBackdropBlur(radiusPx: Float): Modifier = composed {
+    val backdrop = remember { FathomBackdropNode() }
+    drawBehind { backdrop.draw(this, radiusPx) }
 }
