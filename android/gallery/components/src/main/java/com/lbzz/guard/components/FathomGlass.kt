@@ -40,14 +40,27 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 
 /**
- * 玻璃材质：系统原生 backdrop 模糊 + 着色 + 断光边，不是渐隐、也不是半透明实底。
+ * 玻璃的两种雾面形态。
+ *
+ * 玻璃的"材质"= 模糊 + 一层雾。雾只有两种，不是随便染色：
+ * - [Black] 黑雾：把下层压深，白字压在深底上才站得住，深色主题默认这一档；
+ * - [White] 白雾：把下层提亮成奶白，深色文字压在浅底上才站得住，浅色主题默认这一档。
+ *
+ * [Auto] 不选具体形态，按当前主题自动取（[FathomThemeState.dark] 为真取黑雾）。
+ * 想要"只有模糊、没有雾"就传 `mistAlpha = 0f`，不要自造第三种颜色。
+ */
+enum class FathomGlassMist { Auto, Black, White }
+
+/**
+ * 玻璃材质：系统原生 backdrop 模糊 + 一层雾 + 着色 + 断光边，不是渐隐、也不是半透明实底。
  *
  * 1. **不录不重放**：模糊由 `RenderNode.setBackdropRenderEffect` 交给合成器，
  *    让系统把这块后面的真实画面糊掉（[FathomNativeBackdrop]）。之前"录一帧再重放"
  *    的路线在 Compose 里实测画出来是空的，已废弃。
  * 2. **块自己负责坐标**：节点画在玻璃自己的 `drawBehind` 里，坐标系原点就是玻璃左上角，
  *    不需要按窗口坐标对位，也没有跨层采样。
- * 3. **叠加层**：着色、语义 wash、断光边都由调用点在模糊之上叠，玻璃本体不带色。
+ * 3. **雾面只有黑/白两档**（[FathomGlassMist]）：雾负责让下层后退、让文字可读，
+ *    语义 wash 与断光边仍由调用点叠。
  * 4. **降级**：Android 16（API 36）以前、或低内存机，退回调用点给的实底色，
  *    版式、尺寸、交互一律不变，只是少了那层光学。
  *
@@ -77,6 +90,52 @@ object FathomGlass {
         val am = context.getSystemService(ActivityManager::class.java) ?: return true
         return !am.isLowRamDevice
     }
+
+    /** 黑雾：把下层压深，白字才站得住。 */
+    val BlackMist: Color = Color.Black
+
+    /** 白雾：把下层提成奶白，深色文字才站得住。 */
+    val WhiteMist: Color = Color.White
+
+    /** [FathomGlassMist.Auto] 落到具体是黑雾还是白雾：深色档（含透明档）黑雾，浅色档白雾。 */
+    fun resolveMist(mist: FathomGlassMist): FathomGlassMist = when (mist) {
+        FathomGlassMist.Auto -> if (FathomThemeState.dark) FathomGlassMist.Black else FathomGlassMist.White
+        else -> mist
+    }
+
+    /** 雾的默认浓度：黑雾要压住画面但别压死，白雾要盖住彩底才看得清字，所以给得更厚。 */
+    fun defaultMistAlpha(mist: FathomGlassMist): Float = when (resolveMist(mist)) {
+        FathomGlassMist.White -> 0.46f
+        else -> 0.24f
+    }
+
+    /** 雾色。只有黑白两种，别在调用点自造第三种玻璃颜色。 */
+    fun mistColor(mist: FathomGlassMist): Color = when (resolveMist(mist)) {
+        FathomGlassMist.White -> WhiteMist
+        else -> BlackMist
+    }
+
+    /**
+     * 侧边栏这类**竖长一整条**的玻璃用白雾，而且比默认白雾更淡：
+     * 面积越大，同浓度越显白；这一栏通常又压在深色正文上，浓一点就成了一块白板。
+     *
+     * 抽屉面板与把手共用这一档，保证两者是同一块玻璃的不同位置。
+     */
+    const val drawerMistAlpha = 0.14f
+
+    /**
+     * 边光颜色：和雾面反着来。
+     * 黑雾（深色档）用白边 = 玻璃断面的反光；白雾（浅色档）用黑边 = 断面阴影。
+     */
+    fun edgeColor(mist: FathomGlassMist): Color = when (resolveMist(mist)) {
+        FathomGlassMist.White -> BlackMist
+        else -> WhiteMist
+    }
+
+    /** 边光三段透明度：上沿最亮、腰线几乎消失、下沿回一点，玻璃"厚度"全靠这条曲线。 */
+    const val edgeAlphaTop = 0.28f
+    const val edgeAlphaMid = 0.05f
+    const val edgeAlphaBottom = 0.14f
 }
 
 /**
@@ -118,12 +177,15 @@ fun Modifier.fathomBackdropSource(backdrop: FathomBackdrop): Modifier = this
  * 透明主题（[FathomThemeState.applyTransparent]）下的卡片、工具条、浮层都用它：
  * 页面自己画的背景（封面光晕、壁纸、视频）从这里透上来，面板只表示"这里有块玻璃"。
  *
- * **玻璃本身不带色**：默认 `tint` 透明、`tintAlpha = 0`，面板上你看到的颜色全部来自下层
- * 被模糊的内容，只有边光那圈高光是画上去的。要压深或压亮由调用点自己给 `tint` / `wash`。
+ * **雾只有黑/白两档**（[mist]，默认按主题自动）：雾负责让下层退后、让文字站得住；
+ * 想要压得更深或更亮用 [mistAlpha]；只有"独立窗口里取不到下层画面"这种情形才用
+ * [tint] / [tintAlpha] 叠实色。
  *
  * @param backdrop 旧口径的录区参数，仅为调用点兼容保留；原生 backdrop 不再需要它。
  * @param blurBackground 是否做真模糊。列表里成片的卡片关掉它，用半透明底省合成开销。
- * @param tint 玻璃本身的着色，默认不着色（真玻璃无颜色）。
+ * @param mist 雾面形态：黑雾 / 白雾 / 按主题自动（深色档黑雾、浅色档白雾）。
+ * @param mistAlpha 雾的浓度；不传就按形态取默认（黑雾淡、白雾厚）。传 `0f` 是"只模糊不下雾"。
+ * @param tint 叠在雾之上的实色，默认不着色。只为取不到下层画面的独立窗口保留。
  * @param wash 整块的语义着色（危险态淡红底这类），叠在玻璃之上、内容之下。
  * @param fallback 设备不支持模糊（Android 16 以下、低内存机）时铺的实心底；
  *                传调用点原本的底色，降级后的观感就和改造前一致，不会变成一块看不清的纱。
@@ -135,6 +197,8 @@ fun FathomGlassSurface(
     blurBackground: Boolean = true,
     blurRadius: Dp = FathomGlass.blurRadius,
     shape: Shape = RoundedCornerShape(FathomRadius.card),
+    mist: FathomGlassMist = FathomGlassMist.Auto,
+    mistAlpha: Float? = null,
     tint: Color = Color.Transparent,
     tintAlpha: Float = 0f,
     wash: Color = Color.Transparent,
@@ -143,6 +207,9 @@ fun FathomGlassSurface(
 ) {
     val context = LocalContext.current
     val blurAllowed = remember(context) { FathomGlass.canBlur(context) }
+    val mistColor = FathomGlass.mistColor(mist)
+    // 不支持模糊时没有可压的"下层画面"，雾只会把 fallback 实底再糊一层，所以直接关掉
+    val mistStrength = if (blurAllowed) mistAlpha ?: FathomGlass.defaultMistAlpha(mist) else 0f
 
     Box(
         modifier
@@ -157,22 +224,29 @@ fun FathomGlassSurface(
             blurRadius = blurRadius,
             fallback = fallback,
         )
+        // 雾：玻璃的材质本体。黑雾压深托白字，白雾提亮托深字。
+        if (mistStrength > 0f) {
+            Box(Modifier.matchParentSize().background(mistColor.copy(alpha = mistStrength)))
+        }
         if (tintAlpha > 0f) {
             Box(Modifier.matchParentSize().background(tint.copy(alpha = tintAlpha)))
         }
         if (wash != Color.Transparent) {
             Box(Modifier.matchParentSize().background(wash))
         }
-        // 边光：与圆钮同一套布光（上亮、中暗、下微亮），面板的"厚度"就靠这一圈
+        // 边光：与圆钮同一套布光（上亮、中暗、下微亮），面板的"厚度"就靠这一圈。
+        // 边光颜色跟雾面反着来：黑雾上配亮边（反光），白雾上配暗边（断面阴影），
+        // 否则浅色主题里白边贴在白雾上等于没画。
+        val rim = FathomGlass.edgeColor(mist)
         Box(
             Modifier
                 .matchParentSize()
                 .border(
                     width = 1.dp,
                     brush = Brush.verticalGradient(
-                        0f to FathomColors.White.copy(alpha = 0.28f),
-                        0.45f to FathomColors.White.copy(alpha = 0.05f),
-                        1f to FathomColors.White.copy(alpha = 0.14f),
+                        0f to rim.copy(alpha = FathomGlass.edgeAlphaTop),
+                        0.45f to rim.copy(alpha = FathomGlass.edgeAlphaMid),
+                        1f to rim.copy(alpha = FathomGlass.edgeAlphaBottom),
                     ),
                     shape = shape,
                 ),
@@ -210,6 +284,8 @@ private fun GlassPanelFill(
  *
  * 设备不支持原生 backdrop 时自动退回半透明实底，调用点不用分两套写。
  *
+ * @param mist 雾面形态，默认按主题自动（深色黑雾、浅色白雾），和 [FathomGlassSurface] 同一套。
+ * @param mistAlpha 雾的浓度，不传按形态取默认；小圆钮的默认比面板淡一档，免得盖掉图标。
  * @param wash 整块玻璃的着色（忙碌态的淡红底这类），默认不着色。
  */
 @Composable
@@ -220,6 +296,8 @@ fun FathomGlassIconButton(
     @Suppress("UNUSED_PARAMETER") backdrop: FathomBackdrop? = LocalFathomBackdrop.current,
     edge: Dp = 44.dp,
     tint: Color = FathomColors.Accent,
+    mist: FathomGlassMist = FathomGlassMist.Auto,
+    mistAlpha: Float? = null,
     wash: Color = Color.Transparent,
     enabled: Boolean = true,
     content: @Composable (tint: Color, iconEdge: Dp) -> Unit,
@@ -232,6 +310,9 @@ fun FathomGlassIconButton(
 
     val blurAllowed = remember(context) { FathomGlass.canBlur(context) }
     val sidePx = with(density) { edge.roundToPx() }
+    val mistColor = FathomGlass.mistColor(mist)
+    // 小圆钮按面板的 8 成给雾，盖太满就看不见图标了；不支持模糊时同样不叠
+    val mistStrength = if (blurAllowed) mistAlpha ?: (FathomGlass.defaultMistAlpha(mist) * 0.8f) else 0f
 
     Box(
         modifier
@@ -252,32 +333,23 @@ fun FathomGlassIconButton(
         contentAlignment = Alignment.Center,
     ) {
         GlassFill(blurAllowed = blurAllowed, sidePx = sidePx)
+        if (mistStrength > 0f) {
+            Box(Modifier.matchParentSize().background(mistColor.copy(alpha = mistStrength)))
+        }
         if (wash != Color.Transparent) {
             Box(Modifier.matchParentSize().background(wash))
         }
-        // 玻璃本体：一层均匀的极淡底色，只负责让下层内容退后一点、文字看得清。
-        // 不要做上亮下暗的竖向渐变——那层站在黑底上就是一圈灰影，跟参考的透明玻璃正好相反。
-        Box(
-            Modifier
-                .matchParentSize()
-                .background(FathomColors.Panel.copy(alpha = 0.26f)),
-        )
-        Box(
-            Modifier
-                .matchParentSize()
-                .background(FathomColors.White.copy(alpha = 0.05f)),
-        )
         // 边光：玻璃断面的反光，上亮、中暗、下微亮（上下各一个光峰，和参考同一套布光）
+        val rim = FathomGlass.edgeColor(mist)
         Box(
             Modifier
                 .matchParentSize()
                 .border(
                     width = 1.dp,
                     brush = Brush.verticalGradient(
-                        0f to FathomColors.White.copy(alpha = 0.52f),
-                        0.42f to FathomColors.White.copy(alpha = 0.07f),
-                        0.78f to FathomColors.White.copy(alpha = 0.05f),
-                        1f to FathomColors.White.copy(alpha = 0.22f),
+                        0f to rim.copy(alpha = FathomGlass.edgeAlphaTop),
+                        0.42f to rim.copy(alpha = FathomGlass.edgeAlphaMid),
+                        1f to rim.copy(alpha = FathomGlass.edgeAlphaBottom),
                     ),
                     shape = CircleShape,
                 ),

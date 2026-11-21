@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -187,6 +188,11 @@ fun FathomDrawer(
                 .fillMaxHeight(),
             shape = RoundedCornerShape(0.dp),
             blurRadius = FathomGlass.sheetBlurRadius,
+            // 常驻栏在布局里是单独一列，背后是外壳底色而不是页面正文——没有可糊的画面，
+            // 玻璃在这里只能是"雾 + 边光"。深色档默认的黑雾压在纯黑上还是纯黑，栏就和正文
+            // 糊成一片，所以显式给白雾当材质本体。
+            mist = FathomGlassMist.White,
+            mistAlpha = FathomGlass.drawerMistAlpha,
             fallback = FathomColors.Panel,
         ) {
             Column(
@@ -215,7 +221,9 @@ fun FathomDrawer(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.55f))
+                    // 压暗给到 0.3：再黑一层，底下的正文就没了，玻璃没有可采的画面，
+                    // 表现就是"整块侧栏一片黑、看不出是玻璃"（聆那边踩过同一条）
+                    .background(Color.Black.copy(alpha = 0.3f))
                     .clickable(interactionSource = scrimSource, indication = null, onClick = onDismiss),
             )
         }
@@ -299,12 +307,18 @@ private fun DrawerBody(
 ) {
     // 面板就是玻璃：系统原生 backdrop 把下层页面糊掉，面板本身不再铺实心底。
     // 形状保持方角（改造前就是这样），只换材质，不改版式。
+    //
+    // 雾显式点名白雾、浓度走 FathomGlass.drawerMistAlpha：手机上这一栏是浮层，压在聊天正文上，
+    // 深色档默认的黑雾会把可采的画面一起压死（和聆的抽屉同一条坑）；平板上它是常驻一列，
+    // 背后根本没有画面，只有这层白雾能把"这里有块磨砂玻璃"撑出来。
     FathomGlassSurface(
         modifier = Modifier
             .width(width)
             .fillMaxHeight(),
         shape = RoundedCornerShape(0.dp),
         blurRadius = FathomGlass.sheetBlurRadius,
+        mist = FathomGlassMist.White,
+        mistAlpha = FathomGlass.drawerMistAlpha,
         // 系统不支持原生 backdrop（老设备、独立窗口）时退回原来的实心底
         fallback = FathomColors.Panel,
     ) {
@@ -429,6 +443,13 @@ private fun DrawerHandle(
         RoundedCornerShape(topStart = FathomRadius.pill, bottomStart = FathomRadius.pill)
     }
     val view = LocalView.current
+    val context = LocalContext.current
+    // 把手贴在面板外沿，是同一块玻璃的延伸：跟着面板一起糊、一起下雾。
+    // 它自己描外侧三条边（靠面板那侧不描线），所以不走 FathomGlassSurface，手工挂模糊。
+    val blurAllowed = remember(context) { FathomGlass.canBlur(context) }
+    val mistAlpha = if (blurAllowed) FathomGlass.drawerMistAlpha * 0.7f else 0f
+    // 把手只有 40×38dp，用面板那档半径会连边一起化成一坨，所以按小件给
+    val blurPx = with(LocalDensity.current) { FathomGlass.iconBlurRadius.roundToPx().toFloat() }
     Box(
         Modifier
             .statusBarsPadding()
@@ -436,7 +457,11 @@ private fun DrawerHandle(
             .width(FathomDrawerHandleWidth)
             .height(FathomDrawerHandleHeight)
             .clip(shape)
-            .background(FathomColors.Panel)
+            .then(
+                if (blurAllowed) Modifier.fathomBackdropBlur(blurPx)
+                else Modifier.background(FathomColors.Panel)
+            )
+            .background(FathomGlass.WhiteMist.copy(alpha = mistAlpha))
             .drawBehind {
                 // 只描外侧三条边：贴着面板的那一侧不画线，线条在那一端渐隐，
                 // 看起来像是从侧栏里长出来的，而不是贴上去的一块

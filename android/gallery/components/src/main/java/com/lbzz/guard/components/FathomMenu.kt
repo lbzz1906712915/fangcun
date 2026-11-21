@@ -177,6 +177,8 @@ fun FathomMenu(
                         .heightIn(max = MenuMaxHeight),
                     shape = RoundedCornerShape(MenuCorner),
                     blurRadius = FathomGlass.sheetBlurRadius,
+                    // 独立窗口里已经有近不透明的 Sheet 底，再叠雾只会更黑，所以把雾关掉
+                    mistAlpha = 0f,
                     tint = FathomColors.Sheet,
                     tintAlpha = 0.72f,
                     fallback = FathomColors.Sheet,

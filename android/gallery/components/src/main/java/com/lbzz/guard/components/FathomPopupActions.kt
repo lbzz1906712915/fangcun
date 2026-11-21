@@ -148,6 +148,8 @@ private fun FathomPopupActionButton(action: FathomPopupAction, onClick: () -> Un
             .shadow(6.dp, RoundedCornerShape(FathomRadius.row)),
         shape = RoundedCornerShape(FathomRadius.row),
         blurRadius = FathomGlass.iconBlurRadius,
+        // 浮层是独立窗口，已经有近不透明的 Sheet 底，雾就不要再叠了
+        mistAlpha = 0f,
         tint = FathomColors.Sheet,
         tintAlpha = 0.7f,
         fallback = FathomColors.Sheet,

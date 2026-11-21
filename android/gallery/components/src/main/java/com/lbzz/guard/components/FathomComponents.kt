@@ -70,8 +70,8 @@ private val PillCorner = RoundedCornerShape(FathomRadius.pill)
  * 卡片：1px 描边 + 18dp 圆角。
  *
  * 透明主题（[FathomThemeState.applyTransparent]）下整张卡就是一块真玻璃：
- * 走 [FathomGlassSurface]——系统原生 backdrop 模糊 + 断光边，面板本身不着色，
- * 所以看上去就是透过一块磨砂玻璃看到后面的封面光晕。
+ * 走 [FathomGlassSurface]——系统原生 backdrop 模糊 + 一层雾 + 断光边。雾默认跟主题走
+ * （深色档黑雾、浅色档白雾），所以看上去就是透过一块磨砂玻璃看到后面的封面光晕。
  *
  * @param solid 给独立窗口（Dialog / Popup）用：原生 backdrop 只在同一窗口内取到下层画面，
  *              跨窗口会退化成不明底色的薄纱，改用近不透明的 Sheet 面。
