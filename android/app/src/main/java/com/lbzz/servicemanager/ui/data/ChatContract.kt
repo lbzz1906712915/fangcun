@@ -35,6 +35,8 @@ data class ChatQuestion(
     val text: String,
     val options: List<String>,
     val multiple: Boolean,
+    /** 提问属于哪个会话：快照里的 pending 是全部会话混在一起的，不按它过滤就会串会话。 */
+    val sessionId: String = "",
 )
 
 data class ChatEvent(
@@ -79,7 +81,8 @@ fun parseChatEvent(root: JSONObject): ChatEvent? {
         part = root.optString("part"),
         delta = root.optString("delta"),
         requestId = requestId,
-        questions = parseQuestionPayload(requestId, root.optJSONArray("questions")),
+        questions = parseQuestionPayload(requestId, root.optJSONArray("questions"),
+            root.optString("sessionId")),
         state = root.optString("state"),
         action = root.optString("action"),
     )
@@ -120,7 +123,7 @@ private fun parsePrompts(arr: JSONArray?): List<Prompt> {
 }
 
 /** 把"一个 requestID 下的多个小问"逐题展开：每题一条，选项不能跨题混在一起。 */
-private fun parseQuestionPayload(requestId: String, arr: JSONArray?): List<ChatQuestion> {
+private fun parseQuestionPayload(requestId: String, arr: JSONArray?, sessionId: String = ""): List<ChatQuestion> {
     val prompts = parsePrompts(arr)
     if (requestId.isBlank() || prompts.isEmpty()) return emptyList()
     return prompts.map { p ->
@@ -130,14 +133,21 @@ private fun parseQuestionPayload(requestId: String, arr: JSONArray?): List<ChatQ
             text = p.text.ifBlank { p.header }.ifBlank { "AI 在等你确认" }.trim(),
             options = p.options.distinct(),
             multiple = p.multiple,
+            sessionId = sessionId,
         )
     }
 }
 
-/** 历史里的待答提问：{sessionID, requestID, questions[]}。 */
-private fun parsePendingEntry(item: JSONObject): ChatQuestion? {
+/**
+ * 历史/快照里的待答提问：{sessionID, requestID, questions[]}。
+ *
+ * 一次请求可能带好几题（引擎一个 AskUserQuestion 最多四题），必须逐题展开成多条——
+ * 只取第一道会把后面的题吞掉，端上就成了"答完这题直接提交"（2026-11-22 修）。
+ */
+private fun parsePendingEntries(item: JSONObject): List<ChatQuestion> {
     val requestId = item.optString("requestID").ifBlank { item.optString("requestId") }
-    return parseQuestionPayload(requestId, item.optJSONArray("questions")).firstOrNull()
+    val sid = item.optString("sessionID").ifBlank { item.optString("sessionId") }
+    return parseQuestionPayload(requestId, item.optJSONArray("questions"), sid)
 }
 
 /** 会话快照：守护侧此刻的真状态（打开页面/重连先取一次，再用事件流增量维护）。 */
@@ -188,7 +198,7 @@ fun parseChatSnapshot(data: JSONObject): ChatSnapshot {
     data.optJSONArray("pending")?.let { arr ->
         for (i in 0 until arr.length()) {
             val p = arr.optJSONObject(i) ?: continue
-            parsePendingEntry(p)?.let { pending.add(it) }
+            pending.addAll(parsePendingEntries(p))
         }
     }
     return ChatSnapshot(data.optLong("seq"), sessions, pending)
@@ -218,7 +228,7 @@ fun parseHistory(data: JSONObject): ChatHistory {
     data.optJSONArray("pendingQuestions")?.let { arr ->
         for (i in 0 until arr.length()) {
             val p = arr.optJSONObject(i) ?: continue
-            parsePendingEntry(p)?.let { pending.add(it) }
+            pending.addAll(parsePendingEntries(p))
         }
     }
     val title = data.optJSONObject("session")?.optString("name").orEmpty()

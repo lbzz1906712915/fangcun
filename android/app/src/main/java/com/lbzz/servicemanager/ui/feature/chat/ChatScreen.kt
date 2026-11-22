@@ -937,9 +937,11 @@ fun ChatScreen(
             // 续传条件（seq > since）就永远不成立——连接握手成功、心跳照跳，却一条业务事件
             // 都不来（2026-11-18 用户报"会话完成后呼吸灯还在闪、暂停不切发送"的成因之一）。
             chat.lastSeq = snap.seq
-            chat.pending = snap.pending
             running = snap.sessions.filter { it.status == "busy" }.map { it.sessionId }.toSet()
             val mine = chat.sessionId ?: return@onSuccess
+            // 快照的 pending 是**所有会话**混在一起的一张表：不按会话过滤就会把别的会话
+            // 正在等答的题画到当前会话里（2026-11-22 用户报"题跑到另一个会话里去了"）。
+            chat.pending = snap.pending.filter { it.sessionId == mine }
             if (chat.pending.isNotEmpty()) {
                 waiting = waiting + (mine to chat.pending.map { it.requestId }.toSet())
             }
@@ -1714,8 +1716,11 @@ fun ChatScreen(
                 )
             }
 
-            // 一次请求可能带好几题：按请求分组，卡里一题一题过，答完整组按题序一起交回
-            val questionGroup = chat.pending.groupBy { it.requestId }.entries.firstOrNull()
+            // 一次请求可能带好几题：按请求分组，卡里一题一题过，答完整组按题序一起交回。
+            // 只认当前会话的题：快照里混着别的会话的待答项，串过来就会答错窗口。
+            val questionGroup = chat.pending
+                .filter { it.sessionId.isBlank() || it.sessionId == chat.sessionId }
+                .groupBy { it.requestId }.entries.firstOrNull()
             if (questionGroup != null) {
                 QuestionCard(
                     requestId = questionGroup.key,
@@ -1781,6 +1786,7 @@ fun ChatScreen(
                         .onGloballyPositioned { coords -> plusTopPx = coords.positionInRoot().y.toInt() },
                     edge = FathomSpace.huge,
                     tint = FathomColors.Accent,
+                    // 加号也用玻璃：压在正文上时要有一块磨砂面才看得出是颗钮（2026-11-22 用户定）
                 ) { tint, _ ->
                     Icon(
                         painter = painterResource(R.drawable.ic_plus),
@@ -1796,6 +1802,8 @@ fun ChatScreen(
                 FathomInput(
                     state = input,
                     placeholder = "发消息…",
+                    // 输入框不做玻璃：小面积上玻璃只剩发白的雾，看着像框自己发亮
+                    glass = false,
                     onImeSend = { send() },
                     modifier = Modifier.weight(1f),
                 )
@@ -1980,6 +1988,7 @@ private fun ComposerToolButton(icon: Int, label: String, onClick: () -> Unit) {
         onClick = onClick,
         edge = FathomSpace.huge,
         tint = FathomColors.Accent,
+        // 浮在正文上的一列小圆钮：跟抽屉里一样走玻璃（2026-11-22 用户定）
     ) { tint, _ ->
         Icon(
             painter = painterResource(icon),
@@ -2010,6 +2019,7 @@ private fun AgentModeButton(sessionId: String?) {
             )
         },
         edge = FathomSpace.huge,
+        // 同工具区其它圆钮：走玻璃（2026-11-22 用户定）
     ) { tint, _ ->
         AnimatedContent(
             targetState = planning,
@@ -2077,6 +2087,8 @@ private fun NewChatButton(onClick: () -> Unit) {
         edge = 38.dp,
         shape = FathomButtonShape.Pill,
         tint = FathomColors.Accent,
+        // 顶栏这颗也不要玻璃：整屏没有可采的画面，玻璃只剩一层白雾（2026-11-22 用户定）
+        glass = false,
     ) { tint, _ ->
         Icon(
             painter = painterResource(R.drawable.ic_plus),
@@ -2543,7 +2555,7 @@ private fun QuestionCard(
         )
         question.options.forEach { option ->
             val checked = option in selected
-            Box(
+            Row(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(FathomRadius.row))
@@ -2558,13 +2570,42 @@ private fun QuestionCard(
                         }
                     }
                     .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm),
             ) {
+                // 多选给个方框勾：只有底色变化看不出"能勾好几项"
+                if (question.multiple) {
+                    Box(
+                        Modifier
+                            .size(18.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(if (checked) FathomColors.Accent else FathomColors.PanelDark),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (checked) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_check),
+                                contentDescription = null,
+                                tint = FathomColors.White,
+                                modifier = Modifier.size(12.dp),
+                            )
+                        }
+                    }
+                }
                 Text(
                     option,
                     style = MaterialTheme.typography.bodySmall,
                     color = if (checked) FathomColors.Accent else FathomColors.FgSoft,
                 )
             }
+        }
+        if (question.multiple) {
+            Text(
+                if (selected.isEmpty()) "可多选，选好后点「确定」"
+                else "已选 ${selected.size} 项，点「确定」提交",
+                style = MaterialTheme.typography.labelSmall,
+                color = FathomColors.MutedDim,
+            )
         }
         Box(
             Modifier
@@ -2588,19 +2629,25 @@ private fun QuestionCard(
             )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm)) {
-            // 回答钮只在写了自定义回答时出现；选项点了就走，不用再按
-            if (custom.isNotBlank()) {
+            // 多选：勾选项与自定义补充一起交（自定义只是追加一条，不顶掉已选项）
+            if (question.multiple && (selected.isNotEmpty() || custom.isNotBlank())) {
+                FathomButton(
+                    "确定",
+                    tone = FathomButtonTone.Secondary,
+                    onClick = {
+                        // 按选项原顺序交，不按点击先后：引擎按题序取值
+                        val picked = question.options.filter { it in selected }
+                        val extra = custom.trim()
+                        commit(if (extra.isEmpty()) picked else picked + extra)
+                    },
+                )
+            }
+            // 单选：回答钮只在写了自定义回答时出现；点选项本身就走，不用再按
+            if (!question.multiple && custom.isNotBlank()) {
                 FathomButton(
                     "回答",
                     tone = FathomButtonTone.Secondary,
                     onClick = { commit(listOf(custom.trim())) },
-                )
-            }
-            if (question.multiple && selected.isNotEmpty()) {
-                FathomButton(
-                    "确定",
-                    tone = FathomButtonTone.Secondary,
-                    onClick = { commit(selected.toList()) },
                 )
             }
             FathomButton("跳过", tone = FathomButtonTone.Ghost, onClick = { commit(emptyList()) })

@@ -772,18 +772,17 @@ fun BrowserScreen(
 
     val screenWidth = LocalConfiguration.current.screenWidthDp.dp
 
-    // 侧栏与方寸同一套标准：平板常驻展开（docked、可收起），手机浮层、默认收起；
-    // 开合入口都是面板外沿的把手，页头不再放「标签页」按钮（2026-11-18 用户定）
+    // 侧栏开合入口都是面板外沿的把手，页头不再放「标签页」按钮（2026-11-18 用户定）
     val wide = screenWidth >= FathomBreakpoint.tablet
-    // 平板：常驻栏展开/收起；手机：浮层展开/收起。
-    // 浏览器平板默认收起（2026-11-18 用户定）：网页优先吃满宽度，要看标签再点把手
-    var sidebarOpen by remember { mutableStateOf(false) }
+    // 侧栏不分手机平板，统一是压在页面上的玻璃浮层（2026-11-22 用户定）：
+    // 网页与书签页从玻璃底下透上来，页面也不被侧栏挤掉一列宽度。
+    // 默认收起：网页优先吃满宽度，要看标签再点把手
     val drawerWidth = FathomDrawerWidth.of(screenWidth)
     val openSettings = {
         drawerOpen = false
         settingsOpen = true
     }
-    // 面板内容与脚栏抽一份：平板常驻栏与手机浮层共用，不写两遍
+    // 面板内容与脚栏抽一份：手机与平板浮层共用，不写两遍
     val drawerContent: @Composable () -> Unit = {
         TabDrawer(
             tabs = tabsInfo,
@@ -802,22 +801,7 @@ fun BrowserScreen(
 
     Box(modifier.fillMaxSize()) {
         Row(Modifier.fillMaxSize()) {
-            // 平板：常驻在内容左侧，默认展开；点把手收起后这一栏完全让出来，正文自己补满
-            if (wide) {
-                FathomDrawer(
-                    visible = sidebarOpen,
-                    onDismiss = { sidebarOpen = false },
-                    side = FathomDrawerSide.Start,
-                    width = drawerWidth,
-                    docked = true,
-                    toggle = FathomDrawerToggle.Handle,
-                    onToggle = { sidebarOpen = !sidebarOpen },
-                    onSettings = openSettings,
-                    content = drawerContent,
-                    handleContent = { DrawerTabCount(tabsInfo.size) },
-                )
-            }
-            Box(Modifier.weight(1f).fillMaxSize()) {
+            Box(Modifier.fillMaxSize()) {
                 when {
                     showingWeb -> Column(
                         Modifier
@@ -843,7 +827,7 @@ fun BrowserScreen(
                                         }
                                     },
                                     onGo = { go(address.text) },
-                                    // 手机上把手浮在页面最左，整排从它右边开始；平板侧栏常驻，不用让
+                                    // 把手浮在页面最左，整排从它右边开始（平板也是浮层，同样要让）
                                     startInset = FathomDrawerHandleWidth + FathomSpace.sm,
                                     onAdd = if (currentUrl.isNotEmpty() && !bookmarked) {
                                         { scope.launch { saveBookmark(null, currentUrl, pageTitle, "已加入书签") } }
@@ -1047,8 +1031,8 @@ fun BrowserScreen(
             )
         }
 
-        // 手机：浮层侧栏，默认收起；入口与平板同一套把手
-        if (!wide && !immersive) {
+        // 手机与平板同一个浮层侧栏，默认收起；子页面（设置这类）按规范不挂侧栏与把手
+        if (!settingsOpen && !immersive) {
             FathomDrawer(
                 visible = drawerOpen,
                 onDismiss = { drawerOpen = false },

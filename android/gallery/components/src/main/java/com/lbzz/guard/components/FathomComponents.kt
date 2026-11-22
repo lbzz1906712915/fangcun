@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -73,6 +74,9 @@ private val PillCorner = RoundedCornerShape(FathomRadius.pill)
  * 走 [FathomGlassSurface]——系统原生 backdrop 模糊 + 一层雾 + 断光边。雾默认跟主题走
  * （深色档黑雾、浅色档白雾），所以看上去就是透过一块磨砂玻璃看到后面的封面光晕。
  *
+ * 画在玻璃面板里（[LocalFathomGlassPanel]：底部抽屉、侧栏）时也自动切玻璃面，
+ * 雾同样跟主题走，卡片不会在面板上落成一块实心贴纸。
+ *
  * @param solid 给独立窗口（Dialog / Popup）用：原生 backdrop 只在同一窗口内取到下层画面，
  *              跨窗口会退化成不明底色的薄纱，改用近不透明的 Sheet 面。
  */
@@ -100,10 +104,16 @@ fun FathomCard(
             } else Modifier,
         )
 
-    if (!solid && FathomThemeState.mode == FathomThemeMode.Transparent) {
+    if (!solid && (LocalFathomGlassPanel.current || FathomThemeState.mode == FathomThemeMode.Transparent)) {
         FathomGlassSurface(
             modifier = modifier.then(clickable),
             shape = CardShape,
+            // 浅色档的设备不支持模糊时要退回浅卡面；中性暗纱兜底只适用于深色/透明档
+            fallback = if (FathomThemeState.mode == FathomThemeMode.Light) {
+                FathomColors.Card
+            } else {
+                FathomColors.GlassFallback
+            },
         ) {
             Column { content() }
         }
@@ -189,39 +199,68 @@ fun FathomButton(
     }
     // 圆形只装一个图标：宽度夹到与高度相同，左右内边距归零，否则会拉成椭圆
     val circle = shape == FathomButtonShape.Circle
-    Row(
-        modifier = modifier
-            .height(dims.height)
-            .then(if (circle) Modifier.width(dims.height) else Modifier)
-            .pressFeedback(interaction)
-            .clip(corner)
-            .background(bg)
-            .then(if (border != null) Modifier.border(1.dp, border, corner) else Modifier)
-            .clickable(
-                interactionSource = interaction,
-                indication = ripple(color = fg),
-                enabled = enabled,
-                role = Role.Button,
-            ) {
-                // 触觉按危险性分档：危险最重，主要保持原强度，次要轻一档，幽灵/透明最轻
-                when (tone) {
-                    FathomButtonTone.Danger -> Haptics.reject(view)
-                    FathomButtonTone.Primary -> Haptics.tap(view)
-                    FathomButtonTone.Secondary, FathomButtonTone.Outline -> Haptics.softTap(view)
-                    FathomButtonTone.Ghost, FathomButtonTone.Transparent -> Haptics.tick(view)
-                }
-                onClick()
-            }
-            .padding(horizontal = if (circle) 0.dp else dims.padH),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
-    ) {
+    // 幽灵档的底色就是面板色：画在玻璃面板里（底部抽屉、侧栏）或透明主题下，
+    // 平涂一块面板色会在玻璃上落成一块实心贴纸，所以这一档跟着切玻璃（2026-11-22 用户定）。
+    // 其余观感是语义色（主色、危险色、柔色底），照旧平涂。
+    val useGlass = tone == FathomButtonTone.Ghost &&
+        (LocalFathomGlassPanel.current || FathomThemeState.mode == FathomThemeMode.Transparent)
+    val content: @Composable RowScope.() -> Unit = {
         if (leading != null) {
             Icon(leading, contentDescription = null, tint = fg.copy(alpha = alpha), modifier = Modifier.size(dims.icon))
             if (!circle && text.isNotEmpty()) Spacer(Modifier.width(FathomSpace.sm))
         }
         if (text.isNotEmpty()) Text(text, style = textStyle ?: dims.text, color = fg.copy(alpha = alpha))
     }
+    val frame = modifier
+        .height(dims.height)
+        .then(if (circle) Modifier.width(dims.height) else Modifier)
+        .pressFeedback(interaction)
+    val tap = Modifier.clickable(
+        interactionSource = interaction,
+        indication = ripple(color = fg),
+        enabled = enabled,
+        role = Role.Button,
+    ) {
+        // 触觉按危险性分档：危险最重，主要保持原强度，次要轻一档，幽灵/透明最轻
+        when (tone) {
+            FathomButtonTone.Danger -> Haptics.reject(view)
+            FathomButtonTone.Primary -> Haptics.tap(view)
+            FathomButtonTone.Secondary, FathomButtonTone.Outline -> Haptics.softTap(view)
+            FathomButtonTone.Ghost, FathomButtonTone.Transparent -> Haptics.tick(view)
+        }
+        onClick()
+    }
+    if (useGlass) {
+        FathomGlassSurface(
+            modifier = frame.then(tap),
+            shape = corner,
+            blurRadius = FathomGlass.iconBlurRadius,
+            fallback = bg,
+        ) {
+            // 内容自己量宽，靠 align 居中到固定高度里；不要用 matchParentSize，
+            // 那样面板里没有任何可量的内容，玻璃会塌成 0 宽
+            Row(
+                Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = if (circle) 0.dp else dims.padH),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                content = content,
+            )
+        }
+        return
+    }
+    Row(
+        modifier = frame
+            .clip(corner)
+            .background(bg)
+            .then(if (border != null) Modifier.border(1.dp, border, corner) else Modifier)
+            .then(tap)
+            .padding(horizontal = if (circle) 0.dp else dims.padH),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+        content = content,
+    )
 }
 
 /**
@@ -241,6 +280,7 @@ fun FathomIconButton(
     enabled: Boolean = true,
     size: FathomButtonSize = FathomButtonSize.Medium,
     shape: FathomButtonShape = FathomButtonShape.Pill,
+    glass: Boolean = true,
 ) {
     IconButtonShell(
         contentDescription = contentDescription,
@@ -250,6 +290,7 @@ fun FathomIconButton(
         enabled = enabled,
         size = size,
         shape = shape,
+        glass = glass,
     ) { tint, iconEdge ->
         Icon(painter = icon, contentDescription = null, tint = tint, modifier = Modifier.size(iconEdge))
     }
@@ -325,6 +366,7 @@ private fun IconButtonShell(
     edge: Dp? = null,
     background: Color? = null,
     tint: Color? = null,
+    glass: Boolean = true,
     content: @Composable (tint: Color, iconEdge: Dp) -> Unit,
 ) {
     val side = edge ?: when (size) {
@@ -344,7 +386,7 @@ private fun IconButtonShell(
     val fg = tint ?: if (active) FathomColors.AccentHi else FathomColors.FgSoft
     // 默认那一档（Panel / 选中态柔色）就是"面"：默认走原生 backdrop 玻璃，不支持时退回原底色。
     // 调用点显式给了别的底色（透明、危险色这类）仍然是平涂——那是语义色，不是玻璃。
-    val glass = background == null || background == FathomColors.Panel
+    val useGlass = glass && (background == null || background == FathomColors.Panel)
     val tap = Modifier
         .clickable(
             interactionSource = interaction,
@@ -358,7 +400,7 @@ private fun IconButtonShell(
         }
         .semantics { this.contentDescription = contentDescription }
 
-    if (glass) {
+    if (useGlass) {
         FathomGlassSurface(
             modifier = modifier.defaultMinSize(minWidth = side, minHeight = side).pressFeedback(interaction),
             shape = corner,
@@ -400,6 +442,10 @@ private fun IconButtonShell(
  *
  * 内容槽拿到的是已经算好禁用透明度的前景色与「按钮边长的一半」，与单图标版完全同一个口径；
  * 图标要多大自己定，槽里只负责画。
+ *
+ * [glass] 传 false 就是"不要面"：平涂 `background`（常配 [Color.Transparent]）。
+ * 压在正文上的小钮（输入行加号、工具区圆钮、顶栏新建）用这一档——
+ * 那一小块玻璃在一片正文里只剩一层发白的雾，看着像按钮自己在发光（2026-11-22 用户定）。
  */
 @Composable
 fun FathomIconButtonSlot(
@@ -412,6 +458,7 @@ fun FathomIconButtonSlot(
     shape: FathomButtonShape = FathomButtonShape.Circle,
     background: Color = FathomColors.Panel,
     tint: Color = FathomColors.FgSoft,
+    glass: Boolean = true,
     content: @Composable (tint: Color, iconEdge: Dp) -> Unit,
 ) {
     IconButtonShell(
@@ -425,6 +472,7 @@ fun FathomIconButtonSlot(
         edge = edge,
         background = background,
         tint = tint,
+        glass = glass,
         content = content,
     )
 }
@@ -608,14 +656,16 @@ fun ExpandableCard(
     }
 }
 
-/** 细进度条（服务占用、额度这类）：高度固定 6dp，别用 Material 大号。 */
+/** 细进度条（服务占用、额度这类）：高度固定 6dp，别用 Material 大号。
+ *  [level] 按额度分档换色（警告黄 / 危险红，见 [FathomLevel]），默认正常走强调色。 */
 @Composable
-fun FathomBar(progress: Float, modifier: Modifier = Modifier) {
+fun FathomBar(progress: Float, modifier: Modifier = Modifier, level: FathomLevel = FathomLevel.Normal) {
+    val color = level.barTone
     androidx.compose.foundation.Canvas(modifier.fillMaxWidth().height(6.dp)) {
         val r = size.height / 2
         drawRoundRect(color = FathomColors.Track, cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r))
         drawRoundRect(
-            color = FathomColors.Accent,
+            color = color,
             size = androidx.compose.ui.geometry.Size(size.width * progress.coerceIn(0f, 1f), size.height),
             cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r),
         )

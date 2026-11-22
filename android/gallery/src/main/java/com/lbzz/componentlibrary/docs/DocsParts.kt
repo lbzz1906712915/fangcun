@@ -7,17 +7,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.lbzz.guard.components.FathomButtonTone
 import com.lbzz.guard.components.FathomColors
-import com.lbzz.guard.components.FathomFonts
+import com.lbzz.guard.components.FathomDialog
+import com.lbzz.guard.components.FathomDialogAction
 import com.lbzz.guard.components.FathomSpace
 import org.json.JSONArray
 import org.json.JSONObject
@@ -94,12 +94,12 @@ internal fun ApiCallsDialog(route: ApiRoute, onDismiss: () -> Unit) {
             if (route.total > route.recent.size) append("… 累计 ${route.total} 次，只展示最近 ${route.recent.size} 笔")
         }
     }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(route.key, style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FathomFonts.Mono), color = FathomColors.White) },
-        text = { Text(body, style = MaterialTheme.typography.bodyMedium, color = FathomColors.FgSoft) },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭", color = FathomColors.Accent) } },
-        containerColor = FathomColors.Card,
+    FathomDialog(
+        onDismiss = onDismiss,
+        title = route.key,
+        titleMono = true,
+        message = body,
+        cancel = FathomDialogAction("关闭", tone = FathomButtonTone.Transparent, onClick = onDismiss),
     )
 }
 

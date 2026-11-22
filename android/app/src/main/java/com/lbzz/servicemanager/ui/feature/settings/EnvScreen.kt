@@ -3,14 +3,9 @@ package com.lbzz.servicemanager.ui.feature.settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -26,14 +21,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import com.lbzz.guard.components.FathomBreakpoint
 import com.lbzz.guard.components.FathomButton
 import com.lbzz.guard.components.FathomButtonSize
 import com.lbzz.guard.components.FathomButtonTone
-import com.lbzz.guard.components.FathomCard
 import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomListCard
 import com.lbzz.guard.components.FathomNoticeHost
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.LoadingBlock
@@ -100,11 +94,6 @@ fun EnvScreen(
         }
     }
 
-    fun check(id: String) {
-        scope.launch { checkOne(id) }
-    }
-
-    /** 检查全部：只查已安装的，全部并发发出，各自回流各自落卡，全部回来后放按钮。 */
     fun checkAll() {
         if (checkingAll) return
         val targets = units.orEmpty().filter { it.missing == null }
@@ -176,8 +165,6 @@ fun EnvScreen(
                             RuntimeCard(
                                 unit = unit,
                                 check = checks[unit.id],
-                                busy = busy[unit.id] == true,
-                                onCheck = { check(unit.id) },
                             )
                         }
                     }
@@ -192,61 +179,30 @@ fun EnvScreen(
 }
 
 /**
- * 一张运行时卡：一行读完（名字＋版本），状态提示在第二行，检查按钮贴右。
- * 只读：这里不画更新/回滚/通道，避免离开页面后进度看不见、误以为任务中断。
+ * 一张运行时卡（走 [FathomListCard]）：左边名字，右边版本，状态提示做副标题。
+ * 只读：这里不画更新/回滚/通道，也不放单卡检查钮——检查只有页头右上角「检查全部」
+ * 一个入口（2026-11-22 用户定），避免一堆并列按钮把列表压满。
  */
 @Composable
 private fun RuntimeCard(
     unit: RuntimeUnit,
     check: CheckInfo?,
-    busy: Boolean,
-    onCheck: () -> Unit,
 ) {
-    FathomCard {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        unit.label,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = FathomColors.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.width(FathomSpace.sm))
-                    Text(
-                        unit.missing?.let { "未安装" } ?: unit.version,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (unit.missing != null) FathomColors.Amber else FathomColors.Muted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                val hint = cardHint(unit, check)
-                if (hint != null) {
-                    Text(
-                        hint.text,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = hint.color,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            FathomButton(
-                text = if (busy) "检查中…" else "检查",
-                onClick = onCheck,
-                size = FathomButtonSize.Small,
-                tone = FathomButtonTone.Ghost,
-                enabled = !busy && unit.missing == null,
+    val hint = cardHint(unit, check)
+    FathomListCard(
+        title = unit.label,
+        subtitle = hint?.text,
+        subtitleColor = hint?.color ?: FathomColors.Muted,
+        trailing = {
+            Text(
+                unit.missing?.let { "未安装" } ?: unit.version,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (unit.missing != null) FathomColors.Amber else FathomColors.Muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-        }
-    }
+        },
+    )
 }
 
 

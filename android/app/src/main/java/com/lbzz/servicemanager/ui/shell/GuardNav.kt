@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -17,18 +18,15 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
+import com.lbzz.guard.components.FathomBottomDrawer
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomPageLayer
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.LoadingBlock
-import com.lbzz.servicemanager.ui.data.GuardApi
-import com.lbzz.servicemanager.ui.data.GuardTool
-import com.lbzz.servicemanager.ui.data.parseTools
-import com.lbzz.servicemanager.ui.feature.audio.ScriptAudioScreen
+import com.lbzz.servicemanager.ui.components.LocalGuardSubPageInDrawer
 import com.lbzz.servicemanager.ui.feature.files.FilesScreen
 import com.lbzz.servicemanager.ui.feature.logs.LogsScreen
 import com.lbzz.servicemanager.ui.feature.mac.MacProcessesScreen
-import com.lbzz.servicemanager.ui.feature.pomodoro.PomodoroScreen
 import com.lbzz.servicemanager.ui.feature.quota.BalanceScreen
 import com.lbzz.servicemanager.ui.feature.quota.ModelsScreen
 import com.lbzz.servicemanager.ui.feature.reader.ReaderScreen
@@ -36,7 +34,6 @@ import com.lbzz.servicemanager.ui.feature.schedule.ScheduleScreen
 import com.lbzz.servicemanager.ui.feature.services.ServicesScreen
 import com.lbzz.servicemanager.ui.feature.settings.EnvScreen
 import com.lbzz.servicemanager.ui.feature.settings.SettingsScreen
-import com.lbzz.servicemanager.ui.feature.tools.ToolFormScreen
 import com.lbzz.servicemanager.ui.feature.tunnel.TunnelScreen
 
 /**
@@ -96,35 +93,87 @@ val LocalGuardNav = staticCompositionLocalOf<GuardNavState> {
 }
 
 /**
- * 子页面容器：挂在首页那一侧（pager 第 2 页里面），随整页一起滑进滑出，
- * 不再盖住聊天页。进栈从右侧滑入，出栈向右滑出（与旧外壳 260~300ms 的观感一致）。
+ * 子页面容器。
  *
- * 这样两块页面互不清场（2026-11-15 用户定）：滑到聊天页时子页面留在组合里，
- * 滑回首页还是原来那一页、原来的滚动位置；回聊天页不需要清栈。
+ * 两种承载形态（2026-11-22 用户定）：
+ * - **底部抽屉**（[BottomDrawerRoutes]）：只有列表的页面上来就是一块 70% 高的玻璃抽屉，
+ *   底下的首页还看得见，点遮罩或系统返回就滑下去；不占整屏，也不做整页位移。
+ *   抽屉里不放页头：没有标题、也没有左上角返回（2026-11-22 用户定）。
+ * - **整页滑入**（其余页面）：文件页、阅读页、日志页、设置页这些表单/双栏/预览页保持原样，
+ *   从右侧滑入、返回滑出（与旧外壳 260~300ms 的观感一致）。
+ *
+ * 两层都挂在首页那一侧（pager 第 2 页里面）且互不清场（2026-11-15 用户定）：
+ * 滑到聊天页时子页面留在组合里，滑回首页还是原来那一页、原来的滚动位置。
+ *
+ * 两层同时存在是必要的：从服务页（抽屉）点进日志页（整页）时，抽屉在下层滑出、
+ * 整页在上层滑入，两段动画各自播完，不会互相打断。
  */
 @Composable
 fun GuardNavHost(nav: GuardNavState, modifier: Modifier = Modifier) {
-    // 退场动画期间栈已经空了，但那一页还得继续滑出去：记住最后一个非空路由，
-    // visible=false 时用旧路由渲染，动画放完才随组合一起消失。
-    var kept by remember { mutableStateOf<Route?>(null) }
+    // 退场动画期间栈已经空了，但那一页还得继续画出去：两个承载形态各记最后一次的路由
+    var keptDrawer by remember { mutableStateOf<Route?>(null) }
+    var keptPage by remember { mutableStateOf<Route?>(null) }
     val top = nav.top
-    LaunchedEffect(top) { if (top != null) kept = top }
-    val route = top ?: kept
-    FathomPageLayer(visible = top != null, modifier = modifier) {
-        if (route != null) {
-            // 按路由 id 建键：换页就是换一棵子组合树，旧页的 WebView / MediaPlayer / 图片
-            // 随组合一起销毁，不会因为"同一个调用点"被复用下来（2026-11-18 用户定）。
-            key(route.id) { GuardScreenHost(route, onBack = { nav.pop() }) }
+    val drawerTop = top?.takeIf { it.id in BottomDrawerRoutes }
+    LaunchedEffect(top) {
+        if (top != null) {
+            if (top.id in BottomDrawerRoutes) keptDrawer = top else keptPage = top
+        }
+    }
+    val onBack: () -> Unit = { nav.pop() }
+
+    Box(modifier.fillMaxSize()) {
+        FathomBottomDrawer(visible = drawerTop != null, onDismiss = onBack) {
+            val route = drawerTop ?: keptDrawer
+            if (route != null) {
+                // 抽屉里没有状态栏可让、也不铺页面底色：面板本身就是玻璃
+                CompositionLocalProvider(LocalGuardSubPageInDrawer provides true) {
+                    key(route.id) { GuardScreenHost(route, onBack) }
+                }
+            }
+        }
+        FathomPageLayer(visible = drawerTop == null && top != null) {
+            val route = if (drawerTop == null) top else keptPage
+            if (route != null) {
+                // 按路由 id 建键：换页就是换一棵子组合树，旧页的 WebView / MediaPlayer / 图片
+                // 随组合一起销毁，不会因为"同一个调用点"被复用下来（2026-11-18 用户定）。
+                key(route.id) { GuardScreenHost(route, onBack) }
+            }
         }
     }
 }
 
 /**
+ * 走底部抽屉的路由（只有列表的页面）。
+ *
+ * 判定口径（2026-11-22 用户定）：页面主体就是一列可滚动的条目、没有整页表单或双栏详情时才进抽屉。
+ * 文件页（自带工具栏与多选）、日志页（左列表右详情/行内展开）、设置页（表单）与阅读页保持整页。
+ */
+private val BottomDrawerRoutes = setOf(
+    "services",
+    "schedule",
+    "env",
+    "quota",
+    "models",
+    "balance",
+    "mac_processes",
+    "tunnel",
+)
+
+/**
+ * 这个 id 的路由是不是装在底部抽屉里。
+ *
+ * 外壳据此挡住左右翻页：抽屉压在首页半屏上，翻页会把整块抽屉一起拖走，
+ * 抽屉的玻璃靠原生 backdrop 采样，页面一动那一层就采不到底下的画面。
+ */
+fun isBottomDrawerRoute(id: String?): Boolean = id != null && id in BottomDrawerRoutes
+
+
+/**
  * 路由 → 页面。
  *
- * 全 App 的页面都在这一张表里：清单驱动的工具（宫格/核心坞 push `tool:<id>`）落到 [ToolRoute]，
- * 其余页面按 id 直接对应。查不到的 id 才落占位页，如实说清单里没有这一条——
- * 不假装页面能用，也不假装它"还在迁移"。
+ * 全 App 的页面都在这一张表里：首页宫格/核心坞按工具 id 直接压路由，这里按 id 对应页面；
+ * 查不到的 id 才落占位页，如实说没有这一页——不假装页面能用，也不假装它"还在迁移"。
  */
 @Composable
 private fun GuardScreenHost(route: Route, onBack: () -> Unit) {
@@ -139,8 +188,6 @@ private fun GuardScreenHost(route: Route, onBack: () -> Unit) {
         // 服务清单：首页 2×2 汇总卡的「服务」格进来
         route.id == "services" -> ServicesScreen(onBack = onBack)
         route.id == "tunnel" -> TunnelScreen(onBack = onBack)
-        route.id == "pomodoro" -> PomodoroScreen(onBack = onBack)
-        route.id == "script_audio" -> ScriptAudioScreen(onBack = onBack)
         route.id == "settings" -> SettingsScreen(onBack = onBack)
         // 环境（运行时版本查看与检查，只读）：首页「服务 / 环境」卡右半进来
         route.id == "env" -> EnvScreen(onBack = onBack)
@@ -158,10 +205,8 @@ private fun GuardScreenHost(route: Route, onBack: () -> Unit) {
         }
         route.id.startsWith("logs:") -> LogsRoute(route, onBack)
 
-        // ---- 服务端工具：表单 + 执行结果（参数由 /api/v1/tools 声明） ----
-        // 首页宫格/核心坞都是按工具 id 压路由的，这里按 id 回查清单；
-        // 查不到才落占位页（清单没登记这条 id）。
-        else -> ToolRoute(route, onBack)
+        // 查不到 id 才落占位页：如实说明这一页不在 App 的路由表里
+        else -> PendingScreen(route, onBack)
     }
 }
 
@@ -183,71 +228,6 @@ private fun LogsRoute(route: Route, onBack: () -> Unit) {
     )
 }
 
-/** 工具页路由：先按 id 从清单取回声明（端点 + 参数），再交给表单页；查不到就落占位页。 */
-@Composable
-private fun ToolRoute(route: Route, onBack: () -> Unit) {
-    val id = route.id.removePrefix("tool:")
-    var tool by remember(id) { mutableStateOf(GuardToolCache.byId(id)) }
-    var error by remember(id) { mutableStateOf<String?>(null) }
-    var loaded by remember(id) { mutableStateOf(GuardToolCache.byId(id) != null) }
-
-    LaunchedEffect(id) {
-        if (tool != null) return@LaunchedEffect
-        runCatching { parseTools(GuardApi.json("/api/v1/tools")) }
-            .onSuccess { list ->
-                GuardToolCache.put(list)
-                tool = list.firstOrNull { it.id == id }
-                loaded = true
-            }
-            .onFailure {
-                error = it.message ?: "读取工具清单失败"
-                loaded = true
-            }
-    }
-
-    val t = tool
-    val endpoint = t?.endpoint
-    when {
-        // 清单里这一条是 App 页面入口（client 指向路由 id）：交给那页自己画
-        t != null && t.client.isNotBlank() && t.client != id ->
-            GuardScreenHost(Route(t.client, t.name), onBack)
-        t != null && endpoint != null -> ToolFormScreen(
-            tool = t,
-            endpoint = endpoint,
-            params = t.params,
-            onBack = onBack,
-        )
-        error != null -> com.lbzz.servicemanager.ui.components.GuardSubPage(title = route.title, onBack = onBack) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    text = error.orEmpty(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = FathomColors.Red,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = FathomSpace.pageEdge),
-                )
-            }
-        }
-        // 清单里根本没有这个 id：如实说明，不给假页面
-        loaded -> PendingScreen(route, onBack)
-        else -> com.lbzz.servicemanager.ui.components.GuardSubPage(title = route.title, onBack = onBack) {
-            LoadingBlock("正在读取工具参数…")
-        }
-    }
-}
-
-/** 进程内工具清单缓存：首页拉过一次，进工具页就不必再拉。 */
-private object GuardToolCache {
-    @Volatile
-    private var tools: List<GuardTool> = emptyList()
-
-    fun put(list: List<GuardTool>) {
-        tools = list
-    }
-
-    fun byId(id: String): GuardTool? = tools.firstOrNull { it.id == id }
-}
-
 @Composable
 private fun PendingScreen(route: Route, onBack: () -> Unit) {
     com.lbzz.servicemanager.ui.components.GuardSubPage(
@@ -256,7 +236,7 @@ private fun PendingScreen(route: Route, onBack: () -> Unit) {
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(
-                text = "工具清单里没有「${route.title}」（id=${route.id.removePrefix("tool:")}），页面打不开",
+                text = "找不到「${route.title}」这一页（id=${route.id}），页面打不开",
                 style = MaterialTheme.typography.bodySmall,
                 color = FathomColors.Muted,
                 textAlign = TextAlign.Center,

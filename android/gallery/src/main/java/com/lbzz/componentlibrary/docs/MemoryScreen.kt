@@ -38,9 +38,7 @@ import com.lbzz.guard.components.FathomButtonTone
 import com.lbzz.guard.components.FathomCard
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.fathomOverflowFade
-import com.lbzz.guard.components.FathomDrawer
 import com.lbzz.guard.components.FathomDrawerSide
-import com.lbzz.guard.components.FathomDrawerWidth
 import com.lbzz.guard.components.FathomIconButton
 import com.lbzz.guard.components.FathomPullRefresh
 import com.lbzz.guard.components.FathomSideNav
@@ -216,53 +214,53 @@ internal fun MemoryScreen(
                             listState = listState,
                             onOpen = onOpen,
                         )
-
-                        // 手机：右上角分类改成右侧边栏（与文档页的目录同一个 FathomDrawer）
-                        if (compact) {
-                            FathomDrawer(
-                                visible = tocOpen && sections.isNotEmpty(),
-                                onDismiss = { tocOpen = false },
-                                side = FathomDrawerSide.End,
-                                width = FathomDrawerWidth.of(LocalConfiguration.current.screenWidthDp.dp),
-                                content = {
-                                    MemoryGroupNav(
-                                        sections = sections,
-                                        onJump = { jump(it) },
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                },
-                            )
-                        }
                     }
                 }
             }
         }
     }
 
-    FathomPullRefresh(
-        refreshing = refreshing,
-        onRefresh = {
-            refreshing = true
-            token++
-        },
-        modifier = modifier.fillMaxSize(),
-    ) {
-        // 平板：分类栏常驻右栏。整页放进正文栏，页头与列表才是同一条左栏
-        if (!compact && sections.isNotEmpty()) {
-            FathomSideNav(
-                side = FathomDrawerSide.End,
-                width = 220.dp,
-                nav = {
+    Box(modifier.fillMaxSize()) {
+        FathomPullRefresh(
+            refreshing = refreshing,
+            onRefresh = {
+                refreshing = true
+                token++
+            },
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            // 平板：分类栏常驻右栏。整页放进正文栏，页头与列表才是同一条左栏
+            if (!compact && sections.isNotEmpty()) {
+                FathomSideNav(
+                    side = FathomDrawerSide.End,
+                    width = 220.dp,
+                    nav = {
+                        MemoryGroupNav(
+                            sections = sections,
+                            onJump = { jump(it) },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    },
+                    content = page,
+                )
+            } else {
+                page()
+            }
+        }
+        // 手机：分类是与 App 侧栏同一套的浮层侧栏，通高贴边、盖住顶栏。
+        // 它挂在整页最外层（下拉刷新之外），不缩在正文栏里，否则右边空一截、上面被页头压住
+        if (compact) {
+            DocsPageSidePanel(
+                visible = tocOpen && sections.isNotEmpty(),
+                onDismiss = { tocOpen = false },
+                panel = {
                     MemoryGroupNav(
                         sections = sections,
                         onJump = { jump(it) },
                         modifier = Modifier.fillMaxSize(),
                     )
                 },
-                content = page,
             )
-        } else {
-            page()
         }
     }
 }

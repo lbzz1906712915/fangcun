@@ -48,6 +48,10 @@ private val INPUT_OVERFLOW_SLACK = 1.dp
  *
  * [fade] 控制上下边缘渐隐的开关（默认打开）：内容真的溢出那一侧才画遮罩，
  * 关闭后框内照样能滚，只是边缘不做淡出。
+ *
+ * [glass] 是否做成玻璃面。输入框面积小、压在正文上，玻璃在那上面只剩一层白雾，
+ * 看着像"框自己发亮"而不是透出下层，所以方寸聊天输入框明确不要这层玻璃，
+ * 退回与卡面同色的实底（[FathomColors.Card]）；需要玻璃的页面仍然传 true。
  */
 @Composable
 fun FathomInput(
@@ -56,6 +60,7 @@ fun FathomInput(
     placeholder: String = "",
     maxLines: Int = INPUT_MAX_LINES,
     fade: Boolean = true,
+    glass: Boolean = true,
     onImeSend: (() -> Unit)? = null,
 ) {
     val scroll = rememberScrollState()
@@ -70,14 +75,8 @@ fun FathomInput(
     }
     // 溢出判定按实测量出来的滚动范围走，不猜光标位置
     val slackPx = with(density) { INPUT_OVERFLOW_SLACK.toPx() }
-    // 胶囊本体是玻璃面：贴着下层的对话/封面做原生 backdrop 模糊，不支持时退回原来的 Card 底。
-    FathomGlassSurface(
-        modifier = modifier
-            .fathomResize(),
-        shape = RoundedCornerShape(FathomRadius.pill),
-        blurRadius = FathomGlass.iconBlurRadius,
-        fallback = FathomColors.Card,
-    ) {
+    val shape = RoundedCornerShape(FathomRadius.pill)
+    val body: @Composable () -> Unit = {
         Box(
             Modifier
                 .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.lg),
@@ -87,9 +86,8 @@ fun FathomInput(
                     moreAbove = scroll.value > slackPx,
                     moreBelow = scroll.value < scroll.maxValue - slackPx,
                     enabled = fade,
-                    // 渐隐要压在输入框自己的玻璃上，玻璃本身不着色，所以取不到"底色"时
-                    // 用主题里那层薄纱——和真玻璃叠出来的浓淡一致
-                    color = FathomColors.GlassFallback,
+                    // 渐隐要压在输入框自己的底上：玻璃面取主题那层薄纱，实底面取卡面色
+                    color = if (glass) FathomColors.GlassFallback else FathomColors.Card,
                     // 渐隐带必须越过 12dp 内边距压到第一行字上：只铺在内边距里就是卡面叠卡面，
                     // 画的等于没有，用户看到的就是「看不出溢出」
                     fadeHeight = FathomSpace.xl,
@@ -119,6 +117,27 @@ fun FathomInput(
                         .heightIn(max = maxHeight + FathomSpace.xxs),
                 )
             }
+        }
+    }
+    if (glass) {
+        // 胶囊本体是玻璃面：贴着下层的对话/封面做原生 backdrop 模糊，不支持时退回原来的 Card 底。
+        FathomGlassSurface(
+            modifier = modifier.fathomResize(),
+            shape = shape,
+            blurRadius = FathomGlass.iconBlurRadius,
+            fallback = FathomColors.Card,
+        ) {
+            body()
+        }
+    } else {
+        // 不要玻璃的调用点：与卡面同色的实底，不加边光也不加雾，只是一颗圆角框
+        Box(
+            modifier
+                .fathomResize()
+                .clip(shape)
+                .background(FathomColors.Card, shape),
+        ) {
+            body()
         }
     }
 }

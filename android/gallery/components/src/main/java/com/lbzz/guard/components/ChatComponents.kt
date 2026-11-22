@@ -49,19 +49,18 @@ fun MessageBubble(text: String, mine: Boolean, modifier: Modifier = Modifier) {
     }
     // 气泡宽度跟着内容走：短句就一小块，长句最宽到可用宽度的 88% 后换行。
     // 旧版是固定 fillMaxWidth(0.88f)，发两个字也撑成一整条（2026-11-14 用户指出）。
+    // 不用玻璃：气泡是"我自己说的话"，该是一块实的卡面；玻璃在小面积上只剩发白的雾，
+    // 看着像气泡自己在发光而不是透出下层（2026-11-22 用户定）。
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val maxBubbleWidth = maxWidth * 0.88f
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            // 气泡也是玻璃面：贴着对话流做原生 backdrop 模糊，宽度仍跟着内容走（短句不撑满整条）
-            FathomGlassSurface(
-                modifier = Modifier.widthIn(max = maxBubbleWidth),
-                shape = RoundedCornerShape(FathomRadius.card),
-                blurRadius = FathomGlass.iconBlurRadius,
-                fallback = FathomColors.Card,
+            Box(
+                Modifier
+                    .widthIn(max = maxBubbleWidth)
+                    .background(FathomColors.Card, RoundedCornerShape(FathomRadius.card))
+                    .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md),
             ) {
-                Box(Modifier.padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md)) {
-                    Text(text, style = MaterialTheme.typography.bodyMedium, color = FathomColors.White)
-                }
+                Text(text, style = MaterialTheme.typography.bodyMedium, color = FathomColors.White)
             }
         }
     }

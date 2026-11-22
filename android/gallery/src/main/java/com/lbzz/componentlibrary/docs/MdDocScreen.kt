@@ -36,9 +36,7 @@ import com.lbzz.guard.components.FathomButtonShape
 import com.lbzz.guard.components.FathomButtonSize
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.fathomOverflowFade
-import com.lbzz.guard.components.FathomDrawer
 import com.lbzz.guard.components.FathomDrawerSide
-import com.lbzz.guard.components.FathomDrawerWidth
 import com.lbzz.guard.components.FathomIconButton
 import com.lbzz.guard.components.FathomPullRefresh
 import com.lbzz.guard.components.FathomSideNav
@@ -199,54 +197,54 @@ fun MdDocScreen(
 
                     else -> LoadingBlock("正在读取文档…")
                 }
-
-                // 手机：右上角目录改成右侧边栏（与左侧 App 侧边栏同一套 FathomDrawer）
-                if (compact) {
-                    FathomDrawer(
-                        visible = tocOpen && headings.isNotEmpty(),
-                        onDismiss = { tocOpen = false },
-                        side = FathomDrawerSide.End,
-                        width = FathomDrawerWidth.of(LocalConfiguration.current.screenWidthDp.dp),
-                        content = {
-                            DocTocPane(
-                                headings = headings,
-                                onJump = { heading ->
-                                    tocOpen = false
-                                    jump(heading)
-                                },
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        },
-                    )
-                }
             }
         }
     }
 
-    FathomPullRefresh(
-        refreshing = refreshing,
-        onRefresh = {
-            refreshing = true
-            refreshToken++
-        },
-        modifier = modifier.fillMaxSize(),
-    ) {
-        // 平板：目录常驻右栏（组件默认在左，这页要右侧）。把整页放进正文栏里，页头与正文才同一条竖线
-        if (!compact && headings.isNotEmpty()) {
-            FathomSideNav(
-                side = FathomDrawerSide.End,
-                width = 220.dp,
-                nav = {
+    Box(modifier.fillMaxSize()) {
+        FathomPullRefresh(
+            refreshing = refreshing,
+            onRefresh = {
+                refreshing = true
+                refreshToken++
+            },
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            // 平板：目录常驻右栏（组件默认在左，这页要右侧）。把整页放进正文栏里，页头与正文才同一条竖线
+            if (!compact && headings.isNotEmpty()) {
+                FathomSideNav(
+                    side = FathomDrawerSide.End,
+                    width = 220.dp,
+                    nav = {
+                        DocTocPane(
+                            headings = headings,
+                            onJump = { jump(it) },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    },
+                    content = page,
+                )
+            } else {
+                page()
+            }
+        }
+        // 手机：目录是与 App 侧栏同一套的浮层侧栏，通高贴边、盖住顶栏。
+        // 它挂在整页最外层（下拉刷新之外），不缩在正文栏里，否则右边空一截、上面被页头压住
+        if (compact) {
+            DocsPageSidePanel(
+                visible = tocOpen && headings.isNotEmpty(),
+                onDismiss = { tocOpen = false },
+                panel = {
                     DocTocPane(
                         headings = headings,
-                        onJump = { jump(it) },
+                        onJump = { heading ->
+                            tocOpen = false
+                            jump(heading)
+                        },
                         modifier = Modifier.fillMaxSize(),
                     )
                 },
-                content = page,
             )
-        } else {
-            page()
         }
     }
 }

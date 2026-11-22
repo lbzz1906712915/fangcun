@@ -1,13 +1,10 @@
 package com.lbzz.servicemanager.ui.feature.schedule
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,11 +18,8 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -37,18 +31,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lbzz.guard.components.FathomButtonShape
+import com.lbzz.guard.components.FathomButtonTone
 import com.lbzz.guard.components.FathomChip
 import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomDialog
+import com.lbzz.guard.components.FathomDialogAction
+import com.lbzz.guard.components.FathomDivider
 import com.lbzz.guard.components.FathomIconButtonSlot
+import com.lbzz.guard.components.FathomListCard
 import com.lbzz.guard.components.FathomNoticeHost
-import com.lbzz.guard.components.FathomToggleSwitch
 import com.lbzz.guard.components.FathomFonts
-import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.LoadingBlock
 import com.lbzz.servicemanager.ui.components.GuardSubPage
@@ -287,13 +283,6 @@ private fun JSONObject.toTask(): ScheduleTask {
     )
 }
 
-/** 下次运行的精简说法：停用、未知、有下次三种，只在卡片第二行占一句。 */
-private fun nextCaption(task: ScheduleTask): String = when {
-    !task.enabled -> "已停用"
-    task.nextRunAt == null -> task.scheduleLabel.ifBlank { "排班未知" }
-    else -> "下次 ${fmtTs(task.nextRunAt)}"
-}
-
 /**
  * 卡片左侧的大字：每日点分任务写时刻（03:40），巡检任务写周期（每 1.5 小时）。
  * 巡检类没有「每天几点」这回事，写时刻会让人误以为它每天只跑一次。
@@ -372,11 +361,11 @@ private fun fmtSeconds(sec: Double): String =
 // ---- 组件 ----
 
 /**
- * 一任务一张紧凑卡：左侧两行（名字＋AI 角标 / 时刻＋下次运行），右侧只留立即运行。
+ * 一任务一张卡（走 [FathomListCard]）：左边名字与「周期 · 下次」，右边 AI 角标与立即运行。
  * 用途、分类、上次触发方式与结果这些长描述不进清单，点卡片在详情里看。
  *
  * 启停开关不进列表（2026-11-18 用户定）：[onToggle] 与 [enabledBusy] 保留在签名里，
- * 启停接口与副作用照旧可用，只是当前没有入口；要恢复开关直接把它摆回右侧即可。
+ * 启停接口与副作用照旧可用，只是当前没有入口；要恢复开关直接把它摆到右端即可。
  */
 @Suppress("UNUSED_PARAMETER")
 @Composable
@@ -389,78 +378,42 @@ private fun ScheduleCard(
     onOpenDetail: () -> Unit,
 ) {
     val failed = task.lastRunAt > 0L && !task.lastOk
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(FathomRadius.pill))
-            .background(FathomColors.Card)
-            .clickable(role = Role.Button, onClick = onOpenDetail)
-            .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        // 左侧两行：名字（AI 角标）在上，时刻＋下次运行在下；右侧只留改时刻/立即运行
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    // 卡片标题最多 8 个字（2026-10-30 用户要求），弹窗与提示里仍用全名
-                    text = if (task.name.length > 8) task.name.take(8) + "…" else task.name,
-                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = FathomColors.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (task.ai) {
-                    Spacer(Modifier.width(FathomSpace.sm))
-                    FathomChip(
-                        text = "AI",
-                        color = FathomColors.Accent,
-                        background = FathomColors.GreenSoft,
-                        textStyle = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                    )
-                }
-            }
-            Row(
-                Modifier.padding(top = FathomSpace.xxs),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = cycleText(task),
-                    style = MaterialTheme.typography.titleMedium.copy(fontFamily = FathomFonts.Mono),
-                    color = if (task.enabled) FathomColors.White else FathomColors.White.copy(alpha = 0.45f),
-                    maxLines = 1,
-                )
-                Text(
-                    text = nextCaption(task),
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
-                    color = FathomColors.Muted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(start = FathomSpace.md),
-                )
-                if (failed) {
-                    Text(
-                        text = "上次失败",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = FathomColors.Amber,
-                        maxLines = 1,
-                        modifier = Modifier.padding(start = FathomSpace.sm),
-                    )
-                }
-            }
-        }
-        Spacer(Modifier.width(FathomSpace.md))
-        GlyphChip(
-            glyph = "▶",
-            label = if (runBusy) "运行中" else "立即运行",
-            sizeDp = 34,
-            busy = runBusy,
-            onClick = onRun,
-        )
+    // 清单只放一句：周期（或时刻）；停用与上次失败各缀一个词。
+    // 下次执行时刻不再写（2026-11-22 用户定）：那一列每秒都在变，扫列表只看周期就够。
+    val sub = buildString {
+        append(cycleText(task))
+        if (!task.enabled) append(" · 已停用")
+        if (failed) append(" · 上次失败")
     }
+    FathomListCard(
+        // 卡片标题最多 8 个字（2026-10-30 用户要求），弹窗与提示里仍用全名
+        title = if (task.name.length > 8) task.name.take(8) + "…" else task.name,
+        subtitle = sub,
+        subtitleColor = if (failed) FathomColors.Amber else FathomColors.Muted,
+        // AI 角标贴标题右侧（2026-11-22 用户定）：不再跟右端的立即运行挤成一排
+        titleTrailing = if (task.ai) {
+            {
+                FathomChip(
+                    text = "AI",
+                    color = FathomColors.Accent,
+                    background = FathomColors.GreenSoft,
+                    textStyle = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                )
+            }
+        } else null,
+        onClick = onOpenDetail,
+        trailing = {
+            GlyphChip(
+                glyph = "▶",
+                label = if (runBusy) "运行中" else "立即运行",
+                sizeDp = 34,
+                busy = runBusy,
+                onClick = onRun,
+            )
+        },
+    )
 }
 
 /** 右侧的小圆片动作：立即运行（▶），忙时压暗且不可点。 */
@@ -513,89 +466,71 @@ private fun ScheduleDetailDialog(task: ScheduleTask, onDismiss: () -> Unit) {
     }
 
     val loaded = detail
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = FathomColors.Panel,
-        shape = RoundedCornerShape(FathomRadius.card),
-        title = {
+    FathomDialog(
+        onDismiss = onDismiss,
+        title = task.name,
+        cancel = FathomDialogAction("关闭", tone = FathomButtonTone.Transparent, onClick = onDismiss),
+    ) {
+        val stateText = when {
+            loaded != null -> loaded.state
+            loadError != null -> "读不到执行情况：$loadError"
+            else -> "正在读这台守护的运行记录…"
+        }
+        Text(
+            text = stateText,
+            style = MaterialTheme.typography.bodySmall,
+            color = FathomColors.Muted,
+        )
+        // 清单里不再摆长描述，分类与用途收进详情：想细看的人点进来就能看到
+        val brief = listOf(task.tag, task.purpose)
+            .filter { it.isNotBlank() }
+            .joinToString(" · ")
+        if (brief.isNotBlank()) {
             Text(
-                text = task.name,
-                style = MaterialTheme.typography.titleLarge,
-                color = FathomColors.White,
+                text = brief,
+                style = MaterialTheme.typography.bodySmall,
+                color = FathomColors.MutedDim,
+                modifier = Modifier.padding(top = FathomSpace.xs),
             )
-        },
-        text = {
-            val stateText = when {
-                loaded != null -> loaded.state
-                loadError != null -> "读不到执行情况：$loadError"
-                else -> "正在读这台守护的运行记录…"
-            }
-            Column {
+        }
+        FathomDivider(Modifier.padding(top = FathomSpace.lg))
+        if (loaded != null) {
+            if (loaded.runs.isEmpty()) {
                 Text(
-                    text = stateText,
+                    text = "这台守护还没留它的运行记录：刚登记、刚被删除过，或还没到点。可点「立即运行」试一次。",
                     style = MaterialTheme.typography.bodySmall,
-                    color = FathomColors.Muted,
+                    color = FathomColors.MutedDim,
+                    modifier = Modifier.padding(top = FathomSpace.lg),
                 )
-                // 清单里不再摆长描述，分类与用途收进详情：想细看的人点进来就能看到
-                val brief = listOf(task.tag, task.purpose)
-                    .filter { it.isNotBlank() }
-                    .joinToString(" · ")
-                if (brief.isNotBlank()) {
-                    Text(
-                        text = brief,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = FathomColors.MutedDim,
-                        modifier = Modifier.padding(top = FathomSpace.xs),
-                    )
-                }
-                Box(
+            } else {
+                LazyColumn(
                     Modifier
                         .fillMaxWidth()
-                        .padding(top = FathomSpace.lg)
-                        .height(1.dp)
-                        .background(FathomColors.Border),
-                )
-                if (loaded != null) {
-                    if (loaded.runs.isEmpty()) {
-                        Text(
-                            text = "这台守护还没留它的运行记录：刚登记、刚被删除过，或还没到点。可点「立即运行」试一次。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = FathomColors.MutedDim,
-                            modifier = Modifier.padding(top = FathomSpace.lg),
-                        )
-                    } else {
-                        LazyColumn(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(300.dp)
-                                .padding(top = FathomSpace.lg),
-                        ) {
-                            itemsIndexed(loaded.runs) { index, run ->
-                                Column(Modifier.padding(top = if (index == 0) 0.dp else FathomSpace.sm)) {
-                                    Text(
-                                        text = run.line,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
-                                        color = if (run.ok) FathomColors.Green else FathomColors.Red,
-                                    )
-                                    if (run.result.isNotBlank()) {
-                                        Text(
-                                            text = run.result,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (run.ok) FathomColors.MutedDim else FathomColors.Amber,
-                                            maxLines = 5,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.padding(top = FathomSpace.xxs),
-                                        )
-                                    }
-                                }
+                        .height(300.dp)
+                        .padding(top = FathomSpace.lg),
+                ) {
+                    itemsIndexed(loaded.runs) { index, run ->
+                        Column(Modifier.padding(top = if (index == 0) 0.dp else FathomSpace.sm)) {
+                            Text(
+                                text = run.line,
+                                style = MaterialTheme.typography.labelSmall
+                                    .copy(fontFamily = FathomFonts.Mono),
+                                color = if (run.ok) FathomColors.Green else FathomColors.Red,
+                            )
+                            if (run.result.isNotBlank()) {
+                                Text(
+                                    text = run.result,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (run.ok) FathomColors.MutedDim else FathomColors.Amber,
+                                    maxLines = 5,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(top = FathomSpace.xxs),
+                                )
                             }
                         }
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("关闭", color = FathomColors.Accent) }
-        },
-    )
+        }
+    }
 }

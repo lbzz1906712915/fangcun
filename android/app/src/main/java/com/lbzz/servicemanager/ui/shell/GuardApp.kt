@@ -125,7 +125,12 @@ fun GuardApp(modifier: Modifier = Modifier) {
                     state = pager,
                     modifier = Modifier.fillMaxSize(),
                     beyondViewportPageCount = 1,
-                    userScrollEnabled = !readerOpen,
+                    // 抽屉开着时不许翻页：这一页上的左右拖属于抽屉自己（拖它开合），
+                    // 漏给翻页不但两张纸一起动，翻页还会给自己开一层离屏渲染——
+                    // 抽屉那块系统原生 backdrop 就只能采到自己这一层，玻璃立刻变成不模糊的灰板
+                    // （2026-11-22 用户报「侧边栏展开后拉着继续往右滑，模糊状态就会消失」）。
+                    // 底部抽屉同理：它压在首页半屏上，翻页会把整块抽屉一起拖走，玻璃也一起失效。
+                    userScrollEnabled = !readerOpen && !drawer && !isBottomDrawerRoute(nav.top?.id),
                 ) { index ->
                     when (index) {
                         // 聊天模块：左边一栏会话侧栏（平板常驻、手机是抽屉），右边聊天正文

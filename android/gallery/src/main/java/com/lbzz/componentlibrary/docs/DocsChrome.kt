@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -44,7 +47,10 @@ import com.lbzz.componentlibrary.R
 import com.lbzz.guard.components.FathomButtonShape
 import com.lbzz.guard.components.FathomButtonSize
 import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomDrawer
 import com.lbzz.guard.components.FathomDrawerHandleHeight
+import com.lbzz.guard.components.FathomDrawerSide
+import com.lbzz.guard.components.FathomDrawerWidth
 import com.lbzz.guard.components.FathomIconButton
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
@@ -91,13 +97,22 @@ internal object DocsLayout {
  *
  * 侧栏把手是悬浮层、不参与布局，所以正文不被它推右；让位只在页头标题行做（见 [DevTopBar]）。
  * 页面自己只负责纵向滚动与上下间距，不再写 `pageEdge` 或 `widthIn`。
+ *
+ * 系统栏由这一层让开：外壳整棵不再让位（否则侧栏、页面层都缩在状态栏下面），
+ * 页面正文自己让开状态栏与手势条，侧栏这类浮层照旧通到屏幕边（2026-11-22 用户定）。
  */
 @Composable
 internal fun DocsPageColumn(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Box(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    Box(
+        modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
         Column(
             Modifier
                 .widthIn(max = DocsTextMax + FathomSpace.pageEdge * 2)
@@ -120,6 +135,29 @@ internal fun DocsSubtitle(text: String) {
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = DocsLayout.titleToSubtitle),
+    )
+}
+
+/**
+ * 页面自己的侧栏（文档目录、记忆分类、功能模块树）：与 App 左侧侧栏同一套，浮在整页之上。
+ *
+ * 它是侧边栏，就按侧边栏的规矩来：通高、贴屏幕边，盖住页头顶栏（2026-11-22 用户定）。
+ * 所以不能放进 [DocsPageColumn] 的正文区、也不能塞进页头下面那个 `weight` 盒子里——
+ * 那里左右各让了 `pageEdge`，面板会缩进正文、右边空一截、上面被页头压着；
+ * 必须作为整页的兄弟层挂在页面最外层（下拉刷新之外）。
+ */
+@Composable
+internal fun DocsPageSidePanel(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    panel: @Composable () -> Unit,
+) {
+    FathomDrawer(
+        visible = visible,
+        onDismiss = onDismiss,
+        side = FathomDrawerSide.End,
+        width = FathomDrawerWidth.of(LocalConfiguration.current.screenWidthDp.dp),
+        content = panel,
     )
 }
 
@@ -154,7 +192,8 @@ internal fun DevHeaderRow(
  * 页面标题只在这里出现一次，正文里不再重复。
  *
  * 横向边距由 [DocsPageColumn] 给（pageEdge），标题额外让开 [DocsChrome.startInset]，
- * 让标题左沿落在把手右沿之外；正文不跟着让位。
+ * 让标题左沿落在把手右沿之外；正文不跟着让位。子页面不挂把手，根页面把 startInset 给 0，
+ * 标题就从 pageEdge 起（2026-11-22 用户定）。
  * 行高由 [DevHeaderRow] 撑开，标题中线与把手中线重合（方寸同款，2026-11-18 用户定）。
  */
 @Composable

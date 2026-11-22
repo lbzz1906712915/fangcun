@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -22,10 +23,8 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,8 +43,12 @@ import androidx.compose.ui.unit.dp
 import com.lbzz.guard.components.FathomChip
 import com.lbzz.guard.components.FathomChipPadding
 import com.lbzz.guard.components.FathomChipShape
+import com.lbzz.guard.components.FathomButtonTone
 import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomDialog
+import com.lbzz.guard.components.FathomDialogAction
 import com.lbzz.guard.components.FathomFonts
+import com.lbzz.guard.components.FathomListCard
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.servicemanager.ui.components.GuardSubPage
@@ -76,8 +79,6 @@ private const val CHAT_MODEL_PREFS = "chat_model"
 
 /** 卡片流最小列宽（旧 applyCardFlow 的 260dp 口径）：手机一列、平板按宽平分。 */
 private val FlowMinWidth = 260.dp
-
-private val CardShape = RoundedCornerShape(FathomRadius.card)
 
 /** 额度页的供应商 id → 模型库分组 id（旧 modelProviderId，口径唯一）。 */
 internal fun modelProviderId(quotaId: String): String = when (quotaId) {
@@ -199,58 +200,50 @@ fun ModelsScreen(
     val target = picker
     if (target != null) {
         val enabled = target.models.filter { it.enabled }
-        AlertDialog(
-            onDismissRequest = { picker = null },
-            title = {
-                Text(
-                    text = "${target.name} · 模型",
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = FathomColors.White,
-                )
-            },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    when {
-                        enabled.isEmpty() -> PickerHint(
-                            if (!target.configured) "这条分组未连接：配好密钥后模型才可选" else "这家没有可选模型",
+        FathomDialog(
+            onDismiss = { picker = null },
+            title = "${target.name} · 模型",
+            cancel = FathomDialogAction("关闭", tone = FathomButtonTone.Transparent) { picker = null },
+        ) {
+            Column(
+                Modifier
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                when {
+                    enabled.isEmpty() -> PickerHint(
+                        if (!target.configured) "这条分组未连接：配好密钥后模型才可选" else "这家没有可选模型",
+                    )
+                    else -> {
+                        Text(
+                            text = "可选模型 · ${enabled.size} 个 · 点选即用于聊天",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = FathomColors.Muted,
+                            modifier = Modifier.padding(bottom = FathomSpace.xs),
                         )
-                        else -> {
-                            Text(
-                                text = "可选模型 · ${enabled.size} 个 · 点选即用于聊天",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = FathomColors.Muted,
-                                modifier = Modifier.padding(bottom = FathomSpace.xs),
-                            )
-                            Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.sm)) {
-                                enabled.forEach { item ->
-                                    val picked = selection?.first == target.id && selection?.second == item.id
-                                    ModelOptionRow(
-                                        item = item,
-                                        picked = picked,
-                                        opengoGroup = target.source == "opengo",
-                                        onPick = {
-                                            writeSelection(context, target.id, item.id)
-                                            selection = target.id to item.id
-                                            scope.launch { pushSelection(target.id, item.id) }
-                                        },
-                                    )
-                                }
+                        Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.sm)) {
+                            enabled.forEach { item ->
+                                val picked = selection?.first == target.id && selection?.second == item.id
+                                ModelOptionRow(
+                                    item = item,
+                                    picked = picked,
+                                    opengoGroup = target.source == "opengo",
+                                    onPick = {
+                                        writeSelection(context, target.id, item.id)
+                                        selection = target.id to item.id
+                                        scope.launch { pushSelection(target.id, item.id) }
+                                    },
+                                )
                             }
                         }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { picker = null }) {
-                    Text("关闭", style = MaterialTheme.typography.labelLarge, color = FathomColors.Accent)
-                }
-            },
-            containerColor = FathomColors.Card,
-        )
+            }
+        }
     }
 }
 
-/** 分组卡：组名 + 状态胶囊 + 一行说明；点卡进这组的模型弹窗（不改分组）。 */
+/** 分组卡（走 [FathomListCard]）：组名 + 状态胶囊 + 一句说明；点卡进这组的模型弹窗（不改分组）。 */
 @Composable
 private fun ModelGroupCard(
     group: ModelGroup,
@@ -260,44 +253,26 @@ private fun ModelGroupCard(
 ) {
     val current = currentProvider == group.id
     val enabledCount = group.models.count { it.enabled }
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(CardShape)
-            .background(if (current) FathomColors.AccentSoft else FathomColors.Card)
-            .clickable(onClick = onOpen)
-            .padding(FathomSpace.xl),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = group.name,
-                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
-                color = if (current) FathomColors.AccentHi else FathomColors.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(FathomSpace.md))
+    val currentName = group.models.firstOrNull { it.id == currentModel && it.enabled }?.name.orEmpty()
+    FathomListCard(
+        title = group.name,
+        subtitle = when {
+            !group.configured -> "未连接 · 配好密钥即可选"
+            current -> "当前使用 · $currentName"
+            else -> "$enabledCount 个可选模型 · 点开挑选"
+        },
+        // 正在用的那家副标题走强调色，替代旧版整卡铺一层 AccentSoft（整块染色在玻璃上很闷）
+        subtitleColor = if (current) FathomColors.AccentHi else FathomColors.MutedDim,
+        onClick = onOpen,
+        trailing = {
             val (pillText, pillColor, pillBg) = when {
                 !group.configured -> Triple("未连接", FathomColors.Amber, FathomColors.AmberSoft)
                 enabledCount > 0 -> Triple("$enabledCount 个", FathomColors.Green, FathomColors.GreenSoft)
                 else -> Triple("无可用", FathomColors.Muted, FathomColors.Muted.copy(alpha = 0.13f))
             }
             StatusPill(pillText, pillColor, pillBg)
-        }
-        Text(
-            text = when {
-                !group.configured -> "未连接 · 配好密钥即可选"
-                current -> "当前使用 · ${group.models.firstOrNull { it.id == currentModel && it.enabled }?.name.orEmpty()}".trim()
-                else -> "$enabledCount 个可选模型 · 点选进入"
-            },
-            style = MaterialTheme.typography.labelSmall,
-            color = FathomColors.MutedDim,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = FathomSpace.xs),
-        )
-    }
+        },
+    )
 }
 
 /** 模型行：点整行即选中；选中行左侧亮蓝竖轨 + 右侧勾，未选中显示用途说明。 */

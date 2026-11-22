@@ -2,7 +2,6 @@ package com.lbzz.servicemanager.ui.feature.quota
 
 import android.os.Handler
 import android.os.Looper
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -29,13 +28,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lbzz.guard.components.FathomBreakpoint
+import com.lbzz.guard.components.FathomCard
 import com.lbzz.guard.components.FathomBar
 import com.lbzz.guard.components.AnimatedNumber
 import com.lbzz.guard.components.FathomChip
@@ -252,39 +251,43 @@ fun BalanceScreen(
 private val SectionMaxWidth = 720.dp
 /** 三列并排时的总宽上限：再宽的屏也不把三段摊到两端。 */
 private val TabletMaxWidth = 1080.dp
-private val Hairline = 1.dp
 /** 百分比那一列的固定宽：等宽数字右对齐，纵向扫一眼就能比较。 */
 private val PercentColumn = 48.dp
 
 /**
- * 一家供应商一段。OpenCode 那段用量页的样子：段标题 + 逐行指标 + 行间发丝线，
- * 不用卡片框、不用内嵌块——分层全靠间距与线，数字一律右对齐。
+ * 一家供应商一张卡（2026-11-22 统一成组件库卡片）：卡头是名字 + 状态胶囊，
+ * 卡身是逐行指标——行间靠留白分层，数字一律右对齐；不再用发丝线切段。
  */
 @Composable
 private fun QuotaSection(row: QuotaRow, last: Boolean) {
-    Column(
+    FathomCard(
         Modifier
             .fillMaxWidth()
             .fathomResize(),
     ) {
-        QuotaHeader(row)
-        when (val body = row.body) {
-            QuotaBody.Skeleton -> {
-                Spacer(Modifier.height(FathomSpace.lg))
-                LoadingHint("正在读取额度…")
-            }
-            is QuotaBody.Bai -> {
-                BaiBlock(body.credits)
-            }
-            is QuotaBody.Subscriptions -> {
-                SubscriptionsBlock(body)
-            }
-            is QuotaBody.Windows -> {
-                WindowsBlock(body)
+        Column(Modifier.padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md)) {
+            QuotaHeader(row)
+            when (val body = row.body) {
+                QuotaBody.Skeleton -> {
+                    Spacer(Modifier.height(FathomSpace.lg))
+                    LoadingHint("正在读取额度…")
+                }
+                is QuotaBody.Bai -> {
+                    Spacer(Modifier.height(FathomSpace.sm))
+                    BaiBlock(body.credits)
+                }
+                is QuotaBody.Subscriptions -> {
+                    Spacer(Modifier.height(FathomSpace.xs))
+                    SubscriptionsBlock(body)
+                }
+                is QuotaBody.Windows -> {
+                    Spacer(Modifier.height(FathomSpace.xs))
+                    WindowsBlock(body)
+                }
             }
         }
-        if (!last) SectionGap()
     }
+    if (!last) Spacer(Modifier.height(FathomSpace.md))
 }
 
 /** 段标题：名字在左、状态胶囊在右。不放描述小字（2026-11-15 用户定：描述全删）。 */
@@ -293,7 +296,8 @@ private fun QuotaHeader(row: QuotaRow) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             text = row.name,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            // 卡片里的主字统一走正文字号（与其它列表卡一致），不再用段标题字号
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
             color = FathomColors.White,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -309,18 +313,10 @@ private fun QuotaHeader(row: QuotaRow) {
     }
 }
 
-/** 段与段之间：留白 + 发丝线。 */
-@Composable
-private fun SectionGap() {
-    Spacer(Modifier.height(FathomSpace.sm))
-    Box(Modifier.fillMaxWidth().height(Hairline).background(FathomColors.Border))
-    Spacer(Modifier.height(FathomSpace.sm))
-}
-
-/** 行与行之间：同一条线，淡一档。 */
+/** 行与行之间：一张卡里的指标行只留白，不画线。 */
 @Composable
 private fun RowGap() {
-    Box(Modifier.fillMaxWidth().height(Hairline).background(FathomColors.BorderSoft))
+    Spacer(Modifier.height(FathomSpace.sm))
 }
 
 /**
@@ -343,7 +339,8 @@ private fun MeterRow(label: String, percent: Int?, note: String = "", value: Str
             if (note.isNotBlank()) {
                 Text(
                     text = note,
-                    style = MaterialTheme.typography.labelSmall,
+                    // 副说明统一走副文字号（caption），不再压到极小号
+                    style = MaterialTheme.typography.bodySmall,
                     color = FathomColors.MutedDim,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

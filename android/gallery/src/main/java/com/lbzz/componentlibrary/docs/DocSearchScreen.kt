@@ -58,6 +58,7 @@ internal data class DocHit(
     val subtitle: String,
     val snippet: String,
     val body: String,
+    /** 文档命中带板块 id（来自服务端 `ref` 里的路径段）：点开进侧栏里那份文档并停在命中段。 */
     val docId: String = "",
     val component: FathomComponentEntry? = null,
     /** 接口命中额外带模块 / 方法 / 路径：点开跳到菜单里同一页接口文档（不是截断片段）。 */
@@ -368,12 +369,18 @@ private fun componentHits(query: String): List<DocHit> {
     }
 }
 
-/** 服务端给的 `ref` 里带引号的那个标识（`docs.get('工程细则')` → `工程细则`）。 */
-private fun quoted(ref: String): String {
-    val start = ref.indexOfAny(charArrayOf('\'', '"'))
-    if (start < 0) return ""
-    val end = ref.indexOfAny(charArrayOf('\'', '"'), start + 1)
-    return if (end > start) ref.substring(start + 1, end).trim() else ""
+/**
+ * 文档命中落在哪一份：服务端的 `ref` 是 `GET /v1/docs/{id}`，取最后一段并解码。
+ * 认不出来就返回空串——那一条当普通片段页打开，不会跳到一篇对不上的文档。
+ */
+private fun docIdFromRef(ref: String): String {
+    val marker = "/v1/docs/"
+    val at = ref.indexOf(marker)
+    if (at < 0) return ""
+    return java.net.URLDecoder.decode(
+        ref.substring(at + marker.length).substringBefore('?').trim(),
+        "UTF-8",
+    )
 }
 
 /** 服务端六源分组的形状：`groups[]` 每组 `{source,label,hits[]}`；组序照服务端给。 */
@@ -418,7 +425,7 @@ private fun parseGroups(json: JSONObject): List<DocGroup> {
                     subtitle = item.optString("subtitle").trim(),
                     snippet = item.optString("snippet").trim(),
                     body = item.optString("body").trim(),
-                    docId = if (source == "doc") quoted(item.optString("ref")) else "",
+                    docId = if (source == "doc") docIdFromRef(item.optString("ref")) else "",
                     component = entry,
                     apiTarget = apiTarget,
                     memoryFile = if (source == "memory") item.optString("file").trim() else "",

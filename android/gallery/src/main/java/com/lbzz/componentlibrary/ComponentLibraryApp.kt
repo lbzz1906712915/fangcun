@@ -7,8 +7,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -24,24 +27,31 @@ import com.lbzz.guard.components.FathomCatalog
  * 选中哪个组件只存组件名（可存盘），回来时按名字在登记表里查，
  * 不把整个 [com.lbzz.guard.components.FathomComponentEntry] 塞进状态。
  *
- * 顶部开关跟着页面走：清单页是 [DevTopBar]（侧边栏开关 + 标题），
- * 组件页在返回 chip 右侧给一个同样的开关，两级都能打开侧边栏。
+ * 顶部开关跟着页面走：清单页是 [DevTopBar]（标题 + 侧边栏入口），
+ * 组件页在返回 chip 右侧给一个同样的开关。
+ *
+ * [onDetail] 把「现在是不是在组件页」回报给根页面：组件页是子页面，没有侧边栏把手
+ * （2026-11-22 用户定），而它由本页自己持有选中项，根页面看不到。
  */
 @Composable
 fun ComponentLibraryApp(
     onMenu: () -> Unit,
     modifier: Modifier = Modifier,
+    onDetail: (Boolean) -> Unit = {},
 ) {
     var pickedName by rememberSaveable { mutableStateOf<String?>(null) }
     val picked = pickedName?.let { name -> FathomCatalog.entries.firstOrNull { it.name == name } }
 
+    // 用 SideEffect 而不是 LaunchedEffect：进详情的那一帧就把状态报上去，
+    // 根页面同一帧内重组掉把手/侧栏，不会先闪一下把手再消失
+    SideEffect { onDetail(picked != null) }
+
     BackHandler(enabled = picked != null) { pickedName = null }
 
-    // 页头与清单/详情共用 [DocsPageColumn] 的同一条左栏：把手形态下一起让开把手
-    DocsPageColumn(modifier) {
-        if (picked == null) {
-            DevTopBar(title = "组件库", onMenu = onMenu)
-        }
+    // 横向栏交给每一层自己：[ComponentDetailScreen] 自带一条，清单页在这里包一条。
+    // 外面不许再套一条——两层 pageEdge 叠起来就是两侧各 40dp，正文被往里挤一截
+    // （2026-11-22 用户报「两侧距离不对」）。
+    Column(modifier.fillMaxSize()) {
         AnimatedContent(
             targetState = picked,
             transitionSpec = {
@@ -56,7 +66,10 @@ fun ComponentLibraryApp(
             modifier = Modifier.fillMaxWidth().weight(1f),
         ) { entry ->
             if (entry == null) {
-                ComponentListScreen(onPick = { pickedName = it })
+                DocsPageColumn(Modifier.fillMaxSize()) {
+                    DevTopBar(title = "组件库", onMenu = onMenu)
+                    ComponentListScreen(onPick = { pickedName = it })
+                }
             } else {
                 ComponentDetailScreen(entry = entry, onBack = { pickedName = null }, onMenu = onMenu)
             }

@@ -33,7 +33,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lbzz.guard.components.FathomBar
 import com.lbzz.guard.components.FathomCard
@@ -41,6 +40,7 @@ import com.lbzz.guard.components.FathomChip
 import com.lbzz.guard.components.FathomChipShape
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomFonts
+import com.lbzz.guard.components.FathomListCard
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.SectionLabel
@@ -334,32 +334,13 @@ private fun TunnelChannelCard(channel: TunnelChannel, modifier: Modifier = Modif
         unknown -> FathomColors.AccentSoft
         else -> FathomColors.RedSoft
     }
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(FathomRadius.card))
-            .background(FathomColors.Card)
-            .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.lg),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = channel.name,
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = FathomColors.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = "远端 :${channel.remotePort}",
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
-                color = FathomColors.MutedDim,
-                modifier = Modifier.padding(top = FathomSpace.xxs),
-            )
-        }
-        Spacer(Modifier.width(FathomSpace.md))
-        StatusChip(text = label, color = color, background = background)
-    }
+    FathomListCard(
+        modifier = modifier,
+        title = channel.name,
+        subtitle = "远端 :${channel.remotePort}",
+        subtitleColor = FathomColors.MutedDim,
+        trailing = { StatusChip(text = label, color = color, background = background) },
+    )
 }
 
 /** 官方按天流量：2×2 指标格，最后一格是本月额度条 + 百分比。 */

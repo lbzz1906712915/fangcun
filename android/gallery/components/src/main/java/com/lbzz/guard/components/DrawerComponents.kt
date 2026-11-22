@@ -1,6 +1,7 @@
 package com.lbzz.guard.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -11,6 +12,8 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,8 +40,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,11 +51,13 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -65,7 +72,9 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.zIndex
+import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 import androidx.compose.ui.unit.dp
 
 /** 侧边栏从哪一侧滑出。 */
@@ -158,6 +167,13 @@ fun FathomDrawer(
     /** 右下角的扩展动作，和设置同一行；方寸在这里放模式切换。 */
     footerActions: (@Composable RowScope.() -> Unit)? = null,
     docked: Boolean = false,
+    /**
+     * 面板材质：true 走实色（[FathomColors.Panel]），false 走玻璃。
+     *
+     * 常驻形态（[docked]）默认实色：它自己占着一栏，底下没有可透的内容，玻璃既白烧一次模糊，
+     * 又把整条侧栏雾上一层（2026-11-22 用户定）。压在正文上的浮层抽屉才要玻璃。
+     */
+    solid: Boolean = docked,
     toggle: FathomDrawerToggle = FathomDrawerToggle.External,
     onToggle: (() -> Unit)? = null,
     /** 把手里的内容：null 用默认三根横线；给了就整块换掉（浏览器用一个带数字的框）。 */
@@ -178,34 +194,21 @@ fun FathomDrawer(
                 footerActions = footerActions,
                 onToggle = onToggle,
                 handleContent = handleContent,
+                solid = solid,
                 modifier = modifier,
             )
             return
         }
-        FathomGlassSurface(
-            modifier = modifier
-                .width(width)
-                .fillMaxHeight(),
-            shape = RoundedCornerShape(0.dp),
-            blurRadius = FathomGlass.sheetBlurRadius,
-            // 常驻栏在布局里是单独一列，背后是外壳底色而不是页面正文——没有可糊的画面，
-            // 玻璃在这里只能是"雾 + 边光"。深色档默认的黑雾压在纯黑上还是纯黑，栏就和正文
-            // 糊成一片，所以显式给白雾当材质本体。
-            mist = FathomGlassMist.White,
-            mistAlpha = FathomGlass.drawerMistAlpha,
-            fallback = FathomColors.Panel,
-        ) {
-            Column(
-                Modifier
-                    .fillMaxHeight()
-                    .statusBarsPadding(),
-            ) {
-                Box(Modifier.weight(1f).fillMaxWidth()) { content() }
-                if (onSettings != null) {
-                    DrawerActionsBar(onSettings = onSettings, actions = footerActions)
-                }
-            }
-        }
+        DrawerBody(
+            width = width,
+            side = side,
+            wide = true,
+            modifier = modifier,
+            content = content,
+            onSettings = onSettings,
+            footerActions = footerActions,
+            solid = solid,
+        )
         return
     }
 
@@ -221,9 +224,8 @@ fun FathomDrawer(
             Box(
                 Modifier
                     .fillMaxSize()
-                    // 压暗给到 0.3：再黑一层，底下的正文就没了，玻璃没有可采的画面，
-                    // 表现就是"整块侧栏一片黑、看不出是玻璃"（聆那边踩过同一条）
-                    .background(Color.Black.copy(alpha = 0.3f))
+                    // 点遮罩关侧栏：整屏都能点（面板本身的可点区域会先吃掉自己的点击）。
+                    // 这层只管点击、不着色：着色交给面板分支里那条渐变，避免整屏一起暗一档。
                     .clickable(interactionSource = scrimSource, indication = null, onClick = onDismiss),
             )
         }
@@ -232,16 +234,115 @@ fun FathomDrawer(
             // 它就是再次展开的入口；展开后把手停在面板外沿的连接处。
             val travel = with(LocalDensity.current) { width.toPx() }
             val closed = if (fromStart) -travel else travel
-            val shift by animateFloatAsState(
-                targetValue = if (visible) 0f else closed,
-                animationSpec = tween(if (visible) 220 else 180),
-                label = "drawerHandle",
+            // 位移只有一个来源：自己持有的 [Animatable]，不再用 animateFloatAsState。
+            // 之前这块面板自己不吃横向手势，在它上面往右拖，动的是底下的翻页（侧栏原地不动，
+            // 玻璃的模糊也跟着没了）；现在整块（面板＋把手）自己吃横向拖、自己换算成位移，
+            // 松手按走过一半与否落到对面。
+            val shift = remember { Animatable(if (visible) 0f else closed) }
+            val scope = rememberCoroutineScope()
+            LaunchedEffect(visible) {
+                shift.animateTo(
+                    targetValue = if (visible) 0f else closed,
+                    animationSpec = tween(if (visible) 220 else 180),
+                )
+            }
+            // 横向拖只挂在面板本体上，不能挂在整条 Row 上：
+            // Row 是 fillMaxHeight 的，收起后左移一个面板宽，左边还留着把手那一列 40dp
+            // 通高的条——那一列正好压在输入框左下的加号上，点击先被这条手势层吃掉，
+            // 加号就再也展不开工具区（2026-11-22 报）。面板收起时整体在屏幕外，不占命中区。
+            val panelDrag = Modifier
+                .fillMaxHeight()
+                // 横向拖自己吃：它会推移位，不该漏给底层翻页（漏过去侧栏不动、翻页乱跑，
+                // 翻页一动这块玻璃就采不到下层画面，看着像"模糊消失"）
+                .pointerInput(fromStart, closed, visible) {
+                    val lo = minOf(closed, 0f)
+                    val hi = maxOf(closed, 0f)
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        var acc = shift.value
+                        var lastX = down.position.x
+                        var totalX = 0f
+                        var totalY = 0f
+                        var claimed = false
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            if (change == null || !change.pressed) break
+                            totalX += change.position.x - change.previousPosition.x
+                            totalY += change.position.y - change.previousPosition.y
+                            // 横向为主才当归侧栏的拖动：竖直滚列表不该被这层拦下来
+                            if (!claimed) {
+                                if (abs(totalX) < 6f) continue
+                                if (abs(totalX) <= abs(totalY)) break
+                                claimed = true
+                                scope.launch { shift.stop() }
+                            }
+                            val dx = change.position.x - lastX
+                            lastX = change.position.x
+                            acc = (acc + dx).coerceIn(lo, hi)
+                            change.consume()
+                            scope.launch { shift.snapTo(acc) }
+                        }
+                        if (claimed) {
+                            // 0 是展开位、closed 是收起位：走过一半就落到对面，
+                            // 由 [onToggle] 翻转 visible、再由上面的动画收尾
+                            val toOpen = (shift.value - closed) / (0f - closed)
+                            if (toOpen >= 0.5f) {
+                                if (visible) scope.launch { shift.animateTo(0f, tween(160)) }
+                                else onToggle?.invoke()
+                            } else {
+                                if (!visible) scope.launch { shift.animateTo(closed, tween(160)) }
+                                else if (onToggle != null) onToggle() else onDismiss()
+                            }
+                        }
+                    }
+                }
+            // 面板外侧的过渡：从面板外沿起，往屏幕另一头越走越深，边缘那一侧浓度为 0，
+            // 于是"面板压住正文"这条边本身就是渐变的起点，看不出接缝，也不需要一条窄窄的影子
+            // （2026-11-22 用户定：左侧侧边栏边缘向屏幕最右侧过渡，越到右侧越深）。
+            //
+            // 位置固定不动，宽度也不跟着面板走：整片就是"面板外沿 → 屏幕另一端"这一条，
+            // 开合只改浓度——展开渐显、收起渐隐（2026-11-22 用户定：收起不要再从右侧划出）。
+            // 之前让左沿随进度退回屏幕右端，收回时像有人把影子往右拽走；跟着面板平移又会让
+            // 收起态铺满整屏，两种都试过，用户都不认。
+            val handlePx = with(LocalDensity.current) { FathomDrawerHandleWidth.toPx() }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .drawBehind {
+                        val open = (1f - abs(shift.value) / abs(closed)).coerceIn(0f, 1f)
+                        if (open <= 0.01f) return@drawBehind
+                        // 展开时面板外沿（含把手）的位置；另一端就是屏幕边
+                        val edgeOpen = travel + handlePx
+                        val far = if (fromStart) size.width else 0f
+                        val start = if (fromStart) edgeOpen else size.width - edgeOpen
+                        val width = abs(far - start)
+                        if (width < 1f) return@drawBehind
+                        // 只淡浓度：展开渐显、收起渐隐。
+                        // 用 smoothstep 让两端更缓，中段才明显，比线性淡出更像影子的消散。
+                        val fade = open * open * (3f - 2f * open)
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                colorStops = arrayOf(
+                                    0f to Color.Black.copy(alpha = 0f),
+                                    // 中间插一档，让暗部往右压得更实：纯两段渐变到远端才够深，
+                                    // 前段几乎看不出变化（2026-11-22 用户要「右侧再加深一点」）
+                                    0.55f to Color.Black.copy(alpha = 0.20f * fade),
+                                    1f to Color.Black.copy(alpha = 0.38f * fade),
+                                ),
+                                startX = start,
+                                endX = far,
+                            ),
+                            topLeft = Offset(minOf(start, far), 0f),
+                            size = Size(width, size.height),
+                        )
+                    },
             )
             Row(
                 Modifier
                     .fillMaxHeight()
                     .align(if (fromStart) Alignment.TopStart else Alignment.TopEnd)
-                    .offset { IntOffset(shift.roundToInt(), 0) },
+                    .offset { IntOffset(shift.value.roundToInt(), 0) },
                 verticalAlignment = Alignment.Top,
             ) {
                 if (!fromStart) {
@@ -253,14 +354,16 @@ fun FathomDrawer(
                         content = handleContent,
                     )
                 }
-                DrawerBody(
-                    width = width,
-                    side = side,
-                    wide = wide,
-                    content = content,
-                    onSettings = onSettings,
-                    footerActions = footerActions,
-                )
+                Box(panelDrag) {
+                    DrawerBody(
+                        width = width,
+                        side = side,
+                        wide = wide,
+                        content = content,
+                        onSettings = onSettings,
+                        footerActions = footerActions,
+                    )
+                }
                 if (fromStart) {
                     DrawerHandle(
                         side = side,
@@ -295,7 +398,11 @@ fun FathomDrawer(
     }
 }
 
-/** 面板本体：内容铺满，脚栏压暗一层，手机档再让开底部手势条；抽屉、把手档与常驻栏共用。 */
+/** 面板本体：内容铺满，脚栏压暗一层，手机档再让开底部手势条；抽屉、把手档与常驻栏共用。
+ *
+ * 边光只描朝正文那一侧（左侧栏描右沿、右侧栏描左沿）：贴屏幕的三条边不描线，
+ * 屏幕边缘不会多出一圈内框（2026-11-22 用户定）。
+ */
 @Composable
 private fun DrawerBody(
     width: Dp,
@@ -304,21 +411,29 @@ private fun DrawerBody(
     content: @Composable () -> Unit,
     onSettings: (() -> Unit)?,
     footerActions: (@Composable RowScope.() -> Unit)?,
+    modifier: Modifier = Modifier,
+    solid: Boolean = false,
 ) {
     // 面板就是玻璃：系统原生 backdrop 把下层页面糊掉，面板本身不再铺实心底。
     // 形状保持方角（改造前就是这样），只换材质，不改版式。
     //
-    // 雾显式点名白雾、浓度走 FathomGlass.drawerMistAlpha：手机上这一栏是浮层，压在聊天正文上，
-    // 深色档默认的黑雾会把可采的画面一起压死（和聆的抽屉同一条坑）；平板上它是常驻一列，
-    // 背后根本没有画面，只有这层白雾能把"这里有块磨砂玻璃"撑出来。
+    // 雾跟主题走（2026-11-22 用户定）：深色档黑雾、浅色档白雾，不再写死白雾——
+    // 深色主题下一整条侧栏发白，和正文的玻璃不是同一块材质。
+    // 浓度走 FathomGlass.panelMistAlpha：白雾按大面积调淡，黑雾用默认档。
     FathomGlassSurface(
-        modifier = Modifier
+        modifier = modifier
             .width(width)
             .fillMaxHeight(),
         shape = RoundedCornerShape(0.dp),
         blurRadius = FathomGlass.sheetBlurRadius,
-        mist = FathomGlassMist.White,
-        mistAlpha = FathomGlass.drawerMistAlpha,
+        // 常驻实色面板：关掉模糊、连雾也不下，剩下的就是原来那块 Panel 实心底。
+        // 常驻栏底下没有可透的内容，玻璃在这里只是白烧一次模糊并把侧栏雾上一层。
+        blurBackground = !solid,
+        mist = FathomGlassMist.Auto,
+        mistAlpha = if (solid) 0f else FathomGlass.panelMistAlpha(),
+        // 边光只描朝正文那一侧：上、下和屏幕那一侧的边已经贴着画面外沿，
+        // 再描线就是给屏幕加一圈内框，侧栏看着像嵌进去的一块板（2026-11-22 用户定）。
+        rim = if (side == FathomDrawerSide.Start) FathomRim.OnlyRight else FathomRim.OnlyLeft,
         // 系统不支持原生 backdrop（老设备、独立窗口）时退回原来的实心底
         fallback = FathomColors.Panel,
     ) {
@@ -354,6 +469,7 @@ private fun DockedHandleDrawer(
     onToggle: (() -> Unit)?,
     handleContent: (@Composable () -> Unit)?,
     modifier: Modifier,
+    solid: Boolean = false,
 ) {
     val fromStart = side == FathomDrawerSide.Start
     val density = LocalDensity.current
@@ -393,6 +509,7 @@ private fun DockedHandleDrawer(
                 content = content,
                 onSettings = onSettings,
                 footerActions = footerActions,
+                solid = solid,
             )
             DrawerHandle(
                 side = side,
@@ -400,6 +517,7 @@ private fun DockedHandleDrawer(
                 onToggle = onToggle,
                 onDismiss = onDismiss,
                 content = handleContent,
+                solid = solid,
             )
         },
         modifier = modifier
@@ -435,6 +553,7 @@ private fun DrawerHandle(
     onToggle: (() -> Unit)?,
     onDismiss: () -> Unit,
     content: (@Composable () -> Unit)? = null,
+    solid: Boolean = false,
 ) {
     val fromStart = side == FathomDrawerSide.Start
     val shape = if (fromStart) {
@@ -446,8 +565,13 @@ private fun DrawerHandle(
     val context = LocalContext.current
     // 把手贴在面板外沿，是同一块玻璃的延伸：跟着面板一起糊、一起下雾。
     // 它自己描外侧三条边（靠面板那侧不描线），所以不走 FathomGlassSurface，手工挂模糊。
-    val blurAllowed = remember(context) { FathomGlass.canBlur(context) }
-    val mistAlpha = if (blurAllowed) FathomGlass.drawerMistAlpha * 0.7f else 0f
+    // 雾与浓度跟面板同一套（深色黑雾、浅色白雾，浓度走 panelMistAlpha），
+    // 只是小面积再降一档，免得 40×38dp 的块被雾糊平。
+    val blurAllowed = remember(context) { FathomGlass.canBlur(context) } && !solid
+    val mist = FathomGlassMist.Auto
+    val mistAlpha = if (blurAllowed) FathomGlass.panelMistAlpha(mist) * 0.7f else 0f
+    // 描线跟雾面反着来：黑雾上配亮线，白雾上配暗线（与面板边光同一套）
+    val edge = FathomGlass.edgeColor(mist).copy(alpha = FathomGlass.edgeAlphaTop)
     // 把手只有 40×38dp，用面板那档半径会连边一起化成一坨，所以按小件给
     val blurPx = with(LocalDensity.current) { FathomGlass.iconBlurRadius.roundToPx().toFloat() }
     Box(
@@ -461,7 +585,7 @@ private fun DrawerHandle(
                 if (blurAllowed) Modifier.fathomBackdropBlur(blurPx)
                 else Modifier.background(FathomColors.Panel)
             )
-            .background(FathomGlass.WhiteMist.copy(alpha = mistAlpha))
+            .background(FathomGlass.mistColor(mist).copy(alpha = mistAlpha))
             .drawBehind {
                 // 只描外侧三条边：贴着面板的那一侧不画线，线条在那一端渐隐，
                 // 看起来像是从侧栏里长出来的，而不是贴上去的一块
@@ -492,15 +616,16 @@ private fun DrawerHandle(
                 }
                 drawPath(
                     path = path,
+                    // 边光与雾面反着来（和面板同一套）：黑雾配白边＝断面反光，白雾配暗边＝断面阴影
                     brush = if (fromStart) {
                         Brush.horizontalGradient(
-                            colors = listOf(Color.Transparent, FathomColors.BorderSoft),
+                            colors = listOf(Color.Transparent, edge),
                             startX = inset,
                             endX = size.width * 0.6f,
                         )
                     } else {
                         Brush.horizontalGradient(
-                            colors = listOf(FathomColors.BorderSoft, Color.Transparent),
+                            colors = listOf(edge, Color.Transparent),
                             startX = size.width * 0.4f,
                             endX = size.width - inset,
                         )
@@ -549,13 +674,15 @@ private fun DrawerHandle(
  *
  * 只有 38dp 的图标区可点、图标 22dp；一行左右各 16dp（[FathomSpace.xl]）、贴面板左下角。
  * 不再是「整条脚栏都能点」的卡片：要加动作就传 [actions]，别自己再拼一行。
+ *
+ * 按钮本身走 [FathomIconButton]（默认玻璃档）：面板是玻璃，里面的按钮也是同一块材质上的
+ * 小块玻璃，不再是一块平涂的圆底（2026-11-22 用户定）。
  */
 @Composable
 private fun DrawerActionsBar(
     onSettings: () -> Unit,
     actions: (@Composable RowScope.() -> Unit)?,
 ) {
-    val view = LocalView.current
     Row(
         Modifier
             .fillMaxWidth()
@@ -567,21 +694,16 @@ private fun DrawerActionsBar(
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier
-                .size(FathomDrawerActionSize)
-                .clip(CircleShape)
-                .clickable(role = Role.Button) {
-                    Haptics.tap(view)
-                    onSettings()
-                }
-                .semantics { contentDescription = "设置" },
-            contentAlignment = Alignment.Center,
-        ) {
+        FathomIconButtonSlot(
+            contentDescription = "设置",
+            onClick = onSettings,
+            edge = FathomDrawerActionSize,
+            shape = FathomButtonShape.Circle,
+        ) { tint, _ ->
             Icon(
                 painter = painterResource(R.drawable.ic_settings),
                 contentDescription = null,
-                tint = FathomColors.FgSoft,
+                tint = tint,
                 modifier = Modifier.size(FathomDrawerActionIconSize),
             )
         }

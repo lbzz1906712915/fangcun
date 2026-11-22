@@ -77,6 +77,10 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.lbzz.guard.components.FathomBar
+import com.lbzz.guard.components.FathomDangerAt
+import com.lbzz.guard.components.FathomWarnAt
+import com.lbzz.guard.components.fathomLevelOf
+import com.lbzz.guard.components.tone
 import com.lbzz.guard.components.FathomBreakpoint
 import com.lbzz.guard.components.FathomChip
 import com.lbzz.guard.components.FathomNoticeHost
@@ -485,7 +489,8 @@ private fun HomeHeader(editing: Boolean, onDone: () -> Unit) {
     }
 }
 
-/** 设备整体：Mac 指标 3×2，常驻展示（2026-11-19 用户定：不再做折叠栏，指标直接摆在外面）。 */
+/** 设备整体：Mac 指标 2×2，常驻展示（2026-11-19 定：不再做折叠栏，指标直接摆在外面）。
+ *  2026-11-22 用户定：去掉「温度」与「开机」，剩下 CPU/内存/磁盘/电量 四格铺满，不留空位。 */
 @Composable
 private fun DeviceSectionCard(
     snapshot: GuardSnapshot?,
@@ -508,21 +513,13 @@ private fun DeviceSectionCard(
             Row(Modifier.fillMaxWidth().clickable { onOpenMac() }) {
                 MetricBox("磁盘", R.drawable.ic_disk, mac?.metrics?.disk, "%", Modifier.weight(1f))
                 Spacer(Modifier.width(8.dp))
-                MetricBox("温度", R.drawable.ic_temp, mac?.metrics?.temperature, "°C", Modifier.weight(1f))
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth().clickable { onOpenMac() }) {
-                MetricBox("电量", R.drawable.ic_battery, mac?.metrics?.battery, "%", Modifier.weight(1f))
-                Spacer(Modifier.width(8.dp))
-                // 开机时长不是占比：条位留空只占高，值按天/小时折算（与其他格底边齐平）
                 MetricBox(
-                    "开机",
-                    R.drawable.ic_clock,
-                    mac?.metrics?.uptimeSeconds,
-                    "",
+                    "电量",
+                    R.drawable.ic_battery,
+                    mac?.metrics?.battery,
+                    "%",
                     Modifier.weight(1f),
-                    bar = false,
-                    text = fmtUptime(mac?.metrics?.uptimeSeconds),
+                    lowerIsWorse = true,
                 )
             }
             if (snapshot == null && error == null) {
@@ -542,6 +539,10 @@ private fun DeviceSectionCard(
     }
 }
 
+/** 电量这类「越低越糟」的指标：低于 25% 警告，低于 10% 危险；其余指标的 80/90 分档线在组件库 [FathomLevel]。 */
+private const val BATTERY_WARN_BELOW = 25.0
+private const val BATTERY_DANGER_BELOW = 10.0
+
 @Composable
 private fun MetricBox(
     label: String,
@@ -549,13 +550,18 @@ private fun MetricBox(
     value: Double?,
     unit: String,
     modifier: Modifier = Modifier,
-    /** false：这一格不是占比（如开机时长），不画进度条，但条位照样留高，保证并排两格底边齐平。 */
-    bar: Boolean = true,
-    /** 值文本：默认按 value+unit 拼；非百分比的指标自己折算后传进来。 */
-    text: String = fmtMetric(value, unit),
+    /** true：剩余量类指标（电量），越低越危险；默认占用类，越高越危险。 */
+    lowerIsWorse: Boolean = false,
 ) {
-    // 六格必须等高：汉字回退字体的行盒比数字高（「8天1时」那格会高出约 2dp），
-    // 行高按本机字体实测的最大行盒定死，不跟着每格内容走。
+    // 分档线：占用类用组件库默认 80/90，电量用剩余量下限
+    val level = fathomLevelOf(
+        percent = value,
+        warnAt = if (lowerIsWorse) BATTERY_WARN_BELOW else FathomWarnAt,
+        dangerAt = if (lowerIsWorse) BATTERY_DANGER_BELOW else FathomDangerAt,
+        lowerIsWorse = lowerIsWorse,
+    )
+    val tone = level.tone
+    // 四格必须等高：汉字回退字体的行盒比数字高，行高按本机字体实测的最大行盒定死，不跟着每格内容走。
     val measurer = rememberTextMeasurer()
     val labelStyle = MaterialTheme.typography.labelSmall
     val valueStyle = MaterialTheme.typography.titleMedium
@@ -563,8 +569,8 @@ private fun MetricBox(
     val rowHeight = remember(measurer, density, labelStyle, valueStyle) {
         with(density) {
             listOf(
-                measurer.measure("天", labelStyle, maxLines = 1).size.height,
-                measurer.measure("天", valueStyle, maxLines = 1).size.height,
+                measurer.measure("内", labelStyle, maxLines = 1).size.height,
+                measurer.measure("内", valueStyle, maxLines = 1).size.height,
             ).max().toDp()
         }
     }
@@ -589,29 +595,14 @@ private fun MetricBox(
             )
             Spacer(Modifier.weight(1f))
             AnimatedNumber(
-                value = text,
+                value = fmtMetric(value, unit),
                 style = MaterialTheme.typography.titleMedium,
+                color = tone,
             )
         }
         Spacer(Modifier.height(7.dp))
-        if (bar) {
-            FathomBar(((value ?: 0.0) / 100.0).toFloat().coerceIn(0f, 1f))
-        } else {
-            Spacer(Modifier.height(FathomSpace.sm))
-        }
-    }
-}
-
-/** 开机时长：不足 1 小时给分钟，不足 1 天给小时，再往上给「N天M时」；读不到照实写不可用。 */
-private fun fmtUptime(seconds: Double?): String {
-    val total = seconds?.toLong() ?: return "不可用"
-    if (total <= 0) return "不可用"
-    val hours = total / 3600
-    return when {
-        hours < 1 -> "${(total / 60).coerceAtLeast(1)}分"
-        hours < 24 -> "${hours}小时"
-        hours % 24 == 0L -> "${hours / 24}天"
-        else -> "${hours / 24}天${hours % 24}时"
+        // 条与数字一起换色：黄＝警告，红＝危险（颜色映射在组件库 FathomLevel）
+        FathomBar(((value ?: 0.0) / 100.0).toFloat().coerceIn(0f, 1f), level = level)
     }
 }
 

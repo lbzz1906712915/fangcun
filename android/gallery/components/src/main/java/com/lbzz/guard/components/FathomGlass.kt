@@ -23,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -50,6 +51,31 @@ import androidx.compose.ui.unit.dp
  * 想要"只有模糊、没有雾"就传 `mistAlpha = 0f`，不要自造第三种颜色。
  */
 enum class FathomGlassMist { Auto, Black, White }
+
+/**
+ * 玻璃边光画在哪几条边。
+ *
+ * 默认四条都描——卡片、浮层、圆钮这类完整断面本来就要一整圈。
+ * 通高、贴屏幕边的侧栏只描朝正文那一侧：上、下和屏幕那一侧已经贴着画面外沿，
+ * 再描一道线相当于给屏幕加了一圈内框，侧栏看着像嵌进去的一块板（2026-11-22 用户定）。
+ */
+data class FathomRim(
+    val top: Boolean = true,
+    val right: Boolean = true,
+    val bottom: Boolean = true,
+    val left: Boolean = true,
+) {
+    companion object {
+        /** 四条边都描：默认口径，卡片、浮层、底部抽屉这些完整面板用。 */
+        val All = FathomRim()
+
+        /** 只描右沿：左侧栏（贴上、左、下三边）用。 */
+        val OnlyRight = FathomRim(top = false, right = true, bottom = false, left = false)
+
+        /** 只描左沿：右侧栏（贴上、右、下三边）用。 */
+        val OnlyLeft = FathomRim(top = false, right = false, bottom = false, left = true)
+    }
+}
 
 /**
  * 玻璃材质：系统原生 backdrop 模糊 + 一层雾 + 着色 + 断光边，不是渐隐、也不是半透明实底。
@@ -116,12 +142,20 @@ object FathomGlass {
     }
 
     /**
-     * 侧边栏这类**竖长一整条**的玻璃用白雾，而且比默认白雾更淡：
+     * 白雾在**竖长一整条**面板（侧栏、底部抽屉）上的浓度：比默认白雾更淡。
      * 面积越大，同浓度越显白；这一栏通常又压在深色正文上，浓一点就成了一块白板。
      *
-     * 抽屉面板与把手共用这一档，保证两者是同一块玻璃的不同位置。
+     * 只作用于白雾；深色档的黑雾走 [defaultMistAlpha]，别拿这个值去下黑雾
+     * （黑雾本来就轻，再淡一档就只剩模糊、看不出是块玻璃）。
      */
     const val drawerMistAlpha = 0.14f
+
+    /**
+     * 大面板（侧栏、底部抽屉）的雾浓度：白雾按大面积调淡（[drawerMistAlpha]），
+     * 黑雾用默认浓度——黑雾本来就轻，再淡一档就只剩模糊、看不出是块玻璃。
+     */
+    fun panelMistAlpha(mist: FathomGlassMist = FathomGlassMist.Auto): Float =
+        if (resolveMist(mist) == FathomGlassMist.White) drawerMistAlpha else defaultMistAlpha(mist)
 
     /**
      * 边光颜色：和雾面反着来。
@@ -153,6 +187,14 @@ class FathomBackdrop internal constructor() {
  * 之后页面里所有玻璃组件（[FathomGlassSurface]、[FathomGlassIconButton]）都不用逐个传 `backdrop`。
  */
 val LocalFathomBackdrop = compositionLocalOf<FathomBackdrop?> { null }
+
+/**
+ * 当前内容是不是画在一块玻璃面板里（底部抽屉、侧栏这类整块玻璃）。
+ *
+ * 进去以后卡片也走玻璃面（[FathomCard] 据此切材质），雾跟主题走：
+ * 浅色白雾、深色黑雾——和面板同一套，卡片才不会在面板上显得像一块实心贴纸。
+ */
+val LocalFathomGlassPanel = compositionLocalOf { false }
 
 /** 建一块录区。和持有它的页面同生命周期，不额外起布局/动画/逐帧任务。 */
 @Composable
@@ -187,6 +229,8 @@ fun Modifier.fathomBackdropSource(backdrop: FathomBackdrop): Modifier = this
  * @param mistAlpha 雾的浓度；不传就按形态取默认（黑雾淡、白雾厚）。传 `0f` 是"只模糊不下雾"。
  * @param tint 叠在雾之上的实色，默认不着色。只为取不到下层画面的独立窗口保留。
  * @param wash 整块的语义着色（危险态淡红底这类），叠在玻璃之上、内容之下。
+ * @param rim 边光画在哪几条边：默认四边都描；通高贴屏幕边的侧栏只描朝正文那一条
+ *            （[FathomRim.OnlyRight] / [FathomRim.OnlyLeft]），别让屏幕边缘多出一圈内框。
  * @param fallback 设备不支持模糊（Android 16 以下、低内存机）时铺的实心底；
  *                传调用点原本的底色，降级后的观感就和改造前一致，不会变成一块看不清的纱。
  */
@@ -202,6 +246,7 @@ fun FathomGlassSurface(
     tint: Color = Color.Transparent,
     tintAlpha: Float = 0f,
     wash: Color = Color.Transparent,
+    rim: FathomRim = FathomRim.All,
     fallback: Color = FathomColors.GlassFallback,
     content: @Composable BoxScope.() -> Unit,
 ) {
@@ -237,22 +282,73 @@ fun FathomGlassSurface(
         // 边光：与圆钮同一套布光（上亮、中暗、下微亮），面板的"厚度"就靠这一圈。
         // 边光颜色跟雾面反着来：黑雾上配亮边（反光），白雾上配暗边（断面阴影），
         // 否则浅色主题里白边贴在白雾上等于没画。
-        val rim = FathomGlass.edgeColor(mist)
-        Box(
-            Modifier
-                .matchParentSize()
-                .border(
-                    width = 1.dp,
-                    brush = Brush.verticalGradient(
-                        0f to rim.copy(alpha = FathomGlass.edgeAlphaTop),
-                        0.45f to rim.copy(alpha = FathomGlass.edgeAlphaMid),
-                        1f to rim.copy(alpha = FathomGlass.edgeAlphaBottom),
-                    ),
-                    shape = shape,
-                ),
+        GlassRim(
+            modifier = Modifier.matchParentSize(),
+            rim = rim,
+            color = FathomGlass.edgeColor(mist),
+            shape = shape,
         )
         content()
     }
+}
+
+/**
+ * 面板的断光边：默认按 [shape] 描一整圈；[rim] 只选几边时按直线画。
+ *
+ * 只选几边专给贴屏幕边的方角侧栏（[shape] 是直角）用，所以不做圆角弧线——
+ * 圆角面板要缺边时，得先把弧线补上再开放。
+ */
+@Composable
+private fun GlassRim(modifier: Modifier, rim: FathomRim, color: Color, shape: Shape) {
+    if (rim == FathomRim.All) {
+        Box(
+            modifier.border(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    0f to color.copy(alpha = FathomGlass.edgeAlphaTop),
+                    0.45f to color.copy(alpha = FathomGlass.edgeAlphaMid),
+                    1f to color.copy(alpha = FathomGlass.edgeAlphaBottom),
+                ),
+                shape = shape,
+            ),
+        )
+        return
+    }
+    val stroke = with(LocalDensity.current) { 1.dp.toPx() }
+    Box(
+        modifier.drawBehind {
+            val inset = stroke / 2f
+            val brush = Brush.verticalGradient(
+                0f to color.copy(alpha = FathomGlass.edgeAlphaTop),
+                0.45f to color.copy(alpha = FathomGlass.edgeAlphaMid),
+                1f to color.copy(alpha = FathomGlass.edgeAlphaBottom),
+                startY = 0f,
+                endY = size.height,
+            )
+            if (rim.top) {
+                drawLine(brush, Offset(inset, inset), Offset(size.width - inset, inset), stroke)
+            }
+            if (rim.bottom) {
+                drawLine(
+                    brush,
+                    Offset(inset, size.height - inset),
+                    Offset(size.width - inset, size.height - inset),
+                    stroke,
+                )
+            }
+            if (rim.left) {
+                drawLine(brush, Offset(inset, inset), Offset(inset, size.height - inset), stroke)
+            }
+            if (rim.right) {
+                drawLine(
+                    brush,
+                    Offset(size.width - inset, inset),
+                    Offset(size.width - inset, size.height - inset),
+                    stroke,
+                )
+            }
+        },
+    )
 }
 
 /**

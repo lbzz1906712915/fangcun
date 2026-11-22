@@ -45,9 +45,7 @@ import com.lbzz.guard.components.FathomBreakpoint
 import com.lbzz.guard.components.FathomCard
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.fathomOverflowFade
-import com.lbzz.guard.components.FathomDrawer
 import com.lbzz.guard.components.FathomDrawerSide
-import com.lbzz.guard.components.FathomDrawerWidth
 import com.lbzz.guard.components.FathomFonts
 import com.lbzz.guard.components.FathomIconButton
 import com.lbzz.guard.components.FathomPullRefresh
@@ -187,53 +185,55 @@ internal fun ApiDocsScreen(
                     onPickRoute = { module, route -> pick = ApiPick.Route(module, route) },
                     onOpenCalls = { calls = it },
                 )
-
-                // 右上角的目录改成右侧边栏（与左侧 App 侧边栏同一套 FathomDrawer）
-                if (compact) {
-                    FathomDrawer(
-                        visible = phoneNav,
-                        onDismiss = { phoneNav = false },
-                        side = FathomDrawerSide.End,
-                        width = FathomDrawerWidth.of(LocalConfiguration.current.screenWidthDp.dp),
-                        content = {
-                            ApiNavPane(
-                                modules = modules,
-                                error = error,
-                                pick = pick,
-                                openModules = openModules,
-                                onModule = { name ->
-                                    pick = ApiPick.Module(name)
-                                    openModules = if (name in openModules) openModules - name else openModules + name
-                                },
-                                onRoute = { module, route ->
-                                    pick = ApiPick.Route(module, route)
-                                    openModules = openModules + module
-                                    phoneNav = false
-                                },
-                            )
-                        },
-                    )
-                }
             }
         }
     }
 
-    FathomPullRefresh(
-        refreshing = refreshing,
-        onRefresh = {
-            refreshing = true
-            refreshToken++
-        },
-        modifier = modifier.fillMaxSize(),
-    ) {
-        // 平板：模块树常驻右栏。整页放进正文栏，页头与接口正文才落在同一条左栏
+    Box(modifier.fillMaxSize()) {
+        FathomPullRefresh(
+            refreshing = refreshing,
+            onRefresh = {
+                refreshing = true
+                refreshToken++
+            },
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            // 平板：模块树常驻右栏。整页放进正文栏，页头与接口正文才落在同一条左栏
+            if (compact) {
+                page()
+            } else {
+                FathomSideNav(
+                    side = FathomDrawerSide.End,
+                    width = ApiNavWidth,
+                    nav = {
+                        ApiNavPane(
+                            modules = modules,
+                            error = error,
+                            pick = pick,
+                            openModules = openModules,
+                            onModule = { name ->
+                                pick = ApiPick.Module(name)
+                                openModules = if (name in openModules) openModules - name else openModules + name
+                            },
+                            onRoute = { module, route ->
+                                pick = ApiPick.Route(module, route)
+                                openModules = openModules + module
+                            },
+                        )
+                    },
+                    content = page,
+                )
+            }
+
+            calls?.let { route -> ApiCallsDialog(route) { calls = null } }
+        }
+        // 手机：模块树是与 App 侧栏同一套的浮层侧栏，通高贴边、盖住顶栏。
+        // 它挂在整页最外层（下拉刷新之外），不缩在正文栏里，否则右边空一截、上面被页头压住
         if (compact) {
-            page()
-        } else {
-            FathomSideNav(
-                side = FathomDrawerSide.End,
-                width = ApiNavWidth,
-                nav = {
+            DocsPageSidePanel(
+                visible = phoneNav,
+                onDismiss = { phoneNav = false },
+                panel = {
                     ApiNavPane(
                         modules = modules,
                         error = error,
@@ -246,14 +246,12 @@ internal fun ApiDocsScreen(
                         onRoute = { module, route ->
                             pick = ApiPick.Route(module, route)
                             openModules = openModules + module
+                            phoneNav = false
                         },
                     )
                 },
-                content = page,
             )
         }
-
-        calls?.let { route -> ApiCallsDialog(route) { calls = null } }
     }
 }
 

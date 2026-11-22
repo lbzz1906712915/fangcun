@@ -36,14 +36,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -56,14 +53,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -72,11 +68,15 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.lbzz.guard.components.FathomButtonShape
+import com.lbzz.guard.components.FathomButtonTone
 import com.lbzz.guard.components.FathomChip
+import com.lbzz.guard.components.FathomDialog
+import com.lbzz.guard.components.FathomDialogAction
 import com.lbzz.guard.components.FathomIconButtonSlot
 import com.lbzz.guard.components.FathomNoticeHost
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomFonts
+import com.lbzz.guard.components.FathomInput
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.LoadingBlock
@@ -579,35 +579,27 @@ fun FilesScreen(
 
     val deleting = deleteTargets
     if (deleting != null) {
-        AlertDialog(
-            onDismissRequest = { deleteTargets = null },
-            title = {
-                Text(
-                    text = "删除 ${deleting.size} 项？",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = FathomColors.White,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    deleteTargets = null
-                    scope.launch {
-                        val failed = ArrayList<String>()
-                        deleting.forEach { t ->
-                            mutate(
-                                "/api/v1/files/delete",
-                                JSONObject().put("path", t.path).toString(),
-                            )?.let { failed.add("${t.name}：$it") }
-                        }
-                        load(path)
-                        if (failed.isNotEmpty()) notice = "删除失败：${failed.joinToString("、")}"
+        FathomDialog(
+            onDismiss = { deleteTargets = null },
+            title = "删除 ${deleting.size} 项？",
+            message = "删除后不能从 App 里恢复。",
+            confirm = FathomDialogAction("删除", tone = FathomButtonTone.Danger) {
+                deleteTargets = null
+                scope.launch {
+                    val failed = ArrayList<String>()
+                    deleting.forEach { t ->
+                        mutate(
+                            "/api/v1/files/delete",
+                            JSONObject().put("path", t.path).toString(),
+                        )?.let { failed.add("${t.name}：$it") }
                     }
-                }) { Text("删除", color = FathomColors.Red) }
+                    load(path)
+                    if (failed.isNotEmpty()) notice = "删除失败：${failed.joinToString("、")}"
+                }
             },
-            dismissButton = {
-                TextButton(onClick = { deleteTargets = null }) { Text("取消", color = FathomColors.Muted) }
+            cancel = FathomDialogAction("取消", tone = FathomButtonTone.Transparent) {
+                deleteTargets = null
             },
-            containerColor = FathomColors.Card,
         )
     }
 
@@ -654,33 +646,26 @@ fun FilesScreen(
 
     val entryText = zipEntryText
     if (entryText != null) {
-        AlertDialog(
-            onDismissRequest = { zipEntryText = null },
-            title = {
+        FathomDialog(
+            onDismiss = { zipEntryText = null },
+            title = entryText.first,
+            titleMono = true,
+            cancel = FathomDialogAction("关闭", tone = FathomButtonTone.Transparent) {
+                zipEntryText = null
+            },
+        ) {
+            Column(
+                Modifier
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
                 Text(
-                    text = entryText.first,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FathomFonts.Mono),
-                    color = FathomColors.White,
+                    text = entryText.second,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FathomColors.FgSoft,
                 )
-            },
-            text = {
-                Column(
-                    Modifier
-                        .heightIn(max = 420.dp)
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    Text(
-                        text = entryText.second,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = FathomColors.FgSoft,
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { zipEntryText = null }) { Text("关闭", color = FathomColors.Muted) }
-            },
-            containerColor = FathomColors.Card,
-        )
+            }
+        }
     }
 }
 
@@ -1098,38 +1083,26 @@ private fun RenameDialog(
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
 ) {
-    var name by remember(row.path) { mutableStateOf(row.name) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text("重命名", style = MaterialTheme.typography.titleMedium, color = FathomColors.White)
-        },
-        text = {
-            BasicTextField(
-                value = name,
-                onValueChange = { name = it },
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(
-                    color = FathomColors.White,
-                    fontFamily = FathomFonts.Mono,
-                ),
-                cursorBrush = SolidColor(FathomColors.Accent),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(FathomRadius.row))
-                    .background(FathomColors.CardInner)
-                    .padding(horizontal = FathomSpace.lg, vertical = 10.dp),
-            )
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(name.trim()) }) { Text("确定", color = FathomColors.Accent) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消", color = FathomColors.Muted) }
-        },
-        containerColor = FathomColors.Card,
-    )
+    val name = rememberTextFieldState(row.name)
+    val keyboard = LocalSoftwareKeyboardController.current
+    FathomDialog(
+        onDismiss = onDismiss,
+        title = "重命名",
+        confirm = FathomDialogAction("确定") { onConfirm(name.text.toString().trim()) },
+        cancel = FathomDialogAction("取消", tone = FathomButtonTone.Transparent, onClick = onDismiss),
+    ) {
+        FathomInput(
+            state = name,
+            placeholder = "新的文件名",
+            maxLines = 1,
+            // 弹窗面板是实色，输入框也跟着走实底，玻璃在独立窗口里取不到下层画面
+            glass = false,
+            onImeSend = {
+                keyboard?.hide()
+                onConfirm(name.text.toString().trim())
+            },
+        )
+    }
 }
 
 @Composable
@@ -1143,33 +1116,26 @@ private fun ZipLevelDialog(
     onFile: (ZipEntry) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = if (prefix.isEmpty()) zipName else "$zipName · ${prefix.trimEnd('/').substringAfterLast('/')}",
-                style = MaterialTheme.typography.bodyMedium,
-                color = FathomColors.White,
-            )
-        },
-        text = {
-            Column(
-                Modifier
-                    .heightIn(max = 420.dp)
-                    .verticalScroll(rememberScrollState()),
-            ) {
-                if (prefix.isNotEmpty()) {
-                    ZipLine("↑ 上一级", FathomColors.Muted, onUp)
-                }
-                dirs.forEach { dir -> ZipLine("▸ $dir/", FathomColors.FgSoft) { onDir(dir) } }
-                files.forEach { file ->
-                    ZipLine("${file.name}  ${file.sizeText}", FathomColors.FgSoft) { onFile(file) }
-                }
+    FathomDialog(
+        onDismiss = onDismiss,
+        title = if (prefix.isEmpty()) zipName else "$zipName · ${prefix.trimEnd('/').substringAfterLast('/')}",
+        titleMono = true,
+        cancel = FathomDialogAction("关闭", tone = FathomButtonTone.Transparent, onClick = onDismiss),
+    ) {
+        Column(
+            Modifier
+                .heightIn(max = 420.dp)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            if (prefix.isNotEmpty()) {
+                ZipLine("↑ 上一级", FathomColors.Muted, onUp)
             }
-        },
-        confirmButton = {},
-        containerColor = FathomColors.Card,
-    )
+            dirs.forEach { dir -> ZipLine("▸ $dir/", FathomColors.FgSoft) { onDir(dir) } }
+            files.forEach { file ->
+                ZipLine("${file.name}  ${file.sizeText}", FathomColors.FgSoft) { onFile(file) }
+            }
+        }
+    }
 }
 
 @Composable

@@ -1,18 +1,11 @@
 package com.lbzz.servicemanager.ui.feature.services
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -23,16 +16,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import com.lbzz.guard.components.FathomCard
 import com.lbzz.guard.components.FathomChip
 import com.lbzz.guard.components.FathomChipTone
 import com.lbzz.guard.components.FathomColors
-import com.lbzz.guard.components.FathomDivider
+import com.lbzz.guard.components.FathomListCard
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.FathomToggleSwitch
 import com.lbzz.servicemanager.ui.components.GuardSubPage
@@ -172,44 +160,41 @@ fun ServicesScreen(
                 color = FathomColors.Muted,
             )
             Spacer(Modifier.height(FathomSpace.md))
-            FathomCard {
-                Column(Modifier.padding(bottom = 4.dp)) {
-                    val snap = snapshot
-                    if (snap == null) {
-                        Text(
-                            if (error == null) "正在读取 /status" else "读取失败：$error",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = FathomColors.MutedDim,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+            val snap = snapshot
+            if (snap == null) {
+                Text(
+                    if (error == null) "正在读取 /status" else "读取失败：$error",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = FathomColors.MutedDim,
+                    modifier = Modifier.padding(vertical = FathomSpace.lg),
+                )
+            } else {
+                // 一项一张卡（2026-11-22 用户定）：不再「一张大卡里塞多行 + 发丝线」
+                DaemonRow(
+                    autoRelaunch = snap.autoRelaunch,
+                    autoRelaunchBusy = autoRelaunchBusy,
+                    onLogs = {
+                        nav.push(
+                            Route(
+                                "logs:daemon",
+                                "守护程序 日志",
+                                extra = "daemon|守护程序|8888|true",
+                            ),
                         )
-                    } else {
-                        DaemonRow(
-                            snapshot = snap,
-                            autoRelaunchBusy = autoRelaunchBusy,
-                            onLogs = {
-                                nav.push(
-                                    Route(
-                                        "logs:daemon",
-                                        "守护程序 日志",
-                                        extra = "daemon|守护程序|8888|true",
-                                    ),
-                                )
-                            },
-                            onAutoRelaunch = ::toggleAutoRelaunch,
-                        )
-                        services.forEach { service ->
-                            FathomDivider(Modifier.padding(top = 2.dp))
-                            ServiceRow(
-                                service = service,
-                                autoRelaunch = snap.autoRelaunch,
-                                busy = service.id in busy,
-                                tunnelDetail = if (service.id == "tunnel") tunnelDetailText(tunnel) else null,
-                                onLogs = { openLogs(service) },
-                                onToggle = { toggleService(service, it) },
-                                onTunnel = { nav.push(Route("tunnel", "88FRP 隧道")) },
-                            )
-                        }
-                    }
+                    },
+                    onAutoRelaunch = ::toggleAutoRelaunch,
+                )
+                services.forEach { service ->
+                    Spacer(Modifier.height(FathomSpace.sm))
+                    ServiceRow(
+                        service = service,
+                        autoRelaunch = snap.autoRelaunch,
+                        busy = service.id in busy,
+                        tunnelDetail = if (service.id == "tunnel") tunnelDetailText(tunnel) else null,
+                        onLogs = { openLogs(service) },
+                        onToggle = { toggleService(service, it) },
+                        onTunnel = { nav.push(Route("tunnel", "88FRP 隧道")) },
+                    )
                 }
             }
         }
@@ -218,55 +203,26 @@ fun ServicesScreen(
 
 @Composable
 private fun DaemonRow(
-    snapshot: GuardSnapshot,
+    autoRelaunch: Boolean?,
     autoRelaunchBusy: Boolean,
     onLogs: () -> Unit,
     onAutoRelaunch: (Boolean) -> Unit,
 ) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clickable { onLogs() }
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            Modifier
-                .width(3.dp)
-                .height(30.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(FathomColors.Green),
-        )
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("守护", style = MaterialTheme.typography.titleSmall, color = FathomColors.White)
-                Text(
-                    "8888",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = FathomColors.MutedDim,
-                    modifier = Modifier.padding(start = 6.dp),
+    FathomListCard(
+        title = "守护",
+        titleTrailing = { FathomChip("运行中", tone = FathomChipTone.Green) },
+        onClick = onLogs,
+        trailing = {
+            when (autoRelaunch) {
+                null -> Text("读取中…", style = MaterialTheme.typography.labelSmall, color = FathomColors.MutedDim)
+                else -> FathomToggleSwitch(
+                    checked = autoRelaunch,
+                    onCheckedChange = onAutoRelaunch,
+                    enabled = !autoRelaunchBusy,
                 )
-                FathomChip("运行中", tone = FathomChipTone.Green, modifier = Modifier.padding(start = 6.dp))
             }
-            Text(
-                "v${snapshot.version} · 点这一行看守护日志",
-                style = MaterialTheme.typography.labelSmall,
-                color = FathomColors.MutedDim,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Spacer(Modifier.width(8.dp))
-        when (val auto = snapshot.autoRelaunch) {
-            null -> Text("读取中…", style = MaterialTheme.typography.labelSmall, color = FathomColors.MutedDim)
-            else -> FathomToggleSwitch(
-                checked = auto,
-                onCheckedChange = onAutoRelaunch,
-                enabled = !autoRelaunchBusy,
-            )
-        }
-    }
+        },
+    )
 }
 
 @Composable
@@ -280,74 +236,41 @@ private fun ServiceRow(
     onTunnel: () -> Unit,
 ) {
     val isTunnel = service.id == "tunnel"
-    val statusText = if (service.running) "运行中" else "已停止"
     val canOpen = isTunnel || service.hasLogs
     val baseDetail = tunnelDetail ?: serviceDetail(service)
-    val detail = if (!canOpen) "$baseDetail · 无日志" else baseDetail
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .then(
-                if (canOpen) {
-                    Modifier.clickable { if (isTunnel) onTunnel() else onLogs() }
-                } else {
-                    Modifier
-                },
-            )
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            Modifier
-                .width(3.dp)
-                .height(30.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(if (service.running) FathomColors.Green else FathomColors.Red),
-        )
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    service.name.ifBlank { service.id },
-                    style = MaterialTheme.typography.titleSmall,
-                    color = FathomColors.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    if (isTunnel) "88FRP" else serviceTag(service),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = FathomColors.MutedDim,
-                    modifier = Modifier.padding(start = 6.dp),
-                    maxLines = 1,
-                )
-            }
-            Text(
-                detail,
-                style = MaterialTheme.typography.labelSmall,
-                color = FathomColors.MutedDim,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Spacer(Modifier.width(8.dp))
-        FathomChip(
-            statusText,
-            tone = if (service.running) FathomChipTone.Green else FathomChipTone.Red,
-        )
-        val showSwitch = !isTunnel && autoRelaunch == false
-        if (showSwitch) {
-            Spacer(Modifier.width(6.dp))
-            FathomToggleSwitch(
-                checked = service.running,
-                onCheckedChange = onToggle,
-                enabled = !busy,
-            )
-        } else if (!isTunnel && autoRelaunch == null) {
-            Spacer(Modifier.width(6.dp))
-            Text("读取中…", style = MaterialTheme.typography.labelSmall, color = FathomColors.MutedDim)
-        }
+    val sub = buildString {
+        append(if (isTunnel) "88FRP" else serviceTag(service))
+        append(" · ")
+        append(baseDetail)
     }
+    FathomListCard(
+        title = service.name.ifBlank { service.id },
+        subtitle = sub,
+        // 运行状态贴着服务名（2026-11-22 用户定）：不再在左端画色块，也不甩到最右端跟开关混排
+        titleTrailing = {
+            FathomChip(
+                if (service.running) "运行中" else "已停止",
+                tone = if (service.running) FathomChipTone.Green else FathomChipTone.Red,
+            )
+        },
+        // 隧道点开的是隧道页，其余点开的是自己的日志；没有日志的卡不可点
+        onClick = if (canOpen) ({ if (isTunnel) onTunnel() else onLogs() }) else null,
+        trailing = {
+            val showSwitch = !isTunnel && autoRelaunch == false
+            when {
+                showSwitch -> {
+                    FathomToggleSwitch(
+                        checked = service.running,
+                        onCheckedChange = onToggle,
+                        enabled = !busy,
+                    )
+                }
+                !isTunnel && autoRelaunch == null -> {
+                    Text("读取中…", style = MaterialTheme.typography.labelSmall, color = FathomColors.MutedDim)
+                }
+            }
+        },
+    )
 }
 
 /** 服务副行只报这个服务用什么写的（python3/node/frpc…），不塞巡检、说明类长句。 */

@@ -54,6 +54,7 @@ import com.lbzz.guard.components.DocKeyValue
 import com.lbzz.guard.components.EmptyHint
 import com.lbzz.guard.components.ExpandableCard
 import com.lbzz.guard.components.FathomBar
+import com.lbzz.guard.components.fathomLevelOf
 import com.lbzz.guard.components.FathomButton
 import com.lbzz.guard.components.FathomButtonShape
 import com.lbzz.guard.components.FathomButtonSize
@@ -61,6 +62,8 @@ import com.lbzz.guard.components.FathomButtonTone
 import com.lbzz.guard.components.FathomChip
 import com.lbzz.guard.components.FathomChipPadding
 import com.lbzz.guard.components.FathomChipTone
+import com.lbzz.guard.components.FathomDialog
+import com.lbzz.guard.components.FathomDialogAction
 import com.lbzz.guard.components.FathomDivider
 import com.lbzz.guard.components.FathomVerticalDivider
 import com.lbzz.guard.components.FathomSegmented
@@ -140,6 +143,7 @@ val FathomSamples: Map<String, @Composable () -> Unit> = mapOf(
     "FathomOverflowFade" to { FathomOverflowFadeSample() },
     "FathomPopupActions" to { FathomPopupActionsSample() },
     "FathomMenu" to { FathomMenuSample() },
+    "FathomDialog" to { FathomDialogSample() },
     "FathomResize" to { FathomResizeSample() },
     "FathomChip" to { FathomChipSample() },
     "FathomDivider" to { FathomDividerSample() },
@@ -380,14 +384,25 @@ private fun ExpandableCardSample() {
     }
 }
 
-/** 细进度条：三档占比。 */
+/** 细进度条：三档占比 + 三档额度色（正常 / 警告 / 危险）。 */
 @Composable
 private fun FathomBarSample() {
     Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.md)) {
-        listOf(0.18f to "内存 18%", 0.62f to "磁盘 62%", 0.94f to "电量 94%").forEach { (value, label) ->
+        listOf(
+            0.18f to "内存 18%",
+            0.62f to "磁盘 62%",
+            0.94f to "电量 94%",
+        ).forEach { (value, label) ->
             Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.xs)) {
                 Text(label, style = MaterialTheme.typography.bodySmall, color = FathomColors.Muted)
                 FathomBar(progress = value)
+            }
+        }
+        Text("额度分档：正常 / 警告 / 危险", style = MaterialTheme.typography.bodySmall, color = FathomColors.Muted)
+        listOf(52.0 to "CPU 52%", 82.0 to "内存 82%", 94.0 to "磁盘 94%").forEach { (percent, label) ->
+            Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.xs)) {
+                Text(label, style = MaterialTheme.typography.bodySmall, color = FathomColors.Muted)
+                FathomBar(progress = (percent / 100.0).toFloat(), level = fathomLevelOf(percent))
             }
         }
     }
@@ -732,6 +747,35 @@ private fun FathomMenuSample() {
                 )
             }
         }
+    }
+}
+
+/** 弹窗：普通确认与破坏性动作两种形态，面板、字号、按钮全部由组件自己出。 */
+@Composable
+private fun FathomDialogSample() {
+    var plain by remember { mutableStateOf(false) }
+    var danger by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.md)) {
+        FathomButton(text = "确认弹窗", onClick = { plain = true })
+        FathomButton(text = "删除弹窗", onClick = { danger = true }, tone = FathomButtonTone.Danger)
+    }
+    if (plain) {
+        FathomDialog(
+            onDismiss = { plain = false },
+            title = "保存这次修改？",
+            message = "保存后立刻作用到这台守护，旧值不会留底。",
+            confirm = FathomDialogAction("保存") { plain = false },
+            cancel = FathomDialogAction("取消", tone = FathomButtonTone.Transparent) { plain = false },
+        )
+    }
+    if (danger) {
+        FathomDialog(
+            onDismiss = { danger = false },
+            title = "删除这条记录？",
+            message = "删除后不能从 App 里恢复。",
+            confirm = FathomDialogAction("删除", tone = FathomButtonTone.Danger) { danger = false },
+            cancel = FathomDialogAction("取消", tone = FathomButtonTone.Transparent) { danger = false },
+        )
     }
 }
 

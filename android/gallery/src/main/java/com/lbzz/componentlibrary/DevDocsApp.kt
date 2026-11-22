@@ -129,6 +129,10 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
     var sectionOnly by rememberSaveable { mutableStateOf(false) }
     // 从搜索结果点进某个组件时记组件名：走组件页，不走组件库那份 md
     var componentName by rememberSaveable { mutableStateOf<String?>(null) }
+    // 组件库自己也有一层（清单 → 组件页），它的选中状态由 ComponentLibraryApp 持有，
+    // 这里只收一个「现在是不是在详情页」的回报，用来决定把手与侧栏出不出现。
+    // 它随选中项一起存盘：转屏与进程重启后两边不会对不上，第一帧也不会闪一下把手。
+    var libraryDetail by rememberSaveable { mutableStateOf(false) }
     // 搜索命中接口要定位的那条：模块 / 方法 / 路径分开存，转屏不丢；侧边栏进「接口」时清空
     var apiModule by rememberSaveable { mutableStateOf("") }
     var apiMethod by rememberSaveable { mutableStateOf("") }
@@ -168,6 +172,17 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
 
     val entries = docs?.takeIf { it.isNotEmpty() } ?: listOf(FallbackDoc)
     val pickedComponent = componentName?.let { FathomCatalog.entry(it) }
+    // 子页面：从列表点进去看的那一层，不再挂侧边栏（2026-11-22 用户定）——
+    // 组件详情（组件库清单点进来、或搜索命中组件）、记忆整篇、梦境列表与整篇、搜索命中段、
+    // 设置与接口地址。判断口径就是「这页是点进去的一层」：返回与把手不同时出现。
+    // 文档/记忆从侧边栏进来是整份（顶层，保留把手），从搜索进来只看命中段（子页，不挂）。
+    // 顶层菜单页（搜索、各份文档、组件库清单、功能模块、记忆列表、字体）照旧保留把手。
+    // 设置两页虽然是盖上去的页面层，但手机浮层抽屉是内容之上的兄弟层，不一起收掉，
+    // 把手就浮在返回键旁边。
+    val subPage = pickedComponent != null || (picked == PICK_LIBRARY && libraryDetail) ||
+        memoryFile.isNotBlank() || dreamDate.isNotBlank() ||
+        picked == PICK_DREAMS || picked == PICK_SNIPPET || sectionOnly ||
+        settingsOpen || addressOpen
     val apiTarget = if (apiModule.isNotBlank() && apiMethod.isNotBlank() && apiPath.isNotBlank()) {
         ApiTarget(apiModule, apiMethod, apiPath)
     } else {
@@ -245,6 +260,7 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
                     anchor = null
                     sectionOnly = false
                     componentName = null
+                    libraryDetail = false
                     // 侧边栏进「接口」看总览；搜索定位要的下次点命中再带上
                     apiModule = ""
                     apiMethod = ""
@@ -263,14 +279,17 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
             LocalDocsChrome provides DocsChrome(
                 // 把手替掉了页头那个菜单按钮：它悬浮在页头最左、不占列宽，正文照常从 pageEdge 起，
                 // 只有标题行让到把手右边。栏内已经有 pageEdge，这里只补差额，
-                // 结果＝标题左沿在把手右沿外 sm 处（跟方寸同一档）
+                // 结果＝标题左沿在把手右沿外 sm 处（跟方寸同一档）。
+                // 子页面没有把手，标题行不让位（2026-11-22 用户定）
                 showMenu = false,
-                startInset = FathomDrawerHandleWidth + FathomSpace.sm - FathomSpace.pageEdge,
+                startInset = if (subPage) 0.dp
+                else FathomDrawerHandleWidth + FathomSpace.sm - FathomSpace.pageEdge,
             ),
         ) {
             Row(Modifier.fillMaxSize()) {
-                // 平板：常驻在内容左侧，默认展开，点把手收起后这一栏完全让出来
-                if (wide) {
+                // 平板：常驻在内容左侧，默认展开，点把手收起后这一栏完全让出来；
+                // 子页面连这一栏一起收掉，返回上一级时按离开时的开合状态回来
+                if (wide && !subPage) {
                     FathomDrawer(
                         visible = sidebarOpen,
                         onDismiss = { sidebarOpen = false },
@@ -336,7 +355,10 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
                     onMenu = { drawer = true },
                 )
 
-                DevSection.Library -> ComponentLibraryApp(onMenu = { drawer = true })
+                DevSection.Library -> ComponentLibraryApp(
+                    onMenu = { drawer = true },
+                    onDetail = { libraryDetail = it },
+                )
 
                 DevSection.Memory -> MemoryScreen(
                     base = base,
@@ -439,7 +461,8 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
             // 手机：浮层抽屉，默认收起；入口与平板同一套把手。
             // 它必须是内容之上的兄弟层，不能塞进上面那行 Row 里——浮层是 fillMaxSize，
             // 放进 Row 会先把整行宽度吃掉，带 weight 的正文就只剩 0 宽（2026-11-18 白屏）
-            if (!wide) {
+            // 子页面不给入口，也就不挂这一层（2026-11-22 用户定）
+            if (!wide && !subPage) {
                 FathomDrawer(
                     visible = drawer,
                     onDismiss = { drawer = false },

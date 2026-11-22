@@ -1,4 +1,14 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  isValidElement,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
@@ -647,6 +657,66 @@ export default function ChatPane({
   );
 }
 
+/** 递归取出代码块里的纯文本：高亮之后还是一棵 span 树。 */
+function 取文(节点: ReactNode): string {
+  if (节点 == null || typeof 节点 === "boolean") return "";
+  if (typeof 节点 === "string" || typeof 节点 === "number") return String(节点);
+  if (Array.isArray(节点)) return 节点.map(取文).join("");
+  if (isValidElement<{ children?: ReactNode }>(节点)) return 取文(节点.props.children);
+  return "";
+}
+
+/** 优先用剪贴板 API；Tauri 的 webview 里拿不到权限时退回 execCommand。 */
+async function 复制文本(文: string) {
+  try {
+    await navigator.clipboard.writeText(文);
+    return true;
+  } catch {
+    const 框 = document.createElement("textarea");
+    框.value = 文;
+    框.style.position = "fixed";
+    框.style.top = "-9999px";
+    document.body.appendChild(框);
+    框.select();
+    let 好 = false;
+    try {
+      好 = document.execCommand("copy");
+    } catch {
+      好 = false;
+    }
+    框.remove();
+    return 好;
+  }
+}
+
+/** 块级代码：右上角挂一个小的复制按钮。 */
+function 代码块({ children, ...rest }: ComponentProps<"pre">) {
+  const [已复制, 设已复制] = useState(false);
+  const 计时 = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(计时.current), []);
+  const 点复制 = async () => {
+    const 好 = await 复制文本(取文(children).replace(/\n$/, ""));
+    if (!好) return;
+    设已复制(true);
+    window.clearTimeout(计时.current);
+    计时.current = window.setTimeout(() => 设已复制(false), 1400);
+  };
+  return (
+    <div className="代码块">
+      <button
+        type="button"
+        className="复制码"
+        title="复制代码"
+        aria-label="复制代码"
+        onClick={点复制}
+      >
+        {已复制 ? "已复制" : "复制"}
+      </button>
+      <pre {...rest}>{children}</pre>
+    </div>
+  );
+}
+
 function 条({
   消息,
   onOpenFile,
@@ -675,6 +745,7 @@ function 条({
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[rehypeHighlight]}
         components={{
+          pre: ({ node: _块, ...p }) => <代码块 {...p} />,
           a: ({ node: _n, ...p }) => {
             const 目标 = p.href ?? "";
             if (onOpenFile && 像文件(目标)) {

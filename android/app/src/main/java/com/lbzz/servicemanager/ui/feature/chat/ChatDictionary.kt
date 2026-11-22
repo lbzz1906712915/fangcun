@@ -17,22 +17,11 @@ object ChatDictionary {
         "skill" to "加载技能", "codemode" to "调用守护工具",
     )
 
+    // 2026-11-22：常驻 MCP 只有两条（检索、写记忆）；其余业务接口（含构建装机）走普通 HTTP，
+    // 不出现在工具调用里，旧名译法一并清掉。
     private val guard = mapOf(
-        "guard_memory_search" to "检索记忆", "guard_memory_dupcheck" to "记忆查重",
-        "guard_memory_verify" to "核对记忆原文", "guard_market_query" to "查行情",
-        "guard_bili_extract" to "提取视频文案", "guard_archive_digest" to "归档摘要",
-        "guard_archive_ledger_get" to "读提炼台账", "guard_archive_ledger_set" to "写提炼台账",
-        "guard_android_build_install" to "构建装机", "guard_android_busy_list" to "查设备占用",
-        "guard_android_reconnect" to "重连设备", "guard_android_busy_set" to "标记设备占用",
-        "guard_git_sync" to "同步资产仓库", "guard_secret_list" to "列密钥名",
-        "guard_secret_get" to "取密钥", "guard_secret_set" to "写密钥",
-        "guard_system_help" to "查守护自述", "guard_system_catalog" to "查能力清单",
-        "guard_schedule_tasks_list" to "读定时任务", "guard_schedule_tasks_detail" to "查定时任务",
-        "guard_skill_list" to "列技能", "guard_skill_get" to "读技能",
-        "guard_skill_set" to "写技能", "guard_skill_delete" to "删技能",
-        "guard_opencode_sessions_list" to "列引擎会话",
-        "guard_opencode_session_digest" to "读引擎会话摘要",
-        "guard_opencode_session_delete" to "删引擎会话",
+        "guard" to "调用守护能力",
+        "guard_search" to "检索内容", "guard_memory_write" to "写记忆",
     )
 
     fun toolTitle(name: String): String {
