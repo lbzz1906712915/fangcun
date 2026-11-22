@@ -1,0 +1,146 @@
+package com.lbzz.guard.components
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+
+/**
+ * 底部抽屉的高度（唯一口径）：占屏高 70%。
+ *
+ * 为什么是 70%（2026-11-22 用户定）：再矮一行标题加两三条列表就贴到底，看着像浮窗；
+ * 再高就包住了整屏，和整页滑入没区别、玻璃也没有可透出的画面。
+ */
+object FathomBottomDrawerHeight {
+    /** 面板占可用高度的比例。 */
+    const val fraction = 0.70f
+}
+
+/**
+ * 底部抽屉：从屏幕底边滑上来的玻璃面板，用来放「只有列表」的子页面。
+ *
+ * 与侧边栏（[FathomDrawer]）的分工：侧栏是模块自己的常驻/半常驻导航；
+ * 这里是一次性的内容层——点遮罩或系统返回就整块退下去，不占正文宽度。
+ *
+ * 材质与侧栏同一套：系统原生 backdrop 模糊 + 一层雾 + 断光边，顶部两个圆角
+ * （[FathomRadius.sheet]）；不透实底色，底下的页面要能看见，玻璃才有得采。
+ *
+ * 雾跟主题走（2026-11-22 用户定）：浅色主题白雾、深色主题黑雾，不写死某一档；
+ * 面板里的卡片也顺着这一套切玻璃（[LocalFathomGlassPanel]），卡片上不再出现实心底。
+ * 浓度走 [FathomGlass.panelMistAlpha]：白雾按大面积调淡，黑雾用默认档。
+ *
+ * 上方阴影与侧栏外沿投影同一套（2026-11-22 用户定）：不压暗整屏，只从面板顶边往屏幕顶端
+ * 铺一片由浅到深的竖向渐变，面板这一侧浓度为 0，接缝看不出来；位置固定，开合只改浓度。
+ *
+ * [content] 铺满面板可用高度（不含底部手势条）：页面内容与滚动容器都放里面。
+ * 抽屉自己不带页头——不画标题、也不给左上角返回（2026-11-22 用户定），关闭靠点遮罩或系统返回；
+ * 退场动画期间内容还会再画一帧，所以宿主可以一直传同一个页面，不用在 visible=false 时清空。
+ */
+@Composable
+fun FathomBottomDrawer(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    heightFraction: Float = FathomBottomDrawerHeight.fraction,
+    content: @Composable () -> Unit,
+) {
+    val scrimSource = remember { MutableInteractionSource() }
+    // 阴影浓度：跟面板开合一起淡进淡出，位置与形状固定（和侧栏同一条口径）
+    val shadow = remember { Animatable(0f) }
+    LaunchedEffect(visible) {
+        shadow.animateTo(if (visible) 1f else 0f, tween(if (visible) 220 else 180))
+    }
+    Box(modifier.fillMaxSize()) {
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(tween(160)),
+            exit = fadeOut(tween(160)),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    // 这一层只管点击：不压暗整屏（侧栏也不压），面板在它上面先吃到手势
+                    .clickable(interactionSource = scrimSource, indication = null, onClick = onDismiss),
+            )
+        }
+        // 面板上方的过渡：从面板顶边往上，越往屏幕顶端越深（边缘那一侧浓度为 0，
+        // 于是"面板压住正文"这条边本身就是渐变的起点，看不出接缝）。
+        // 与侧栏外沿投影同一套：位置固定、只改浓度——展开渐显、收起渐隐，不跟着面板上下平移。
+        Box(
+            Modifier
+                .fillMaxSize()
+                .drawBehind {
+                    val open = shadow.value.coerceIn(0f, 1f)
+                    if (open <= 0.01f) return@drawBehind
+                    val panelTop = size.height * (1f - heightFraction)
+                    if (panelTop < 1f) return@drawBehind
+                    // 用 smoothstep 让两端更缓，中段才明显，比线性淡出更像影子的消散
+                    val fade = open * open * (3f - 2f * open)
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0f to Color.Black.copy(alpha = 0.38f * fade),
+                            0.45f to Color.Black.copy(alpha = 0.20f * fade),
+                            1f to Color.Black.copy(alpha = 0f),
+                            startY = 0f,
+                            endY = panelTop,
+                        ),
+                        topLeft = Offset(0f, 0f),
+                        size = Size(size.width, panelTop),
+                    )
+                },
+        )
+        AnimatedVisibility(
+            visible = visible,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = slideInVertically(tween(220)) { it },
+            exit = slideOutVertically(tween(190)) { it },
+        ) {
+            FathomGlassSurface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(heightFraction),
+                shape = RoundedCornerShape(
+                    topStart = FathomRadius.sheet,
+                    topEnd = FathomRadius.sheet,
+                ),
+                blurRadius = FathomGlass.sheetBlurRadius,
+                // 雾面跟主题走：浅色白雾、深色黑雾（与组件库 FathomGlassMist.Auto 同一口径）
+                mist = FathomGlassMist.Auto,
+                mistAlpha = FathomGlass.panelMistAlpha(),
+                fallback = FathomColors.Panel,
+            ) {
+                CompositionLocalProvider(LocalFathomGlassPanel provides true) {
+                    Column(Modifier.fillMaxSize()) {
+                        Box(Modifier.weight(1f).fillMaxWidth()) { content() }
+                        // 面板贴到屏幕底边：内容让开手势条，玻璃底色仍然铺满
+                        Spacer(Modifier.fillMaxWidth().navigationBarsPadding())
+                    }
+                }
+            }
+        }
+    }
+}

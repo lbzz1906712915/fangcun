@@ -56,12 +56,27 @@ export default function CodePane({ 打开 }: { 打开?: 定位请求 | null }) {
   const [错误, set错误] = useState("");
   const [载入中, set载入中] = useState(false);
   const [脏, set脏] = useState(false);
+  /** 位图文件的预览地址（object URL）：文本文件为 null */
+  const [图片, set图片] = useState<string | null>(null);
+  const 图址 = useRef<string | null>(null);
   /** Markdown 文件切到渲染视图：编辑器留在下面不动，预览盖在上面。 */
   const [预览, set预览] = useState(false);
   const [预览稿, set预览稿] = useState("");
   const [存中, set存中] = useState(false);
   /** 编辑器把「取当前正文」挂进来，保存时不用把整篇文档往上抬成 state。 */
   const 取正文 = useRef<null | (() => string)>(null);
+
+  /** 撤掉上一张图的 object URL：不撤会一直占着内存，换文件越多次越明显。 */
+  const 清图 = useCallback(() => {
+    if (图址.current) URL.revokeObjectURL(图址.current);
+    图址.current = null;
+    set图片(null);
+  }, []);
+
+  // 关面板会卸载整个组件：预览地址一起回收
+  useEffect(() => () => {
+    if (图址.current) URL.revokeObjectURL(图址.current);
+  }, []);
 
   /** 目录子项缓存：展开过的不再请求，刷新时整体重取。 */
   const 缓存 = useRef<Record<string, Entry[]>>({});
@@ -87,6 +102,7 @@ export default function CodePane({ 打开 }: { 打开?: 定位请求 | null }) {
     set文件(null);
     set脏(false);
     set预览(false);
+    清图();
     set选中("");
     try {
       const d = await api.list(path);
@@ -185,8 +201,29 @@ export default function CodePane({ 打开 }: { 打开?: 定位请求 | null }) {
     set载入中(true);
     set脏(false);
     set预览(false);
+    清图();
     try {
-      set文件(await api.content(path));
+      if (是位图(path)) {
+        // 位图：走 raw 字节，直接给 <img>，不读文本
+        const 团 = await api.bytes(path);
+        const 址 = URL.createObjectURL(团);
+        图址.current = 址;
+        set图片(址);
+        set文件({
+          ok: true,
+          path,
+          name: path.split("/").pop() || path,
+          kind: "image",
+          size: 团.size,
+          sizeText: "",
+          text: "",
+          truncated: false,
+          shownBytes: 团.size,
+          limit: 0,
+        });
+      } else {
+        set文件(await api.content(path));
+      }
     } catch (e) {
       set文件(null);
       set错误((e as Error).message);
@@ -351,7 +388,14 @@ export default function CodePane({ 打开 }: { 打开?: 定位请求 | null }) {
         {错误 && <div className="错误">{错误}</div>}
 
         {文件 ? (
-          文本类(文件.kind) ? (
+          文件.kind === "image" && 图片 ? (
+            <div className="图区">
+              <img src={图片} alt={文件.name} draggable={false} />
+              <div className="图注">
+                {文件.name} · {尺寸文(文件.size)}
+              </div>
+            </div>
+          ) : 文本类(文件.kind) ? (
             <div className="码区">
               <源码 文本={文件.text} 名={文件.name} 取={取正文} 改={() => set脏(true)} 存={保存} />
               {是MD(文件.name) && (
@@ -552,9 +596,29 @@ function 夹图标() {
   );
 }
 
-/** 后端把 html 单独标一类，本质上仍是可编辑的文本；只有 binary/unknown 才不给看。 */
+/** 文本类才有编辑器；位图另走 <img> 预览。 */
 function 文本类(kind: string) {
   return kind === "text" || kind === "html";
+}
+
+/** 能直接交给 <img> 的位图。SVG 不进这里：它是文本，留给编辑器改。 */
+const 位图后缀 = /^(png|jpe?g|gif|webp|ico|bmp|avif)$/i;
+
+function 是位图(path: string) {
+  return 位图后缀.test(path.split(".").pop() || "");
+}
+
+/** 字节数写成人话：预览图注只用到这一档。 */
+function 尺寸文(n: number) {
+  if (!n) return "";
+  const 单 = ["B", "KB", "MB", "GB"];
+  let 值 = n;
+  let i = 0;
+  while (值 >= 1024 && i < 单.length - 1) {
+    值 /= 1024;
+    i++;
+  }
+  return `${值 < 10 && i > 0 ? 值.toFixed(1) : Math.round(值)} ${单[i]}`;
 }
 
 /** Markdown 才有「预览」这个视图，其余文件只能看源码。 */

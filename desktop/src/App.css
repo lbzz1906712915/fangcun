@@ -172,6 +172,11 @@ button {
   border-bottom: 1px solid var(--线);
 }
 
+/* 全屏：系统把红绿灯收走了，那 80px 占位也一起收，会话条顺着补到左边 */
+.顶栏.满 {
+  padding-left: 12px;
+}
+
 /* 品牌位现在是 App 图标本身，点它开设置 */
 .品牌钮 {
   flex: 0 0 auto;
@@ -1429,6 +1434,39 @@ button {
 .md预览 .条.assistant {
   max-width: 720px;
   margin: 0 auto 0;
+}
+
+/* 位图预览：整块底上居中，按住看得见全图；图注贴底一行 */
+.图区 {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+  padding: 20px 24px 40px;
+  background: var(--代码-底);
+}
+
+.图区 img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 6px;
+  /* 透明 PNG 在深色底上也有个边界 */
+  box-shadow: 0 0 0 1px var(--线-强);
+}
+
+.图注 {
+  position: absolute;
+  right: 18px;
+  bottom: 12px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: rgba(127, 127, 127, 0.18);
+  color: var(--弱);
+  font-size: 11px;
 }
 
 .编辑器 {

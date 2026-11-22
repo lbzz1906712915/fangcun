@@ -270,6 +270,17 @@ export const api = {
   },
 
   /**
+   * 原始字节（图片等二进制预览）：/api/v1/files/raw 按真实 MIME 下发，
+   * 这里取回 Blob 交给 <img>，不经过 JSON 那一层（二进制塞不进 JSON）。
+   */
+  async bytes(path: string): Promise<Blob> {
+    const url = BASE + withDevice(`/api/v1/files/raw?path=${encodeURIComponent(path)}`);
+    const res = await 发请求(url, { headers: 原生() ? { "X-Android-ID": DEVICE } : {} });
+    if (!res.ok) throw new Error(`读取文件失败 HTTP ${res.status}`);
+    return await res.blob();
+  },
+
+  /**
    * 整篇覆盖回原文件。
    * 连的是本机守护、原生窗口：走 Rust 命令直接落盘（/api/v1/files/write 要 X-Android-ID
    * 头，WebView 加自定义头会触发跨站预检，预检不认这个头，保存必然被拒）。

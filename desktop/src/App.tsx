@@ -94,6 +94,8 @@ export default function App() {
   const [在连, set在连] = useState<后端>(() => 读当前());
   const [后端输入, set后端输入] = useState("");
   const 是全屏 = useRef(false);
+  /** 全屏态进 React：全屏时红绿灯没了，顶栏左边那 80px 占位要收掉 */
+  const [满, set满] = useState(false);
 
   /**
    * 标签补位动画（FLIP）：删掉一个会话后，后面的标签按旧位置算位移再滑过去。
@@ -489,6 +491,8 @@ export default function App() {
           // 问不到就退回量尺寸
         }
       }
+      // 顶栏左边那 80px 是给红绿灯留的：全屏时系统把它们收走，占位也得跟着收
+      set满(fs);
       if (fs === 是全屏.current) return;
       是全屏.current = fs;
 
@@ -524,6 +528,7 @@ export default function App() {
     };
 
     window.addEventListener("resize", 调度);
+    调度(); // 启动就在全屏（或上次留下的全屏）时也要对一次
     return () => {
       window.removeEventListener("resize", 调度);
       if (计时) window.clearTimeout(计时);
@@ -533,7 +538,7 @@ export default function App() {
 
   return (
     <div className="框">
-      <header className="顶栏" onMouseDown={拖窗}>
+      <header className={满 ? "顶栏 满" : "顶栏"} onMouseDown={拖窗}>
         <button className="品牌钮" onClick={() => set设置开(true)} title="方寸 · 设置">
           <方寸标 size={22} />
         </button>
