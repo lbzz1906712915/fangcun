@@ -63,7 +63,8 @@ import java.util.TimeZone
  *   先到先展示，全到齐才收下拉态；整页总超时 40 秒，超时的那段如实写「读取超时」。
  * - 密钥只在内存里缓存一次（GET /api/v1/providers/credentials），额度由手机直连各家，不经守护、不预取。
  * - b.ai 只报余额（1 USD = 1,000,000 Credits，按 ¥7.51 折算）；
- *   OpenCode Go 是订阅制，只报滚动/周/月三个周期的已用百分比与重置时刻。
+ *   OpenCode Go 是订阅制，只报本周/本月两个周期的已用百分比与重置时刻。
+ *   Command Code 同样只报本周/本月（2026-11-23 用户定，两家都不再显示短周期窗口）。
  * - TokenHub 卡 2026-11-14 按用户要求整组删除（模型分组、密钥下发、opencode provider 一并摘掉）。
  */
 
@@ -380,7 +381,7 @@ private fun BaiBlock(credits: Long?) {
     )
 }
 
-/** OpenCode Go：订阅制，只有三个周期的已用百分比；滚动窗口没有数就不摆那一行。 */
+/** OpenCode Go：订阅制，只报本周 / 本月两个周期的已用百分比（2026-11-23 用户定，不再显示滚动窗口）。 */
 @Composable
 private fun SubscriptionsBlock(body: QuotaBody.Subscriptions) {
     if (!body.ok) {
@@ -403,18 +404,10 @@ private fun SubscriptionsBlock(body: QuotaBody.Subscriptions) {
             percent = body.monthly.percent,
             note = body.monthly.resetText(),
         )
-        if (body.rolling.percent != null) {
-            RowGap()
-            MeterRow(
-                label = "滚动窗口",
-                percent = body.rolling.percent,
-                note = body.rolling.resetText(),
-            )
-        }
     }
 }
 
-/** Command Code：5 小时 / 本周 / 本月，三行同一读法。 */
+/** Command Code：本周 / 本月，两行同一读法（2026-11-23 用户定，不再显示 5 小时窗口）。 */
 @Composable
 private fun WindowsBlock(body: QuotaBody.Windows) {
     val any = body.ok && body.windows.any { it.percent != null }
@@ -474,10 +467,9 @@ private sealed interface QuotaBody {
         val ok: Boolean,
         val monthly: Cycle,
         val weekly: Cycle,
-        val rolling: Cycle,
         val message: String,
     ) : QuotaBody
-    /** Command Code：5 小时 / 本周 / 本月三段，只有已用百分比与重置时刻。 */
+    /** Command Code：本周 / 本月两段，只有已用百分比与重置时刻。 */
     data class Windows(
         val ok: Boolean,
         val windows: List<WindowItem>,
@@ -518,7 +510,6 @@ private fun toQuotaRow(id: String, provider: JSONObject, name: String): QuotaRow
             body = QuotaBody.Windows(
                 ok = ok,
                 windows = listOf(
-                    "5 小时" to provider.optJSONObject("fiveHour"),
                     "本周" to provider.optJSONObject("weekly"),
                     "本月" to provider.optJSONObject("monthly"),
                 ).map { (label, obj) -> WindowItem(label, percentOf(obj), resetOf(obj)) },
@@ -533,7 +524,6 @@ private fun toQuotaRow(id: String, provider: JSONObject, name: String): QuotaRow
                 ok = ok,
                 monthly = cycleOf(provider.optJSONObject("monthly")),
                 weekly = cycleOf(provider.optJSONObject("weekly")),
-                rolling = cycleOf(provider.optJSONObject("rolling")),
                 message = provider.optString("message").ifBlank { "用量读取失败" },
             ),
         )

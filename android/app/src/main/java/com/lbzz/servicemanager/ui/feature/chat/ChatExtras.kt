@@ -325,7 +325,7 @@ object ChatExtras {
 
     /**
      * 熔断终态：桥把「本轮被 loop-fuse 主动打断」翻成带 `[执行熔断]` 的终止错误，
-     * 与用户自己按的停止区分开，端上落「—— 已熔断 ——」。
+     * 与用户自己按的停止区分开，端上落「—— 熔断续跑 ——」。
      */
     fun isFuseError(raw: String): Boolean =
         raw.contains("执行熔断") || raw.contains("LoopFuse", true)

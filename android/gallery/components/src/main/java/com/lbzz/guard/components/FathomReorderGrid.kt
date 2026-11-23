@@ -41,7 +41,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.dp
+
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
@@ -55,7 +55,8 @@ import kotlin.math.roundToInt
 data class FathomGridSlot(val id: String, val column: Int = 1)
 
 /** 卡片之间的间距：列间、列内、末排到下一块内容都用它，三列与单列一致。 */
-private val GridGap = 10.dp
+/** 网格内元素间距：取 token 里的组内间距，与卡片组同一口径。 */
+private val GridGap = FathomSpace.groupGap
 
 /** 拖动中抬手算出的落点：落到目标卡前/后；跨列时列跟随目标列。 */
 private data class GridDrop(val targetId: String?, val before: Boolean, val column: Int)

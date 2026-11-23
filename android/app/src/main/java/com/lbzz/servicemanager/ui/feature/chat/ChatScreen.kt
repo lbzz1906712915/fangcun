@@ -230,7 +230,7 @@ private class ChatSession {
     /** 本轮是否被打断：打断是终态，收尾时不再补"已结束"，避免两条标记并排。 */
     private var turnAborted by mutableStateOf(false)
 
-    /** 本轮出现过执行熔断：正文已落「已熔断」，引擎随后若补 aborted 终错就不再叠「已打断」。 */
+    /** 本轮出现过执行熔断：正文已落「熔断续跑」，引擎随后若补 aborted 终错就不再叠「已打断」。 */
     private var turnFused by mutableStateOf(false)
 
     /** 历史行的 key 序号：翻页前插时不能和已有行重号。 */
@@ -442,7 +442,7 @@ private class ChatSession {
         lines.add(Line("error:${System.nanoTime()}", "error", text))
     }
 
-    /** 上一轮的「已结束/已打断/已熔断」不能压在新发言下面继续杵着。 */
+    /** 上一轮的「已结束/已打断/熔断续跑」不能压在新发言下面继续杵着。 */
     fun dropTrailingEndNote() {
         while (true) {
             val last = lines.lastOrNull() ?: return
@@ -521,7 +521,7 @@ private class ChatSession {
             }
             "fuse" -> {
                 // 执行熔断只拦了这一次工具调用，模型拿到原因后同一轮接着干：
-                // 正文里插一行「已熔断」+ 原因，busy/inTurn 一律不动，不能当终态收尾。
+                // 正文里插一行「熔断续跑」+ 原因，busy/inTurn 一律不动，不能当终态收尾。
                 inTurn = true
                 turnFused = true
                 lines.add(Line("fuse:${System.nanoTime()}", "fuse", event.reason))
@@ -2055,12 +2055,17 @@ private fun AgentModeButton(sessionId: String?) {
  *
  * 2026-11-14 用户二次点名：强调色实底那块亮片太扎眼，也不够简单。现在只剩一圆一图标，
  * 底色跟左侧附件钮同一档（Panel），颜色只落在图标上；忙碌时底色换成红色微底、图标换成实心方块。
- * 直径 44dp 与阅读器/朗读页的播放暂停钮同档，正好和胶囊输入框齐高。 */
+ * 直径 44dp 与阅读器/朗读页的播放暂停钮同档，正好和胶囊输入框齐高。
+ *
+ * 2026-11-23 用户定：停止会打断整轮回复，按住 500ms（系统长按阈值）才生效，
+ * 手指擦过输入行不再误停；发送是主操作，仍然单击即发。 */
 @Composable
 private fun ChatSendButton(busy: Boolean, onSend: () -> Unit, onStop: () -> Unit) {
     FathomIconButtonSlot(
-        contentDescription = if (busy) "停止" else "发送",
-        onClick = { if (busy) onStop() else onSend() },
+        contentDescription = if (busy) "按住停止" else "发送",
+        // busy 时单击不做事，只有长按才停；空闲时保持单击发送。
+        onClick = { if (!busy) onSend() },
+        onLongClick = if (busy) ({ onStop() }) else null,
         edge = 44.dp,
         background = if (busy) FathomColors.RedSoft else FathomColors.Panel,
         tint = if (busy) FathomColors.Red else FathomColors.Accent,
@@ -2270,7 +2275,7 @@ private fun AbortMark() {
     )
 }
 
-/** 熔断终态：红字居中，下面补一句原因（老记录/没带原因时只留标记）。 */
+/** 熔断提示：黄字居中，下面补一句原因（老记录/没带原因时只留标记）。 */
 @Composable
 private fun FuseMark(reason: String) {
     Column(
@@ -2278,9 +2283,9 @@ private fun FuseMark(reason: String) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
-            "—— 已熔断 ——",
+            "—— 熔断续跑 ——",
             style = MaterialTheme.typography.bodySmall,
-            color = FathomColors.Red,
+            color = FathomColors.Amber,
             textAlign = TextAlign.Center,
         )
         if (reason.isNotBlank()) {

@@ -86,6 +86,14 @@ class GuardNavState {
     fun clearAll() {
         stack = emptyList()
     }
+
+    /**
+     * 当前子页面自己的返回拦截（文件页：先回上级目录）。
+     *
+     * 页面在组合期挂上、离开时摘掉，返回 true 表示这次返回已被它吃掉；
+     * 系统返回键与页面栈同一出口，别让「回上级」变成直接退出子页。
+     */
+    var backInterceptor: (() -> Boolean)? = null
 }
 
 val LocalGuardNav = staticCompositionLocalOf<GuardNavState> {

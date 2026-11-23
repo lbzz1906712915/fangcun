@@ -46,6 +46,12 @@ dependencies {
     implementation("androidx.camera:camera-camera2:1.4.2")
     implementation("androidx.camera:camera-lifecycle:1.4.2")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.4")
+    // 相机绑定要 LifecycleOwner；Compose 里的 LocalLifecycleOwner 在 lifecycle-runtime-compose
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
+
+    // 扫一扫：相机预览用 camera-view，解码用纯 Java 的 ZXing（不依赖 Play 服务，离线可用）
+    implementation("androidx.camera:camera-view:1.4.2")
+    implementation("com.google.zxing:core:3.5.3")
 
     implementation(platform("androidx.compose:compose-bom:2026.03.01"))
     implementation("androidx.compose.ui:ui")

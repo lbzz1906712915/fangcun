@@ -39,6 +39,9 @@ class MainActivity : ComponentActivity() {
     /** 这次要打开的外链；重复点链接改这个值，浏览页会直接载新地址，不重建。 */
     private var linkUrl by mutableStateOf<String?>(null)
 
+    /** 桌面长按图标的「扫一扫」要开扫码页；浏览页认领后立刻清零。 */
+    private var scanRequested by mutableStateOf(false)
+
     /**
      * 字号在资源层生效：系统档位 × App 倍率写进 `Configuration.fontScale`，
      * Compose 的 sp 与 WebView 的默认字号一起换。改档要重建 Activity 才落地。
@@ -74,6 +77,9 @@ class MainActivity : ComponentActivity() {
                 Box(Modifier.fillMaxSize().background(FathomColors.Bg)) {
                     BrowserScreen(
                         startUrl = linkUrl,
+                        // 桌面图标长按「扫一扫」：进页面就把扫码页盖上来
+                        startScan = scanRequested,
+                        onStartScanHandled = { scanRequested = false },
                         // 切主题会重建 Activity：重建后直接回设置页，别把人弹回书签首页
                         startInSettings = BrowserTheme.consumeReopenSettings(),
                     )
@@ -92,14 +98,24 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * @param linkEntry 这条 Intent 里的 http/https 链接认不认：`null` = 不认（Activity 重建的重放）。
+     * @param freshEntry 这条 Intent 里的入口认不认：`null` = 不认（Activity 重建的重放）。
+     *                   认得才处理，来源可以是外链（VIEW）或桌面快捷方式（SCAN）。
      */
-    private fun handleIntent(intent: Intent?, linkEntry: Boolean?) {
-        if (intent == null || linkEntry == null) return
+    private fun handleIntent(intent: Intent?, freshEntry: Boolean?) {
+        if (intent == null || freshEntry == null) return
+        if (intent.action == ACTION_SCAN) {
+            scanRequested = true
+            return
+        }
         if (intent.action != Intent.ACTION_VIEW) return
         val uri = intent.data ?: return
         val scheme = uri.scheme?.lowercase()
         if (scheme != "http" && scheme != "https") return
         linkUrl = uri.toString()
+    }
+
+    private companion object {
+        /** 桌面长按图标「扫一扫」的 action，与 res/xml/shortcuts.xml 里的一致。 */
+        const val ACTION_SCAN = "com.lbzz.browser.action.SCAN"
     }
 }

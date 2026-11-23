@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 桌面长按图标的静态菜单：扫一扫（2026-11-23 用户定）。
+     点进来的 Intent 带 action，由 MainActivity 认出来直接打开扫码页。 -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="scan"
+        android:enabled="true"
+        android:icon="@drawable/ic_scan"
+        android:shortcutShortLabel="@string/shortcut_scan_short"
+        android:shortcutLongLabel="@string/shortcut_scan_long">
+        <intent
+            android:action="com.lbzz.browser.action.SCAN"
+            android:targetPackage="com.lbzz.browser"
+            android:targetClass="com.lbzz.browser.MainActivity" />
+    </shortcut>
+</shortcuts>

@@ -67,6 +67,8 @@ fun GuardSubPage(
     insetTop: Boolean = true,
     actions: (@Composable RowScope.() -> Unit)? = null,
     subHeader: (@Composable () -> Unit)? = null,
+    /** 页头标题位换成这个（文件页要摆「19项 隐6项」而不是标题）：给了就不画 [title] 文本。 */
+    titleContent: (@Composable () -> Unit)? = null,
     /** 下拉刷新：true 时指示器常驻在页面顶部，直到数据回来。 */
     refreshing: Boolean = false,
     /** 传了就启用下拉刷新；不传的页面（如纯表单）不挂手势。 */
@@ -80,12 +82,12 @@ fun GuardSubPage(
         .let { if (insetTop && !inDrawer) it.statusBarsPadding() else it }
     if (onRefresh == null) {
         Column(shell) {
-            SubPageBody(title, onBack, actions, subHeader, inDrawer, content)
+            SubPageBody(title, onBack, actions, subHeader, titleContent, inDrawer, content)
         }
     } else {
         FathomPullRefresh(refreshing = refreshing, onRefresh = onRefresh, modifier = shell) {
             Column(Modifier.fillMaxSize()) {
-                SubPageBody(title, onBack, actions, subHeader, inDrawer, content)
+                SubPageBody(title, onBack, actions, subHeader, titleContent, inDrawer, content)
             }
         }
     }
@@ -98,6 +100,7 @@ private fun ColumnScope.SubPageBody(
     onBack: () -> Unit,
     actions: (@Composable RowScope.() -> Unit)?,
     subHeader: (@Composable () -> Unit)?,
+    titleContent: (@Composable () -> Unit)?,
     inDrawer: Boolean,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -117,16 +120,21 @@ private fun ColumnScope.SubPageBody(
         ) {
             BackChip(onBack)
             Spacer(Modifier.width(FathomSpace.md))
-            Text(
-                text = title,
-                // 整页子页仍是旧页头的 15sp 粗体；抽屉里这一条整个不画
-                style = MaterialTheme.typography.bodyLarge.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = FathomText.page.sp,
-                ),
-                color = FathomColors.White,
-                modifier = Modifier.weight(1f),
-            )
+            if (titleContent != null) {
+                // 标题位让给调用方（文件页摆项数/隐藏数），自己管样式，仍贴返回按钮靠左
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) { titleContent() }
+            } else {
+                Text(
+                    text = title,
+                    // 整页子页仍是旧页头的 15sp 粗体；抽屉里这一条整个不画
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = FathomText.page.sp,
+                    ),
+                    color = FathomColors.White,
+                    modifier = Modifier.weight(1f),
+                )
+            }
             if (actions != null) Row(verticalAlignment = Alignment.CenterVertically) { actions() }
         }
     } else if (actions != null) {

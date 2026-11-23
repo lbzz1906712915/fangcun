@@ -37,6 +37,15 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.APP_BROWSER" />
             </intent-filter>
+            <!-- 桌面图标长按菜单里的「扫一扫」（静态快捷方式，见 res/xml/shortcuts.xml）。
+                 快捷方式的 Intent 已指名组件，这个过滤器只让 `am start` 这类显式/隐式调用也能进来。 -->
+            <intent-filter>
+                <action android:name="com.lbzz.browser.action.SCAN" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
         <!-- 「应用」页在用相机时的保活前台服务（camera 类型）：切后台仍继续出帧 -->
         <service

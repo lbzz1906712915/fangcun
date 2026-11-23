@@ -3,6 +3,7 @@ package com.lbzz.servicemanager.ui.data
 import android.content.Context
 import android.net.Uri
 import android.provider.Settings
+import com.lbzz.servicemanager.DynamicTunnel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
@@ -23,8 +24,10 @@ import java.net.URL
  * 每个请求带 X-Android-ID（管理面对非回环来源按设备白名单校验）。
  */
 object GuardApi {
-    // 顺序即优先级：局域网不通才退到隧道
-    private val bases = listOf("http://192.168.1.65:8888", "http://8.137.213.214:16178")
+    // 顺序即优先级：局域网不通才退到隧道；隧道地址由 DynamicTunnel 从 /discovery 自动跟进
+    // （换 frp 节点后不用改 App，只要在家连过一次就会更新缓存）。
+    @Volatile
+    private var appContext: Context? = null
 
     @Volatile
     private var preferred = 0
@@ -32,7 +35,15 @@ object GuardApi {
     @Volatile
     private var androidId: String = "unknown"
 
+    private fun currentBases(): List<String> {
+        val ctx = appContext
+        return DynamicTunnel.lanCandidates() +
+            (if (ctx != null) DynamicTunnel.current(ctx) else "")
+                .let { if (it.isBlank()) emptyList() else listOf(it) }
+    }
+
     fun init(context: Context) {
+        appContext = context.applicationContext
         androidId = Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown"
     }
 
@@ -49,13 +60,16 @@ object GuardApi {
         readTimeoutMs: Int = 8000,
     ): String = withContext(Dispatchers.IO) {
         // 先把首选地址试一遍，失败换另一个，成功后把首选固定下来
-        val order = listOf(preferred, (preferred + 1) % bases.size)
+        val list = currentBases()
+        val start = preferred.coerceIn(0, (list.size - 1).coerceAtLeast(0))
+        val order = listOf(start, (start + 1) % list.size).distinct()
         var lastError: Exception? = null
         for (index in order) {
-            val base = bases[index]
+            val base = list[index]
             try {
                 val result = call("$base$path", method, body, readTimeoutMs)
                 preferred = index
+                if (DynamicTunnel.isLan(base)) appContext?.let { DynamicTunnel.refreshAsync(it, base) }
                 return@withContext result
             } catch (e: Exception) {
                 lastError = e
@@ -84,12 +98,15 @@ object GuardApi {
      * 流式模式必须先写完正文再取响应码，否则服务端在等 Content-Length 时撞 EOF。
      */
     suspend fun upload(name: String, file: File): String = withContext(Dispatchers.IO) {
-        val order = listOf(preferred, (preferred + 1) % bases.size)
+        val list = currentBases()
+        val start = preferred.coerceIn(0, (list.size - 1).coerceAtLeast(0))
+        val order = listOf(start, (start + 1) % list.size).distinct()
         var lastError: Exception? = null
         for (index in order) {
             try {
-                val path = sendFile("${bases[index]}/api/v1/files/upload?name=${Uri.encode(name)}", file)
+                val path = sendFile("${list[index]}/api/v1/files/upload?name=${Uri.encode(name)}", file)
                 preferred = index
+                if (DynamicTunnel.isLan(list[index])) appContext?.let { DynamicTunnel.refreshAsync(it, list[index]) }
                 return@withContext path
             } catch (e: Exception) {
                 lastError = e
@@ -127,12 +144,15 @@ object GuardApi {
      * 与 [raw] 同一套地址优先级；非 2xx 抛服务端 message，失败文案如实带回。
      */
     suspend fun download(path: String, sink: java.io.OutputStream): Unit = withContext(Dispatchers.IO) {
-        val order = listOf(preferred, (preferred + 1) % bases.size)
+        val list = currentBases()
+        val start = preferred.coerceIn(0, (list.size - 1).coerceAtLeast(0))
+        val order = listOf(start, (start + 1) % list.size).distinct()
         var lastError: Exception? = null
         for (index in order) {
             try {
-                receiveFile("${bases[index]}/api/v1/files/raw?path=${Uri.encode(path)}", sink)
+                receiveFile("${list[index]}/api/v1/files/raw?path=${Uri.encode(path)}", sink)
                 preferred = index
+                if (DynamicTunnel.isLan(list[index])) appContext?.let { DynamicTunnel.refreshAsync(it, list[index]) }
                 return@withContext
             } catch (e: Exception) {
                 lastError = e
@@ -164,8 +184,12 @@ object GuardApi {
      * 媒体直连地址：工具回包里的音频 url 是相对路径，播放器只认绝对地址。
      * 与请求同一份优先基址（局域网不通时自然落到隧道地址）。
      */
-    fun absoluteUrl(path: String): String =
-        if (path.startsWith("http://") || path.startsWith("https://")) path else bases[preferred] + path
+    fun absoluteUrl(path: String): String {
+        if (path.startsWith("http://") || path.startsWith("https://")) return path
+        val list = currentBases()
+        val base = list[preferred.coerceIn(0, (list.size - 1).coerceAtLeast(0))]
+        return base + path
+    }
 
     /** 媒体请求也要带 X-Android-ID：管理面对非回环来源按设备白名单校验。 */
     val deviceId: String get() = androidId
@@ -202,10 +226,12 @@ object GuardApi {
      * 因为已经推送过的事件换条连接会重复、丢一条就少一条。
      */
     fun sseLines(path: String, onOpen: () -> Unit = {}, onAlive: () -> Unit = {}): Flow<String> = flow {
-        val order = listOf(preferred, (preferred + 1) % bases.size)
+        val list = currentBases()
+        val start = preferred.coerceIn(0, (list.size - 1).coerceAtLeast(0))
+        val order = listOf(start, (start + 1) % list.size).distinct()
         var lastError: Exception? = null
         for (index in order) {
-            val conn = URL("${bases[index]}$path").openConnection() as HttpURLConnection
+            val conn = URL("${list[index]}$path").openConnection() as HttpURLConnection
             var connected = false
             try {
                 conn.requestMethod = "GET"
@@ -216,6 +242,7 @@ object GuardApi {
                 if (conn.responseCode !in 200..299) throw IllegalStateException("HTTP ${conn.responseCode}")
                 connected = true
                 preferred = index
+                if (DynamicTunnel.isLan(list[index])) appContext?.let { DynamicTunnel.refreshAsync(it, list[index]) }
                 // 只是握手成功，不代表业务链路已恢复：交给调用方用真数据（快照/首条事件）
                 // 确认后再撤「正在重连」，别让等待条一闪就没。
                 onOpen()

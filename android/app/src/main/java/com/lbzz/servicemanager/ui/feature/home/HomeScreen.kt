@@ -114,6 +114,7 @@ import com.lbzz.servicemanager.ui.data.ModelCatalog
 import com.lbzz.servicemanager.ui.data.parseModels
 import com.lbzz.servicemanager.ui.data.parseSnapshot
 import com.lbzz.servicemanager.ui.data.parseTools
+import com.lbzz.servicemanager.ui.feature.quota.ChatModelSelection
 import com.lbzz.servicemanager.ui.shell.LocalGuardNav
 import com.lbzz.servicemanager.ui.shell.Route
 import kotlinx.coroutines.Dispatchers
@@ -260,10 +261,11 @@ fun HomeScreen(modifier: Modifier = Modifier, active: Boolean = true) {
             .onSuccess { catalog = it }
     }
 
-    /** 当前聊天用的模型：端上偏好优先，库里没这个模型时按旧 ensureChatModelSelection 的口径回退。 */
+    /** 当前聊天用的模型：抽屉里刚点的优先（进程内真源），其次端上偏好；库里没这个模型时按旧 ensureChatModelSelection 的口径回退。 */
     fun selectedPair(): Pair<String, String>? {
-        val p = prefs.getString("provider", null)?.takeIf { it.isNotBlank() }
-        val m = prefs.getString("model", null)?.takeIf { it.isNotBlank() }
+        val picked = ChatModelSelection.current
+        val p = picked?.first ?: prefs.getString("provider", null)?.takeIf { it.isNotBlank() }
+        val m = picked?.second ?: prefs.getString("model", null)?.takeIf { it.isNotBlank() }
         if (p != null && m != null) {
             val c = catalog
             if (c == null || c.modelName(p, m) != null) return p to m
@@ -859,12 +861,10 @@ private fun BalanceBody(state: BalanceState) {
             )
         }
         state.qid == "opencode-go" -> Column {
-            BalanceBarRow("滚动窗口", pctOf(payload, "rolling"))
             BalanceBarRow("本周", pctOf(payload, "weekly"))
             BalanceBarRow("本月", pctOf(payload, "monthly"))
         }
         state.qid == "cmd" -> Column {
-            BalanceBarRow("5 小时", pctOf(payload, "fiveHour"))
             BalanceBarRow("本周", pctOf(payload, "weekly"))
             BalanceBarRow("本月", pctOf(payload, "monthly"))
         }
@@ -1016,11 +1016,11 @@ private fun pctOf(payload: JSONObject, key: String): Int? =
 private fun formatThousands(value: Long): String =
     String.format("%,d", value.coerceAtLeast(0))
 
-/** 模型入口副行：清单没到就写读取中，到了没选就是点按选择。 */
+/** 模型入口副行：直接写当前模型分组名（2026-11-23 用户定）；清单没到就写读取中，没选就是点按选择。 */
 private fun modelEntrySub(catalog: ModelCatalog?, provider: String?): String = when {
-    catalog == null -> "模型 · 读取清单"
-    provider.isNullOrBlank() -> "模型 · 点按选择"
-    else -> "模型 · ${catalog.groupName(provider)} 分组"
+    catalog == null -> "读取模型清单…"
+    provider.isNullOrBlank() -> "点按选择模型"
+    else -> catalog.groupName(provider)
 }
 
 /** 工具图标：清单只给名字，按 ic_tools_<icon> 找本地矢量图，找不到退回文档图标。 */

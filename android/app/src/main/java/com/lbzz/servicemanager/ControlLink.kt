@@ -9,15 +9,18 @@ import java.net.URL
 /**
  * 守护程序控制面的连接方式解析与请求封装。
  *
- * 连接方式按冷启动优先级选择：先局域网（192.168.1.65:8888），不可达才用公网隧道
- * （8.137.213.214:16178）。选定后复用，请求失败时如果当前用的是隧道就补探一次局域网。
+ * 连接方式按冷启动优先级选择：先局域网（192.168.1.65:8888），不可达才用公网隧道。
+ * 公网隧道地址不写死：由 DynamicTunnel 从守护的 /api/v1/discovery 取并缓存，
+ * 换 frp 节点后只要在家连过一次就自动跟到新地址。选定后复用，请求失败时补探一次。
  *
  * 所有请求都带 X-Android-ID：控制面（非回环来源）按设备白名单校验，
  * 平板在公网也认得出自己。
  */
 object ControlLink {
 
-    private val controlUrls = listOf("http://192.168.1.65:8888", "http://8.137.213.214:16178")
+    /** 局域网优先；隧道地址现读缓存（换节点后不会抱着旧 IP 死连）。 */
+    private fun controlUrls(context: Context): List<String> =
+        DynamicTunnel.lanCandidates() + DynamicTunnel.current(context)
 
     @Volatile private var resolvedBase: String? = null
     @Volatile private var lastLanReprobe = 0L
@@ -28,7 +31,7 @@ object ControlLink {
 
     /** 探活：轻量的 /help（约 1ms），局域网成功时绝不被更快的隧道抢走。 */
     private fun probeBase(context: Context): String? {
-        for (base in controlUrls) {
+        for (base in controlUrls(context)) {
             try {
                 val c = URL("$base/help").openConnection() as HttpURLConnection
                 c.connectTimeout = 1500
@@ -36,6 +39,8 @@ object ControlLink {
                 c.setRequestProperty("X-Android-ID", deviceId(context))
                 if (c.responseCode in 200..299) {
                     c.inputStream.use { it.readBytes() }
+                    // 局域网一探通就顺手把当前公网隧道地址刷进缓存（后台线程，失败静默）。
+                    if (DynamicTunnel.isLan(base)) DynamicTunnel.refreshAsync(context, base)
                     return base
                 }
             } catch (_: Exception) {
@@ -47,9 +52,10 @@ object ControlLink {
 
     /** 当前连接基址；未定就探一次（探不通返回 null）。 */
     fun base(context: Context): String? {
-        resolvedBase?.let { return it }
+        // 缓存的基址若已不在候选里（换节点后隧道地址被 discovery 更新），就地作废重探。
+        resolvedBase?.let { if (it in controlUrls(context)) return it }
         synchronized(baseLock) {
-            resolvedBase?.let { return it }
+            resolvedBase?.let { if (it in controlUrls(context)) return it }
             val found = probeBase(context)
             if (found != null) resolvedBase = found
             return found

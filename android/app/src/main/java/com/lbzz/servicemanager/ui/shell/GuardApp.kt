@@ -66,6 +66,7 @@ fun GuardApp(modifier: Modifier = Modifier) {
     // 子页面是从哪一页打开的：退干净时回那一页，别把从聊天页进来的人甩到首页
     var originPage by remember { mutableStateOf(1) }
     var lastDepth by remember { mutableStateOf(nav.stack.size) }
+    var lastTopId by remember { mutableStateOf(nav.top?.id) }
 
     CompositionLocalProvider(LocalGuardNav provides nav) {
         BoxWithConstraints(modifier.fillMaxSize().background(FathomColors.Bg)) {
@@ -205,23 +206,33 @@ fun GuardApp(modifier: Modifier = Modifier) {
 
             // 子页面属于首页那一侧：从聊天页压进来要先滑出首页，否则页面看不见；
             // 栈退干净时回到进来那一页。平板三栏没有翻页动作，只记深度。
-            LaunchedEffect(nav.stack.size) {
+            // 栈深不变但顶上换了页（聊天里点文件预览：文件页被顶掉换成阅读页）也要滑过去，
+            // 只按栈深触发的话人就停在聊天页、什么都看不到（2026-11-23 用户报）。
+            LaunchedEffect(nav.stack.size, nav.top?.id) {
                 val depth = nav.stack.size
+                val topId = nav.top?.id
                 if (!threePaneNow) {
                     if (lastDepth == 0 && depth > 0) {
                         originPage = pager.currentPage
                         if (pager.currentPage == 0) pager.animateScrollToPage(1)
+                    } else if (depth > 0 && topId != lastTopId && pager.currentPage == 0) {
+                        pager.animateScrollToPage(1)
                     } else if (lastDepth > 0 && depth == 0 && pager.currentPage != originPage) {
                         pager.animateScrollToPage(originPage)
                     }
                 }
                 lastDepth = depth
+                lastTopId = topId
             }
 
             // 返回：抽屉开着先收抽屉；首页上有子页面就退一层；退干净后首页回聊天页；
             // 聊天页交系统退出（栈留在首页那侧不清，滑回去还是原页面）。
             // 平板三栏没有翻页这一步，退干净就交系统。
-            BackHandler(enabled = nav.stack.isNotEmpty() && (threePane || pager.currentPage == 1)) { nav.pop() }
+            BackHandler(enabled = nav.stack.isNotEmpty() && (threePane || pager.currentPage == 1)) {
+                // 页面自己能吃这次返回就先给它（文件页先回上一级），到顶了才退子页面
+                if (nav.backInterceptor?.invoke() == true) return@BackHandler
+                nav.pop()
+            }
             BackHandler(enabled = !threePane && nav.stack.isEmpty() && pager.currentPage == 1) {
                 scope.launch { pager.animateScrollToPage(0) }
             }

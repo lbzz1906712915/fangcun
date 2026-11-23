@@ -197,6 +197,10 @@ fun BrowserScreen(
     external: Boolean = false,
     /** 重建后的 Activity 直接落在设置页（切主题重建时用，免得被弹回首页）。 */
     startInSettings: Boolean = false,
+    /** 桌面长按图标「扫一扫」：进页面直接开扫码页。 */
+    startScan: Boolean = false,
+    /** 这次扫码请求已经兑现（宿主据此清掉一次性标记，重建时不再弹一遍）。 */
+    onStartScanHandled: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     insetTop: Boolean = true,
 ) {
@@ -258,6 +262,16 @@ fun BrowserScreen(
     // 侧边栏与设置页：首页左上角那一个开关打开抽屉，抽屉底部居中就是「设置」
     var drawerOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(startInSettings) }
+    // 扫一扫：书签首页右上角那颗钮 / 桌面长按图标都进这里，整页盖在浏览页之上
+    var scanOpen by remember { mutableStateOf(false) }
+
+    // 桌面快捷方式进来的扫码请求只兑现一次：兑完立刻让宿主清零，切主题重建不会又弹一次
+    LaunchedEffect(startScan) {
+        if (startScan) {
+            scanOpen = true
+            onStartScanHandled?.invoke()
+        }
+    }
 
     // ---- 下载：文件直接落手机「下载」目录，主页「下载」折叠框按台账列（2026-11-20 用户定）----
     // 没有下载时整块折叠框不出现；长按进多选，删除连文件一起删。
@@ -796,6 +810,8 @@ fun BrowserScreen(
                 drawerOpen = false
                 parkHome()
             },
+            // 首页右上角那颗「新建标签」挪到侧栏右上角（2026-11-23 用户定）
+            onNewTab = { openBlankTab() },
         )
     }
 
@@ -845,7 +861,9 @@ fun BrowserScreen(
                                     onDownloads = if (phoneDownloads.isNotEmpty()) {
                                         { gotoDownloads() }
                                     } else null,
-                                    onNewTab = { openBlankTab() },
+                                    onNewTab = null,
+                                    // 扫一扫只挂在书签首页那一排（网页页这一格留给地址栏，不再放新建标签）
+                                    onScan = null,
                                     compactActions = !wide,
                                     notice = notice,
                                     suggestions = suggestions,
@@ -931,7 +949,12 @@ fun BrowserScreen(
                                 onFullscreen = null,
                                 // 首页本身就有「下载」折叠框，不再挂这颗钮（避免两个入口）
                                 onDownloads = null,
-                                onNewTab = { openBlankTab() },
+                                // 首页右上角那颗换成扫一扫；新建标签挪进侧栏右上角（2026-11-23 用户定）
+                                onNewTab = null,
+                                onScan = {
+                                    focus.clearFocus()
+                                    scanOpen = true
+                                },
                                 compactActions = !wide,
                                 notice = notice,
                                 suggestions = suggestions,
@@ -1013,6 +1036,20 @@ fun BrowserScreen(
             )
         }
 
+        // 扫一扫：整页盖上来（桌面长按「扫一扫」与首页右上角那颗钮都走这里），
+        // 扫到链接就用同一套导航打开，返回键先出扫码页
+        FathomPageLayer(visible = scanOpen) {
+            ScanPage(
+                insetTop = insetTop,
+                onClose = { scanOpen = false },
+                onOpen = { url ->
+                    scanOpen = false
+                    drawerOpen = false
+                    go(url)
+                },
+            )
+        }
+
         // 删除下载：确认后才连手机里的文件一起删（多选时一次删完）
         if (downloadDeleting) {
             DownloadDeleteDialog(
@@ -1031,8 +1068,8 @@ fun BrowserScreen(
             )
         }
 
-        // 手机与平板同一个浮层侧栏，默认收起；子页面（设置这类）按规范不挂侧栏与把手
-        if (!settingsOpen && !immersive) {
+        // 手机与平板同一个浮层侧栏，默认收起；子页面（设置、扫码这类）按规范不挂侧栏与把手
+        if (!settingsOpen && !scanOpen && !immersive) {
             FathomDrawer(
                 visible = drawerOpen,
                 onDismiss = { drawerOpen = false },
@@ -1149,6 +1186,7 @@ private fun TabDrawer(
     onPick: (Int) -> Unit,
     onClose: (Int) -> Unit,
     onHome: () -> Unit,
+    onNewTab: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
         // 回书签首页：原来在页头的房子，挪到抽屉最左上角（不占页面顶栏那一格）
@@ -1165,11 +1203,8 @@ private fun TabDrawer(
         ) {
             GlyphButton(R.drawable.ic_home, "书签首页", onHome)
             Spacer(Modifier.weight(1f))
-            Text(
-                text = "${tabs.size} 个标签页",
-                style = MaterialTheme.typography.labelSmall,
-                color = FathomColors.MutedDim,
-            )
+            // 侧栏右上角的新建标签：首页顶栏那一格让给扫一扫之后，新标签从这里开
+            GlyphButton(R.drawable.ic_tab_new, "新建标签", onNewTab)
         }
         if (tabs.isEmpty()) {
             Text(
@@ -1308,6 +1343,8 @@ private fun AddressStrip(
     onDownloads: (() -> Unit)?,
     /** 新建标签：整排最右端那个加号（其余操作都在它左边）。 */
     onNewTab: (() -> Unit)?,
+    /** 扫一扫：书签首页整排最右端（新建标签挪去侧栏后由它占这一格）。 */
+    onScan: (() -> Unit)?,
     /**
      * 手机档把书签/刷新这些普通操作收进一个向下箭头盒子里，点开才在地址条下方展开；
      * 平板一排够宽，照旧平铺（2026-11-18 用户定）。
@@ -1486,6 +1523,7 @@ private fun AddressStrip(
                 }
             }
             if (onNewTab != null) GlyphButton(R.drawable.ic_tab_new, "新建标签", onNewTab)
+            if (onScan != null) GlyphButton(R.drawable.ic_scan, "扫一扫", onScan)
         }
         // 输入时候选：空输入给最近 6 条，敲了字就按内容过滤。点一条直接打开
         if (suggestions.isNotEmpty()) {
@@ -2139,7 +2177,8 @@ private fun siteRootOf(url: String): String? = try {
 }
 
 
-/** 输入框口径（2026-11-13 用户定）：像地址就直接跳，否则用 Google 搜（2026-11-17 从必应改）。 */
+/** 输入框口径（2026-11-13 用户定）：像地址就直接跳，否则用设置里选的搜索引擎。
+ *  2026-11-17 曾固定 Google；2026-11-23 改成可选项、默认必应（Google 国内直连不通）。 */
 private fun browserUrlFor(raw: String): String {
     val s = raw.trim()
     if (s.isEmpty()) return ""
@@ -2151,7 +2190,7 @@ private fun browserUrlFor(raw: String): String {
     return when {
         ip.matches(s) || local.matches(s) -> "http://$s"
         host.matches(s) -> "https://$s"
-        else -> "https://www.google.com/search?q=" + URLEncoder.encode(s, "UTF-8")
+        else -> BrowserTheme.searchEngine.queryPrefix + URLEncoder.encode(s, "UTF-8")
     }
 }
 

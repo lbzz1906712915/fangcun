@@ -431,6 +431,9 @@ private fun DrawerBody(
         blurBackground = !solid,
         mist = FathomGlassMist.Auto,
         mistAlpha = if (solid) 0f else FathomGlass.panelMistAlpha(),
+        // 玻璃背板：里层的卡片与幽灵按钮跟着切玻璃，雾沿用侧栏这一档；
+        // 常驻实色栏不提供，里面的元素保持实心底
+        panel = !solid,
         // 边光只描朝正文那一侧：上、下和屏幕那一侧的边已经贴着画面外沿，
         // 再描线就是给屏幕加一圈内框，侧栏看着像嵌进去的一块板（2026-11-22 用户定）。
         rim = if (side == FathomDrawerSide.Start) FathomRim.OnlyRight else FathomRim.OnlyLeft,

@@ -42,6 +42,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -76,6 +77,7 @@ import com.lbzz.guard.components.FathomIconButtonSlot
 import com.lbzz.guard.components.FathomNoticeHost
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomFonts
+import com.lbzz.guard.components.FathomGlassSurface
 import com.lbzz.guard.components.FathomInput
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
@@ -85,6 +87,7 @@ import com.lbzz.servicemanager.R
 import com.lbzz.servicemanager.ui.components.GuardSubPage
 import com.lbzz.servicemanager.ui.data.GuardApi
 import com.lbzz.servicemanager.ui.shell.GuardShell
+import com.lbzz.servicemanager.ui.shell.LocalGuardNav
 import com.lbzz.servicemanager.ui.feature.chat.ChatAttachments
 import com.lbzz.servicemanager.ui.feature.reader.ReaderScreen
 import kotlinx.coroutines.Dispatchers
@@ -98,7 +101,7 @@ import java.net.URLEncoder
 /**
  * 文件页（原 page_files.xml + MainActivity.showFiles/buildFilesPage）。
  *
- * 布局与行为照旧：摘要行（项数/隐藏项/截断/读不了）+ 隐藏/排序/排布三枚小按钮、
+ * 布局与行为照旧：页头只有返回 + 「项数/隐藏数」+ 隐藏/排序/排布三枚小按钮（不摆「文件」标题）、
  * 「↑ 回上级」+ 根目录快捷入口、列表↔网格两种排布、底部逐级可点的地址条、
  * 长按进入选择态后浮出的编辑操作栏（全选/引用/重命名/分享/下载/压缩/删除）。
  *
@@ -139,7 +142,10 @@ fun FilesScreen(
 
     // 选择态：长按进入、清空选择退出（旧实现里 fileSelectMode 与 selectedPaths 同生共死）
     val selected = remember { mutableStateListOf<String>() }
-    val selecting = selected.isNotEmpty()
+    // 取一份普通集合快照给格子读：格子不订阅 selected 列表本身，
+    // 否则勾选任意一项，整片列表/宫格里所有可见格子都跟着重组（2026-11-23 查到的重复渲染）
+    val selectedSet = selected.toSet()
+    val selecting = selectedSet.isNotEmpty()
 
     var renameTarget by remember { mutableStateOf<FileRow?>(null) }
     var deleteTargets by remember { mutableStateOf<List<FileRow>?>(null) }
@@ -178,7 +184,7 @@ fun FilesScreen(
                 parent = if (data.isNull("parent")) null else data.optString("parent")
                 roots = parseRoots(data.optJSONArray("roots"))
                 rows = parseRows(data.optJSONArray("entries"))
-                summary = buildSummary(rows.size, data, showHidden)
+                summary = buildSummary(rows.size, data)
                 summaryTone = FathomColors.Muted
                 if (rows.isNotEmpty()) {
                     // 只登记“下次布局从这里开始”，不等首帧：页面还没被测量时 scrollToItem 会一直挂起，
@@ -248,10 +254,51 @@ fun FilesScreen(
         }
     }
 
+    // 格子的点击/长按只建一份并记住：格子参数全是稳定值，父层重组时不必整片重画
+    val onRowClick: (FileRow) -> Unit = remember(scope) {
+        { item ->
+            if (selected.isNotEmpty()) {
+                if (!selected.add(item.path)) selected.remove(item.path)
+            } else if (item.dir) {
+                scope.launch { load(item.path) }
+            } else {
+                scope.launch { openFile(item) }
+            }
+        }
+    }
+    val onRowLongClick: (FileRow) -> Unit = remember(scope) {
+        { item ->
+            selected.clear()
+            selected.add(item.path)
+        }
+    }
+
     LaunchedEffect(Unit) { load(path) }
     // 回前台重读当前目录（旧 onResume 里的 files 分支）；首次加载还没完成时 resume 事件不重复拉
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (loadedOnce) scope.launch { load(path) }
+    }
+    // 系统返回先吃在页内（2026-11-23 用户定）：页内阅读器先关、目录先回上一级，
+    // 已经在最上级才把返回交回去退子页面
+    val nav = LocalGuardNav.current
+    DisposableEffect(nav, parent, readerTarget) {
+        nav.backInterceptor = {
+            // 每次真正按下返回时才取当前值，页面停在哪个目录由这里决定
+            val reader = readerTarget
+            val up = parent
+            when {
+                reader != null -> {
+                    readerTarget = null
+                    true
+                }
+                up != null -> {
+                    scope.launch { load(up) }
+                    true
+                }
+                else -> false
+            }
+        }
+        onDispose { nav.backInterceptor = null }
     }
     val row: FileRow? = readerTarget
     if (row != null) {
@@ -266,7 +313,8 @@ fun FilesScreen(
     }
 
     GuardSubPage(
-        title = "文件",
+        // 返回按钮右边不再摆页面标题：「文件」两字省掉，紧挨返回按钮摆项数（2026-11-23 用户定）
+        title = "",
         onBack = onBack,
         modifier = modifier,
         insetTop = insetTop,
@@ -275,59 +323,53 @@ fun FilesScreen(
             refreshing = true
             scope.launch { load(path) }
         },
+        // 项数/隐藏数靠左贴返回按钮，右侧留给三枚控制按钮
+        titleContent = {
+            if (loading) {
+                LoadingHint(summary)
+            } else {
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
+                    color = summaryTone,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        },
+        actions = {
+            // 隐藏/排序/排布三枚小按钮留在右侧；项数在标题位靠左，见 titleContent
+            IconChip(
+                icon = if (showHidden) R.drawable.ic_eye else R.drawable.ic_eye_off,
+                description = if (showHidden) "隐藏隐藏文件" else "显示隐藏文件",
+                tint = if (showHidden) FathomColors.Green else FathomColors.Muted,
+                onClick = {
+                    showHidden = !showHidden
+                    prefs.edit().putBoolean("show_hidden", showHidden).apply()
+                    scope.launch { load(path) }
+                },
+            )
+            Spacer(Modifier.width(FathomSpace.md))
+            IconChip(
+                icon = R.drawable.ic_sort,
+                description = if (sortByName) "当前按名称排序，点击切换为时间排序" else "当前按时间排序，点击切换为名称排序",
+                tint = if (sortByName) FathomColors.Green else FathomColors.Accent,
+                onClick = {
+                    sortByName = !sortByName
+                    prefs.edit().putBoolean("sort_by_name", sortByName).apply()
+                },
+            )
+            Spacer(Modifier.width(FathomSpace.md))
+            IconChip(
+                icon = if (grid) R.drawable.ic_layout_grid else R.drawable.ic_layout_list,
+                description = if (grid) "切换到列表布局" else "切换到网格布局",
+                tint = FathomColors.Accent,
+                onClick = { grid = !grid },
+            )
+        },
     ) {
         Box(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
-                // 摘要行 + 隐藏/排序/排布三枚小按钮
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(start = FathomSpace.pageEdge, top = FathomSpace.xxs, end = FathomSpace.pageEdge),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (loading) {
-                        // 首次读/换目录：转圈跟着摘要行走，不再浮在列表中央
-                        LoadingHint(summary, Modifier.weight(1f))
-                    } else {
-                        Text(
-                            text = summary,
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
-                            color = summaryTone,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    Spacer(Modifier.width(FathomSpace.md))
-                    IconChip(
-                        icon = if (showHidden) R.drawable.ic_eye else R.drawable.ic_eye_off,
-                        description = if (showHidden) "隐藏隐藏文件" else "显示隐藏文件",
-                        tint = if (showHidden) FathomColors.Green else FathomColors.Muted,
-                        onClick = {
-                            showHidden = !showHidden
-                            prefs.edit().putBoolean("show_hidden", showHidden).apply()
-                            scope.launch { load(path) }
-                        },
-                    )
-                    Spacer(Modifier.width(FathomSpace.md))
-                    IconChip(
-                        icon = R.drawable.ic_sort,
-                        description = if (sortByName) "当前按名称排序，点击切换为时间排序" else "当前按时间排序，点击切换为名称排序",
-                        tint = if (sortByName) FathomColors.Green else FathomColors.Accent,
-                        onClick = {
-                            sortByName = !sortByName
-                            prefs.edit().putBoolean("sort_by_name", sortByName).apply()
-                        },
-                    )
-                    Spacer(Modifier.width(FathomSpace.md))
-                    IconChip(
-                        icon = if (grid) R.drawable.ic_layout_grid else R.drawable.ic_layout_list,
-                        description = if (grid) "切换到列表布局" else "切换到网格布局",
-                        tint = FathomColors.Accent,
-                        onClick = { grid = !grid },
-                    )
-                }
-
                 // 回上级（钉住不跟着滚）+ 同一尺寸的根目录快捷入口（可横向滚）
                 Row(
                     Modifier
@@ -396,20 +438,9 @@ fun FilesScreen(
                                 FileCell(
                                     row = item,
                                     selecting = selecting,
-                                    checked = item.path in selected,
-                                    onClick = {
-                                        if (selecting) {
-                                            if (!selected.add(item.path)) selected.remove(item.path)
-                                        } else if (item.dir) {
-                                            scope.launch { load(item.path) }
-                                        } else {
-                                            scope.launch { openFile(item) }
-                                        }
-                                    },
-                                    onLongClick = {
-                                        selected.clear()
-                                        selected.add(item.path)
-                                    },
+                                    checked = item.path in selectedSet,
+                                    onClick = onRowClick,
+                                    onLongClick = onRowLongClick,
                                 )
                             }
                         }
@@ -426,20 +457,9 @@ fun FilesScreen(
                                 FileListRow(
                                     row = item,
                                     selecting = selecting,
-                                    checked = item.path in selected,
-                                    onClick = {
-                                        if (selecting) {
-                                            if (!selected.add(item.path)) selected.remove(item.path)
-                                        } else if (item.dir) {
-                                            scope.launch { load(item.path) }
-                                        } else {
-                                            scope.launch { openFile(item) }
-                                        }
-                                    },
-                                    onLongClick = {
-                                        selected.clear()
-                                        selected.add(item.path)
-                                    },
+                                    checked = item.path in selectedSet,
+                                    onClick = onRowClick,
+                                    onLongClick = onRowLongClick,
                                 )
                             }
                         }
@@ -740,14 +760,16 @@ private fun sortRows(rows: List<FileRow>, byName: Boolean): List<FileRow> {
     return rows.sortedWith(cmp)
 }
 
-private fun buildSummary(count: Int, data: JSONObject, showHidden: Boolean): String {
-    val extra = ArrayList<String>()
+/** 头排摘要：只报两个数——本目录几项、其中几项是隐藏的（格式「19项 隐6项」） */
+private fun buildSummary(count: Int, data: JSONObject): String {
+    val parts = ArrayList<String>()
+    parts.add("${count}项")
     val hiddenCount = data.optInt("hiddenCount")
-    if (hiddenCount > 0) extra.add(if (showHidden) "含 $hiddenCount 个隐藏项" else "已藏 $hiddenCount 个隐藏项")
-    if (data.optBoolean("truncated")) extra.add("条目过多，只显示前 ${data.optInt("count")} 个")
-    if (data.optInt("denied") > 0) extra.add("${data.optInt("denied")} 个读不了")
-    val base = if (count == 0) "这个目录是空的" else "$count 项"
-    return base + if (extra.isEmpty()) "" else " · " + extra.joinToString(" · ")
+    if (hiddenCount > 0) parts.add("隐${hiddenCount}项")
+    // 罕见截断/读不了照实补在后面，别让「项数看着不对」没人解释
+    if (data.optBoolean("truncated")) parts.add("已截断")
+    if (data.optInt("denied") > 0) parts.add("${data.optInt("denied")}个读不了")
+    return parts.joinToString(" ")
 }
 
 private fun iconFor(dir: Boolean, suffix: String): Int {
@@ -866,15 +888,15 @@ private fun FileListRow(
     row: FileRow,
     selecting: Boolean,
     checked: Boolean,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
+    onClick: (FileRow) -> Unit,
+    onLongClick: (FileRow) -> Unit,
 ) {
     Row(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(FathomRadius.row))
             .background(if (checked) FathomColors.Track else Color.Transparent)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .combinedClickable(onClick = { onClick(row) }, onLongClick = { onLongClick(row) })
             .padding(horizontal = FathomSpace.xs, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -933,15 +955,15 @@ private fun FileCell(
     row: FileRow,
     selecting: Boolean,
     checked: Boolean,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
+    onClick: (FileRow) -> Unit,
+    onLongClick: (FileRow) -> Unit,
 ) {
     Column(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(FathomRadius.pill))
             .background(if (checked) FathomColors.Track else FathomColors.Card)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .combinedClickable(onClick = { onClick(row) }, onLongClick = { onLongClick(row) })
             .padding(10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -980,38 +1002,44 @@ private fun PathBar(
     val scroll = rememberScrollState()
     val nodes = remember(path, home) { pathNodes(path, home) }
     LaunchedEffect(path, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
-    Row(
-        modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(FathomRadius.row))
-            .background(FathomColors.CardInner)
-            .padding(horizontal = FathomSpace.sm)
-            .horizontalScroll(scroll),
-        verticalAlignment = Alignment.CenterVertically,
+    // 路径条压在目录列表上，是玻璃该待的地方（2026-11-23 用户定）：模糊+雾+断光边，
+    // 不支持原生模糊的机器退回原来的实底 CardInner，版式不变
+    FathomGlassSurface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(FathomRadius.row),
+        fallback = FathomColors.CardInner,
     ) {
-        nodes.forEachIndexed { index, node ->
-            if (index > 0) {
-                Text(
-                    text = "/",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
-                    color = FathomColors.Border,
-                    modifier = Modifier.padding(horizontal = 1.dp),
-                )
-            }
-            Box(
-                Modifier
-                    .heightIn(min = 32.dp)
-                    .clip(RoundedCornerShape(FathomSpace.sm))
-                    .clickable(onClick = { onJump(node.second) })
-                    .padding(horizontal = 7.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = node.first,
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
-                    color = if (index == nodes.lastIndex) FathomColors.FgSoft else FathomColors.Muted,
-                    maxLines = 1,
-                )
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = FathomSpace.sm)
+                .horizontalScroll(scroll),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            nodes.forEachIndexed { index, node ->
+                if (index > 0) {
+                    Text(
+                        text = "/",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
+                        color = FathomColors.Border,
+                        modifier = Modifier.padding(horizontal = 1.dp),
+                    )
+                }
+                Box(
+                    Modifier
+                        .heightIn(min = 32.dp)
+                        .clip(RoundedCornerShape(FathomSpace.sm))
+                        .clickable(onClick = { onJump(node.second) })
+                        .padding(horizontal = 7.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = node.first,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
+                        color = if (index == nodes.lastIndex) FathomColors.FgSoft else FathomColors.Muted,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }

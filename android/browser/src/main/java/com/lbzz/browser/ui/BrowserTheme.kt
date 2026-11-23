@@ -18,7 +18,27 @@ enum class ThemeMode(val key: String, val label: String) {
 }
 
 /**
- * 浏览器自己的用户设置：主题、字号、无痕模式。
+ * 搜索引擎。地址栏输入的不是网址时用它拼查询。
+ *
+ * 2026-11-23 用户定：Google 在国内直连不通，默认改必应；可在设置里切。
+ * 除 Google 外都在国内网络实测能直连出结果（必应/搜狗/360/头条/夸克），所以只有 Google 标注。
+ */
+enum class SearchEngine(
+    val key: String,
+    val label: String,
+    val queryPrefix: String,
+    val note: String? = null,
+) {
+    Bing("bing", "必应", "https://cn.bing.com/search?q="),
+    Google("google", "Google", "https://www.google.com/search?q=", "国内网络连不上"),
+    Sogou("sogou", "搜狗", "https://www.sogou.com/web?query="),
+    So360("so360", "360", "https://www.so.com/s?q="),
+    Toutiao("toutiao", "头条", "https://so.toutiao.com/search?keyword="),
+    Quark("quark", "夸克", "https://quark.sm.cn/s?q="),
+}
+
+/**
+ * 浏览器自己的用户设置：主题、字号、无痕模式、搜索引擎。
  *
  * 配色本身不是这里定义的：深浅两套调色板在组件库 [FathomThemeState] / FathomColors 里，
  * 与方寸同一套，这里只负责「选哪一档」并落盘。（2026-11-17 用户定）
@@ -31,6 +51,7 @@ object BrowserTheme {
     private const val KEY_THEME = "theme_mode"
     private const val KEY_FONT_SCALE = "font_scale"
     private const val KEY_INCOGNITO = "incognito"
+    private const val KEY_SEARCH = "search_engine"
 
     private var prefs: SharedPreferences? = null
 
@@ -49,6 +70,10 @@ object BrowserTheme {
      * 不影响配色与字号，所以改它不用重建 Activity。
      */
     var incognito by mutableStateOf(false)
+        private set
+
+    /** 地址栏搜索用哪家；默认必应，Google 在国内需要梯子（2026-11-23 用户定）。 */
+    var searchEngine by mutableStateOf(SearchEngine.Bing)
         private set
 
     /** 实际生效的深浅：跟随档看系统，其余按用户选择。 */
@@ -74,6 +99,9 @@ object BrowserTheme {
             fontScale = store.getFloat(KEY_FONT_SCALE, 1f)
                 .coerceIn(FathomFontScale.min, FathomFontScale.max)
             incognito = store.getBoolean(KEY_INCOGNITO, false)
+            searchEngine = store.getString(KEY_SEARCH, null)
+                ?.let { key -> SearchEngine.entries.firstOrNull { it.key == key } }
+                ?: SearchEngine.Bing
         }
         FathomThemeState.applyDark(dark)
     }
@@ -100,6 +128,13 @@ object BrowserTheme {
         if (value == incognito) return
         incognito = value
         prefs?.edit()?.putBoolean(KEY_INCOGNITO, value)?.apply()
+    }
+
+    /** 换搜索引擎：只落盘，下一次地址栏搜索就生效，不用重建 Activity。 */
+    fun updateSearchEngine(value: SearchEngine) {
+        if (value == searchEngine) return
+        searchEngine = value
+        prefs?.edit()?.putString(KEY_SEARCH, value.key)?.apply()
     }
 
     fun requestReopenSettings() {

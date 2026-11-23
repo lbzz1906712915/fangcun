@@ -9,14 +9,17 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -129,6 +132,30 @@ fun FathomCard(
         )
         .then(clickable)
     Column(base) { content() }
+}
+
+/**
+ * 卡片组：一个分区里放两张以上卡片时，必须套这一层。
+ *
+ * 为什么要有它：卡片自己是方的（圆角），直接连着放进 Column 会两张贴在一起——
+ * 圆角叠圆角既没有分组感，看着还像渲染错了。间距由组件定死，页面不再各写各的 Spacer，
+ * 也不会出现"这张补了 8dp、那张忘了补"。
+ *
+ * 一张卡的分区不要用它：单张卡就是 [FathomCard] 本体，多包一层只会多一层空 Column。
+ *
+ * @param spacing 组内卡片间距，默认 [FathomSpace.groupGap]；只有特别密的场景才往下调。
+ */
+@Composable
+fun FathomCardGroup(
+    modifier: Modifier = Modifier,
+    spacing: Dp = FathomSpace.groupGap,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(
+        modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(spacing),
+        content = content,
+    )
 }
 
 /** 区块小标题：卡片上方那行灰字。 */
@@ -354,6 +381,7 @@ fun FathomIconToggleButton(
  * 图标本体交给调用方画（单图标 / 两态切换），只传出去当前描边色与图标边长，
  * 免得每个变体各抄一遍按钮外观。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun IconButtonShell(
     contentDescription: String,
@@ -367,6 +395,7 @@ private fun IconButtonShell(
     background: Color? = null,
     tint: Color? = null,
     glass: Boolean = true,
+    onLongClick: (() -> Unit)? = null,
     content: @Composable (tint: Color, iconEdge: Dp) -> Unit,
 ) {
     val side = edge ?: when (size) {
@@ -387,17 +416,40 @@ private fun IconButtonShell(
     // 默认那一档（Panel / 选中态柔色）就是"面"：默认走原生 backdrop 玻璃，不支持时退回原底色。
     // 调用点显式给了别的底色（透明、危险色这类）仍然是平涂——那是语义色，不是玻璃。
     val useGlass = glass && (background == null || background == FathomColors.Panel)
+    // 带 onLongClick 的按钮走 combinedClickable：长按阈值固定用系统那档（500ms），
+    // 拖动超过触摸容差会自动取消，等于自带一份「按住才触发」的防误触。
     val tap = Modifier
-        .clickable(
-            interactionSource = interaction,
-            indication = ripple(color = fg),
-            enabled = enabled,
-            role = Role.Button,
-            onClickLabel = contentDescription,
-        ) {
-            Haptics.tap(view)
-            onClick()
-        }
+        .then(
+            if (onLongClick != null) {
+                Modifier.combinedClickable(
+                    interactionSource = interaction,
+                    indication = ripple(color = fg),
+                    enabled = enabled,
+                    role = Role.Button,
+                    onClickLabel = contentDescription,
+                    onLongClickLabel = contentDescription,
+                    onLongClick = {
+                        Haptics.longPress(view)
+                        onLongClick()
+                    },
+                    onClick = {
+                        Haptics.tap(view)
+                        onClick()
+                    },
+                )
+            } else {
+                Modifier.clickable(
+                    interactionSource = interaction,
+                    indication = ripple(color = fg),
+                    enabled = enabled,
+                    role = Role.Button,
+                    onClickLabel = contentDescription,
+                ) {
+                    Haptics.tap(view)
+                    onClick()
+                }
+            },
+        )
         .semantics { this.contentDescription = contentDescription }
 
     if (useGlass) {
@@ -459,6 +511,8 @@ fun FathomIconButtonSlot(
     background: Color = FathomColors.Panel,
     tint: Color = FathomColors.FgSoft,
     glass: Boolean = true,
+    /** 传了就走长按：按住系统阈值（500ms）才回调，单击回到 [onClick]。防擦边误触用。 */
+    onLongClick: (() -> Unit)? = null,
     content: @Composable (tint: Color, iconEdge: Dp) -> Unit,
 ) {
     IconButtonShell(
@@ -473,6 +527,7 @@ fun FathomIconButtonSlot(
         background = background,
         tint = tint,
         glass = glass,
+        onLongClick = onLongClick,
         content = content,
     )
 }

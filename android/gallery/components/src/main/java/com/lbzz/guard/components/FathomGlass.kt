@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -131,7 +132,7 @@ object FathomGlass {
 
     /** 雾的默认浓度：黑雾要压住画面但别压死，白雾要盖住彩底才看得清字，所以给得更厚。 */
     fun defaultMistAlpha(mist: FathomGlassMist): Float = when (resolveMist(mist)) {
-        FathomGlassMist.White -> 0.46f
+        FathomGlassMist.White -> 0.24f
         else -> 0.24f
     }
 
@@ -148,7 +149,7 @@ object FathomGlass {
      * 只作用于白雾；深色档的黑雾走 [defaultMistAlpha]，别拿这个值去下黑雾
      * （黑雾本来就轻，再淡一档就只剩模糊、看不出是块玻璃）。
      */
-    const val drawerMistAlpha = 0.14f
+    const val drawerMistAlpha = 0.10f
 
     /**
      * 大面板（侧栏、底部抽屉）的雾浓度：白雾按大面积调淡（[drawerMistAlpha]），
@@ -196,6 +197,18 @@ val LocalFathomBackdrop = compositionLocalOf<FathomBackdrop?> { null }
  */
 val LocalFathomGlassPanel = compositionLocalOf { false }
 
+/**
+ * 玻璃面板里的玻璃跟着哪一档雾走。
+ *
+ * 白雾面板里再长出一张黑雾卡片，就是两块不搭的材质拼在一起（2026-11-23 用户定：
+ * 玻璃背板上的元素必须同属一套玻璃，雾跟面板一致）。所以 [FathomGlassSurface] 会把
+ * 自己的雾写进这个 local，里层的玻璃不单独指定 `mist` 时就沿用它。
+ *
+ * 里层只继承"雾的形态"，浓度按大面板档（[FathomGlass.panelMistAlpha]）算：
+ * 卡片的面积比面板小，用面板那档薄雾、靠边光成板，才不会在面板上糊成一块白板。
+ */
+val LocalFathomGlassMist = compositionLocalOf<FathomGlassMist?> { null }
+
 /** 建一块录区。和持有它的页面同生命周期，不额外起布局/动画/逐帧任务。 */
 @Composable
 fun rememberFathomBackdrop(): FathomBackdrop = remember { FathomBackdrop() }
@@ -224,9 +237,14 @@ fun Modifier.fathomBackdropSource(backdrop: FathomBackdrop): Modifier = this
  * [tint] / [tintAlpha] 叠实色。
  *
  * @param backdrop 旧口径的录区参数，仅为调用点兼容保留；原生 backdrop 不再需要它。
- * @param blurBackground 是否做真模糊。列表里成片的卡片关掉它，用半透明底省合成开销。
+ * @param blurBackground 是否做真模糊。列表里成片的卡片必须关掉：原生 backdrop 由合成器
+ *        直接取真实背景，不是画布内容，列表的 clip 与渐隐图层都盖不住它，滚动时会溢到
+ *        列表上边界外；关掉后用 [fallback] 传调用点原本的薄底，再靠雾面成板。
  * @param mist 雾面形态：黑雾 / 白雾 / 按主题自动（深色档黑雾、浅色档白雾）。
+ *        不传（`null`）时先跟外层玻璃的雾（[LocalFathomGlassMist]），没有外层才按主题自动。
  * @param mistAlpha 雾的浓度；不传就按形态取默认（黑雾淡、白雾厚）。传 `0f` 是"只模糊不下雾"。
+ * @param panel 这一层是背板（抽屉、侧栏、整页）：置 true 后，里面的卡片与幽灵按钮
+ *        自动切成玻璃（[LocalFathomGlassPanel]），宿主不用自己包一层 composition local。
  * @param tint 叠在雾之上的实色，默认不着色。只为取不到下层画面的独立窗口保留。
  * @param wash 整块的语义着色（危险态淡红底这类），叠在玻璃之上、内容之下。
  * @param rim 边光画在哪几条边：默认四边都描；通高贴屏幕边的侧栏只描朝正文那一条
@@ -241,8 +259,9 @@ fun FathomGlassSurface(
     blurBackground: Boolean = true,
     blurRadius: Dp = FathomGlass.blurRadius,
     shape: Shape = RoundedCornerShape(FathomRadius.card),
-    mist: FathomGlassMist = FathomGlassMist.Auto,
+    mist: FathomGlassMist? = null,
     mistAlpha: Float? = null,
+    panel: Boolean = false,
     tint: Color = Color.Transparent,
     tintAlpha: Float = 0f,
     wash: Color = Color.Transparent,
@@ -252,9 +271,20 @@ fun FathomGlassSurface(
 ) {
     val context = LocalContext.current
     val blurAllowed = remember(context) { FathomGlass.canBlur(context) }
-    val mistColor = FathomGlass.mistColor(mist)
-    // 不支持模糊时没有可压的"下层画面"，雾只会把 fallback 实底再糊一层，所以直接关掉
-    val mistStrength = if (blurAllowed) mistAlpha ?: FathomGlass.defaultMistAlpha(mist) else 0f
+    // 雾：自己点名了用自己那档；没点名就沿用它外面那层玻璃（面板里的卡片跟面板同一套材质），
+    // 外面也没有玻璃时才按主题自动取。
+    val inheritedMist = LocalFathomGlassMist.current
+    val surfaceMist = mist ?: inheritedMist ?: FathomGlassMist.Auto
+    val mistColor = FathomGlass.mistColor(surfaceMist)
+    // 不支持模糊时没有可压的"下层画面"，雾只会把 fallback 实底再糊一层，所以直接关掉。
+    // 继承来的雾按大面板浓度算：卡片面积比面板小，用面板那档薄雾、靠边光成板，不会糊成白板。
+    val mistStrength = if (blurAllowed) {
+        mistAlpha ?: if (mist == null && inheritedMist != null) {
+            FathomGlass.panelMistAlpha(surfaceMist)
+        } else {
+            FathomGlass.defaultMistAlpha(surfaceMist)
+        }
+    } else 0f
 
     Box(
         modifier
@@ -285,10 +315,16 @@ fun FathomGlassSurface(
         GlassRim(
             modifier = Modifier.matchParentSize(),
             rim = rim,
-            color = FathomGlass.edgeColor(mist),
+            color = FathomGlass.edgeColor(surfaceMist),
             shape = shape,
         )
-        content()
+        // 里层元素与这一层同属一套玻璃：卡片/幽灵按钮切玻璃（panel），玻璃面沿用它这层雾。
+        CompositionLocalProvider(
+            LocalFathomGlassMist provides surfaceMist,
+            LocalFathomGlassPanel provides (panel || LocalFathomGlassPanel.current),
+        ) {
+            content()
+        }
     }
 }
 
@@ -380,7 +416,8 @@ private fun GlassPanelFill(
  *
  * 设备不支持原生 backdrop 时自动退回半透明实底，调用点不用分两套写。
  *
- * @param mist 雾面形态，默认按主题自动（深色黑雾、浅色白雾），和 [FathomGlassSurface] 同一套。
+ * @param mist 雾面形态，默认跟着外层玻璃的雾，没有外层再按主题自动（深色黑雾、浅色白雾），
+ *        和 [FathomGlassSurface] 同一套。
  * @param mistAlpha 雾的浓度，不传按形态取默认；小圆钮的默认比面板淡一档，免得盖掉图标。
  * @param wash 整块玻璃的着色（忙碌态的淡红底这类），默认不着色。
  */
@@ -392,7 +429,7 @@ fun FathomGlassIconButton(
     @Suppress("UNUSED_PARAMETER") backdrop: FathomBackdrop? = LocalFathomBackdrop.current,
     edge: Dp = 44.dp,
     tint: Color = FathomColors.Accent,
-    mist: FathomGlassMist = FathomGlassMist.Auto,
+    mist: FathomGlassMist? = null,
     mistAlpha: Float? = null,
     wash: Color = Color.Transparent,
     enabled: Boolean = true,
@@ -406,9 +443,13 @@ fun FathomGlassIconButton(
 
     val blurAllowed = remember(context) { FathomGlass.canBlur(context) }
     val sidePx = with(density) { edge.roundToPx() }
-    val mistColor = FathomGlass.mistColor(mist)
+    // 雾跟外层玻璃同一套（面板里的圆钮不再自成一档）
+    val surfaceMist = mist ?: LocalFathomGlassMist.current ?: FathomGlassMist.Auto
+    val mistColor = FathomGlass.mistColor(surfaceMist)
     // 小圆钮按面板的 8 成给雾，盖太满就看不见图标了；不支持模糊时同样不叠
-    val mistStrength = if (blurAllowed) mistAlpha ?: (FathomGlass.defaultMistAlpha(mist) * 0.8f) else 0f
+    val mistStrength = if (blurAllowed) {
+        mistAlpha ?: (FathomGlass.defaultMistAlpha(surfaceMist) * 0.8f)
+    } else 0f
 
     Box(
         modifier
@@ -436,7 +477,7 @@ fun FathomGlassIconButton(
             Box(Modifier.matchParentSize().background(wash))
         }
         // 边光：玻璃断面的反光，上亮、中暗、下微亮（上下各一个光峰，和参考同一套布光）
-        val rim = FathomGlass.edgeColor(mist)
+        val rim = FathomGlass.edgeColor(surfaceMist)
         Box(
             Modifier
                 .matchParentSize()

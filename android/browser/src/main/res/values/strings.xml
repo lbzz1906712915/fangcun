@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 桌面图标长按菜单：扫一扫 -->
+    <string name="shortcut_scan_short">扫一扫</string>
+    <string name="shortcut_scan_long">扫一扫二维码</string>
+</resources>

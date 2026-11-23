@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -131,14 +130,14 @@ fun FathomBottomDrawer(
                 // 雾面跟主题走：浅色白雾、深色黑雾（与组件库 FathomGlassMist.Auto 同一口径）
                 mist = FathomGlassMist.Auto,
                 mistAlpha = FathomGlass.panelMistAlpha(),
+                // 背板：里层的卡片、幽灵按钮自动切玻璃，雾沿用面板这一档
+                panel = true,
                 fallback = FathomColors.Panel,
             ) {
-                CompositionLocalProvider(LocalFathomGlassPanel provides true) {
-                    Column(Modifier.fillMaxSize()) {
-                        Box(Modifier.weight(1f).fillMaxWidth()) { content() }
-                        // 面板贴到屏幕底边：内容让开手势条，玻璃底色仍然铺满
-                        Spacer(Modifier.fillMaxWidth().navigationBarsPadding())
-                    }
+                Column(Modifier.fillMaxSize()) {
+                    Box(Modifier.weight(1f).fillMaxWidth()) { content() }
+                    // 面板贴到屏幕底边：内容让开手势条，玻璃底色仍然铺满
+                    Spacer(Modifier.fillMaxWidth().navigationBarsPadding())
                 }
             }
         }

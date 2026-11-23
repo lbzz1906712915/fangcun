@@ -17,6 +17,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
@@ -45,6 +49,7 @@ fun BrowserSettingsPage(
 ) {
     val theme = BrowserTheme.themeMode
     val scale = BrowserTheme.fontScale
+    val engine = BrowserTheme.searchEngine
     val context = LocalContext.current
 
     fun pick(value: ThemeMode) {
@@ -73,6 +78,8 @@ fun BrowserSettingsPage(
         ) {
             Spacer(Modifier.height(FathomSpace.md))
             FathomCard {
+                SearchEngineRow(selected = engine, onSelect = { BrowserTheme.updateSearchEngine(it) })
+                RowDivider()
                 ThemeRow(selected = theme, onSelect = ::pick)
                 RowDivider()
                 // 四档刻度与方寸、组件库同源：小 / 标准 / 大 / 特大
@@ -148,6 +155,63 @@ private fun ThemeRow(selected: ThemeMode, onSelect: (ThemeMode) -> Unit) {
                         .padding(vertical = FathomSpace.sm),
                 )
             }
+        }
+    }
+}
+
+/**
+ * 搜索引擎：三等宽、自动换行（现在六家正好两行）。
+ *
+ * 2026-11-23 用户定：要能选 Google 和必应，但不加百度。实测国内网络下必应 / 搜狗 / 360 /
+ * 头条 / 夸克都能直连出结果，Google 不通但保留成可选项（有梯子的人要用），选中时补一句提示。
+ * 与主题不同，这一项只落盘不重建 Activity，选完下一次搜索就生效。
+ */
+@Composable
+private fun SearchEngineRow(selected: SearchEngine, onSelect: (SearchEngine) -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md),
+    ) {
+        Text(
+            "搜索引擎",
+            style = MaterialTheme.typography.bodyMedium,
+            color = FathomColors.White,
+        )
+        Spacer(Modifier.height(FathomSpace.sm))
+        SearchEngine.entries.chunked(3).forEachIndexed { index, chunk ->
+            if (index > 0) Spacer(Modifier.height(FathomSpace.sm))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm),
+            ) {
+                chunk.forEach { engine ->
+                    val active = engine == selected
+                    Text(
+                        text = engine.label,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (active) FathomColors.AccentHi else FathomColors.FgSoft,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(FathomRadius.row))
+                            .background(if (active) FathomColors.AccentSoft else FathomColors.CardInner)
+                            .clickable { onSelect(engine) }
+                            .padding(vertical = FathomSpace.sm),
+                    )
+                }
+                // 末行没排满时补空位，格子宽度与上面几行对齐
+                repeat(3 - chunk.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+        selected.note?.let {
+            Spacer(Modifier.height(FathomSpace.sm))
+            Text(
+                it,
+                style = MaterialTheme.typography.labelSmall,
+                color = FathomColors.Muted,
+            )
         }
     }
 }

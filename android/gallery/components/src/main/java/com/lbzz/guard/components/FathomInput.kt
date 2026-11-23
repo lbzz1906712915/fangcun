@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
@@ -61,6 +62,7 @@ fun FathomInput(
     maxLines: Int = INPUT_MAX_LINES,
     fade: Boolean = true,
     glass: Boolean = true,
+    fill: Color? = null,
     onImeSend: (() -> Unit)? = null,
 ) {
     val scroll = rememberScrollState()
@@ -86,8 +88,8 @@ fun FathomInput(
                     moreAbove = scroll.value > slackPx,
                     moreBelow = scroll.value < scroll.maxValue - slackPx,
                     enabled = fade,
-                    // 渐隐要压在输入框自己的底上：玻璃面取主题那层薄纱，实底面取卡面色
-                    color = if (glass) FathomColors.GlassFallback else FathomColors.Card,
+                    // 渐隐要压在输入框自己的底上：玻璃面取主题那层薄纱，实底面取调用点给的底色
+                    color = if (glass) FathomColors.GlassFallback else (fill ?: FathomColors.Card),
                     // 渐隐带必须越过 12dp 内边距压到第一行字上：只铺在内边距里就是卡面叠卡面，
                     // 画的等于没有，用户看到的就是「看不出溢出」
                     fadeHeight = FathomSpace.xl,
@@ -130,12 +132,13 @@ fun FathomInput(
             body()
         }
     } else {
-        // 不要玻璃的调用点：与卡面同色的实底，不加边光也不加雾，只是一颗圆角框
+        // 不要玻璃的调用点：默认铺与卡面同色的实底，不给底色就只是一颗圆角框；
+        // 给了 [fill] 就按调用点自己的透明度来（聆的搜索框要透出封面，铺一层淡白）
         Box(
             modifier
                 .fathomResize()
                 .clip(shape)
-                .background(FathomColors.Card, shape),
+                .background(fill ?: FathomColors.Card, shape),
         ) {
             body()
         }
