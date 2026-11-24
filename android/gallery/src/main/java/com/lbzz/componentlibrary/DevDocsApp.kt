@@ -5,14 +5,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -29,6 +27,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.lbzz.componentlibrary.docs.ApiDocsScreen
 import com.lbzz.componentlibrary.docs.ApiTarget
+import com.lbzz.componentlibrary.docs.DevelopScreen
+import com.lbzz.componentlibrary.docs.OcrScreen
 import com.lbzz.componentlibrary.docs.DocsAddressScreen
 import com.lbzz.componentlibrary.docs.DocsApi
 import com.lbzz.componentlibrary.docs.DocsChrome
@@ -59,9 +59,18 @@ import com.lbzz.guard.components.FathomSpace
 import org.json.JSONArray
 
 /** 侧边栏里的一份 md 文档（来自 `/api/v1/documents`，组件库那一份已排除）。 */
-private data class DocEntry(val id: String, val title: String)
+internal data class DocEntry(
+    val id: String,
+    val title: String,
+    /** 服务端分组：根目录的文档是「开发」，子目录名就是分组；旧服务端没这个字段时按开发算。 */
+    val group: String = GROUP_DEV,
+    val updated: String = "",
+)
 
-/** 板块：搜索（首页）/ 某份文档 / 组件库 / 接口 / 字体。 */
+/** 文档分组口径（与 `guard/documents.py` 一致）。 */
+internal const val GROUP_DEV = "开发"
+
+/** 板块：搜索（首页）/ 某份文档 / 组件库 / 接口 / 字体 / 开发功能 / OCR。 */
 private sealed interface DevSection {
     data object Home : DevSection
     data class Doc(
@@ -71,6 +80,10 @@ private sealed interface DevSection {
         val sectionOnly: Boolean,
     ) : DevSection
     data object Library : DevSection
+    /** 「开发功能」：组件库、功能模块、字体与文档的入口页（子目录都在这页里）。 */
+    data object Develop : DevSection
+    /** 「OCR」：先占位，内容留空。 */
+    data object Ocr : DevSection
     /** 「记忆」板块：只读列表（按类型分组），点一条进整篇。 */
     data object Memory : DevSection
     /** 一篇记忆的整篇；从搜索结果进来时 anchor 是命中的段标题。 */
@@ -92,6 +105,10 @@ private sealed interface DevSection {
 private const val PICK_LIBRARY = "library"
 
 private const val PICK_API = "api"
+/** 「开发功能」入口页：组件库 / 功能模块 / 字体 / 文档都收进这一页（2026-11-24 用户定）。 */
+private const val PICK_DEV = "dev"
+/** 「OCR」模块：先占位，内容留空。 */
+private const val PICK_OCR = "ocr"
 /** 「记忆」板块的列表页（只读浏览，与工具面的 /v1/memory 同一实现）。 */
 private const val PICK_MEMORY = "memory"
 /** 「梦境」列表页：记忆的二级页，从记忆页头进去，侧边栏不占一格。 */
@@ -101,15 +118,16 @@ private const val PICK_FONT = "font"
 /** 搜索命中段那一页（不是侧边栏项：只有从搜索结果点进来才会到）。 */
 private const val PICK_SNIPPET = "snippet"
 
-/** 清单还没取回来时先用这一份兜底，保证侧边栏第一项始终有内容。 */
-private val FallbackDoc = DocEntry("开发规范", "开发规范")
-
 /**
- * AI资产 App 的根页面：**首页只有搜索框**（侧边栏第一项也叫「搜索」），全局搜文档按段命中；
- * 侧边栏直达单份文档、组件库、接口与字体，最下方脚栏是设置图标（地址 / 主题 / 字号）。
+ * AI资产 App 的根页面：**首页只有搜索框**（侧边栏第一项也叫「搜索」），全局搜全部内容按段命中。
  *
- * 搜索结果点一条只打开命中的那一段（顶栏「全文」再摊开整份），侧边栏进来是整份文档；
- * 板块与命中段存在 `rememberSaveable` 里，转屏不丢。
+ * 侧边栏只列模块（2026-11-24 用户定）：搜索 / 开发功能 / OCR / 记忆。
+ * 开发相关的一切（组件库、功能模块、字体、文档与子目录）都收进「开发功能」；
+ * OCR 先占位。最下方脚栏是设置图标（地址 / 主题 / 字号）。
+ *
+ * 搜索结果点一条只打开命中的那一段（顶栏「全文」再摊开整份），从模块页进来是整份；
+ * 板块与命中段存在 `rememberSaveable` 里，转屏不丢。`origin` 记着是从哪个模块点进来的，
+ * 返回先回模块、再回首页。
  * 接口地址从端上偏好读（没设置时跟着自动选中的那一档），正文里的 `{{base}}` 由各页渲染时替换，
  * 所以换域名只改设置、不重装。
  */
@@ -119,6 +137,9 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
 
     var docs by remember { mutableStateOf<List<DocEntry>?>(null) }
     var picked by rememberSaveable { mutableStateOf("") }
+    // 从模块页点进子页时记下父入口（开发功能）：返回先回模块，不一步跳首页。
+    // 从搜索或侧边栏直接进来时为空，返回照旧回首页。
+    var origin by rememberSaveable { mutableStateOf("") }
     // 首页搜索的词与命中放在根页面持有：进文档再返回，列表原样还在（清空只由输入框驱动）
     val search = rememberSaveable(saver = DocSearchState.saver()) { DocSearchState() }
     // 命中的那一段：记忆/技能/接口/工具/文档都进这一页，只渲染这一段
@@ -160,7 +181,14 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
                         // 只跳过空 id：服务端列出来的每一份都必须出现在侧边栏，
                         // 要换入口就在下面给 picked 换目标页，不许在这里 continue 掉
                         if (id.isEmpty()) continue
-                        add(DocEntry(id, item.optString("title").trim().ifEmpty { id }))
+                        add(
+                            DocEntry(
+                                id = id,
+                                title = item.optString("title").trim().ifEmpty { id },
+                                group = item.optString("group").trim().ifEmpty { GROUP_DEV },
+                                updated = item.optString("updatedAt").trim(),
+                            ),
+                        )
                     }
                 }
                 docs = list
@@ -170,18 +198,21 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
             }
     }
 
-    val entries = docs?.takeIf { it.isNotEmpty() } ?: listOf(FallbackDoc)
+    val entries = docs.orEmpty()
+    // 文档一律进「开发功能」：根目录的归「通用」，各子目录名就是分组（不再有独立模块）
     val pickedComponent = componentName?.let { FathomCatalog.entry(it) }
     // 子页面：从列表点进去看的那一层，不再挂侧边栏（2026-11-22 用户定）——
     // 组件详情（组件库清单点进来、或搜索命中组件）、记忆整篇、梦境列表与整篇、搜索命中段、
     // 设置与接口地址。判断口径就是「这页是点进去的一层」：返回与把手不同时出现。
     // 文档/记忆从侧边栏进来是整份（顶层，保留把手），从搜索进来只看命中段（子页，不挂）。
-    // 顶层菜单页（搜索、各份文档、组件库清单、功能模块、记忆列表、字体）照旧保留把手。
+    // 顶层菜单页（搜索、开发功能、OCR、记忆列表、组件库清单、功能模块）照旧保留把手；
+    // 从模块页点进去的文档也算点进去的一层，返回先回模块（origin 非空）。
     // 设置两页虽然是盖上去的页面层，但手机浮层抽屉是内容之上的兄弟层，不一起收掉，
     // 把手就浮在返回键旁边。
     val subPage = pickedComponent != null || (picked == PICK_LIBRARY && libraryDetail) ||
         memoryFile.isNotBlank() || dreamDate.isNotBlank() ||
         picked == PICK_DREAMS || picked == PICK_SNIPPET || sectionOnly ||
+        (origin.isNotEmpty() && picked.isNotEmpty() && picked != PICK_MEMORY) ||
         settingsOpen || addressOpen
     val apiTarget = if (apiModule.isNotBlank() && apiMethod.isNotBlank() && apiPath.isNotBlank()) {
         ApiTarget(apiModule, apiMethod, apiPath)
@@ -196,6 +227,8 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
         DevSection.DreamDoc(dreamDate)
     } else when (picked) {
         "" -> DevSection.Home
+        PICK_DEV -> DevSection.Develop
+        PICK_OCR -> DevSection.Ocr
         PICK_LIBRARY -> DevSection.Library
         PICK_API -> DevSection.Api(apiTarget)
         PICK_MEMORY -> DevSection.Memory
@@ -208,12 +241,19 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
         }
     }
 
+    // 子页返回：从开发功能点进来的先回开发功能，其余回首页。
     // 文档页/组件页按返回退到首页（列表与输入框都还在），不用先开侧边栏再点「搜索」
     BackHandler(
         enabled = (picked.isNotEmpty() || componentName != null) && !drawer && !settingsOpen && !addressOpen,
     ) {
-        picked = ""
         componentName = null
+        anchor = null
+        sectionOnly = false
+        memoryFile = ""
+        memoryName = ""
+        dreamDate = ""
+        picked = origin
+        origin = ""
     }
     // 记忆详情先退回记忆列表，再按一次才回首页（分层返回，不一步跳出去）
     BackHandler(
@@ -254,13 +294,19 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
         // 面板内容与脚栏抽一份：平板常驻栏与手机浮层共用，不写两遍
         val drawerContent: @Composable () -> Unit = {
             DevDrawerContent(
-                entries = entries,
-                picked = picked,
+                homeSelected = picked == "" && componentName == null,
+                devSelected = picked == PICK_DEV || picked == PICK_LIBRARY || picked == PICK_API ||
+                    picked == PICK_FONT || componentName != null ||
+                    (origin == PICK_DEV && picked.isNotEmpty()),
+                memorySelected = picked == PICK_MEMORY || picked == PICK_DREAMS || memoryFile.isNotBlank(),
+                ocrSelected = picked == PICK_OCR,
                 onPick = { key ->
                     anchor = null
                     sectionOnly = false
                     componentName = null
                     libraryDetail = false
+                    // 从侧边栏进任何一页都算顶层：子页返回回首页，不记上一层的模块
+                    origin = ""
                     // 侧边栏进「接口」看总览；搜索定位要的下次点命中再带上
                     apiModule = ""
                     apiMethod = ""
@@ -312,6 +358,8 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
                         // 命中组件直接进组件页（真样品 + 参数 + 用法）
                         val entry = hit.component
                         val api = hit.apiTarget
+                        // 搜索是全局入口，进去后返回回首页，不记模块来源
+                        origin = ""
                         when {
                             entry != null -> componentName = entry.name
                             // 接口命中进菜单里那一页接口文档，定位到这条接口（同一份正文，不截断）
@@ -354,6 +402,35 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
                     onOpenFull = { sectionOnly = false },
                     onMenu = { drawer = true },
                 )
+
+                DevSection.Develop -> DevelopScreen(
+                    docs = entries,
+                    loaded = docs != null,
+                    onMenu = { drawer = true },
+                    onOpenLibrary = {
+                        origin = PICK_DEV
+                        picked = PICK_LIBRARY
+                    },
+                    onOpenApi = {
+                        origin = PICK_DEV
+                        apiModule = ""
+                        apiMethod = ""
+                        apiPath = ""
+                        picked = PICK_API
+                    },
+                    onOpenFont = {
+                        origin = PICK_DEV
+                        picked = PICK_FONT
+                    },
+                    onOpenDoc = { entry ->
+                        anchor = null
+                        sectionOnly = false
+                        origin = PICK_DEV
+                        picked = entry.id
+                    },
+                )
+
+                DevSection.Ocr -> OcrScreen(onMenu = { drawer = true })
 
                 DevSection.Library -> ComponentLibraryApp(
                     onMenu = { drawer = true },
@@ -478,15 +555,21 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
     }
 }
 
-/** 侧边栏内容：搜索（首页）+ 服务端列出的全部文档 + 组件库 + 接口 + 字体（不画标题）。 */
+/**
+ * 侧边栏内容：只列模块，不逐份列文档（2026-11-24 用户定）。
+ *
+ * 顺序：搜索 / 开发功能 / OCR / 记忆。开发相关的一切（组件库、接口、字体、文档）
+ * 都收进「开发功能」的子目录；OCR 先占位。
+ */
 @Composable
 private fun DevDrawerContent(
-    entries: List<DocEntry>,
-    picked: String,
+    homeSelected: Boolean,
+    devSelected: Boolean,
+    memorySelected: Boolean,
+    ocrSelected: Boolean,
     onPick: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val activeDoc = entries.firstOrNull { it.id == picked }?.id
     LazyColumn(
         modifier.fillMaxSize(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(
@@ -498,45 +581,29 @@ private fun DevDrawerContent(
         item {
             FathomDrawerItem(
                 text = "搜索",
-                selected = picked == "",
+                selected = homeSelected,
                 onClick = { onPick("") },
             )
         }
-        items(entries, key = { it.id }) { entry ->
+        item {
             FathomDrawerItem(
-                text = entry.title,
-                selected = picked != PICK_LIBRARY && picked != PICK_API && picked != PICK_MEMORY &&
-                    picked != PICK_DREAMS &&
-                    picked != PICK_FONT && entry.id == activeDoc,
-                onClick = { onPick(entry.id) },
+                text = "开发功能",
+                selected = devSelected,
+                onClick = { onPick(PICK_DEV) },
             )
         }
         item {
             FathomDrawerItem(
-                text = "组件库",
-                selected = picked == PICK_LIBRARY,
-                onClick = { onPick(PICK_LIBRARY) },
-            )
-        }
-        item {
-            FathomDrawerItem(
-                text = "功能模块",
-                selected = picked == PICK_API,
-                onClick = { onPick(PICK_API) },
+                text = "OCR",
+                selected = ocrSelected,
+                onClick = { onPick(PICK_OCR) },
             )
         }
         item {
             FathomDrawerItem(
                 text = "记忆",
-                selected = picked == PICK_MEMORY || picked == PICK_DREAMS,
+                selected = memorySelected,
                 onClick = { onPick(PICK_MEMORY) },
-            )
-        }
-        item {
-            FathomDrawerItem(
-                text = "字体",
-                selected = picked == PICK_FONT,
-                onClick = { onPick(PICK_FONT) },
             )
         }
     }

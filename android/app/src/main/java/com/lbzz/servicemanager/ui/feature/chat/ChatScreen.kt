@@ -30,6 +30,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -1810,6 +1811,21 @@ fun ChatScreen(
                 Spacer(Modifier.width(FathomSpace.md))
                 ChatSendButton(busy = chat.busy, onSend = { send() }, onStop = { abortTurn() })
             }
+        }
+
+        // 工具区展开时，页面其它地方先接一次点击：点哪儿都把这列圆钮收起来（2026-11-24 用户定）。
+        // 只收点击、不着色；排在浮层前面，浮层自己的按钮不受影响。
+        // 点加号时这一层先吃掉那次点击、直接收起——结果与再点一次加号相同。
+        if (toolsOpen) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { toolsOpen = false },
+                    ),
+            )
         }
 
         // 输入框左侧工具区的浮层：底边钉在加号上方，输入框此刻多高都不改变它的位置

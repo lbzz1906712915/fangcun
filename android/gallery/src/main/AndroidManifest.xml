@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- 文档正文与接口清单由守护在局域网/隧道上只读提供，明文 HTTP -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- OCR 入口拍文档 -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <application
         android:theme="@style/GalleryTheme"
         android:allowBackup="false"

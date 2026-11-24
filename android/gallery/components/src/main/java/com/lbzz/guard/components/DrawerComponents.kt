@@ -297,23 +297,24 @@ fun FathomDrawer(
                         }
                     }
                 }
-            // 面板外侧的过渡：从面板外沿起，往屏幕另一头越走越深，边缘那一侧浓度为 0，
+            // 面板外侧的过渡：从面板自己那条外沿起，往屏幕另一头越走越深，边缘那一侧浓度为 0，
             // 于是"面板压住正文"这条边本身就是渐变的起点，看不出接缝，也不需要一条窄窄的影子
             // （2026-11-22 用户定：左侧侧边栏边缘向屏幕最右侧过渡，越到右侧越深）。
+            // 起点是面板右沿，不是把手右沿（2026-11-24 用户定）：把手是浮在正文上的小件，
+            // 影子从它右边才开始就会在面板与影子之间空出一截 40dp 的亮带。
             //
             // 位置固定不动，宽度也不跟着面板走：整片就是"面板外沿 → 屏幕另一端"这一条，
             // 开合只改浓度——展开渐显、收起渐隐（2026-11-22 用户定：收起不要再从右侧划出）。
             // 之前让左沿随进度退回屏幕右端，收回时像有人把影子往右拽走；跟着面板平移又会让
             // 收起态铺满整屏，两种都试过，用户都不认。
-            val handlePx = with(LocalDensity.current) { FathomDrawerHandleWidth.toPx() }
             Box(
                 Modifier
                     .fillMaxSize()
                     .drawBehind {
                         val open = (1f - abs(shift.value) / abs(closed)).coerceIn(0f, 1f)
                         if (open <= 0.01f) return@drawBehind
-                        // 展开时面板外沿（含把手）的位置；另一端就是屏幕边
-                        val edgeOpen = travel + handlePx
+                        // 展开时面板外沿的位置；另一端就是屏幕边。把手不算在内。
+                        val edgeOpen = travel
                         val far = if (fromStart) size.width else 0f
                         val start = if (fromStart) edgeOpen else size.width - edgeOpen
                         val width = abs(far - start)
