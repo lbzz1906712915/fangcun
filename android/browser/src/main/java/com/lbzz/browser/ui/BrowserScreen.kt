@@ -79,6 +79,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -155,10 +156,13 @@ import com.lbzz.guard.components.LoadingHint
 import com.lbzz.guard.components.R as GuardR
 import com.lbzz.browser.R
 import com.lbzz.browser.data.BrowserHistory
+import com.lbzz.browser.data.DownloadService
+import com.lbzz.browser.data.DownloadTask
 import com.lbzz.browser.data.GuardApi
 import com.lbzz.browser.data.H5App
 import com.lbzz.browser.data.H5Apps
 import com.lbzz.browser.data.HistoryEntry
+import com.lbzz.browser.data.InstallPackages
 import com.lbzz.browser.data.PhoneDownload
 import com.lbzz.browser.data.PhoneDownloads
 import kotlinx.coroutines.CoroutineScope
@@ -280,8 +284,8 @@ fun BrowserScreen(
     var downloadMarked by remember { mutableStateOf<Set<String>>(emptySet()) }
     var downloadBusy by remember { mutableStateOf(false) }
     var downloadDeleting by remember { mutableStateOf(false) }
-    // 正在下的数量：落盘是 IO，折叠框要先有这个数才敢空着也显示
-    var downloadPending by remember { mutableStateOf(0) }
+    // 正在下的任务由下载服务发布：列表与通知栏画同一份进度，下完自动从列表消失
+    val downloadTasks by PhoneDownloads.tasks.collectAsState()
 
     // ---- 历史：只留 48 小时，无痕不记（2026-11-20 用户定）----
     // 和下载栏同一套折叠框：没有历史就整块不出现；长按进多选，可批量删。
@@ -520,14 +524,30 @@ fun BrowserScreen(
         }
     }
 
+    /** 装安装包：没开「安装未知应用」就跳到设置页，开完回来再点一次即可。 */
+    fun installPackage(item: PhoneDownload) {
+        if (!InstallPackages.canInstall(context)) {
+            notice = "请先允许「安装未知应用」，返回后再点一次安装包"
+            InstallPackages.openSettings(context)
+            return
+        }
+        if (!InstallPackages.install(context, item)) {
+            notice = "安装器没打开「${item.name}」：文件可能已被移走"
+        }
+    }
+
     /**
      * 点一条下载：选择态里是切换勾选，平时是交给系统按类型打开。
-     * 打开失败（卸载了能读它的 App、或文件被移走）如实说明，不静默。
+     * 安装包直接拉系统安装器；「安装未知应用」还没开就先带去设置页。
      */
     fun openOrMarkDownload(item: PhoneDownload) {
         if (downloadMarked.isNotEmpty()) {
             downloadMarked = if (item.id in downloadMarked) downloadMarked - item.id
             else downloadMarked + item.id
+            return
+        }
+        if (InstallPackages.isApk(item)) {
+            installPackage(item)
             return
         }
         if (!PhoneDownloads.open(context, item)) {
@@ -642,10 +662,6 @@ fun BrowserScreen(
             }
         }
         session.onNotice = { notice = it }
-        session.onDownloadsChanged = { count ->
-            downloadPending = count
-            scope.launch { phoneDownloads = PhoneDownloads.load(context) }
-        }
         // 历史：普通标签访问一页就落一条，标题晚到再补；无痕标签会话层就不回这里
         session.onVisit = { url, title ->
             scope.launch {
@@ -695,6 +711,14 @@ fun BrowserScreen(
         loadApps()
         phoneDownloads = PhoneDownloads.load(context)
         historyItems = BrowserHistory.load(context)
+    }
+
+    // 下载服务下完/失败都发一条：提示条如实说，台账随即重读
+    LaunchedEffect(Unit) {
+        PhoneDownloads.events.collect { text ->
+            notice = text
+            phoneDownloads = PhoneDownloads.load(context)
+        }
     }
 
     // 书签图标：先把磁盘缓存整批铺上（重启后不必等网络），剩下的站点再各抓一次。
@@ -976,10 +1000,10 @@ fun BrowserScreen(
                                     appsUpdatable = appsUpdatable,
                                     appsError = appsError,
                                     downloads = phoneDownloads,
+                                    downloadTasks = downloadTasks,
                                     downloadsOpen = downloadsOpen,
                                     downloadsMarked = downloadMarked,
                                     downloadsBusy = downloadBusy,
-                                    downloadingCount = downloadPending,
                                     onToggleDownloads = { downloadsOpen = !downloadsOpen },
                                     onOpenDownload = { openOrMarkDownload(it) },
                                     onMarkDownload = { markDownload(it) },
@@ -1595,10 +1619,10 @@ private fun BookmarkList(
     marksOpen: Boolean,
     onToggleMarks: () -> Unit,
     downloads: List<PhoneDownload>,
+    downloadTasks: List<DownloadTask>,
     downloadsOpen: Boolean,
     downloadsMarked: Set<String>,
     downloadsBusy: Boolean,
-    downloadingCount: Int,
     onToggleDownloads: () -> Unit,
     onOpenDownload: (PhoneDownload) -> Unit,
     onMarkDownload: (PhoneDownload) -> Unit,
@@ -1687,14 +1711,14 @@ private fun BookmarkList(
                 }
             }
             // 下载栏：没有任何下载（也没在下的）就整栏不出现——空折叠框只会占地方
-            if (downloads.isNotEmpty() || downloadingCount > 0) {
+            if (downloads.isNotEmpty() || downloadTasks.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     FoldHeader(
                         title = "下载",
                         open = downloadsOpen,
                         count = downloads.size,
                         onToggle = onToggleDownloads,
-                        status = if (downloadingCount > 0) "下载中 $downloadingCount" else null,
+                        status = if (downloadTasks.isNotEmpty()) "下载中 ${downloadTasks.size}" else null,
                     )
                 }
                 if (downloadsOpen) {
@@ -1711,10 +1735,13 @@ private fun BookmarkList(
                             )
                         }
                     }
-                    if (downloadingCount > 0 && downloads.isEmpty()) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            DownloadHint("正在保存到手机「下载」目录…")
-                        }
+                    // 正在下的排在最上面，进度条与通知栏同步；下完自动换成已下完的行
+                    items(
+                        items = downloadTasks,
+                        key = { "dl-task-" + it.id },
+                        span = { GridItemSpan(maxLineSpan) },
+                    ) { task ->
+                        DownloadProgressRow(task)
                     }
                     items(
                         items = downloads,
@@ -2382,17 +2409,11 @@ private class BrowserSession(
     /** 最后一个标签被关掉：界面该回书签首页了。 */
     var onEmpty: () -> Unit = {}
 
-    /** 下载落盘完成/删掉了/在下载中：界面层据此重读台账（网页态下也在跑，不必等人回首页）。 */
-    var onDownloadsChanged: (Int) -> Unit = {}
-
     /** 访问了一个普通标签的页面：界面层据此写一条历史（无痕标签不会走到这里）。 */
     var onVisit: (String, String) -> Unit = { _, _ -> }
 
     /** 页面标题晚到：把历史里那条的标题补上。 */
     var onRetitle: (String, String) -> Unit = { _, _ -> }
-
-    /** 当前有几条下载还在落盘：首页「下载」栏据此在还没有条目时也显示「下载中」。 */
-    private var downloading = 0
 
     /** 应用页（`window.GuardNative`）要相机：由界面层先确认权限，再来 [bindCamera]。 */
     var onCameraRequest: (Boolean) -> Unit = {}
@@ -3163,7 +3184,8 @@ private class BrowserSession(
             }
             false
         }
-        // 下载直接落这台手机的「下载」目录（MediaStore.Downloads，免存储权限），主页折叠框按台账列
+        // 下载直接落这台手机的「下载」目录（MediaStore.Downloads，免存储权限）。
+        // 交给下载前台服务跑：通知栏有进度条，切后台也不断；列表进度由 PhoneDownloads.tasks 同步。
         w.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
             if (url.startsWith("blob:") || url.startsWith("data:")) {
                 onNotice("这类链接（blob/data）存不了本地文件")
@@ -3174,28 +3196,15 @@ private class BrowserSession(
             }
             // 站点登录态要把 cookie 一起带过去，否则多半下到一张登录页
             val cookie = runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
-            downloading += 1
-            onDownloadsChanged(downloading)
-            onNotice("正在下载…")
-            scope.launch {
-                val result = runCatching {
-                    PhoneDownloads.download(
-                        context = context,
-                        url = url,
-                        userAgent = userAgent,
-                        contentDisposition = contentDisposition,
-                        mimeType = mimeType,
-                        cookie = cookie,
-                    )
-                }
-                downloading = (downloading - 1).coerceAtLeast(0)
-                result.onSuccess { item ->
-                    onNotice("已存到手机「下载」：${item.name}")
-                }.onFailure { e ->
-                    onNotice("下载失败：${e.message ?: "网络错误"}")
-                }
-                onDownloadsChanged(downloading)
-            }
+            onNotice("开始下载…")
+            DownloadService.start(
+                context = context,
+                url = url,
+                userAgent = userAgent,
+                contentDisposition = contentDisposition,
+                mimeType = mimeType,
+                cookie = cookie,
+            )
         }
     }
 

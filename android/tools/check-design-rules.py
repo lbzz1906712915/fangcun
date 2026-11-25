@@ -11,6 +11,11 @@
    gallery 目录除外（那是组件库自己的展示页，不供页面引用）；
 5. AI资产 App 的侧边栏清单不许按 id 过滤文档：服务端列出的每一份都得有入口，
    要换目标页就改 `picked` 的决议，不许 `continue` 掉（幽灵文档就是这么来的）。
+6. 玻璃面板的雾必须跟主题走（2026-11-25 用户定，组件库标准规范）：页面里不许出现
+   `FathomGlassMist.Black` / `FathomGlassMist.White`——一律用 Auto（也就是不传 `mist`），
+   深色档黑雾、浅色档白雾由组件库自己按主题落。
+7. 主题色不许被顶层 `val` 冻结：`val x = FathomColors.y` 取的是初始化那一刻的档位，
+   切主题不换色（Markdown 粗体深色下看不清就是这个坑）。要么 `get() =`，要么使用处现取。
 
 为什么是这四条：AI 写界面最容易失控的三处就是自造颜色、自造字号、绕过共享组件；
 登记表强制"先入库再使用"，让组件库成为约束而不是装饰。
@@ -32,6 +37,7 @@ DESIGN_SYSTEM_FILES = {
 
 COLOR = re.compile(r'Color\(0x[0-9A-Fa-f]{6,8}\)')
 FONT_SIZE = re.compile(r'\b\d+(?:\.\d+)?\.sp\b')
+MIST_LOCK = re.compile(r'FathomGlassMist\.(?:Black|White)\b')
 errors = []
 
 
@@ -56,6 +62,20 @@ def check_app():
                     errors.append(f'{rel(path)}:{no} Compose 区引用原生控件，原生 View 留在旧层')
 
 
+def check_glass_mist():
+    """玻璃雾面必须跟主题：页面里写死黑雾/白雾一律拦（组件库内部实现除外）。"""
+    for base, label in ((APP_SRC, '方寸'), (GALLERY_SRC, 'AI资产')):
+        for path in sorted(base.rglob('*.kt')):
+            if base is APP_SRC and '/ui/' not in rel(path):
+                continue
+            for no, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
+                code = line.split('//')[0]
+                if MIST_LOCK.search(code):
+                    errors.append(
+                        f'{rel(path)}:{no} 玻璃雾面写死（{label}）：一律用 Auto 跟主题，'
+                        f'浅色白雾、深色黑雾，不要传 FathomGlassMist.Black / White')
+
+
 def check_gallery():
     """组件库 App 也是界面代码：裸颜色、裸字号照样不许写。"""
     for path in sorted(GALLERY_SRC.rglob('*.kt')):
@@ -66,6 +86,23 @@ def check_gallery():
                 errors.append(f'{rel(path)}:{no} 裸写颜色，改成 FathomColors.xxx')
             if FONT_SIZE.search(code):
                 errors.append(f'{rel(path)}:{no} 裸写字号，改成 FathomText.xxx 或 MaterialTheme.typography')
+
+
+CACHED_COLOR = re.compile(r'^(?:private |internal |public )?val\s+\w+[^=]*=.*FathomColors\.')
+
+
+def check_color_capture():
+    """主题色不许被顶层 val 冻结（2026-11-25 用户报「深色下粗体模型名看不清」）：
+    `FathomColors` 是 getter，切主题自动换色；一旦被 `val xxx = FathomColors.yyy` 存下来，
+    取的就是初始化那一刻的档位，深色界面上留在浅色的近黑字就是这么来的。
+    单例/顶层 val 一律改成 `get() =`，或者干脆在使用处现取。"""
+    for path in sorted(COMP.rglob('*.kt')):
+        if 'build' in path.parts:
+            continue
+        for no, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
+            if CACHED_COLOR.search(line) and 'get()' not in line:
+                errors.append(
+                    f'{rel(path)}:{no} 顶层 val 缓存了主题色，切主题不会变；改成 getter 或使用处现取')
 
 
 def check_catalog():
@@ -114,8 +151,10 @@ def check_doc_list():
 
 def main():
     check_app()
+    check_glass_mist()
     check_gallery()
     check_catalog()
+    check_color_capture()
     check_doc_list()
     if errors:
         print('设计闸门未通过：', file=sys.stderr)
@@ -123,7 +162,7 @@ def main():
             print(f'  - {item}', file=sys.stderr)
         print('规则见 gallery/components/README.md 与 tools/check-design-rules.py 顶部说明。', file=sys.stderr)
         return 1
-    print('设计闸门通过：颜色/字号/Compose 区/组件登记/文档清单五项全过')
+    print('设计闸门通过：颜色/字号/玻璃雾面/Compose 区/组件登记/文档清单/主题色冻结七项全过')
     return 0
 
 

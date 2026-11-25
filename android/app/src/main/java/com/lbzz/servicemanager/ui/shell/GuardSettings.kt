@@ -153,7 +153,7 @@ object GuardSettings {
         reopenSettings = true
     }
 
-    /** 只读一次：外壳起来时据此把 pager 放回工具页并压上设置页。 */
+    /** 只读一次：外壳起来时据此直接压上设置页。 */
     fun consumeReopenSettings(): Boolean {
         val value = reopenSettings
         reopenSettings = false

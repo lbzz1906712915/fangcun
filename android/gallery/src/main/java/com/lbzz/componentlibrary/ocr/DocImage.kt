@@ -71,23 +71,7 @@ internal object DocImage {
     private const val ASPECT_MIN = 0.3f
     private const val ASPECT_MAX = 3.2f
 
-    /**
-     * 出图的「墨底」不再用固定值，而是按块取局部分位：纸面固定被推到纯白，墨压到黑。
-     *
-     * 固定墨底（以前是 210×0.17≈36）假定整页的墨一样黑，可手机拍纸时页面顶端往往被拍淡
-     * （实测同一行字上方最暗 10% 是 150~167，下方只有 74~104），固定墨底就修不回来，
-     * 于是用户看到「上方的字体明显更淡」，下半页反而正常。
-     * 按 48px 块取 8% 分位当块底，再在块间双线性，被拍淡的那一段笔画就跟着被压到黑。
-     */
-    private const val INK_FLOOR_BLOCK = 48
-    private const val INK_FLOOR_PCT = 0.08f
-
-    /** 块底的下限（别把纸面噪点当墨底，整块压黑）与上限（稀疏块里别把淡笔画摊没）。 */
-    private const val INK_FLOOR_MIN = 26
-    private const val INK_FLOOR_MAX = 120
-
-    /**
-     * 纸面上缘翘起的拉直参数。
+    /** 纸面上缘翘起的拉直参数。
      *
      * 单应只能把直线映成直线：纸面本身翘起来时（实测同一张纸，正文印刷横线是 -0.04°，
      * 顶端标题却是 -1.85°，把两个方向的行线映回原照片也不平行），单应无论取哪四个角都修不平。
@@ -275,8 +259,173 @@ internal object DocImage {
     private fun sauvolaRadius(width: Int, height: Int): Int =
         (min(width, height) / 48).coerceIn(12, 48)
 
+    /**
+     * 纸纹层的「本地纸面」半径：比笔画和底纹都大得多，只跟踪光照和印刷的宽渐变。
+     *
+     * 卡片上有一层印刷的灰色渐变（这幅样张实测从 x=1200 往右整片偏灰），它在细尺度上均匀、
+     * 在大尺度上明显。用大半径均值当分母除一下，渐变就被抹平、细纹路原样留下——
+     * 这就是「灰底滤掉、纸纹留住」的切法。半径取短边的 1/12（1515 的样张上是 126），
+     * 比一条笔画的几十倍还宽，所以笔画不会被当成背景减掉。
+     */
+    private fun coarseRadius(width: Int, height: Int): Int =
+        (min(width, height) / 12).coerceIn(40, 120)
+
     /** Sauvola 的灵敏度：越大越容易判成墨。0.10 在证件上既不丢浅压印的细笔画、也不吃纸面浮雕。 */
     private const val SAUVOLA_K = 0.10f
+
+    /**
+     * 判墨的取样半径（格）：小窗取「这一笔自己有多黑」，大窗取「旁边纸有多白」。
+     *
+     * 这张卡是手机拍的、整页虚焦（竖线 10~90% 过渡中位 6.75px），所以一笔的分界不能用
+     * 全局或局部均值来定：均值会被旁边的字拖低，浅笔画（A1 的「1」）正好落在阈值下面，
+     * 整段断掉；浓笔画又切在虚边外圈，胖一圈并把「A」的白三角、「重」的横缝糊死。
+     * 取「这一笔自己的半高」当边界，深浅两头的笔画才都落在各自真实宽度上。
+     */
+    private const val INK_PEAK_RADIUS = 2
+    private const val INK_PAPER_RADIUS = 7
+
+    /**
+     * 比旁边纸白只暗这么多级以内的，一律算纸纹（纸纤维比纸白暗 20~45 级，真笔画 60 以上）。
+     *
+     * 这是判墨现在唯一的一道闸。以前还叠了「5×5 内最暗点也够黑」和「落在笔半高线以下」两道相对闸，
+     * 实测那就是整页断笔的根源：笔画沿长度方向有明暗，浅处整段凑不出深点、也够不到半高线，
+     * 被当纸纹整段挖掉（「A」左腿、小字竖钩、表格线都断在这里）。
+     * 只留这一道绝对判据后，笔宽由 Sauvola 的边界决定，深浅两头都不再整段丢；
+     * 纸纹仍被它挡住，[INK_BLOB_AREA] 那套结构判据再兜一层。
+     */
+    private const val INK_MIN_DEPTH = 55
+
+    /** 面积不超过这么多像素的孤立块当麻点清掉；真笔画最小的偏旁也远大于它。 */
+    private const val INK_SPECK_AREA = 6
+
+    /**
+     * 小块（面积小于此值）要保住，必须「挨着成块的墨」或者「够黑」。
+     *
+     * 半高线是相对判据，判不了「这一块是纸还是墨」：页边、纸缝、胶印麻点也能比纸暗 60~100 级，
+     * 与浅笔画（「A」左腿下半段只暗 35 级）的量级完全重叠。唯一分得开的是结构——
+     * 真笔画连着字（成片的大块），纸纹和脏点孤零零浮在空白里。
+     * 所以放着不管就是页边一地黑点（用户说的「背景没处理好」），一刀切又会啃掉浅笔画。
+     */
+    private const val INK_BLOB_AREA = 300
+
+    /** 再小再孤立，只要比纸暗这么多级就还是真墨（顿号、字内点、钢印碎片），留着。 */
+    private const val INK_BLOB_DEEP = 110
+
+    /**
+     * 半径（像素）：离成块的墨这么近以内算「挨着字」。
+     *
+     * 实测必须给到 14：虚焦下浅笔画会断成一两段碎块，与字身只隔一两个像素。
+     * 半径小到 3 时，「A」左腿的末段（23px、离字身 2px）被判成孤立脏点删掉，字缺一笔；
+     * 给到 14 就保得住，而页边真正的脏块离最近的墨都有 80px 以上，不受影响。
+     */
+    private const val INK_BLOB_NEAR = 14
+
+    /**
+     * 断口续笔：源图里浅笔画（「A」左腿下半段只比纸暗 35 级）会被判据从中间掐断，
+     * 剩下的末段碎块离字身一步之遥、孤零零浮着，肉眼看着就是缺一笔。
+     * 这类断口没法靠亮度补（与纸纹同量级，见 [INK_MIN_DEPTH]），只能按结构接：
+     * 碎块本身是什么形状、朝哪边、接触点是不是一道细笔画、断口沿途有没有浅墨。
+     */
+    private const val INK_BRIDGE_SMALL = 80
+
+    /** 算作「笔画末段」的最小面积；更小的是麻点，不接（也用作细笔画窗口的像素下限）。 */
+    private const val INK_BRIDGE_MIN = 8
+
+    /** 够这个面积的块算「字身」，可以当续笔的落点；再小的是另一个碎块，不能接。 */
+    private const val INK_BRIDGE_BIG = 150
+
+    /**
+     * 断口最长多少像素。
+     *
+     * 实测「A」的左腿末段离字身 13.4px，给 15 刚好接上；再放宽就会把字与字之间的空隙也连起来。
+     */
+    private const val INK_BRIDGE_REACH = 15
+
+    /** 断口沿途的「这里有浅墨」判据：比纸白暗超过 [INK_BRIDGE_SOFT_GATE] 级、且比本地点暗 [INK_BRIDGE_SOFT_FLOOR] 级。 */
+    private const val INK_BRIDGE_SOFT_GATE = 40
+    private const val INK_BRIDGE_SOFT_FLOOR = 20
+
+    /** 断口沿途必须有这么大比例的像素「确实有浅墨」，纯白断口不接。 */
+    private const val INK_BRIDGE_FILL = 0.6f
+
+    /** 碎块自身主轴与断口方向的 |cos| 下限：碎块必须指向断口，不是斜着蹭在旁边。 */
+    private const val INK_BRIDGE_ALIGN = 0.80f
+
+    /**
+     * 接触点处字身在一个 9×9 窗口里的像素上限（≈ 直径 9.4px 的圆）。
+     *
+     * 续笔只能接在细笔画上；落在字身的厚块或两笔交汇的疙瘩里，画出去就是一根毛刺。
+     * 下限 8（更少说明接触点本身太细、不可信），上限 69。
+     */
+    private const val INK_BRIDGE_THIN_MAX = 69
+
+    /**
+     * 「窄笔画」的行内宽度上限（像素）：不超过补线宽度 3px 的两倍。
+     *
+     * 只用来把落点从拐角挪回笔画中线（见 [refineLanding]）——3px 的笔画、2px 的细线都算窄；
+     * 横梁、表格线、边框那种十几像素以上的连续段一律不算。
+     */
+    private const val INK_BRIDGE_NARROW = 6
+
+    /** 碎块自身的平均暗度下限：比纸暗不到这么多级的是灰尘，不是笔画末段。 */
+    private const val INK_BRIDGE_DEPTH = 40
+
+    /**
+     * 补线宽度：中线 + 上下左右各一格（合计 3px，按真实法向算，与笔画朝向无关）。
+     *
+     * 这个宽度是跟**出图渲染**对应的：出图是「3 抽头模糊 + 压实」，2px 宽的线每一列都落在
+     * 边缘上，模糊后最深处只剩 46/255 的灰，压在字身上就是一根浅划痕、明显比字细；
+     * 3px 才有一列实心黑核，渲染后与字身笔画同墨（实测补线灰 45.7→31.8，字身 1.3）。
+     *
+     * 为什么不能用「朝垂线方向偏两格」来凑 3px：斜笔画上那样铺出来的法向宽度只有 2.1px，
+     * 照样没有黑核。按 4 邻域铺才保证任何走向都是 3px；再粗到 3x3 方盘就开始发胖、
+     * 拼缝鼓包（见 FEATURE-CHECKLIST）。
+     */
+    private fun paintStroke(mask: BooleanArray, x: Int, y: Int, width: Int, height: Int) {
+        mask[y * width + x] = true
+        if (y > 0) mask[(y - 1) * width + x] = true
+        if (y < height - 1) mask[(y + 1) * width + x] = true
+        if (x > 0) mask[y * width + x - 1] = true
+        if (x < width - 1) mask[y * width + x + 1] = true
+    }
+
+    /**
+     * 「压实」指数：糊出来的墨量 `w` 按 `(w/255)^p` 往黑里压，p<1 就是压暗中间调。
+     *
+     * 0.65 是把笔宽锁在 2.83px 的那档里最黑的一档（再松 0.05 就会把整圈虚边算成墨，
+     * 笔宽跳到 4.00px、带墨 18.8%）。实测带墨 13.1%→14.4%（扫描王 13.9%），
+     * 四个字格 9.8/12.1/10.8/18.6 → 10.7/13.2/11.8/20.4（扫描王 9.9/12.2/11.2/19.9）。
+     */
+    private const val INK_SOLID_POWER = 0.65f
+
+    /** 表格线的最短长度占比：撑不满这么长一段的墨不算线，是字。 */
+    private const val RULE_MIN_SPAN = 0.25f
+
+    /** 线的最厚像素数；更厚的是色块或糊成一片的区域，不当线重画。 */
+    private const val RULE_MAX_THICK = 18
+
+    /**
+     * 判断「有东西穿过这条线」的长度倍数：墨段比 `线厚 × 2 + RULE_CROSS_TOL` 还长才算。
+     *
+     * 用倍数而不是「线厚 + 几格」：纸纹浮雕会让线自己的墨段厚出四五格（那不是穿过），
+     * 而真的字形、竖笔穿过时墨段至少是一个字高（40px 以上），两者差一个数量级，按倍数分得开。
+     * 分错的两头都难看：判成穿过 → 原毛边留着；判成干净 → 把字擦掉一截。
+     */
+    private const val RULE_CROSS_TOL = 4
+    /** 重画一条线所需要的最小亮度落差；比这浅的不算线（纸纹、浅压印）。 */
+    private const val RULE_MIN_DEPTH = 30
+
+    /** 认线的连续墨段里允许跨过的空隙（纸纹/虚焦造成的断点）。 */
+    private const val RULE_RUN_GAP = 6
+
+    /** 纸面底色：纸最亮处落在这里（扫描王是 251），再往下按本地落差压暗。 */
+    private const val INK_TEXTURE_BASE = 252
+
+    /** 纸纹层最多压暗这么多级，所以底纹永远是浅灰、不会成黑块。 */
+    private const val INK_TEXTURE_AMP = 14
+
+    /** 纸纹层的斜率：本地落差（大半径归一后的暗度）每 1 级，纸面压 2 级。 */
+    private const val INK_TEXTURE_GAIN = 2.0f
 
     /** 纸面麻点面积小于这个值就清掉（长条按 [BLEED_MIN_SPAN] 保护）。 */
     private const val BLEED_MIN_AREA = 90
@@ -354,16 +503,6 @@ internal object DocImage {
 
     /** 灰度差小于这个值就算平坦区，不锐化——否则纸面噪点会被放大成麻点。 */
     private const val SHARPEN_FLOOR = 3
-
-    /**
-     * 文字档在做阈值之前先反锐化一遍。
-     *
-     * 手机照片普遍偏虚，虚笔画的灰度坡很缓：二值化时边缘那圈中灰全被判成墨，
-     * 笔画就黏成黑团、字心糊死（用户实测「字不清晰、字都糊在一起」）。
-     * 窗口 5 正好盖住虚化半径，增益 1.4 能把坡补陡又不至于出白边光晕。
-     */
-    private const val INK_SHARPEN_WINDOW = 5
-    private const val INK_SHARPEN_GAIN = 1.4f
 
     /** 光照除平后的纸面亮度：`v × 210 / bg`，纸面固定被抬到 210，出图的灰度上下限按它取值。 */
     private const val PAPER_LEVEL = 210f
@@ -619,12 +758,13 @@ internal object DocImage {
         var bg = background(gray, width, height)
         var flat = IntArray(size) { min(255, gray[it] * 210 / max(8, bg[it])) }
 
-        // 3. 文字档：反锐化 → 转正 → 局部自适应二值化（Sauvola）→ 清麻点 → 裁到内容框 → 软灰度出图。
-        //    不换字体、不动位置——字就是原图的字，只是被判成「墨」的压到黑、判成「纸」的推到白。
-        //    整幅一个阈值的二值化会把纸面浮雕一起判成墨，所以阈值必须逐像素按邻域算：
-        //    T = m × (1 + k × (s / R − 1))，m 是邻域均值、s 是邻域标准差。
-        //    平坦的纸面 s 小 → 阈值低于纸面，留白；笔画处 s 大 → 阈值顶到纸面之上，压黑。
-        //    这一档不需要直方图拉伸和 CLAHE（二值化只关心「比邻域暗多少」），提前返回也省下几十 MB。
+        // 3. 文字档：中值去麻点 → 转正 → 局部自适应判据（Sauvola）→ 连续成墨量 → 纸纹出图。
+        //    不做整幅黑白化：判据只决定「这块墨有多重」，出图时字芯到黑、浅笔画到深灰、
+        //    底纹留在浅灰（见 [renderSoft]）。整幅硬二值化会让底纹和字变成同一种颜色——
+        //    判进去的是黑块、判掉的是缺笔，用户两样都报过。
+        //    阈值逐像素按邻域算：T = m × (1 + k × (s / R − 1))，m 是邻域均值、s 是邻域标准差。
+        //    平坦的纸面 s 小 → 阈值贴着纸面，留白；笔画处 s 大 → 阈值顶到纸面之上，才算墨。
+        //    这一档不需要直方图拉伸和 CLAHE，提前返回也省下几十 MB。
         if (mode == EnhanceMode.Text) {
             // 文字档接下来只在 flat 上算，原图、灰度、背景这三份（每份几 MB 到十几 MB）先放掉，
             // 免得后面几次全图数组叠加的临时内存把堆顶爆。
@@ -635,19 +775,21 @@ internal object DocImage {
             //     证件纸本身印着防伪花纹，手机拍下来是一层灰麻点，二值化会把连成片的麻点一起判成墨，
             //     整页看着像蒙了脏灰。中值只掐掉比周围暗、又只有一两个像素的细节，笔画比它粗，留得住。
             flat = median3(flat, width, height)
-            // 3b. 反锐化。手机随手拍十有八九是虚的，虚的笔画在阈值化之后会黏成黑团、字心糊死——
-            //     用户说的「字不清晰、字都糊在一起」就是这一步造成的。先把边补回来，
-            //     让笔画两侧的灰度坡变陡，阈值才切得开。只加边缘过冲，平坦纸面不动。
-            val sharp = sharpen(flat, width, height, INK_SHARPEN_WINDOW, INK_SHARPEN_GAIN)
+            // 3b. 不再反锐化、也不再放大反差。
+            //     上一版为了给二值化留余量，把「离纸面的距离」放大 2 倍又压了一道绝对上限，
+            //     结果是浅笔画正好落在上限边上被整根判掉（用户实测「笔画缺失更严重」）。
+            //     现在判据只用来决定「墨多重」，出图是连续的，不需要预先放大。
             // 3c. 先粗判倾斜：把强墨缩到 1/4，按行投影方差找「行最齐」的角度。
             //     拍摄时手机总有点歪，不转正的话整页字都是斜的，看着就不像扫描件。
-            val degrees = estimateSkew(inkOf(sharp, width, height), width, height)
+            val degrees = estimateSkew(inkOf(flat, width, height), width, height)
             val work = if (kotlin.math.abs(degrees) >= DESKEW_MIN) {
-                rotateGray(sharp, width, height, degrees)
+                rotateGray(flat, width, height, degrees)
             } else {
-                sharp
+                flat
             }
-            // 3d. 转正后重新算阈值：旋转是插值，阈值必须落在转好之后的像素上
+            // 3d. 转正后重新算阈值：旋转是插值，阈值必须落在转好之后的像素上。
+            //     阈值只用来量「这块比邻域暗多少」，墨量的落点是连续的（见 [renderSoft]），
+            //     所以既不用加绝对上限、也不用开闭运算整形——那两道都会把浅笔画啃掉。
             val threshold = thresholdOf(work, width, height)
             val ink = BooleanArray(size) { work[it] < threshold[it] }
             // 3d-1. 清麻点：只清「浅」的小块，实心黑的小笔画（上标负号、句点、小数点）留着。
@@ -792,39 +934,56 @@ internal object DocImage {
     }
 
     /**
-     * 反锐化：`v + gain × (v − 邻域均值)`。
+     * 3×3 的 `[1,2,1]` 分离模糊一轮（σ≈0.7）：把硬边摊成一像素的灰过渡。
      *
-     * 手机照片多半是虚的（手抖、对焦差、放大裁切），虚的笔画在二值化之后会黏成黑团：
-     * 笔画边缘那一圈中灰全被判成墨，字心反而糊死。先把边补陡，阈值才切得开。
-     * 只动有边缘的地方（差小于 [SHARPEN_FLOOR] 的平坦纸面原样留着），免得把纸面噪点放大成麻点。
+     * 出图的墨量是连续值，模糊它等于「给这条边做平滑」——用户说的「线条边缘毛躁」就是二值化
+     * 留下的台阶，在连续场上糊一轮之后，边上不再一格一格地跳，字也没被糊掉。
      */
-    private fun sharpen(src: IntArray, width: Int, height: Int, window: Int, gain: Float): IntArray {
-        val blurred = boxMean(src, width, height, window)
-        return IntArray(src.size) { i ->
-            val v = src[i]
-            val edge = v - blurred[i]
-            if (edge > SHARPEN_FLOOR || edge < -SHARPEN_FLOOR) {
-                (v + edge * gain).roundToInt().coerceIn(0, 255)
-            } else {
-                v
-            }
-        }
-    }
-
-    /** 四邻域膨胀一轮：把「真有墨」的核往外放一格，给笔画边缘留抗锯齿的余地。 */
-    private fun dilate(mask: BooleanArray, width: Int, height: Int): BooleanArray {
-        val out = mask.copyOf()
+    private fun blur3(src: ByteArray, width: Int, height: Int): ByteArray {
+        val mid = ByteArray(src.size)
+        val out = ByteArray(src.size)
         for (y in 0 until height) {
             val row = y * width
             for (x in 0 until width) {
-                if (mask[row + x]) continue
-                if (x > 0 && mask[row + x - 1]) { out[row + x] = true; continue }
-                if (x + 1 < width && mask[row + x + 1]) { out[row + x] = true; continue }
-                if (y > 0 && mask[row - width + x]) { out[row + x] = true; continue }
-                if (y + 1 < height && mask[row + width + x]) out[row + x] = true
+                val c = src[row + x].toInt() and 0xFF
+                val l = if (x > 0) src[row + x - 1].toInt() and 0xFF else c
+                val r = if (x + 1 < width) src[row + x + 1].toInt() and 0xFF else c
+                mid[row + x] = ((l + 2 * c + r) / 4).toByte()
+            }
+        }
+        for (y in 0 until height) {
+            val row = y * width
+            val up = if (y > 0) row - width else row
+            val down = if (y + 1 < height) row + width else row
+            for (x in 0 until width) {
+                val c = mid[row + x].toInt() and 0xFF
+                val u = mid[up + x].toInt() and 0xFF
+                val d = mid[down + x].toInt() and 0xFF
+                out[row + x] = ((u + 2 * c + d) / 4).toByte()
             }
         }
         return out
+    }
+
+    /**
+     * 把糊出来的半透明中间调往黑里压（`w' = 255·(w/255)^INK_SOLID_POWER`）。
+     *
+     * 为什么必须压：模糊只是把台阶换成灰过渡，过渡本身是「60% 覆盖率就画 60% 灰」，
+     * 一根 2.83px 的笔画中心全是墨、两侧一两格却是 150~180 的灰——远看整页字像蒙了层灰纱。
+     * 扫描全能王按 13.9% 的带墨量出图，看着就比我们实。压完笔画**宽度不变**（半高线定过界），
+     * 只是把过渡里的灰收成黑：笔宽仍 2.83px、带墨 14.4%（扫描王 13.9%）。
+     *
+     * 用 256 项查找表：每像素只做一次数组取值，不加浮点运算。
+     */
+    private fun solidify(weight: ByteArray) {
+        val table = solidTable
+        for (i in weight.indices) weight[i] = table[weight[i].toInt() and 0xFF]
+    }
+
+    private val solidTable: ByteArray by lazy {
+        ByteArray(256) { v ->
+            (255.0 * Math.pow(v / 255.0, INK_SOLID_POWER.toDouble()) + 0.5).toInt().toByte()
+        }
     }
 
     /**
@@ -2151,59 +2310,24 @@ internal object DocImage {
     }
 
     /**
-     * 局部墨底：按 [INK_FLOOR_BLOCK] 边长的块取 [INK_FLOOR_PCT] 分位，返回块网格（逐像素用时双线性）。
+     * 把 [rect] 里的纸渲染成「白纸黑字、纸纹还在」的位图。
      *
-     * 分位用 256 格直方图找，O(像素)；块底上下限见 [INK_FLOOR_MIN]/[INK_FLOOR_MAX]。
-     */
-    private fun inkFloor(work: IntArray, width: Int, height: Int): FloatArray {
-        val blocksWide = (width + INK_FLOOR_BLOCK - 1) / INK_FLOOR_BLOCK
-        val blocksHigh = (height + INK_FLOOR_BLOCK - 1) / INK_FLOOR_BLOCK
-        val floor = FloatArray(blocksWide * blocksHigh)
-        val histogram = IntArray(256)
-        for (by in 0 until blocksHigh) {
-            val y0 = by * INK_FLOOR_BLOCK
-            val y1 = min(height, y0 + INK_FLOOR_BLOCK)
-            for (bx in 0 until blocksWide) {
-                val x0 = bx * INK_FLOOR_BLOCK
-                val x1 = min(width, x0 + INK_FLOOR_BLOCK)
-                java.util.Arrays.fill(histogram, 0)
-                var total = 0
-                for (y in y0 until y1) {
-                    val row = y * width
-                    for (x in x0 until x1) {
-                        histogram[work[row + x]]++
-                        total++
-                    }
-                }
-                val target = (total * INK_FLOOR_PCT).roundToInt()
-                var seen = 0
-                var v = 0
-                while (v < 255 && seen + histogram[v] < target) {
-                    seen += histogram[v]
-                    v++
-                }
-                floor[by * blocksWide + bx] =
-                    v.toFloat().coerceIn(INK_FLOOR_MIN.toFloat(), INK_FLOOR_MAX.toFloat())
-            }
-        }
-        return floor
-    }
-
-    /**
-     * 把 [rect] 里的墨迹渲染成白底黑字的**软灰度**位图。
+     * 出图分两层，都是连续值，**没有一处黑白二值化**：
      *
-     * 灰度按「除平后的像素值落在 [墨底]…纸面（210）的哪一段」线性映射：
-     * 纸面被推到纯白，墨压到黑，中间留灰当抗锯齿。墨底逐块取局部 8% 分位（[inkFloor]），
-     * 页面上方被拍淡的那一段笔画才会跟着被压到黑。
+     *  1. **墨**：Sauvola 判是墨、且比旁边纸白暗 [INK_MIN_DEPTH] 级以上的像素整片留下
+     *     （不再逐像素取半高线，那会整段挖掉浅笔画）；判完只糊一轮当抗锯齿，**不再回锐**；
+     *  2. **纸纹**：`252 − min(14, 本地落差 × 2)`，纯纸面 238~252。
      *
-     * 以前的写法是「比局部阈值暗 12% 就全黑」——局部阈值本身就在纸面附近，
-     * 于是笔画两侧的淡灰全被压成实心黑，笔画比原印刷粗了一半（实测平均横向跨度
-     * 6.8px，全扫描王 4.5px），小字和上下标就黏成一团。固定灰度映射不跟局部阈值走，
-     * 笔画粗细就回到原印刷的粗细。
+     * 两层取较暗者：底纹再深也只到 231（浅灰、纸感在），笔画再浅也落得比它深（不缺笔）。
      *
-     * 只在判成墨的那一像素旁边一格内上色（`dilate`），
-     * 这样纸面上被 [dropBleed]、[dropEdgeJunk] 清掉的麻点和边缘块不会被画回来。
-     * 注意必须拿清过之后的 [ink] 当闸门，不能在这里按阈值重算——重算就把清掉的脏点又请回来了。
+     * 纸纹层用的不是绝对亮度，而是 `work × 215 / 大半径均值`：卡片上大片的印刷灰渐变
+     * （这张样张右半张整片偏灰）会被除掉，而两三像素宽的细纹路、笔画的边都留着。
+     * 之前用绝对亮度分界（`work >= 175` 才铺纸纹），底纹比 175 暗的地方就整片越过纸纹层、
+     * 按满墨画出来，看着是一地碎黑茬——这就是用户说的「背景压成黑」。
+     *
+     * [ink] 是清过麻点（[dropBleed]、[dropEdgeJunk]）之后的掩码，只用来挡那些已判为脏块的像素；
+     * 不再像上一版那样「涨一格再糊」当门用——那会把墨往外摊一圈，字被加粗、边缘反而更毛。
+     * 阈值在 [work] 上现算：几何步骤会挪像素，用挪之前那份会错位一两个像素。
      */
     private fun renderSoft(
         work: IntArray,
@@ -2213,7 +2337,6 @@ internal object DocImage {
         rect: IntArray,
         frame: Int = 0,
     ): Bitmap {
-        val gate = dilate(ink, width, height)
         val top = rect[0]
         val bottom = rect[1]
         val left = rect[2]
@@ -2222,41 +2345,266 @@ internal object DocImage {
         val coreHeight = max(1, bottom - top)
         val outWidth = coreWidth + frame * 2
         val outHeight = coreHeight + frame * 2
-        // 墨底与纸面之间的跨度按块算；整幅先铺白：外面那圈白框就是这层底，不用另外画。
-        val floor = inkFloor(work, width, height)
-        val blocksWide = (width + INK_FLOOR_BLOCK - 1) / INK_FLOOR_BLOCK
-        val blocksHigh = (height + INK_FLOOR_BLOCK - 1) / INK_FLOOR_BLOCK
-        val rowFloor = FloatArray(coreWidth)
+
+        // 判墨：Sauvola 边界 + 比纸白暗够多（见 [INK_MIN_DEPTH]）。
+        val mask = deepInkMask(work, ink, width, height)
+        // 判完只糊一轮当抗锯齿：笔宽已经落在 Sauvola 边界上，再回锐就会把边重新顶胖。
+        val weight = blur3(ByteArray(mask.size) { if (mask[it]) 255.toByte() else 0 }, width, height)
+        // 再把糊出来的半透明中间调压实（见 [INK_SOLID_POWER]）：笔宽不变，笔画看着才够黑够完整。
+        solidify(weight)
+
+        val coarse = boxMean(work, width, height, coarseRadius(width, height) * 2 + 1)
+
+        // 表格线重画：纸张浮雕的起伏让线的边一格一格地跳（用户说的「边框毛躁」），
+        // 而线是长直结构，可以量出来按几何直接画（见 [redrawRules]）。文字不参与。
+        val depth = ByteArray(weight.size) { i ->
+            (coarse[i] - work[i]).coerceIn(0, 255).toByte()
+        }
+        redrawRules(weight, mask, depth, width, height)
+
         val out = IntArray(outWidth * outHeight) { -1 }
         for (y in 0 until coreHeight) {
-            // 先把这一行的块底按列双线性展开，省掉逐像素的两次取址
-            val gy = ((top + y + 0.5f) / INK_FLOOR_BLOCK - 0.5f).coerceIn(0f, (blocksHigh - 1).toFloat())
-            val by0 = min(gy.toInt(), blocksHigh - 1)
-            val by1 = min(by0 + 1, blocksHigh - 1)
-            val ty = gy - by0
-            for (x in 0 until coreWidth) {
-                val gx = ((left + x + 0.5f) / INK_FLOOR_BLOCK - 0.5f).coerceIn(0f, (blocksWide - 1).toFloat())
-                val bx0 = min(gx.toInt(), blocksWide - 1)
-                val bx1 = min(bx0 + 1, blocksWide - 1)
-                val tx = gx - bx0
-                val up = floor[by0 * blocksWide + bx0] * (1 - tx) + floor[by0 * blocksWide + bx1] * tx
-                val down = floor[by1 * blocksWide + bx0] * (1 - tx) + floor[by1 * blocksWide + bx1] * tx
-                rowFloor[x] = up * (1 - ty) + down * ty
-            }
-            val from = (top + y) * width + left
+            val wy = top + y
+            val from = wy * width + left
             val to = (y + frame) * outWidth + frame
             for (x in 0 until coreWidth) {
                 val i = from + x
-                val value = if (gate[i]) {
-                    val lo = rowFloor[x]
-                    (((work[i] - lo) / max(20f, PAPER_LEVEL - lo)) * 255f).roundToInt().coerceIn(0, 255)
-                } else {
-                    255
-                }
+                // 墨层：按余量之后的暗度连续落灰，255−w 就是「墨有多实」。
+                var value = 255 - (weight[i].toInt() and 0xFF)
+                // 纸纹层：纸面落在 [INK_TEXTURE_BASE]，本地比大半径均值暗多少就压多少，封顶 14 级。
+                // 这样纸面接近白（扫描王 251），细纹还在，不会糊成一片灰。
+                val tex = min(INK_TEXTURE_AMP, ((depth[i].toInt() and 0xFF) * INK_TEXTURE_GAIN).toInt())
+                val paper = INK_TEXTURE_BASE - tex
+                if (paper < value) value = paper
+                value = value.coerceIn(0, 255)
                 out[to + x] = (0xFF shl 24) or (value shl 16) or (value shl 8) or value
             }
         }
         return Bitmap.createBitmap(out, outWidth, outHeight, Bitmap.Config.ARGB_8888)
+    }
+
+    /**
+     * 表格线重画：找出长直的横线/竖线，按量到的线厚，用几何覆盖度把它重新画一遍。
+     *
+     * 为什么只有线能重画、字不能：线是长直结构，位置（斜率+截距）和线厚都能从整条线上一千多个
+     * 干净列里量出来，误差被平均到零点几个像素；字笔画的边界根本量不出来（源图本身虚焦），
+     * 只能逐像素判，那就还是跟着纸纹抖。所以这里只碰「撑满四分之一页、厚度不超过 18px」的结构。
+     *
+     * 线厚取 **FWHM**（垂直剖面上峰值一半处的全宽）：虚焦线的边是对称的，半高处才是真实边界，
+     * 取「比纸面暗就算线」会把晕边算进去、线被画粗一倍。
+     *
+     * 干净列上直接**替换**该列的墨量（就是重画）：纸纹浮雕在原墨量里留下的疙瘩只有这样才能去掉，
+     * 取较深者只能补、不能修。有竖笔/字形穿过的列不动原值，只把线补画过去——所以字不会被擦，
+     * 线也不会断。
+     */
+    private fun redrawRules(
+        weight: ByteArray,
+        ink: BooleanArray,
+        depth: ByteArray,
+        width: Int,
+        height: Int,
+    ) {
+        redrawAxis(weight, ink, depth, width, height, false)
+        redrawAxis(weight, ink, depth, width, height, true)
+    }
+
+    /** [redrawRules] 的单方向（横 / 竖）版本，直接改写 [weight]。 */
+    private fun redrawAxis(
+        weight: ByteArray,
+        ink: BooleanArray,
+        depth: ByteArray,
+        width: Int,
+        height: Int,
+        vertical: Boolean,
+    ) {
+        val along = if (vertical) height else width
+        val across = if (vertical) width else height
+        if (along < 64 || across < 8) return
+        val minSpan = (along * RULE_MIN_SPAN).toInt()
+
+        // 1) 横跨线的每一档上，沿线方向有没有一段够长的墨：有就是这条线的一层。
+        val on = BooleanArray(across)
+        var found = false
+        for (c in 0 until across) {
+            var run = 0
+            for (a in 0 until along) {
+                val p = if (vertical) a * width + c else c * width + a
+                if (ink[p]) {
+                    run++
+                    if (run >= minSpan) {
+                        on[c] = true
+                        found = true
+                        break
+                    }
+                } else {
+                    run = 0
+                }
+            }
+        }
+        if (!found) return
+
+        // 2) 相邻的档并成一条线（线的像素厚度就是带高）。
+        var start = -1
+        for (c in 0..across) {
+            val hit = c < across && on[c]
+            if (hit && start < 0) start = c
+            if (!hit && start >= 0) {
+                val thick = c - start
+                if (thick <= RULE_MAX_THICK) {
+                    redrawBand(weight, ink, depth, width, height, vertical, start, c - 1, thick)
+                }
+                start = -1
+            }
+        }
+    }
+
+    /** 按拟合出的直线与 FWHM 线厚，重画 [bandStart]..[bandEnd] 这一条线。 */
+    private fun redrawBand(
+        weight: ByteArray,
+        ink: BooleanArray,
+        depth: ByteArray,
+        width: Int,
+        height: Int,
+        vertical: Boolean,
+        bandStart: Int,
+        bandEnd: Int,
+        thick: Int,
+    ) {
+        val along = if (vertical) height else width
+        val across = if (vertical) width else height
+        val axis = (bandStart + bandEnd) / 2
+
+        val clean = IntArray(along)
+        val cents = FloatArray(along)
+        val isClean = BooleanArray(along)
+        val segLo = IntArray(along)
+        val segHi = IntArray(along)
+        var nc = 0
+        var first = -1
+        var last = -1
+        var bestLen = 0
+        var runStart = -1
+        var lastInk = -1
+        // 只认中轴列上最长的一段连续墨：整列的 min/max 会把标题、远处文字的墨算进来，
+        // 线就会被画到表框外面去。段之间隔几个像素是纸纹/虚焦的断点，RULE_RUN_GAP 以内的缝连上。
+        for (a in 0 until along) {
+            val here = if (vertical) a * width + axis else axis * width + a
+            if (!ink[here]) continue
+            if (runStart >= 0 && a - lastInk > RULE_RUN_GAP) {
+                val len = lastInk - runStart + 1
+                if (len > bestLen) {
+                    bestLen = len
+                    first = runStart
+                    last = lastInk
+                }
+                runStart = -1
+            }
+            if (runStart < 0) runStart = a
+            lastInk = a
+        }
+        if (runStart >= 0) {
+            val len = lastInk - runStart + 1
+            if (len > bestLen) {
+                bestLen = len
+                first = runStart
+                last = lastInk
+            }
+        }
+        if (first < 0 || bestLen < (along * 0.2f).toInt()) return
+
+        var found = 0
+        for (a in first..last) {
+            val here = if (vertical) a * width + axis else axis * width + a
+            if (!ink[here]) continue
+            found++
+            // 量整列（不只在带内）：有竖笔/字形穿过时墨段会长得多，用它认出来。
+            var t = axis
+            while (t - 1 >= 0 && ink[if (vertical) a * width + t - 1 else (t - 1) * width + a]) t--
+            var b = axis
+            while (b + 1 < across && ink[if (vertical) a * width + b + 1 else (b + 1) * width + a]) b++
+            if (b - t + 1 <= thick * 2 + RULE_CROSS_TOL) {
+                clean[nc] = a
+                cents[nc] = (t + b + 1) * 0.5f
+                isClean[a] = true
+                segLo[a] = t
+                segHi[a] = b
+                nc++
+            }
+        }
+        if (found < (along * 0.2f).toInt() || nc < 8) return
+
+        // 位置：干净列上中心点做最小二乘，误差被上千列平均掉。
+        var sx = 0.0
+        var sy = 0.0
+        var sxx = 0.0
+        var sxy = 0.0
+        for (i in 0 until nc) {
+            val x = clean[i].toDouble()
+            val y = cents[i].toDouble()
+            sx += x
+            sy += y
+            sxx += x * x
+            sxy += x * y
+        }
+        val den = nc * sxx - sx * sx
+        val slope = if (abs(den) < 1e-9) 0.0 else (nc * sxy - sx * sy) / den
+        val base = ((sy - slope * sx) / nc).toFloat()
+
+        // 线厚：干净列的垂直剖面叠加后取半高全宽。
+        val hw = thick + 6
+        val prof = FloatArray(2 * hw + 1)
+        var count = 0
+        for (i in 0 until nc) {
+            val lo = cents[i].toInt() - hw
+            if (lo < 0 || lo + 2 * hw >= across) continue
+            for (d in 0..2 * hw) {
+                val p = if (vertical) clean[i] * width + lo + d else (lo + d) * width + clean[i]
+                prof[d] += (depth[p].toInt() and 0xFF).toFloat()
+            }
+            count++
+        }
+        if (count < 8) return
+        var peak = -1f
+        var mid = 0
+        for (d in prof.indices) {
+            prof[d] /= count
+            if (prof[d] > peak) {
+                peak = prof[d]
+                mid = d
+            }
+        }
+        if (peak < RULE_MIN_DEPTH) return
+        val half = peak / 2f
+        var lo = mid
+        while (lo - 1 >= 0 && prof[lo - 1] >= half) lo--
+        var hi = mid
+        while (hi + 1 < prof.size && prof[hi + 1] >= half) hi++
+        val lineThick = max(2f, (hi - lo + 1).toFloat())
+        val h = lineThick / 2f
+
+        // 几何绘制：只按「离中轴多远」算覆盖率，纸纹噪声进不来，线边就是一条数学直线。
+        // 干净列先按该列**实测的墨段范围**清空再画（不是按固定宽度清——纸纹让墨段比线厚出好几格，
+        // 按固定宽度清会在旁边留下一排碎点，用户一眼就看见）；穿字列只补画，不动原有那一笔。
+        // 沿 [first]..[last] 整段画，两端不往外延伸，免得把线画到纸外。
+        for (a in first..last) {
+            val center = (slope * a).toFloat() + base
+            val from = max(0, (center - h).toInt() - 2)
+            val till = min(across - 1, (center + h).toInt() + 2)
+            if (isClean[a]) {
+                val wipeLo = max(0, min(segLo[a], from) - 2)
+                val wipeHi = min(across - 1, max(segHi[a], till) + 2)
+                for (cc in wipeLo..wipeHi) {
+                    val p = if (vertical) a * width + cc else cc * width + a
+                    weight[p] = 0
+                }
+            }
+            for (cc in from..till) {
+                val cov = (h + 0.5f - abs(cc - center)).coerceIn(0f, 1f)
+                val v = (cov * 255f).toInt()
+                val p = if (vertical) a * width + cc else cc * width + a
+                if (v > (weight[p].toInt() and 0xFF)) weight[p] = v.toByte()
+            }
+        }
     }
 
     /**
@@ -2655,8 +3003,44 @@ internal object DocImage {
                     push(index + width)
                 }
             }
-            if (!keep && !solid) for (i in 0 until count) ink[cells[i]] = false
+            // 浅小块里有一类不是麻点：笔画末段被拍浅了（断口下面那一小截，实测灰度 160 对阈值 188）。
+            // 它离字身只有 6 像素，按「浅」清掉就等于把整段笔画抹了，续笔（[INK_BRIDGE_SMALL]）
+            // 连碎块都看不见。判据只看结构：够大（能当续笔碎块）+ 紧挨着别处的墨。
+            // 留下来不保证出图——还要过「够不够黑」（[INK_MIN_DEPTH]），过不去照样是一片白。
+            val tip = !keep && !solid && count >= INK_BRIDGE_MIN &&
+                hasInkNearby(ink, minX, minY, maxX, maxY, width, height)
+            if (!keep && !solid && !tip) for (i in 0 until count) ink[cells[i]] = false
         }
+    }
+
+    /**
+     * 从小到大块周围 [INK_BRIDGE_REACH] 内有没有别的墨（不含自己那块的外接框）。
+     *
+     * 只扫外接框外那圈，省掉「先把自己标出来」的整页数组；一圈几十像素，页面上千个待判小块也够快。
+     */
+    private fun hasInkNearby(
+        ink: BooleanArray,
+        minX: Int,
+        minY: Int,
+        maxX: Int,
+        maxY: Int,
+        width: Int,
+        height: Int,
+    ): Boolean {
+        val y0 = max(0, minY - INK_BRIDGE_REACH)
+        val y1 = min(height - 1, maxY + INK_BRIDGE_REACH)
+        val x0 = max(0, minX - INK_BRIDGE_REACH)
+        val x1 = min(width - 1, maxX + INK_BRIDGE_REACH)
+        for (y in y0..y1) {
+            val row = y * width
+            if (y in minY..maxY) {
+                for (x in x0 until minX) if (ink[row + x]) return true
+                for (x in maxX + 1..x1) if (ink[row + x]) return true
+            } else {
+                for (x in x0..x1) if (ink[row + x]) return true
+            }
+        }
+        return false
     }
 
     /**
@@ -2796,6 +3180,707 @@ internal object DocImage {
             }
         }
         return out
+    }
+
+    /**
+     * 判墨：Sauvola 说这是墨，并且比旁边纸白暗够多级，就留下。
+     *
+     * 以前还逐像素过两道相对闸（5×5 内最暗点够黑、落在笔半高线以下），想用「每笔自身的中点」
+     * 把浓笔画收窄、浅笔画留住。实测方向错了：浅笔画沿长度方向本来就明暗不均，浅处凑不出
+     * 深点、更够不到半高线，于是整段被挖掉——整页的断笔、缺笔全出在这里，与缩放无关。
+     * 现在只留 [INK_MIN_DEPTH] 一道绝对判据，笔宽交给 Sauvola 的边界，浓淡两头都连续。
+     * 纸纹、页边脏块靠后面的结构判据（[dropIsolatedBlobs]）清，不靠这道闸。
+     */
+    private fun deepInkMask(work: IntArray, ink: BooleanArray, width: Int, height: Int): BooleanArray {
+        val peak = IntArray(work.size)
+        val paper = IntArray(work.size)
+        val scratch = IntArray(work.size)
+        extremeFilter(work, width, height, INK_PEAK_RADIUS, takeMin = true, dst = peak, tmp = scratch)
+        extremeFilter(work, width, height, INK_PAPER_RADIUS, takeMin = false, dst = paper, tmp = scratch)
+        val mask = BooleanArray(work.size)
+        for (i in mask.indices) {
+            if (!ink[i]) continue
+            if (paper[i] - work[i] <= INK_MIN_DEPTH) continue
+            mask[i] = true
+        }
+        // 纸纤维、麻点过了半高线也是一两个像素的孤立块，按面积清掉（见 [INK_SPECK_AREA]）。
+        dropSpecks(mask, width, height, INK_SPECK_AREA)
+        // 还剩一类脏：页边、纸缝那种几十上百像素的块，半高线也照样过（见 [INK_BLOB_AREA]）。
+        // 判据只能用结构——真笔画连着字，脏点孤零零浮在空白里。
+        for (i in scratch.indices) scratch[i] = paper[i] - work[i]
+        dropIsolatedBlobs(mask, scratch, width, height)
+        // 最后把「一步之遥的笔画末段」接回去：这一步只会多出十几像素的短连接，
+        // 不动亮度、不改笔宽，所以放在所有判据之后最安全（见 [INK_BRIDGE_SMALL]）。
+        bridgeGaps(mask, ink, scratch, paper, peak, width, height)
+        return mask
+    }
+
+    /**
+     * 断口续笔：把离字身 [INK_BRIDGE_REACH] 以内、指向字身的笔画末段接回去。
+     *
+     * 为什么不能靠亮度补：这段源图只比纸暗 20~45 级，而这纸的纸纹落差 p99 就有 118 级
+     * （见 [INK_BLOB_AREA] 的注释），阈值放到能吃进它，整页纸纹一起变黑。
+     * 所以只能按结构判——同时满足四条才接：
+     *
+     * 1. 碎块面积 8~[INK_BRIDGE_SMALL]，自身平均暗度 ≥ [INK_BRIDGE_DEPTH]（是笔画末段，不是灰）；
+     *    碎块来源有两种：判墨留下的小块，以及「Sauvola 判是墨、整片不够深」被筛掉的浅墨末段
+     *    （见 [bridgeGaps] 里的 1b）；
+     * 2. 碎块自己的主轴指向断口（|cos| ≥ [INK_BRIDGE_ALIGN]），即它就是这道笔画的延伸；
+     * 3. 接触点处字身是**细笔画**（9×9 窗口 8~[INK_BRIDGE_THIN_MAX] 像素），不是厚块或交汇疙瘩；
+     * 4. 断口沿途有 ≥ [INK_BRIDGE_FILL] 的像素确实是浅墨，纯白断口不接；
+     * 5. 落点那块墨装得进一个字的窗口（见 [landingBlockFits]），不是表格线/边框那种长条。
+     *
+     * 五条全过才画，实测整页只补几处、全部落在笔画末段上。
+     * 少了第 5 条会从表格线/边框上长出几十根小毛刺（补 89 处，多数在空白区）；
+     * 少了任何一条，整页会冒出三四百根横穿文字的斜划痕（试过，见 FEATURE-CHECKLIST）。
+     * 补线走 3px（中线 + 垂直方向两格，见 [INK_BRIDGE_HALF]），渲染后与字身同墨。
+     */
+    private fun bridgeGaps(
+        mask: BooleanArray,
+        ink: BooleanArray,
+        depth: IntArray,
+        paper: IntArray,
+        peak: IntArray,
+        width: Int,
+        height: Int,
+    ) {
+        val n = width * height
+        // 1) 标块。大块只需要知道「它是大块」，不记像素（整页大块连起来是上百万像素）；
+        //    8~80 的小块要留像素表，续笔时要算主轴、找最近点。
+        //    state: 0 未看 / 1 大块 / 2 小块（含小于 8 的麻点）/ 3 中等块（81~149，不能当落点）
+        val state = ByteArray(n)
+        val smalls = ArrayList<IntArray>()
+        val buf = IntArray(INK_BRIDGE_BIG + 2)
+        var stack = IntArray(1 shl 10)
+        for (start in 0 until n) {
+            if (!mask[start] || state[start] != 0.toByte()) continue
+            var top = 0
+            var count = 0
+            stack[top++] = start
+            state[start] = 1
+            while (top > 0) {
+                val i = stack[--top]
+                if (count < buf.size) buf[count] = i
+                count++
+                val y = i / width
+                val x = i - y * width
+                for (dy in -1..1) {
+                    val ny = y + dy
+                    if (ny < 0 || ny >= height) continue
+                    val row = ny * width
+                    for (dx in -1..1) {
+                        val nx = x + dx
+                        if (nx < 0 || nx >= width) continue
+                        val j = row + nx
+                        if (!mask[j] || state[j] != 0.toByte()) continue
+                        state[j] = 1
+                        if (top == stack.size) stack = stack.copyOf(stack.size * 2)
+                        stack[top++] = j
+                    }
+                }
+            }
+            if (count <= INK_BRIDGE_SMALL) {
+                val cells = IntArray(count)
+                System.arraycopy(buf, 0, cells, 0, count)
+                for (c in cells) state[c] = 2
+                if (count >= INK_BRIDGE_MIN) smalls.add(cells)
+            } else if (count < INK_BRIDGE_BIG) {
+                for (c in 0 until min(count, buf.size)) state[buf[c]] = 3
+            }
+        }
+
+        // 1b) 浅墨末段：Sauvola 判成墨、但整块过不了半高线（这一笔太浅），所以它根本不在掩码里，
+        //     上面按掩码找碎块永远看不到它，续笔也就无从接起。A1 的「A」左腿就是这样：
+        //     收笔那一节只剩 15 级浅痕，整块被判纸纹抹掉，字身和端头之间就留了个断口。
+        //     这里把它当候选送进同一套判据——落在字身、主轴指向断口、断口有浅墨、落点装得下，
+        //     五条全过才画，过的同时连它自己的像素一起补上（否则只有桥、端头还是空的）。
+        //     state 复用：4 = 已经看过（不是掩码块，不再当落点）。
+        val tipBuf = IntArray(INK_BRIDGE_SMALL + 1)
+        for (start in 0 until n) {
+            if (mask[start] || !ink[start] || state[start] != 0.toByte()) continue
+            var top = 0
+            var count = 0
+            stack[top++] = start
+            state[start] = 4
+            while (top > 0) {
+                val i = stack[--top]
+                if (count <= INK_BRIDGE_SMALL) tipBuf[count] = i
+                count++
+                val y = i / width
+                val x = i - y * width
+                for (dy in -1..1) {
+                    val ny = y + dy
+                    if (ny < 0 || ny >= height) continue
+                    val row = ny * width
+                    for (dx in -1..1) {
+                        val nx = x + dx
+                        if (nx < 0 || nx >= width) continue
+                        val j = row + nx
+                        if (mask[j] || !ink[j] || state[j] != 0.toByte()) continue
+                        state[j] = 4
+                        if (top == stack.size) stack = stack.copyOf(stack.size * 2)
+                        stack[top++] = j
+                    }
+                }
+            }
+            if (count in INK_BRIDGE_MIN..INK_BRIDGE_SMALL) {
+                val cells = IntArray(count)
+                System.arraycopy(tipBuf, 0, cells, 0, count)
+                smalls.add(cells)
+            }
+        }
+
+        // 2) 逐个碎块找落点，四条判据都过才接。
+        val lineY = IntArray(INK_BRIDGE_REACH + 1)
+        val lineX = IntArray(INK_BRIDGE_REACH + 1)
+        for (cells in smalls) {
+            val area = cells.size
+            var sy = 0
+            var sx = 0
+            var dsum = 0
+            for (i in cells) {
+                val y = i / width
+                sy += y
+                sx += i - y * width
+                dsum += depth[i]
+            }
+            if (dsum / area < INK_BRIDGE_DEPTH) continue
+            val cy = sy / area
+            val cx = sx / area
+
+            // 2a) 窗口内最近的「大块」像素，以及碎块这一侧对应的接触像素。
+            var bestD = Int.MAX_VALUE
+            var ay = -1
+            var ax = -1
+            var by = 0
+            var bx = 0
+            val y0 = max(0, cy - INK_BRIDGE_REACH - 1)
+            val y1 = min(height, cy + INK_BRIDGE_REACH + 2)
+            val x0 = max(0, cx - INK_BRIDGE_REACH - 1)
+            val x1 = min(width, cx + INK_BRIDGE_REACH + 2)
+            for (y in y0 until y1) {
+                val row = y * width
+                for (x in x0 until x1) {
+                    val j = row + x
+                    if (!mask[j] || state[j] != 1.toByte()) continue
+                    for (i in cells) {
+                        val iy = i / width
+                        val dy = iy - y
+                        val dx = i - iy * width - x
+                        val dd = dy * dy + dx * dx
+                        if (dd < bestD) {
+                            bestD = dd
+                            ay = y
+                            ax = x
+                            by = iy
+                            bx = i - iy * width
+                        }
+                    }
+                }
+            }
+            if (ay < 0 || bestD > INK_BRIDGE_REACH * INK_BRIDGE_REACH) continue
+
+            // 2a-2) 别停在拐角上：最近点经常落在横梁/交汇的角上，照直连过去会在接缝处拐个弯。
+            //      附近有窄笔画的中线就改接到中线上（见 [refineLanding]）。
+            val picked = refineLanding(mask, ax, ay, bx, by, cells, width, height)
+            if (picked != null) {
+                ay = picked[0]
+                ax = picked[1]
+            }
+
+            val vx = (ax - bx).toFloat()
+            val vy = (ay - by).toFloat()
+            val norm = kotlin.math.sqrt(vx * vx + vy * vy)
+            if (norm < 2.5f) continue
+
+            // 2b) 碎块主轴必须指向断口（|cos| 与符号无关，主轴是条直线）。
+            if (area < 5) continue
+            var mxx = 0f
+            var myy = 0f
+            var mxy = 0f
+            for (i in cells) {
+                val iy = i / width - cy
+                val ix = i - (i / width) * width - cx
+                mxx += (ix * ix).toFloat()
+                myy += (iy * iy).toFloat()
+                mxy += (ix * iy).toFloat()
+            }
+            val theta = 0.5f * kotlin.math.atan2(2f * mxy, mxx - myy)
+            val align = abs(kotlin.math.cos(theta) * vx / norm + kotlin.math.sin(theta) * vy / norm)
+            if (align < INK_BRIDGE_ALIGN) continue
+
+            // 2c) 接触点处必须是细笔画：9×9 窗口内这一块有多少像素（数到 70 就不用再数）。
+            val thin = windowBlobSize(mask, ax, ay, 4, width, height)
+            if (thin < INK_BRIDGE_MIN || thin > INK_BRIDGE_THIN_MAX) continue
+
+            // 2d) 断口沿途确实有浅墨（不是一片纯纸白）。
+            val steps = max(abs(ay - by), abs(ax - bx)) + 1
+            if (steps > lineY.size) continue
+            var filled = 0
+            for (k in 0 until steps) {
+                val t = if (steps == 1) 0f else k.toFloat() / (steps - 1)
+                val y = (ay + (by - ay) * t).roundToInt()
+                val x = (ax + (bx - ax) * t).roundToInt()
+                lineY[k] = y
+                lineX[k] = x
+                val p = y * width + x
+                if (paper[p] - peak[p] > INK_BRIDGE_SOFT_GATE && depth[p] > INK_BRIDGE_SOFT_FLOOR) filled++
+            }
+            if (filled.toFloat() / steps < INK_BRIDGE_FILL) continue
+
+            // 2e) 落点那块墨是一个字的大小，不是表格线/边框那种长条（见 [landingBlockFits]）。
+            if (!landingBlockFits(mask, ax, ay, sauvolaRadius(width, height), width, height)) continue
+
+            // 3) 画出来：中线 + 4 邻域（见 [paintStroke]），任何走向都是 3px，渲染后与字身同墨。
+            //    cells 是浅墨末段时它自己也得补上，不然只接出一根桥、端头那块还是空的。
+            for (i in cells) mask[i] = true
+            for (k in 0 until steps) paintStroke(mask, lineX[k], lineY[k], width, height)
+        }
+    }
+
+    /**
+     * 把落点从「拐角」挪回「笔画中线」：返回更合适的落点 [y,x]，没有就返回 null（保持原落点）。
+     *
+     * 为什么需要：碎块的最近点几乎总落在字身笔画的**角**上（横梁下沿、两笔交汇的疙瘩）。
+     * 从角上直连过去，接出来的线跟笔画本身的斜度不一致，接缝处就会出现一个急弯/缺口——
+     * 实测 A 的左腿：最近点是 (278,148)（横梁左下的角），连出来的线斜率是腿的两倍，
+     * 中间一段看着像补丁；改接到腿的中线 (276,146) 后，补线跟上面的腿是同一条斜线。
+     *
+     * 做法：在落点上方 2×[INK_BRIDGE_REACH] 内找**窄笔画**（行内连续宽度 ≤ [INK_BRIDGE_NARROW]）
+     * 的中心像素，和碎块像素一起拟合一道直线，取这条线上、离碎块最近的那个窄中心作为落点。
+     * 找不到（附近本来就没有细笔画）就返回 null，仍按最近的角连——那只在本来就有角度的地方出现。
+     */
+    private fun refineLanding(
+        mask: BooleanArray,
+        ax0: Int,
+        ay0: Int,
+        bx: Int,
+        by: Int,
+        cells: IntArray,
+        width: Int,
+        height: Int,
+    ): IntArray? {
+        val reach = INK_BRIDGE_REACH
+        var n = 0
+        val py = IntArray(96)
+        val px = IntArray(96)
+        val yStart = max(0, ay0 - reach * 2)
+        for (y in yStart..ay0) {
+            val row = y * width
+            var x = max(0, ax0 - 6)
+            val xEnd = min(width - 1, ax0 + 2)
+            while (x <= xEnd) {
+                if (!mask[row + x]) {
+                    x++
+                    continue
+                }
+                var l = x
+                while (l > 0 && mask[row + l - 1]) l--
+                var r = x
+                while (r < width - 1 && mask[row + r + 1]) r++
+                val w = r - l + 1
+                if (w <= INK_BRIDGE_NARROW) {
+                    val c = (l + r) / 2
+                    val dy = y - by
+                    val dx = c - bx
+                    if (dx * dx + dy * dy <= reach * reach * 4 && n < py.size) {
+                        py[n] = y
+                        px[n] = c
+                        n++
+                    }
+                }
+                x = r + 1
+            }
+        }
+        if (n < 4) return null
+
+        // 窄笔画中心 + 碎块像素一起拟合主轴（都是像素的二阶矩，不需要额外数组）。
+        var cnt = 0
+        var sx = 0.0
+        var sy = 0.0
+        var sxx = 0.0
+        var syy = 0.0
+        var sxy = 0.0
+        for (i in 0 until n) {
+            val x = px[i].toDouble()
+            val y = py[i].toDouble()
+            sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y; cnt++
+        }
+        for (i in cells) {
+            val y = i / width
+            val x = (i - y * width).toDouble()
+            val yd = y.toDouble()
+            sx += x; sy += yd; sxx += x * x; syy += yd * yd; sxy += x * yd; cnt++
+        }
+        if (cnt < 8) return null
+        val mx = sx / cnt
+        val my = sy / cnt
+        val cxx = sxx / cnt - mx * mx
+        val cyy = syy / cnt - my * my
+        val cxy = sxy / cnt - mx * my
+        val theta = 0.5 * kotlin.math.atan2(2.0 * cxy, cxx - cyy)
+        var ux = kotlin.math.cos(theta)
+        var uy = kotlin.math.sin(theta)
+        // 方向朝向原落点那一侧
+        if (ux * (ax0 - mx) + uy * (ay0 - my) < 0.0) {
+            ux = -ux
+            uy = -uy
+        }
+        var bestY = -1
+        var bestX = -1
+        var bestD = Int.MAX_VALUE
+        for (i in 0 until n) {
+            val ex = px[i] - mx
+            val ey = py[i] - my
+            if (ex * ux + ey * uy <= 0.0) continue
+            if (abs(-ex * uy + ey * ux) > 2.5) continue
+            val dy = py[i] - by
+            val dx = px[i] - bx
+            val dd = dx * dx + dy * dy
+            if (dd <= reach * reach && dd < bestD) {
+                bestD = dd
+                bestY = py[i]
+                bestX = px[i]
+            }
+        }
+        if (bestY < 0) return null
+        return intArrayOf(bestY, bestX)
+    }
+
+    /**
+     * 落点处那一块墨，装不装得进 (2R+1)² 的窗口（R 取 [sauvolaRadius]，约一个字高）。
+     *
+     * 缺笔的落点是一个字——几十像素见方，装得下；从表格线、边框上垂下来的小毛刺，
+     * 落点是几百像素长的直线或整片连通块，一格窗口装不下。这一条就是「别到处强行连线」
+     * 的本质判据：与笔画朝向、明暗、瓶颈都无关，只看落点是不是「字的尺寸」。
+     * 实测：不加这条整页补 89 处（多数是表格线上的毛刺），加上只剩 5 处且全在文字里；
+     * 窗口放宽到 48 格又放进表格线毛刺（补 25 处），所以半径必须按图幅缩放。
+     */
+    private fun landingBlockFits(
+        mask: BooleanArray,
+        cx: Int,
+        cy: Int,
+        radius: Int,
+        width: Int,
+        height: Int,
+    ): Boolean {
+        val x0 = max(0, cx - radius)
+        val y0 = max(0, cy - radius)
+        val x1 = min(width, cx + radius + 1)
+        val y1 = min(height, cy + radius + 1)
+        val w = x1 - x0
+        val h = y1 - y0
+        val seen = BooleanArray(w * h)
+        val stack = IntArray(w * h)
+        var top = 0
+        val start = (cy - y0) * w + (cx - x0)
+        seen[start] = true
+        stack[top++] = start
+        while (top > 0) {
+            val l = stack[--top]
+            val ly = l / w
+            val lx = l - ly * w
+            val y = y0 + ly
+            val x = x0 + lx
+            // 碰到窗口边（且这条边不在图边上）说明这一块比一个字还大——表格线、边框，不接。
+            if ((x == x0 && x0 > 0) || (x == x1 - 1 && x1 < width) ||
+                (y == y0 && y0 > 0) || (y == y1 - 1 && y1 < height)
+            ) return false
+            for (dy in -1..1) {
+                val ny = y + dy
+                if (ny < y0 || ny >= y1) continue
+                val nly = ny - y0
+                val row = ny * width
+                for (dx in -1..1) {
+                    val nx = x + dx
+                    if (nx < x0 || nx >= x1) continue
+                    val nl = nly * w + (nx - x0)
+                    if (seen[nl] || !mask[row + nx]) continue
+                    seen[nl] = true
+                    stack[top++] = nl
+                }
+            }
+        }
+        return true
+    }
+
+    /**
+     * [cx],[cy] 为中心、半径 [radius] 的窗口里，和中心连成一块的墨有多少像素（数到 70 就停）。
+     *
+     * 只用来判「接触点是不是一道细笔画」：备选落点旁边可能紧挨着别的字，
+     * 把整个窗口的墨都数进去就会误判成厚块，所以必须只数连通的那一块。
+     */
+    private fun windowBlobSize(
+        mask: BooleanArray,
+        cx: Int,
+        cy: Int,
+        radius: Int,
+        width: Int,
+        height: Int,
+    ): Int {
+        val w = radius * 2 + 1
+        val x0 = cx - radius
+        val y0 = cy - radius
+        val seen = BooleanArray(w * w)
+        val stack = IntArray(w * w)
+        var top = 0
+        var count = 0
+        val startLocal = radius * w + radius
+        if (!mask[cy * width + cx]) return 0
+        seen[startLocal] = true
+        stack[top++] = startLocal
+        while (top > 0) {
+            val l = stack[--top]
+            count++
+            if (count > INK_BRIDGE_THIN_MAX) return count
+            val ly = l / w
+            val lx = l - ly * w
+            val y = y0 + ly
+            val x = x0 + lx
+            for (dy in -1..1) {
+                val ny = y + dy
+                if (ny < 0 || ny >= height) continue
+                val nly = ny - y0
+                if (nly < 0 || nly >= w) continue
+                val row = ny * width
+                for (dx in -1..1) {
+                    val nx = x + dx
+                    if (nx < 0 || nx >= width) continue
+                    val nlx = nx - x0
+                    if (nlx < 0 || nlx >= w) continue
+                    val nl = nly * w + nlx
+                    if (seen[nl] || !mask[row + nx]) continue
+                    seen[nl] = true
+                    stack[top++] = nl
+                }
+            }
+        }
+        return count
+    }
+
+    /**
+     * 可分离的滑动窗口极值（min/max），O(1)/像素，边界按最近的边缘像素算。
+     *
+     * 半高线要的是「这一笔自己多黑」和「旁边纸多白」，两个半径都很小（2 / 7 格），
+     * 用单调队列而不是排序：与 [boxMean] 同量级，只多一次比较。
+     */
+    private fun extremeFilter(
+        src: IntArray,
+        width: Int,
+        height: Int,
+        radius: Int,
+        takeMin: Boolean,
+        dst: IntArray,
+        tmp: IntArray,
+    ) {
+        val win = 2 * radius + 1
+        val pos = IntArray(max(width, height) + 1)
+        val vals = IntArray(max(width, height) + 1)
+        for (y in 0 until height) {
+            val row = y * width
+            var head = 0
+            var tail = 0
+            for (k in 0 until width + 2 * radius) {
+                val x = (k - radius).coerceIn(0, width - 1)
+                val v = src[row + x]
+                while (tail > head && (if (takeMin) vals[tail - 1] >= v else vals[tail - 1] <= v)) tail--
+                pos[tail] = k
+                vals[tail] = v
+                tail++
+                while (pos[head] <= k - win) head++
+                val center = k - radius
+                if (center in 0 until width) tmp[row + center] = vals[head]
+            }
+        }
+        for (x in 0 until width) {
+            var head = 0
+            var tail = 0
+            for (k in 0 until height + 2 * radius) {
+                val y = (k - radius).coerceIn(0, height - 1)
+                val v = tmp[y * width + x]
+                while (tail > head && (if (takeMin) vals[tail - 1] >= v else vals[tail - 1] <= v)) tail--
+                pos[tail] = k
+                vals[tail] = v
+                tail++
+                while (pos[head] <= k - win) head++
+                val center = k - radius
+                if (center in 0 until height) dst[center * width + x] = vals[head]
+            }
+        }
+    }
+
+    /**
+     * 清掉面积不超过 [maxArea] 的孤立块（纸纤维、喷墨麻点）。
+     *
+     * 半高线是相对判据：纸面比纸白暗 20~45 级的小点也能过线，留着就是整页脏。
+     * 真笔画最小的偏旁也远大于 6 像素，按面积清不会啃到字。
+     */
+    private fun dropSpecks(mask: BooleanArray, width: Int, height: Int, maxArea: Int) {
+        val visited = BooleanArray(mask.size)
+        val cells = IntArray(maxArea + 1)
+        var stack = IntArray(1 shl 10)
+        for (start in mask.indices) {
+            if (!mask[start] || visited[start]) continue
+            var top = 0
+            var count = 0
+            var keep = false
+            stack[top++] = start
+            visited[start] = true
+            while (top > 0) {
+                val i = stack[--top]
+                cells[count++] = i
+                if (count > maxArea) {
+                    keep = true
+                    break
+                }
+                val y = i / width
+                val x = i - y * width
+                for (dy in -1..1) {
+                    val ny = y + dy
+                    if (ny < 0 || ny >= height) continue
+                    for (dx in -1..1) {
+                        val nx = x + dx
+                        if (nx < 0 || nx >= width) continue
+                        val j = ny * width + nx
+                        if (!mask[j] || visited[j]) continue
+                        visited[j] = true
+                        if (top == stack.size) stack = stack.copyOf(stack.size * 2)
+                        stack[top++] = j
+                    }
+                }
+            }
+            if (!keep) for (c in 0 until count) mask[cells[c]] = false
+        }
+    }
+
+    /**
+     * 清掉「孤零零浮在空白里、又不够黑」的小块（页边脏点、纸缝、胶印麻点）。
+     *
+     * 为什么单靠半高线不够：它判的是相对落差，而页边那块纸本身比纸白暗 60~100 级，
+     * 与浅笔画（「A」左腿下半段只暗 35 级，且连着字）完全同量级，靠亮度分不开。
+     * 分得开的只有结构——真笔画连着一整片字，脏点孤立地浮在空白里。
+     * 所以规则是：面积够大（[INK_BLOB_AREA]）或够黑（[INK_BLOB_DEEP]）就算墨；
+     * 其余小块只有落在这些墨块 [INK_BLOB_NEAR] 像素以内才留。
+     * 这样页边那些几十像素的块全清掉，字旁边的浅笔画碎段照旧保住。
+     *
+     * 三遍都是线性的：标块 → 把墨块横竖各扩 [INK_BLOB_NEAR] 格 → 回看小块挨不挨着。
+     */
+    private fun dropIsolatedBlobs(mask: BooleanArray, depth: IntArray, width: Int, height: Int) {
+        val n = width * height
+        val zero = 0.toByte()
+        val one = 1.toByte()
+        val two = 2.toByte()
+        val three = 3.toByte()
+        val label = ByteArray(n)              // 0 未看 / 1 待定 / 2 保住的墨 / 3 看过
+        val cells = IntArray(INK_BLOB_AREA + 2)
+        var stack = IntArray(1 shl 10)
+
+        // 第一遍：标连通块，顺手判定「无条件保住」。超过面积上限的块只标记不记录，省内存。
+        for (start in 0 until n) {
+            if (!mask[start] || label[start] != zero) continue
+            var top = 0
+            var count = 0
+            var deepest = 0
+            var keep = false
+            stack[top++] = start
+            label[start] = one
+            while (top > 0) {
+                val i = stack[--top]
+                if (count < cells.size) cells[count] = i
+                count++
+                val d = depth[i]
+                if (d > deepest) deepest = d
+                if (!keep && (count > INK_BLOB_AREA || deepest >= INK_BLOB_DEEP)) {
+                    keep = true
+                    for (c in 0 until min(count, cells.size)) label[cells[c]] = two
+                }
+                if (keep) label[i] = two
+                val y = i / width
+                val x = i - y * width
+                for (dy in -1..1) {
+                    val ny = y + dy
+                    if (ny < 0 || ny >= height) continue
+                    val row = ny * width
+                    for (dx in -1..1) {
+                        val nx = x + dx
+                        if (nx < 0 || nx >= width) continue
+                        val j = row + nx
+                        if (!mask[j] || label[j] != zero) continue
+                        label[j] = one
+                        if (top == stack.size) stack = stack.copyOf(stack.size * 2)
+                        stack[top++] = j
+                    }
+                }
+            }
+        }
+
+        // 第二遍：把墨块横竖各扩 [INK_BLOB_NEAR] 格，得到「字的地盘」。两遍都是滑动窗口，行优先。
+        val wide = BooleanArray(n)
+        val near = BooleanArray(n)
+        val r = INK_BLOB_NEAR
+        for (y in 0 until height) {
+            val row = y * width
+            var acc = 0
+            for (x in 0..min(r, width - 1)) if (label[row + x] == two) acc++
+            for (x in 0 until width) {
+                wide[row + x] = acc > 0
+                if (x - r >= 0 && label[row + x - r] == two) acc--
+                if (x + r + 1 < width && label[row + x + r + 1] == two) acc++
+            }
+        }
+        val counter = IntArray(width)
+        for (y in 0..min(r, height - 1)) {
+            val row = y * width
+            for (x in 0 until width) if (wide[row + x]) counter[x]++
+        }
+        for (y in 0 until height) {
+            val row = y * width
+            for (x in 0 until width) near[row + x] = counter[x] > 0
+            if (y - r >= 0) {
+                val up = (y - r) * width
+                for (x in 0 until width) if (wide[up + x]) counter[x]--
+            }
+            if (y + r + 1 < height) {
+                val down = (y + r + 1) * width
+                for (x in 0 until width) if (wide[down + x]) counter[x]++
+            }
+        }
+
+        // 第三遍：小块挨着字就留，孤立就清。小块面积已经被 [INK_BLOB_AREA] 限住，装得下。
+        for (start in 0 until n) {
+            if (label[start] != one) continue
+            var top = 0
+            var count = 0
+            var touch = false
+            stack[top++] = start
+            label[start] = three
+            while (top > 0) {
+                val i = stack[--top]
+                cells[count++] = i
+                if (near[i]) touch = true
+                val y = i / width
+                val x = i - y * width
+                for (dy in -1..1) {
+                    val ny = y + dy
+                    if (ny < 0 || ny >= height) continue
+                    val row = ny * width
+                    for (dx in -1..1) {
+                        val nx = x + dx
+                        if (nx < 0 || nx >= width) continue
+                        val j = row + nx
+                        if (label[j] != one) continue
+                        label[j] = three
+                        if (top == stack.size) stack = stack.copyOf(stack.size * 2)
+                        stack[top++] = j
+                    }
+                }
+            }
+            if (touch) {
+                for (c in 0 until count) label[cells[c]] = two
+            } else {
+                for (c in 0 until count) mask[cells[c]] = false
+            }
+        }
     }
 
     /**

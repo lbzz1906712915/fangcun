@@ -4,6 +4,11 @@ import android.content.Context
 import android.net.Uri
 import android.provider.Settings
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -37,13 +42,20 @@ object DocsApi {
     @Volatile
     private var androidId: String = "unknown"
 
+    @Volatile
+    private var appContext: Context? = null
+
     fun init(context: Context) {
+        appContext = context.applicationContext
         androidId = Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
             ?: "unknown"
         configured = normalize(
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_BASE, null),
         ).takeUnless { it.isNullOrBlank() }
     }
+
+    /** 媒体请求与上传都要带上设备标识（管理面对非回环来源按白名单校验）。 */
+    val deviceId: String get() = androidId
 
     /** 设置页里手动保存的地址；null 表示自动。 */
     fun configuredBase(context: Context): String? {
@@ -94,39 +106,203 @@ object DocsApi {
     suspend fun memoryDoc(file: String): String =
         json("/api/v1/memory?kind=doc&file=${Uri.encode(file)}").optString("content")
 
-    /** 「梦境」页清单（`/api/v1/dreams`）：按日期倒序，每条带一行摘要与当天指标。 */
-    suspend fun dreamsIndex(limit: Int = 60): JSONObject = json("/api/v1/dreams?limit=$limit")
-
-    /**
-     * 某一天的梦境报告正文（`/api/v1/dreams/{date}`）；同样只读。
-     *
-     * 取 body 不取 markdown：frontmatter 是指标，页头已经单独摆过一行，
-     * 塞进正文只会渲染成一串 `key: value` 和两条横线。
-     */
-    suspend fun dreamDoc(date: String): String =
-        json("/api/v1/dreams/${Uri.encode(date)}").optString("body")
-
-    /**
-     * 梦境整篇页头的那一行：当天指标（处理会话、晋升、合并、归档、待裁决、健康分）。
-     * 与列表页同一套数，不另编口径；全为 0 时返回 null，页头不占位。
-     */
-    suspend fun dreamDocMeta(date: String): String? {
-        val root = json("/api/v1/dreams/${Uri.encode(date)}")
-        val metrics = root.optJSONObject("metrics") ?: return null
-        val parts = listOfNotNull(
-            metrics.optInt("sessions").takeIf { it > 0 }?.let { "处理 $it 条会话" },
-            metrics.optInt("promoted").takeIf { it > 0 }?.let { "晋升 $it" },
-            metrics.optInt("merged").takeIf { it > 0 }?.let { "合并 $it" },
-            metrics.optInt("disputed").takeIf { it > 0 }?.let { "待裁决 $it" },
-            metrics.optInt("health").takeIf { it > 0 }?.let { "健康 $it" },
-        )
-        return parts.joinToString(" · ").takeIf { it.isNotBlank() }
-    }
-
     private fun bases(): List<String> = configured?.let { listOf(it) } ?: fallbackBases
 
     /** 取 JSON 并在 IO 线程解析；失败抛异常，调用方按"如实文案"展示。 */
-    suspend fun json(path: String): JSONObject = withContext(Dispatchers.IO) {
+    suspend fun json(path: String): JSONObject = request(path, "GET", null, 2500, 8_000)
+
+    /** 带方法与正文的 JSON 请求（隧道签到这类 POST 用）：与 [json] 同一条地址链。 */
+    suspend fun json(
+        path: String,
+        method: String,
+        body: String? = null,
+        readTimeoutMs: Int = 15_000,
+    ): JSONObject = request(path, method, body, 2500, readTimeoutMs)
+
+    /**
+     * 管理面写操作（启停服务、切换自动重启、检查运行时）：POST 一段 JSON，回包仍按 JSON 解析。
+     *
+     * 超时给得比读文档长：启停要等症状确认、检查运行时要去上游问版本，几秒内回不来很正常。
+     */
+    suspend fun post(path: String, body: JSONObject = JSONObject(), timeoutMs: Int = 15_000): JSONObject =
+        request(path, "POST", body.toString(), timeoutMs, timeoutMs)
+
+    /**
+     * 原样取回正文：日志页要行文本、不要先解析成 JSON。
+     * 基址与失败换地址、`X-Android-ID` 与 [json] 同一套。
+     */
+    suspend fun raw(
+        path: String,
+        method: String = "GET",
+        body: String? = null,
+        readTimeoutMs: Int = 8_000,
+    ): String = withContext(Dispatchers.IO) { requestText(path, method, body, 2_500, readTimeoutMs) }
+
+    /**
+     * SSE 事件流（日志页的实时行）：与 [raw] 同一套基址优先级，
+     * 连上过就不再换地址重来——重复推送比断流更糟，交给调用方续传。
+     */
+    fun sseLines(path: String, onOpen: () -> Unit = {}, onAlive: () -> Unit = {}): Flow<String> = flow {
+        val list = bases()
+        val order = if (list.size == 1) listOf(0) else {
+            val begin = preferred.coerceIn(0, list.lastIndex)
+            listOf(begin, (begin + 1) % list.size)
+        }
+        var lastError: Exception? = null
+        for (index in order) {
+            val c = URL("${list[index]}$path").openConnection() as HttpURLConnection
+            var connected = false
+            try {
+                c.requestMethod = "GET"
+                c.connectTimeout = 2_500
+                c.readTimeout = 25_000
+                c.setRequestProperty("Accept", "text/event-stream")
+                c.setRequestProperty("X-Android-ID", androidId)
+                if (c.responseCode !in 200..299) throw IllegalStateException("HTTP ${c.responseCode}")
+                connected = true
+                if (configured == null) preferred = index
+                onOpen()
+                c.inputStream.bufferedReader().use { reader ->
+                    while (currentCoroutineContext().isActive) {
+                        val line = reader.readLine() ?: throw IllegalStateException("事件流已结束")
+                        if (line.startsWith("data:")) {
+                            emit(line.removePrefix("data:").trim())
+                        } else if (line.startsWith(": ping")) {
+                            onAlive()
+                        }
+                    }
+                }
+                return@flow
+            } catch (e: Exception) {
+                lastError = e
+                if (connected) throw e
+            } finally {
+                runCatching { c.disconnect() }
+            }
+        }
+        throw lastError ?: IllegalStateException("无法连接守护")
+    }.flowOn(Dispatchers.IO)
+
+    /** 文件页/阅读页的 JSON 请求：与文档同一套基址与失败换地址，回包仍是 JSON。 */
+    suspend fun files(
+        path: String,
+        method: String = "GET",
+        body: String? = null,
+        readTimeoutMs: Int = 20_000,
+    ): JSONObject = request(path, method, body, 2500, readTimeoutMs)
+
+    /** 文件接口这个绝对地址：媒体播放器只认绝对 URL，基址与请求同一档。 */
+    fun absoluteUrl(path: String): String {
+        if (path.startsWith("http://") || path.startsWith("https://")) return path
+        val ctx = appContext ?: return path
+        return displayBase(ctx) + path
+    }
+
+    /**
+     * 原始字节流下载：`GET /api/v1/files/raw?path=<绝对路径>`，正文写进 [sink]（由调用方关闭）。
+     *
+     * 与 [request] 同一套地址优先级；非 2xx 抛服务端 message，失败文案如实带回。
+     */
+    suspend fun download(
+        path: String,
+        sink: java.io.OutputStream,
+        timeoutMs: Int = 120_000,
+    ): Unit = withContext(Dispatchers.IO) {
+        val list = bases()
+        val order = if (configured != null || list.size == 1) listOf(0) else {
+            val begin = preferred.coerceIn(0, list.lastIndex)
+            listOf(begin, (begin + 1) % list.size)
+        }
+        var lastError: Exception? = null
+        for (index in order) {
+            try {
+                val c = URL("${list[index]}$path").openConnection() as java.net.HttpURLConnection
+                c.requestMethod = "GET"
+                c.connectTimeout = 2500
+                c.readTimeout = timeoutMs
+                c.setRequestProperty("X-Android-ID", androidId)
+                try {
+                    val code = c.responseCode
+                    if (code !in 200..299) {
+                        val text = c.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                        val message = runCatching { JSONObject(text).optString("message") }.getOrDefault("")
+                        throw IllegalStateException(message.ifBlank { "HTTP $code" })
+                    }
+                    c.inputStream.use { it.copyTo(sink, 8192) }
+                } finally {
+                    runCatching { c.disconnect() }
+                }
+                if (configured == null) preferred = index
+                return@withContext
+            } catch (e: Exception) {
+                lastError = e
+            }
+        }
+        throw lastError ?: IllegalStateException("无法连接守护")
+    }
+
+    /**
+     * 原始字节流上传：`POST /api/v1/files/upload?name=<文件名>`，回电脑侧绝对路径。
+     *
+     * 流式写正文（不把整文件读进内存）：必须先写完正文再取响应码，
+     * 否则服务端在等 Content-Length 时撞 EOF。
+     */
+    suspend fun upload(name: String, file: java.io.File): String = withContext(Dispatchers.IO) {
+        val list = bases()
+        val order = if (list.size == 1) listOf(0) else {
+            val begin = preferred.coerceIn(0, list.lastIndex)
+            listOf(begin, (begin + 1) % list.size)
+        }
+        var lastError: Exception? = null
+        for (index in order) {
+            try {
+                val url = "${list[index]}/api/v1/files/upload?name=${Uri.encode(name)}"
+                val c = URL(url).openConnection() as java.net.HttpURLConnection
+                c.requestMethod = "POST"
+                c.connectTimeout = 2500
+                c.readTimeout = 120_000
+                c.doOutput = true
+                c.setFixedLengthStreamingMode(file.length())
+                c.setRequestProperty("Content-Type", "application/octet-stream")
+                c.setRequestProperty("Accept", "application/json")
+                c.setRequestProperty("X-Android-ID", androidId)
+                c.outputStream.use { out -> file.inputStream().use { it.copyTo(out, 8192) } }
+                val code = c.responseCode
+                val text = (if (code in 200..299) c.inputStream else c.errorStream)
+                    ?.bufferedReader()?.use { it.readText() }.orEmpty()
+                if (code !in 200..299) {
+                    val message = runCatching { JSONObject(text).optString("message") }.getOrDefault("")
+                    throw IllegalStateException(message.ifBlank { "HTTP $code" })
+                }
+                val obj = JSONObject(text)
+                if (!obj.optBoolean("ok")) throw IllegalStateException(obj.optString("message").ifBlank { "上传失败" })
+                if (configured == null) preferred = index
+                return@withContext obj.optString("path")
+            } catch (e: Exception) {
+                lastError = e
+            }
+        }
+        throw lastError ?: IllegalStateException("无法连接守护")
+    }
+
+    private suspend fun request(
+        path: String,
+        method: String,
+        body: String?,
+        connectMs: Int,
+        readMs: Int,
+    ): JSONObject = withContext(Dispatchers.IO) {
+        JSONObject(requestText(path, method, body, connectMs, readMs))
+    }
+
+    /** 与 [request] 同一套地址优先级，只是不解析：原样把正文带回去。 */
+    private suspend fun requestText(
+        path: String,
+        method: String,
+        body: String?,
+        connectMs: Int,
+        readMs: Int,
+    ): String = withContext(Dispatchers.IO) {
         val list = bases()
         val order = if (list.size == 1) listOf(0) else {
             val start = preferred.coerceIn(0, list.lastIndex)
@@ -135,9 +311,9 @@ object DocsApi {
         var lastError: Exception? = null
         for (index in order) {
             try {
-                val text = call("${list[index]}$path")
+                val text = call("${list[index]}$path", method, body, connectMs, readMs)
                 if (configured == null) preferred = index
-                return@withContext JSONObject(text)
+                return@withContext text
             } catch (e: Exception) {
                 lastError = e
             }
@@ -145,14 +321,25 @@ object DocsApi {
         throw lastError ?: IllegalStateException("无法连接守护")
     }
 
-    private fun call(url: String): String {
+    private fun call(
+        url: String,
+        method: String,
+        body: String?,
+        connectMs: Int,
+        readMs: Int,
+    ): String {
         val c = URL(url).openConnection() as HttpURLConnection
-        c.requestMethod = "GET"
-        c.connectTimeout = 2500
-        c.readTimeout = 8000
+        c.requestMethod = method
+        c.connectTimeout = connectMs
+        c.readTimeout = readMs
         c.setRequestProperty("Accept", "application/json")
         c.setRequestProperty("X-Android-ID", androidId)
         try {
+            if (body != null) {
+                c.doOutput = true
+                c.setRequestProperty("Content-Type", "application/json")
+                c.outputStream.use { it.write(body.toByteArray()) }
+            }
             val code = c.responseCode
             val stream = if (code in 200..299) c.inputStream else c.errorStream
             val text = stream?.bufferedReader()?.use { it.readText() } ?: ""

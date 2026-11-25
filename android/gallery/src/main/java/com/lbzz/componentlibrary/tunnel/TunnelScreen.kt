@@ -1,4 +1,4 @@
-package com.lbzz.servicemanager.ui.feature.tunnel
+package com.lbzz.componentlibrary.tunnel
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -32,6 +32,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.lbzz.guard.components.FathomBar
@@ -43,9 +45,15 @@ import com.lbzz.guard.components.FathomFonts
 import com.lbzz.guard.components.FathomListCard
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.components.FathomButtonSize
+import com.lbzz.guard.components.FathomButtonShape
+import com.lbzz.guard.components.FathomIconButton
+import com.lbzz.guard.components.FathomPullRefresh
+import com.lbzz.componentlibrary.R
+import com.lbzz.componentlibrary.docs.DocsApi
+import com.lbzz.componentlibrary.docs.DocsPageColumn
+import com.lbzz.componentlibrary.docs.DevHeaderRow
 import com.lbzz.guard.components.SectionLabel
-import com.lbzz.servicemanager.ui.components.GuardSubPage
-import com.lbzz.servicemanager.ui.data.GuardApi
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -64,7 +72,6 @@ import org.json.JSONObject
 fun TunnelScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
-    insetTop: Boolean = true,
 ) {
     var view by remember { mutableStateOf<TunnelView?>(null) }
     var loaded by remember { mutableStateOf(false) }
@@ -80,7 +87,7 @@ fun TunnelScreen(
         latency = "延迟 测试中…"
         latencyBusy = true
         val started = System.nanoTime()
-        val result = runCatching { GuardApi.raw("/api/v1/tunnel/overview") }
+        val result = runCatching { DocsApi.raw("/api/v1/tunnel/overview") }
         val elapsed = ((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(1L)
         latencyBusy = false
         latency = if (result.isFailure) "延迟 失败 · 点击重试" else "延迟 $elapsed ms · 点击刷新"
@@ -120,7 +127,7 @@ fun TunnelScreen(
             latencyBusy = true
             latency = "延迟 测试中…"
             val started = System.nanoTime()
-            val error = runCatching { GuardApi.raw("/api/v1/tunnel/overview?refresh=1") }.exceptionOrNull()
+            val error = runCatching { DocsApi.raw("/api/v1/tunnel/overview?refresh=1") }.exceptionOrNull()
             latency = if (error != null) {
                 "延迟 失败 · 点击重试"
             } else {
@@ -135,7 +142,7 @@ fun TunnelScreen(
         if (checkinBusy || view == null) return
         checkinBusy = true
         scope.launch {
-            val outcome = runCatching { GuardApi.json("/api/v1/tunnel/checkin", method = "POST") }
+            val outcome = runCatching { DocsApi.json("/api/v1/tunnel/checkin", method = "POST") }
             checkinBusy = false
             val message = outcome.fold(
                 onSuccess = { it.optString("message").ifBlank { "签到完成" } },
@@ -145,23 +152,39 @@ fun TunnelScreen(
         }
     }
 
-    GuardSubPage(
-        title = "隧道",
-        onBack = onBack,
-        modifier = modifier,
-        insetTop = insetTop,
-        refreshing = refreshing,
-        onRefresh = {
-            refreshing = true
-            scope.launch {
-                try {
-                    load()
-                } finally {
-                    refreshing = false
+    DocsPageColumn(modifier.fillMaxSize()) {
+        DevHeaderRow {
+            FathomIconButton(
+                icon = painterResource(R.drawable.ic_back),
+                contentDescription = "返回",
+                onClick = onBack,
+                size = FathomButtonSize.Small,
+                shape = FathomButtonShape.Square,
+            )
+            Spacer(Modifier.width(FathomSpace.sm))
+            Text(
+                text = "隧道",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = FathomColors.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        FathomPullRefresh(
+            refreshing = refreshing,
+            onRefresh = {
+                refreshing = true
+                scope.launch {
+                    try {
+                        load()
+                    } finally {
+                        refreshing = false
+                    }
                 }
-            }
-        },
-    ) {
+            },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             // 平板通道卡横向铺开、手机单列：与旧 applyCardFlow(list, 300, 3) 同一判定
             val widthDp = maxWidth.value
@@ -249,6 +272,7 @@ fun TunnelScreen(
                     }
                 }
             }
+        }
         }
     }
 }

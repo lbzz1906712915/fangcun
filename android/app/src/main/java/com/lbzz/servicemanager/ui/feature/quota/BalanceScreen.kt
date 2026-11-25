@@ -48,12 +48,16 @@ import com.lbzz.guard.components.LoadingHint
 import com.lbzz.servicemanager.QuotaDirect
 import com.lbzz.servicemanager.ui.components.GuardSubPage
 import com.lbzz.servicemanager.ui.data.GuardApi
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.coroutines.resume
 
 /**
  * 「余额」页（原 buildBalancePage + loadQuotaInto + paintQuotaRow/paintQuotaBody）。
@@ -73,6 +77,87 @@ private val QuotaOrder = listOf("bai", "opencode-go", "cmd")
 
 /** 额度密钥的内存缓存（旧 quotaCreds）：冷启动后第一次进页面取一次，之后各家直连。 */
 private var quotaCreds: JSONObject? = null
+
+/**
+ * 模型浮层里各分组右端那枚额度（2026-11-25 用户定；原来摆在聊天页顶栏，同日撤下）：
+ * 口径随分组走——b.ai 是余额（¥），OpenCode Go 与 Command Code 是总额度（本月）已用百分比，
+ * Free 分组没有额度卡。点这枚数字进余额页。
+ * 百分比只摆数字、前面不带字（2026-11-25 用户定：看总额度，不要周额度）。
+ * 与余额页同一份密钥缓存、同一折算口径（[baiRmb]）：读不到就摆「--」，不拿 0 冒充。
+ * 额度是即时量，只在聊天页起来、从余额页返回时各取一次，不轮询。
+ */
+internal object TopQuota {
+    var baiCredits by mutableStateOf<Long?>(null)
+        private set
+    var percents by mutableStateOf<Map<String, Int>>(emptyMap())
+        private set
+
+    /** 三家全没读到：顶栏那枚数字变灰，不假装还有数。 */
+    var failed by mutableStateOf(false)
+        private set
+
+    private var loading = false
+    private val main = Handler(Looper.getMainLooper())
+
+    /** 模型库分组 id → 额度卡 id（[modelProviderId] 的反向）；没有额度卡的分组返回 null。 */
+    private fun quotaIdOf(provider: String?): String? = when (provider) {
+        "bai" -> "bai"
+        "cmd" -> "cmd"
+        "opengo-deepseek" -> "opencode-go"
+        else -> null
+    }
+
+    /** 顶栏文本：b.ai 摆「¥12.34」，订阅制摆「42%」（总额度已用，不带字），Free 分组摆「免费」，未读到摆 null。 */
+    fun text(provider: String?): String? {
+        if (provider == "opencode-free") return "免费"
+        return when (val id = quotaIdOf(provider)) {
+            "bai" -> baiCredits?.let { "¥" + String.format("%.2f", baiRmb(it)) }
+            null -> null
+            else -> percents[id]?.let { "$it%" }
+        }
+    }
+
+    suspend fun load() {
+        if (loading) return
+        loading = true
+        try {
+            val creds = quotaCreds ?: withContext(Dispatchers.IO) {
+                runCatching { GuardApi.json("/api/v1/providers/credentials") }.getOrNull()
+            }?.also { quotaCreds = it }
+            if (creds == null) {
+                failed = true
+                return
+            }
+            suspendCancellableCoroutine { cont ->
+                QuotaDirect.fetchEach(
+                    creds,
+                    onOne = { provider ->
+                        val id = provider.optString("id")
+                        val credits = if (id == "bai" && provider.optBoolean("ok")) {
+                            provider.optLong("credits", -1L).takeIf { it >= 0 }
+                        } else null
+                        // 顶栏只看总额度：先取本月，本月没有数再退回本周，两条都没有就是读不到
+                        val percent = percentOf(provider.optJSONObject("monthly"))
+                            ?: percentOf(provider.optJSONObject("weekly"))
+                        main.post {
+                            if (credits != null) baiCredits = credits
+                            if (percent != null) percents = percents + (id to percent)
+                            failed = baiCredits == null && percents.isEmpty()
+                        }
+                    },
+                    onAll = { _ ->
+                        main.post {
+                            failed = baiCredits == null && percents.isEmpty()
+                            if (cont.isActive) cont.resume(Unit)
+                        }
+                    },
+                )
+            }
+        } finally {
+            loading = false
+        }
+    }
+}
 
 @Composable
 fun BalanceScreen(

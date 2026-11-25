@@ -136,6 +136,7 @@ object ChatExtras {
         provider: String?,
         model: String?,
         agent: String? = null,
+        variant: String? = null,
     ): String {
         val body = JSONObject().put("text", text)
         if (!sessionId.isNullOrBlank()) body.put("sessionId", sessionId)
@@ -150,6 +151,9 @@ object ChatExtras {
         if (!provider.isNullOrBlank() && !model.isNullOrBlank()) {
             body.put("provider", provider)
             body.put("model", model)
+            // 思考强度档位（OpenCode model variant）：空串=默认档（显式带上，
+            // 不让守护把「没带」当成沿用上一次；模型不支持档位时也走默认）
+            body.put("variant", variant?.takeIf { it.isNotBlank() }.orEmpty())
         }
         if (!agent.isNullOrBlank()) body.put("agent", agent)
         val data = GuardApi.json("/api/v1/bridge/prompt", "POST", body.toString(), 15000).body()

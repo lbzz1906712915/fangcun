@@ -1,4 +1,4 @@
-package com.lbzz.servicemanager.ui.feature.logs
+package com.lbzz.componentlibrary.logs
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
@@ -54,6 +54,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -75,9 +76,14 @@ import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.FathomText
 import com.lbzz.guard.components.LoadingBlock
 import com.lbzz.guard.components.LoadingHint
-import com.lbzz.servicemanager.ui.components.GuardSubPage
-import com.lbzz.servicemanager.ui.components.SubPageHint
-import com.lbzz.servicemanager.ui.data.GuardApi
+import com.lbzz.guard.components.FathomButtonSize
+import com.lbzz.guard.components.FathomButtonShape
+import com.lbzz.guard.components.FathomIconButton
+import com.lbzz.guard.components.FathomPullRefresh
+import com.lbzz.componentlibrary.R
+import com.lbzz.componentlibrary.docs.DocsApi
+import com.lbzz.componentlibrary.docs.DocsPageColumn
+import com.lbzz.componentlibrary.docs.DevHeaderRow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -124,7 +130,6 @@ fun LogsScreen(
     running: Boolean,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
-    insetTop: Boolean = true,
 ) {
     val buffer = remember(port) { LogBuffer() }
     val listState = rememberLazyListState()
@@ -171,7 +176,7 @@ fun LogsScreen(
         busy = true
         val suffix = if (buffer.before == Int.MAX_VALUE) "" else "&before=${buffer.before}"
         try {
-            val d = JSONObject(GuardApi.raw("/api/v1/logs?port=$port&limit=20$suffix"))
+            val d = JSONObject(DocsApi.raw("/api/v1/logs?port=$port&limit=20$suffix"))
             val lines = d.optJSONArray("lines") ?: JSONArray()
             val details = d.optJSONArray("details")
             buffer.before = d.optInt("nextBefore", 0)
@@ -208,7 +213,7 @@ fun LogsScreen(
             try {
                 // 「已连接」以握手成功为准：tail=0 的流在第一条新日志之前不发任何数据，
                 // 只看 data 行会让徽标在真的连着时一直停在「连接中」（用户 2026-11-18 报）。
-                GuardApi.sseLines(
+                DocsApi.sseLines(
                     path = "/api/v1/logs/stream?port=$port&tail=0",
                     onOpen = { link = LinkState.Live },
                     onAlive = { link = LinkState.Live },
@@ -243,7 +248,7 @@ fun LogsScreen(
 
     // 接口名词典（/help 的 dict）：拉不到就保持空表、日志原样显示
     LaunchedEffect(Unit) {
-        runCatching { GuardApi.json("/help") }.onSuccess { root ->
+        runCatching { DocsApi.json("/help") }.onSuccess { root ->
             val d = root.optJSONObject("dict") ?: return@onSuccess
             dict = PathDict(
                 paths = d.optJSONObject("paths").strMap(),
@@ -281,27 +286,41 @@ fun LogsScreen(
     // 选中的详情条目只在宽屏有意义；条目被挤出缓冲时自然失效
     val selectedEntry = selectedKey?.let { key -> buffer.entries.firstOrNull { it.key == key } }
 
-    GuardSubPage(
-        title = "$serviceName 日志",
-        onBack = onBack,
-        modifier = modifier,
-        insetTop = insetTop,
-        actions = { LiveBadge(link) },
-        subHeader = {
-            LogFilterBar(
-                filter = filter,
-                counts = model.counts,
-                onFilter = { filter = it },
+    DocsPageColumn(modifier.fillMaxSize()) {
+        DevHeaderRow {
+            FathomIconButton(
+                icon = painterResource(R.drawable.ic_back),
+                contentDescription = "返回",
+                onClick = onBack,
+                size = FathomButtonSize.Small,
+                shape = FathomButtonShape.Square,
             )
-        },
-        refreshing = refreshing,
-        onRefresh = {
-            refreshing = true
-            buffer.before = Int.MAX_VALUE
-            buffer.earlier = true
-            scope.launch { loadPage(old = false) }
-        },
-    ) {
+            Spacer(Modifier.width(FathomSpace.sm))
+            Text(
+                text = "$serviceName 日志",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = FathomColors.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            LiveBadge(link)
+        }
+        LogFilterBar(
+            filter = filter,
+            counts = model.counts,
+            onFilter = { filter = it },
+        )
+        FathomPullRefresh(
+            refreshing = refreshing,
+            onRefresh = {
+                refreshing = true
+                buffer.before = Int.MAX_VALUE
+                buffer.earlier = true
+                scope.launch { loadPage(old = false) }
+            },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val wide = maxWidth >= FathomBreakpoint.tablet
             when {
@@ -364,6 +383,15 @@ fun LogsScreen(
                 }
             }
         }
+        }
+    }
+}
+
+/** 居中的一行灰字：读不到时只说一句，不铺空卡片。 */
+@Composable
+private fun SubPageHint(text: String) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Text(text = text, style = MaterialTheme.typography.bodySmall, color = FathomColors.Muted)
     }
 }
 
@@ -786,7 +814,7 @@ private fun DetailBody(entry: LogEntry, port: Int, modifier: Modifier = Modifier
         if (entry.fetch != null) return@LaunchedEffect
         entry.fetch = DetailFetch.Loading
         entry.fetch = try {
-            val root = GuardApi.json("/api/v1/logs/detail?port=$port&n=${entry.lineNo}")
+            val root = DocsApi.json("/api/v1/logs/detail?port=$port&n=${entry.lineNo}")
             val detail = root.optJSONObject("detail")
             if (detail == null) DetailFetch.Failed("这条日志没有接口详情") else DetailFetch.Loaded(detail)
         } catch (e: Exception) {

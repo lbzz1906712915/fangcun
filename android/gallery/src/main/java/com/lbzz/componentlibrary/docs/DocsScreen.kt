@@ -157,7 +157,7 @@ internal fun ApiDocsScreen(
     val page: @Composable () -> Unit = {
         DocsPageColumn(Modifier.fillMaxSize()) {
             DevTopBar(
-                title = "功能模块",
+                title = "中枢",
                 onMenu = onMenu,
                 actions = {
                     if (compact) {

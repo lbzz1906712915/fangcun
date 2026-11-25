@@ -45,12 +45,14 @@ import com.lbzz.guard.components.FathomChipPadding
 import com.lbzz.guard.components.FathomChipShape
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomFonts
+import com.lbzz.servicemanager.ui.data.modelPriceText
 import com.lbzz.guard.components.FathomListCard
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.servicemanager.R
 import com.lbzz.servicemanager.ui.components.GuardSubPage
 import com.lbzz.servicemanager.ui.data.GuardApi
+import com.lbzz.servicemanager.ui.data.ModelPickHidden
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -83,8 +85,13 @@ internal object ChatModelSelection {
     var current: Pair<String, String>? by mutableStateOf(null)
         private set
 
-    fun update(value: Pair<String, String>?) {
+    /** 当前模型的思考强度档位（OpenCode model variant）；null=引擎默认。 */
+    var variant: String? by mutableStateOf(null)
+        private set
+
+    fun update(value: Pair<String, String>?, nextVariant: String? = null) {
         current = value
+        variant = nextVariant
     }
 }
 
@@ -156,9 +163,12 @@ fun ModelsScreen(
 
     /** 点展开里的模型行才算选中：一落盘就生效，首页模型卡同步换（点组头只开合，走不到这里） */
     fun select(group: ModelGroup, item: ModelItem) {
-        writeSelection(context, group.id, item.id)
+        // 同一个模型再点一下保留已选的思考强度；换模型则回默认档
+        val keep = readVariant(context)
+            ?.takeIf { selection?.first == group.id && selection?.second == item.id }
+        writeSelection(context, group.id, item.id, keep)
         selection = group.id to item.id
-        scope.launch { pushSelection(group.id, item.id) }
+        scope.launch { pushSelection(group.id, item.id, keep) }
     }
 
     LaunchedEffect(Unit) { load() }
@@ -228,7 +238,8 @@ private fun ModelGroupSection(
     onPick: (ModelItem) -> Unit,
 ) {
     val current = currentProvider == group.id
-    val enabled = group.models.filter { it.enabled }
+    // 与顶栏浮层同一份口径：用户点名拿掉的模型不进可选列表（库里仍留着）
+    val enabled = group.models.filter { it.enabled && !ModelPickHidden.contains(group.id, it.id) }
     val enabledCount = enabled.size
     val currentName = group.models.firstOrNull { it.id == currentModel && it.enabled }?.name.orEmpty()
     Column {
@@ -440,21 +451,6 @@ private fun JSONArray?.toModelItems(): List<ModelItem> {
     return out
 }
 
-/**
- * 模型行上的计费标注：只取守护 /api/v1/models 透出的上游 cost（USD / 百万 token），
- * 只显示「输入-输出」两个数，上游没给价格就整行留空，绝不按名字猜价。
- */
-private fun modelPriceText(item: JSONObject): String {
-    val pr = item.optJSONObject("pricing") ?: return ""
-    val input = if (pr.has("inputPerMillion")) pr.optDouble("inputPerMillion", -1.0) else -1.0
-    val output = if (pr.has("outputPerMillion")) pr.optDouble("outputPerMillion", -1.0) else -1.0
-    if (input < 0 && output < 0) return ""
-    fun money(v: Double): String = if (v == v.toLong().toDouble()) "${v.toLong()}" else "$v"
-    return if (input >= 0 && output >= 0) "${money(input)}-${money(output)}"
-    else if (input >= 0) "${money(input)}-"
-    else "-${money(output)}"
-}
-
 private fun parseDefault(root: JSONObject): Pair<String, String>? {
     val def = root.optJSONObject("default") ?: return null
     val provider = def.optString("provider").takeIf { it.isNotBlank() } ?: return null
@@ -494,23 +490,48 @@ private fun readSelection(context: Context): Pair<String, String>? {
     return provider to model
 }
 
-private fun writeSelection(context: Context, provider: String, model: String) {
+/** 当前模型的思考强度档位；null=引擎默认（进程内真源优先，其次偏好）。 */
+internal fun readVariant(context: Context): String? {
+    if (ChatModelSelection.current != null) return ChatModelSelection.variant
+    return context.getSharedPreferences(CHAT_MODEL_PREFS, Context.MODE_PRIVATE)
+        .getString("variant", null)?.takeIf { it.isNotBlank() }
+}
+
+internal fun writeSelection(
+    context: Context,
+    provider: String,
+    model: String,
+    variant: String? = null,
+) {
     // 进程内真源先更新：首页模型卡与聊天发消息都对它/偏好一致
-    ChatModelSelection.update(provider to model)
+    ChatModelSelection.update(provider to model, variant?.takeIf { it.isNotBlank() })
     context.getSharedPreferences(CHAT_MODEL_PREFS, Context.MODE_PRIVATE)
         .edit()
         .putString("provider", provider)
         .putString("model", model)
+        .apply {
+            val v = variant?.takeIf { it.isNotBlank() }
+            if (v != null) putString("variant", v) else remove("variant")
+        }
         .apply()
 }
 
-/** 把当前选择推给守护：提炼等定时任务跟着它执行；失败不提示，聊天请求会顺手补记。 */
-private suspend fun pushSelection(provider: String, model: String) {
+/**
+ * 把当前选择推给守护：提炼等定时任务跟着它执行；失败不提示，聊天请求会顺手补记。
+ *
+ * variant 一定要出现在请求体里（默认档传空串）：守护把"字段不出现"当沿用旧档，
+ * 只有"给了空串"才算用户真的选了默认——否则点「默认」永远退不回默认档。
+ */
+internal suspend fun pushSelection(provider: String, model: String, variant: String? = null) {
     runCatching {
+        val body = JSONObject()
+            .put("provider", provider)
+            .put("model", model)
+            .put("variant", variant?.takeIf { it.isNotBlank() }.orEmpty())
         GuardApi.json(
             "/api/v1/bridge/model",
             method = "POST",
-            body = JSONObject().put("provider", provider).put("model", model).toString(),
+            body = body.toString(),
         )
     }
 }

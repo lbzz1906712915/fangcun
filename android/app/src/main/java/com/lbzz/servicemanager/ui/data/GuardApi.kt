@@ -545,6 +545,8 @@ data class GuardModel(
     val id: String,
     val name: String,
     val enabled: Boolean,
+    /** 思考强度档位（OpenCode model variant，如 low/medium/high）；没有就是空。 */
+    val variants: List<String> = emptyList(),
 )
 
 /** /api/v1/models 的一个供应商分组。 */
@@ -553,6 +555,21 @@ data class GuardModelGroup(
     val name: String,
     val models: List<GuardModel>,
 )
+
+/**
+ * 选择列表里不摆的模型（2026-11-25 用户点名拿掉：DeepSeek V4 Pro、Qwen3.8-Flash）。
+ *
+ * 只从「可选」里拿掉：模型库里还留着，已选中的照样显示名称、发送照样按它走，
+ * 余额/用量口径也不动。要再加就把 `providerId/modelId` 往 [keys] 里添一行。
+ */
+object ModelPickHidden {
+    private val keys = setOf(
+        "opengo-deepseek/deepseek-v4-pro",
+        "bai/qwen3.8-flash",
+    )
+
+    fun contains(provider: String, model: String): Boolean = "$provider/$model" in keys
+}
 
 /**
  * 模型清单（GET /api/v1/models）：分组名、当前模型显示名、默认模型都从这里取。
@@ -573,6 +590,12 @@ data class ModelCatalog(
 
     fun groupName(provider: String): String =
         groups.firstOrNull { it.id == provider }?.name?.ifBlank { provider } ?: provider
+
+    /** 这个模型支持的思考强度档位；空=模型不支持选（顶栏不摆「思考」那颗）。 */
+    fun variantsOf(provider: String, model: String): List<String> =
+        groups.firstOrNull { it.id == provider }
+            ?.models?.firstOrNull { it.id == model }?.variants
+            .orEmpty()
 
     /** 旧 ensureChatModelSelection 口径：选择必须落在库里真实存在的模型上。 */
     fun effectiveSelection(provider: String?, model: String?): Pair<String, String>? {
@@ -604,6 +627,7 @@ fun parseModels(root: JSONObject): ModelCatalog {
                             id = m.optString("id"),
                             name = m.optString("name").ifBlank { m.optString("id") },
                             enabled = m.optBoolean("enabled"),
+                            variants = m.optJSONArray("variants").toStringList(),
                         ),
                     )
                 }
@@ -625,20 +649,32 @@ fun parseModels(root: JSONObject): ModelCatalog {
     )
 }
 
-/** 隧道流量（GET /api/v1/tunnel/overview）：首页隧道行只报已用/总量。 */
-data class TunnelUsage(
-    val ok: Boolean,
-    val usedGb: Double,
-    val limitGb: Double,
-    val message: String,
-)
+/** JSON 字符串数组 → List<String>（模型 variants 这种简单清单用）。 */
+internal fun JSONArray?.toStringList(): List<String> {
+    if (this == null) return emptyList()
+    val out = ArrayList<String>(length())
+    for (i in 0 until length()) {
+        val s = optString(i)
+        if (s.isNotBlank()) out.add(s)
+    }
+    return out
+}
 
-fun parseTunnel(root: JSONObject): TunnelUsage = TunnelUsage(
-    ok = root.optBoolean("ok"),
-    usedGb = root.optDouble("usedGb", 0.0),
-    limitGb = root.optDouble("limitGb", 0.0),
-    message = root.optString("message"),
-)
+/**
+ * 模型行的计费标注：只取守护 /api/v1/models 透出的上游 cost（USD / 百万 token），
+ * 只显示「输入-输出」两个数，上游没给价格就留空，绝不按名字猜价。
+ * 模型页与聊天页的模型浮层共用这一份口径。
+ */
+internal fun modelPriceText(item: JSONObject): String {
+    val pr = item.optJSONObject("pricing") ?: return ""
+    val input = if (pr.has("inputPerMillion")) pr.optDouble("inputPerMillion", -1.0) else -1.0
+    val output = if (pr.has("outputPerMillion")) pr.optDouble("outputPerMillion", -1.0) else -1.0
+    if (input < 0 && output < 0) return ""
+    fun money(v: Double): String = if (v == v.toLong().toDouble()) "${v.toLong()}" else "$v"
+    return if (input >= 0 && output >= 0) "${money(input)}-${money(output)}"
+    else if (input >= 0) "${money(input)}-"
+    else "-${money(output)}"
+}
 
 /**
  * 资产面快照（GET /api/v1/snapshot）→ 首页同一种 [GuardSnapshot]。

@@ -1,4 +1,4 @@
-package com.lbzz.servicemanager.ui.feature.files
+package com.lbzz.componentlibrary.files
 
 import android.content.ContentValues
 import android.content.Context
@@ -44,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -70,6 +71,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.lbzz.guard.components.FathomButtonShape
 import com.lbzz.guard.components.FathomButtonTone
+import androidx.activity.compose.BackHandler
+import com.lbzz.componentlibrary.docs.DocsApi
+import com.lbzz.componentlibrary.docs.DocsPageColumn
+import com.lbzz.componentlibrary.docs.DevHeaderRow
+import com.lbzz.componentlibrary.docs.LocalDocsChrome
+import com.lbzz.guard.components.FathomButtonSize
+import com.lbzz.guard.components.FathomIconButton
+import com.lbzz.guard.components.FathomPullRefresh
 import com.lbzz.guard.components.FathomChip
 import com.lbzz.guard.components.FathomDialog
 import com.lbzz.guard.components.FathomDialogAction
@@ -83,13 +92,7 @@ import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.LoadingBlock
 import com.lbzz.guard.components.LoadingHint
-import com.lbzz.servicemanager.R
-import com.lbzz.servicemanager.ui.components.GuardSubPage
-import com.lbzz.servicemanager.ui.data.GuardApi
-import com.lbzz.servicemanager.ui.shell.GuardShell
-import com.lbzz.servicemanager.ui.shell.LocalGuardNav
-import com.lbzz.servicemanager.ui.feature.chat.ChatAttachments
-import com.lbzz.servicemanager.ui.feature.reader.ReaderScreen
+import com.lbzz.componentlibrary.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -105,7 +108,7 @@ import java.net.URLEncoder
  * 「↑ 回上级」+ 根目录快捷入口、列表↔网格两种排布、底部逐级可点的地址条、
  * 长按进入选择态后浮出的编辑操作栏（全选/引用/重命名/分享/下载/压缩/删除）。
  *
- * 网络一律走 [GuardApi]，路径与参数照抄旧实现：
+ * 网络一律走 [DocsApi]，路径与参数照抄旧实现：
  * GET /api/v1/files、POST /api/v1/files/{rename,delete,compress}、GET /api/v1/files/{zip-list,zip-entry}。
  *
  * 阅读页（文本/网页/图片/SVG/PDF/音频）是独立路由 `reader:<path>`；
@@ -114,9 +117,10 @@ import java.net.URLEncoder
  */
 @Composable
 fun FilesScreen(
-    onBack: () -> Unit,
+    onMenu: () -> Unit,
     modifier: Modifier = Modifier,
-    insetTop: Boolean = true,
+    /** 进页直接落的目录（仪表盘「文件」卡落在 `~/AI/.tmp`）；空串走守护默认落点。 */
+    initialPath: String = "",
 ) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("file_view", android.content.Context.MODE_PRIVATE) }
@@ -128,7 +132,7 @@ fun FilesScreen(
     var sortByName by remember { mutableStateOf(prefs.getBoolean("sort_by_name", false)) }
     var showHidden by remember { mutableStateOf(prefs.getBoolean("show_hidden", false)) }
 
-    var path by remember { mutableStateOf("") }
+    var path by remember { mutableStateOf(initialPath) }
     var home by remember { mutableStateOf("") }
     var parent by remember { mutableStateOf<String?>(null) }
     var roots by remember { mutableStateOf<List<FileRoot>>(emptyList()) }
@@ -174,7 +178,7 @@ fun FilesScreen(
         loading = true
         try {
             val query = if (target.isEmpty()) "" else "&path=" + enc(target)
-            val data = GuardApi.json("/api/v1/files?hidden=${if (showHidden) 1 else 0}$query")
+            val data = DocsApi.files("/api/v1/files?hidden=${if (showHidden) 1 else 0}$query")
             if (!data.optBoolean("ok")) {
                 summary = data.optString("message", "读取失败")
                 summaryTone = FathomColors.Red
@@ -209,7 +213,7 @@ fun FilesScreen(
         summary = "正在处理…"
         summaryTone = FathomColors.Muted
         return try {
-            val data = GuardApi.json(api, "POST", body)
+            val data = DocsApi.files(api, "POST", body)
             if (!data.optBoolean("ok", true)) throw IllegalStateException(data.optString("message", "处理失败"))
             null
         } catch (e: Exception) {
@@ -234,7 +238,7 @@ fun FilesScreen(
             return
         }
         try {
-            val data = GuardApi.json("/api/v1/files/zip-list?path=" + enc(row.path))
+            val data = DocsApi.files("/api/v1/files/zip-list?path=" + enc(row.path))
             if (!data.optBoolean("ok")) {
                 notice = "打不开 zip：" + data.optString("message").ifBlank { "回包异常" }
                 return
@@ -278,67 +282,59 @@ fun FilesScreen(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (loadedOnce) scope.launch { load(path) }
     }
-    // 系统返回先吃在页内（2026-11-23 用户定）：页内阅读器先关、目录先回上一级，
-    // 已经在最上级才把返回交回去退子页面
-    val nav = LocalGuardNav.current
-    DisposableEffect(nav, parent, readerTarget) {
-        nav.backInterceptor = {
-            // 每次真正按下返回时才取当前值，页面停在哪个目录由这里决定
-            val reader = readerTarget
-            val up = parent
-            when {
-                reader != null -> {
-                    readerTarget = null
-                    true
-                }
-                up != null -> {
-                    scope.launch { load(up) }
-                    true
-                }
-                else -> false
-            }
+    // 系统返回先吃在页内（2026-11-23 用户定）：页内阅读器先关、目录先回上一级；
+    // 已经在最上级就不拦，交给系统退 App。
+    BackHandler(enabled = readerTarget != null || parent != null) {
+        val reader = readerTarget
+        val up = parent
+        when {
+            reader != null -> readerTarget = null
+            up != null -> scope.launch { load(up) }
         }
-        onDispose { nav.backInterceptor = null }
     }
     val row: FileRow? = readerTarget
+    // 阅读器是页内压下去的又一层，首行是返回键：把手不跟着浮上来（2026-11-25 用户定），
+    // 常驻侧栏也一起收掉，正文拿满宽；退回目录时再交回把手
+    val chrome = LocalDocsChrome.current
+    SideEffect { chrome.onSubPage(row != null) }
+    DisposableEffect(Unit) { onDispose { chrome.onSubPage(false) } }
     if (row != null) {
         // 页内二级页：阅读器铺满文件页（不走全局路由），返回落回当前目录，目录状态不丢
         ReaderScreen(
             path = row.path,
             onBack = { readerTarget = null },
             modifier = modifier,
-            insetTop = insetTop,
         )
         return
     }
 
-    GuardSubPage(
-        // 返回按钮右边不再摆页面标题：「文件」两字省掉，紧挨返回按钮摆项数（2026-11-23 用户定）
-        title = "",
-        onBack = onBack,
-        modifier = modifier,
-        insetTop = insetTop,
-        refreshing = refreshing,
-        onRefresh = {
-            refreshing = true
-            scope.launch { load(path) }
-        },
-        // 项数/隐藏数靠左贴返回按钮，右侧留给三枚控制按钮
-        titleContent = {
-            if (loading) {
-                LoadingHint(summary)
-            } else {
-                Text(
-                    text = summary,
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
-                    color = summaryTone,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+    DocsPageColumn(modifier.fillMaxSize()) {
+        DevHeaderRow {
+            if (LocalDocsChrome.current.showMenu) {
+                FathomIconButton(
+                    icon = painterResource(R.drawable.ic_menu),
+                    contentDescription = "打开侧边栏",
+                    onClick = onMenu,
+                    size = FathomButtonSize.Small,
+                    shape = FathomButtonShape.Square,
                 )
+                Spacer(Modifier.width(FathomSpace.sm))
             }
-        },
-        actions = {
-            // 隐藏/排序/排布三枚小按钮留在右侧；项数在标题位靠左，见 titleContent
+            // 项数/隐藏数靠左，右侧留给三枚控制按钮
+            Box(Modifier.weight(1f)) {
+                if (loading) {
+                    LoadingHint(summary)
+                } else {
+                    Text(
+                        text = summary,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
+                        color = summaryTone,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            // 隐藏/排序/排布三枚小按钮留在右侧
             IconChip(
                 icon = if (showHidden) R.drawable.ic_eye else R.drawable.ic_eye_off,
                 description = if (showHidden) "隐藏隐藏文件" else "显示隐藏文件",
@@ -366,8 +362,15 @@ fun FilesScreen(
                 tint = FathomColors.Accent,
                 onClick = { grid = !grid },
             )
-        },
-    ) {
+        }
+        FathomPullRefresh(
+            refreshing = refreshing,
+            onRefresh = {
+                refreshing = true
+                scope.launch { load(path) }
+            },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) {
         Box(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
                 // 回上级（钉住不跟着滚）+ 同一尺寸的根目录快捷入口（可横向滚）
@@ -408,11 +411,9 @@ fun FilesScreen(
                     Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .padding(
-                            start = FathomSpace.pageEdge,
-                            top = FathomSpace.lg,
-                            end = FathomSpace.pageEdge,
-                        ),
+                        // 目录列表贴满左右两边，不留 pageEdge 的空隙（2026-11-25 用户定：
+                        // 文件子页面下方清除左右两侧空隙），上下间距照旧
+                        .padding(top = FathomSpace.lg),
                 ) {
                     val bottomInset = pathBarHeight + 6.dp
                     if (grid) {
@@ -474,11 +475,8 @@ fun FilesScreen(
                 onJump = { scope.launch { load(it) } },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(
-                        start = FathomSpace.pageEdge,
-                        end = FathomSpace.pageEdge,
-                        bottom = FathomSpace.md,
-                    )
+                    // 底部地址条也贴满左右两边（2026-11-25 用户定：清除左右空隙），只留底边距
+                    .padding(bottom = FathomSpace.md)
                     .onSizeChanged { pathBarHeight = with(density) { it.height.toDp() } },
             )
 
@@ -491,20 +489,6 @@ fun FilesScreen(
                         } else {
                             selected.clear()
                             sorted.forEach { selected.add(it.path) }
-                        }
-                    },
-                    onRefer = {
-                        val files = sorted.filter { it.path in selected && !it.dir }
-                        when {
-                            files.isEmpty() -> notice = "目录不能引用，请选中文件"
-                            ChatAttachments.items.size + files.size > ChatAttachments.MAX ->
-                                notice = "一次最多引用 ${ChatAttachments.MAX} 个文件"
-                            // 文件本来就在电脑上，附件条直接拿绝对路径挂，不走上传
-                            else -> {
-                                files.forEach { ChatAttachments.add(it.path, it.name) }
-                                selected.clear()
-                                GuardShell.goChat()
-                            }
                         }
                     },
                     onRename = {
@@ -576,6 +560,7 @@ fun FilesScreen(
                 extraBottom = pathBarHeight + if (selecting) 52.dp else 0.dp,
             )
         }
+        }
     }
 
     // ---- 弹窗：重命名 / 批量删除 ----
@@ -640,7 +625,7 @@ fun FilesScreen(
             onFile = { entry ->
                 scope.launch {
                     try {
-                        val data = GuardApi.json(
+                        val data = DocsApi.files(
                             "/api/v1/files/zip-entry?path=" + enc(zipPath) + "&entry=" + enc(entry.full),
                         )
                         if (!data.optBoolean("ok")) {
@@ -1049,7 +1034,6 @@ private fun PathBar(
 private fun EditBar(
     count: Int,
     onSelectAll: () -> Unit,
-    onRefer: () -> Unit,
     onRename: () -> Unit,
     onShare: () -> Unit,
     onDownload: () -> Unit,
@@ -1083,7 +1067,6 @@ private fun EditBar(
             size = 32.dp,
             padding = 7.dp,
         )
-        EditChip(R.drawable.ic_quote, "引用到聊天", FathomColors.Accent, onRefer)
         EditChip(R.drawable.ic_pencil, "重命名", FathomColors.Accent, onRename)
         EditChip(R.drawable.ic_share, "分享", FathomColors.Accent, onShare)
         EditChip(R.drawable.ic_download, "下载到手机", FathomColors.Accent, onDownload)
@@ -1196,7 +1179,7 @@ private suspend fun shareToSystem(context: Context, targets: List<FileRow>): Str
         for (t in targets) {
             try {
                 val copy = File(dir, t.name)
-                copy.outputStream().use { out -> GuardApi.download(t.path, out) }
+                copy.outputStream().use { out -> DocsApi.download(t.path, out) }
                 uris.add(FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", copy))
             } catch (e: Exception) {
                 if (firstError == null) firstError = e.message ?: "未知错误"
@@ -1239,7 +1222,7 @@ private suspend fun downloadToPhone(context: Context, targets: List<FileRow>): S
                         ?: throw IllegalStateException("系统下载目录不可写")
                     try {
                         context.contentResolver.openOutputStream(uri)?.use { out ->
-                            GuardApi.download(t.path, out)
+                            DocsApi.download(t.path, out)
                         } ?: throw IllegalStateException("系统下载目录不可写")
                         context.contentResolver.update(
                             uri,
@@ -1255,7 +1238,7 @@ private suspend fun downloadToPhone(context: Context, targets: List<FileRow>): S
                 } else {
                     val dir = context.getExternalFilesDir(null) ?: throw IllegalStateException("没有可写目录")
                     val out = File(dir, t.name)
-                    out.outputStream().use { stream -> GuardApi.download(t.path, stream) }
+                    out.outputStream().use { stream -> DocsApi.download(t.path, stream) }
                     where = out.parent.orEmpty()
                 }
                 done++
@@ -1298,7 +1281,7 @@ private suspend fun installApk(context: Context, row: FileRow): String {
     val file = File(context.cacheDir, "install-${System.currentTimeMillis()}.apk")
     try {
         withContext(Dispatchers.IO) {
-            file.outputStream().use { out -> GuardApi.download(row.path, out) }
+            file.outputStream().use { out -> DocsApi.download(row.path, out) }
         }
     } catch (e: Exception) {
         runCatching { file.delete() }

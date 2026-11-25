@@ -7,6 +7,11 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <!-- 下载进度条挂通知栏：Android 13+ 要用户授权通知；下载本身走 dataSync 前台服务，切后台不断 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- 下载到的 APK 要能交给系统安装器；「安装未知应用」开关仍由用户在设置里打开 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:theme="@style/AppTheme"
@@ -52,5 +57,20 @@
             android:name=".ui.H5CamService"
             android:exported="false"
             android:foregroundServiceType="camera" />
+        <!-- 下载前台服务（dataSync 类型）：通知栏进度条，切后台不中断下载 -->
+        <service
+            android:name=".data.DownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <!-- Android 9 及以下的下载落在私有目录：交给安装器/其它 App 时用 FileProvider 换成 content:// -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 </manifest>

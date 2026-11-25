@@ -1,0 +1,1282 @@
+package com.lbzz.componentlibrary.docs
+
+import android.content.Context
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.lbzz.componentlibrary.R
+import com.lbzz.componentlibrary.logs.LogsScreen
+import com.lbzz.componentlibrary.tunnel.TunnelScreen
+import com.lbzz.guard.components.AnimatedNumber
+import com.lbzz.guard.components.FathomBar
+import com.lbzz.guard.components.FathomBottomDrawer
+import com.lbzz.guard.components.FathomButton
+import com.lbzz.guard.components.FathomButtonSize
+import com.lbzz.guard.components.FathomButtonTone
+import com.lbzz.guard.components.FathomCard
+import com.lbzz.guard.components.FathomChip
+import com.lbzz.guard.components.FathomChipTone
+import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomDangerAt
+import com.lbzz.guard.components.FathomDialog
+import com.lbzz.guard.components.FathomDialogAction
+import com.lbzz.guard.components.FathomGridSlot
+import com.lbzz.guard.components.FathomListCard
+import com.lbzz.guard.components.FathomNoticeHost
+import com.lbzz.guard.components.FathomPullRefresh
+import com.lbzz.guard.components.FathomRadius
+import com.lbzz.guard.components.FathomReorderGrid
+import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.components.FathomToggleSwitch
+import com.lbzz.guard.components.FathomWarnAt
+import com.lbzz.guard.components.Haptics
+import com.lbzz.guard.components.fathomLevelOf
+import com.lbzz.guard.components.fathomOverflowFade
+import com.lbzz.guard.components.pressFeedback
+import com.lbzz.guard.components.rememberFathomNotice
+import com.lbzz.guard.components.tone
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * AI资产首页 = 仪表盘（2026-11-25 用户定）：把方寸 App 的三张东西搬过来——
+ * Mac 指标、服务、环境。
+ *
+ * 页面形态与方寸首页一致（2026-11-25 用户定）：Mac 指标常驻，服务与环境各占入口卡的一格，
+ * 只报「几项 / 全部正常」这类汇总数；清单默认收起，点格子从屏幕底部滑出抽屉看（服务含
+ * 自动重启总开关与逐行启停，环境含版本与检查）。页面本身不再平铺两条长清单。
+ *
+ * 数据同方寸一处口径：`GET /api/v1/snapshot`（服务、设备指标、autoRelaunch）与
+ * `GET /api/v1/units?kind=runtime`（运行时）；启停走 unit actions，检查走
+ * `POST /api/v1/units/{id}/actions/check`，与方寸是同一套接口，不在端上另算。
+ */
+
+// ---- 数据 -----------------------------------------------------------------
+
+/** 服务行：方寸 `GuardService` 里仪表盘用得上的那几个字段。 */
+internal data class DashService(
+    val id: String,
+    val name: String,
+    val port: Int,
+    val running: Boolean,
+    val healthy: Boolean,
+    val process: String,
+    /** 排班支撑的服务：启停落到任务单元上，服务本身没有 start/stop。 */
+    val taskId: String,
+    /** 守护实测有没有接口日志：false 的行不点进日志页（进去只会是空白）。 */
+    val hasLogs: Boolean,
+)
+
+/** Mac 指标：缺字段留 null，界面写「--」，不拿 0 冒充读数。 */
+internal data class DashMetrics(
+    val cpu: Double?,
+    val memory: Double?,
+    val disk: Double?,
+    val battery: Double?,
+    val uptimeSeconds: Double?,
+)
+
+internal data class DashSnapshot(
+    val version: String,
+    val autoRelaunch: Boolean?,
+    val services: List<DashService>,
+    val mac: DashMetrics?,
+    val macName: String,
+)
+
+/** 运行时（环境）：版本真相在守护的运行时台账，端上不猜。 */
+internal data class DashRuntime(
+    val id: String,
+    val label: String,
+    val version: String,
+    val channel: String,
+    val provider: String,
+    val missing: Boolean,
+)
+
+/** 临时区（`~/AI/.tmp`）：条目数与文件总占用，文件卡上就报这两个数。 */
+internal data class DashFiles(val count: Int, val sizeBytes: Long)
+
+/** 记忆根：篇数与最近写入的那一篇（按 `updated` 取最大，时间串同格式可直比）。 */
+internal data class DashMemory(val count: Int, val latest: String, val updated: String)
+
+/** `GET /api/v1/files?path=~/AI/.tmp`：目录条目数 + 非目录的总字节数。 */
+private fun parseFiles(root: JSONObject): DashFiles {
+    val arr = root.optJSONArray("entries") ?: JSONArray()
+    var bytes = 0L
+    for (i in 0 until arr.length()) {
+        val entry = arr.optJSONObject(i) ?: continue
+        if (!entry.optBoolean("dir")) bytes += entry.optLong("size", 0L)
+    }
+    return DashFiles(count = root.optInt("count", arr.length()), sizeBytes = bytes)
+}
+
+/** 记忆 index → 篇数与最近一篇：口径与记忆页同一份解析（README 与归档不计）。 */
+private fun parseMemoryCard(root: JSONObject): DashMemory {
+    val catalog = parseMemory(root)
+    val latest = catalog.entries.maxByOrNull { it.updated }
+    return DashMemory(
+        count = catalog.entries.size,
+        latest = latest?.name.orEmpty(),
+        updated = latest?.updated.orEmpty(),
+    )
+}
+
+/** 字节数 → 一句话（文件卡只到一位小数，够看量级）。 */
+private fun sizeLabel(bytes: Long): String = when {
+    bytes >= 1L shl 30 -> String.format("%.1f GB", bytes / 1073741824.0)
+    bytes >= 1L shl 20 -> String.format("%.1f MB", bytes / 1048576.0)
+    bytes >= 1L shl 10 -> String.format("%.0f KB", bytes / 1024.0)
+    else -> "$bytes B"
+}
+
+/** 卡片顺序：存过的按存的来，没见过的新卡接在后面，认不出的旧 id 丢掉。 */
+private val DashCardIds = listOf("mac", "services", "env", "hub", "files", "memory")
+
+private fun cardSlots(raw: String?): List<FathomGridSlot> {
+    // 老版本的「服务/环境」是一张卡（dock）：拆成两张时按 services、env 还原位置
+    val saved = raw.orEmpty().split(',').map { it.trim() }
+        .flatMap { if (it == "dock") listOf("services", "env") else listOf(it) }
+        .filter { it in DashCardIds }
+    // 「中枢」是后加的：老顺序里没有它，按默认落点补在环境后面，不甩到最末
+    val withHub = if (saved.isEmpty() || "hub" in saved) {
+        saved
+    } else {
+        saved.toMutableList().also { list ->
+            val at = list.indexOf("env").let { if (it >= 0) it + 1 else list.size }
+            list.add(at, "hub")
+        }
+    }
+    val order = (withHub + DashCardIds).distinct()
+    return order.map { FathomGridSlot(it, 1) }
+}
+
+private data class CheckInfo(val latest: String?, val updateAvailable: Boolean, val note: String?)
+
+private val RuntimeNames = mapOf(
+    "python" to "Python",
+    "node" to "Node.js",
+    "jdk" to "JDK",
+    "gradle" to "Gradle",
+    "android-sdk" to "Android SDK",
+    "ffmpeg" to "FFmpeg",
+    "frpc" to "frpc",
+    "uv" to "uv",
+    "zstd" to "zstd",
+    "opencode" to "OpenCode",
+)
+
+/** 快照 → 服务行：只认 `servicesOrder` 里的槽位，纯排班任务不进服务卡（与方寸同口径）。 */
+private fun parseSnapshot(root: JSONObject): DashSnapshot {
+    val units = root.optJSONArray("units") ?: JSONArray()
+    val byId = HashMap<String, JSONObject>()
+    for (i in 0 until units.length()) {
+        val u = units.optJSONObject(i) ?: continue
+        val id = u.optString("id")
+        if (id.isNotBlank()) byId[id] = u
+    }
+    val services = ArrayList<DashService>()
+    val order = root.optJSONArray("servicesOrder") ?: JSONArray()
+    for (i in 0 until order.length()) {
+        val id = order.optString(i)
+        val unit = byId[id] ?: continue
+        val detail = unit.optJSONObject("detail") ?: JSONObject()
+        val status = unit.optString("status")
+        services.add(
+            DashService(
+                id = id,
+                name = unit.optString("name").ifBlank { detail.optString("name") }.ifBlank { id },
+                port = detail.optInt("port").takeIf { it > 0 } ?: unit.optInt("port"),
+                running = status != "stopped" && status != "disabled" &&
+                    detail.optBoolean("running", status != "stopped"),
+                healthy = unit.optBoolean("healthy"),
+                process = detail.optString("process"),
+                taskId = unit.optString("taskId").takeUnless { it.isBlank() || it == "null" }.orEmpty(),
+                hasLogs = detail.optBoolean("hasLogs", detail.optInt("port") > 0),
+            ),
+        )
+    }
+    val macUnit = (root.optJSONArray("devices") ?: JSONArray()).let { arr ->
+        (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+            .firstOrNull { it.optString("key") == "mac" }
+    }
+    val m = macUnit?.optJSONObject("metrics")
+    return DashSnapshot(
+        version = root.optString("version"),
+        autoRelaunch = if (root.has("autoRelaunch") && !root.isNull("autoRelaunch")) {
+            root.optBoolean("autoRelaunch")
+        } else {
+            null
+        },
+        services = services,
+        mac = m?.let {
+            DashMetrics(
+                cpu = it.optDoubleOrNull("cpuPercent"),
+                memory = it.optDoubleOrNull("memoryPercent"),
+                disk = it.optDoubleOrNull("diskPercent"),
+                battery = it.optDoubleOrNull("batteryPercent"),
+                uptimeSeconds = it.optDoubleOrNull("uptimeSeconds"),
+            )
+        },
+        macName = macUnit?.optString("name").orEmpty().ifBlank { "我的 Mac" },
+    )
+}
+
+/** 运行时清单：只取 kind=runtime 的单元，状态是 missing 的标「未安装」。 */
+private fun parseRuntimes(root: JSONObject): List<DashRuntime> {
+    val arr = root.optJSONArray("units") ?: return emptyList()
+    return (0 until arr.length()).mapNotNull { i ->
+        val o = arr.optJSONObject(i) ?: return@mapNotNull null
+        if (o.optString("kind") != "runtime") return@mapNotNull null
+        val id = o.optString("id")
+        val status = o.optString("status")
+        DashRuntime(
+            id = id,
+            label = RuntimeNames[id] ?: id,
+            version = o.optString("version").ifBlank { status },
+            channel = o.optString("channel").ifBlank { "stable" },
+            provider = o.optString("provider").ifBlank { "manual" },
+            missing = status == "missing",
+        )
+    }
+}
+
+private fun JSONObject.optDoubleOrNull(key: String): Double? =
+    if (has(key) && !isNull(key)) optDouble(key).takeUnless { it.isNaN() } else null
+
+/** Mac 进程行：只留可关闭、CPU+内存合计 ≥1% 的进程（与方寸原来的 Mac 进程页同一口径）。 */
+internal data class DashProc(
+    val name: String,
+    val pid: Int,
+    val cpu: Double,
+    val memory: Double,
+)
+
+/** `GET /api/v1/mac/processes`：closable=false 的系统/守护进程不列，不到 1% 的不列，按合计降序。 */
+private fun parseProcesses(root: JSONObject): List<DashProc> {
+    val arr = root.optJSONArray("processes") ?: return emptyList()
+    val out = ArrayList<DashProc>(arr.length())
+    for (i in 0 until arr.length()) {
+        val p = arr.optJSONObject(i) ?: continue
+        if (!p.optBoolean("closable", false)) continue
+        val cpu = p.optDouble("cpuPercent", 0.0)
+        val memory = p.optDouble("memoryPercent", 0.0)
+        if (cpu + memory < 1.0) continue
+        out.add(
+            DashProc(
+                name = p.optString("name").ifBlank { "未知进程" },
+                pid = p.optInt("pid"),
+                cpu = cpu,
+                memory = memory,
+            ),
+        )
+    }
+    return out.sortedByDescending { it.cpu + it.memory }
+}
+
+// ---- 页面 -----------------------------------------------------------------
+
+@Composable
+internal fun DashboardScreen(
+    onMenu: () -> Unit,
+    onOpenHub: () -> Unit,
+    onOpenFiles: () -> Unit,
+    onOpenMemory: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var snapshot by remember { mutableStateOf<DashSnapshot?>(null) }
+    var runtimes by remember { mutableStateOf<List<DashRuntime>?>(null) }
+    var files by remember { mutableStateOf<DashFiles?>(null) }
+    var memory by remember { mutableStateOf<DashMemory?>(null) }
+    // 中枢（功能模块）的篇数：与中枢页同一份 `/api/v1/api-docs` 解析，卡上只报个数
+    var hubModules by remember { mutableStateOf<Int?>(null) }
+    // 卡片顺序：长按任意卡进编辑态拖动换位，抬手存本地（"dashboard" 偏好里的 card_order），
+    // 下次起壳照存的来；新加的卡自动接在末尾（2026-11-25 用户定）。
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("dashboard", Context.MODE_PRIVATE) }
+    var slots by remember { mutableStateOf(cardSlots(prefs.getString("card_order", null))) }
+    var editing by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var refreshing by remember { mutableStateOf(false) }
+    var autoBusy by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var checkingAll by remember { mutableStateOf(false) }
+    // Mac 进程抽屉：打开时才去取（与方寸原来的 Mac 进程页同一接口、同一过滤口径）。
+    var procs by remember { mutableStateOf<List<DashProc>?>(null) }
+    var procsError by remember { mutableStateOf<String?>(null) }
+    var procsLoading by remember { mutableStateOf(false) }
+    var closingProc by remember { mutableStateOf<DashProc?>(null) }
+    // 当前打开的抽屉：null 收着，"mac" / "services" / "env" 各一个。
+    var sheet by rememberSaveable { mutableStateOf<String?>(null) }
+    // 退场动画里 sheet 已经是 null，内容还得再画一帧，所以另记一份最后打开的。
+    var keptSheet by remember { mutableStateOf("services") }
+    // 从服务抽屉里点进去的两页：服务日志（按服务看实时流）与隧道流量明细。
+    // 都压在仪表盘这一层里，返回就回仪表盘（2026-11-25 从方寸搬过来的子页面）。
+    var logService by remember { mutableStateOf<DashService?>(null) }
+    var tunnelOpen by rememberSaveable { mutableStateOf(false) }
+    val checks = remember { mutableStateMapOf<String, CheckInfo>() }
+    val notice = rememberFathomNotice()
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+
+    suspend fun load() {
+        runCatching { parseSnapshot(DocsApi.json("/api/v1/snapshot")) }
+            .onSuccess { snapshot = it; error = null }
+            .onFailure { error = it.message ?: "读取失败" }
+        runCatching { parseRuntimes(DocsApi.json("/api/v1/units?kind=runtime")) }
+            .onSuccess { runtimes = it }
+            .onFailure {
+                runtimes = runtimes ?: emptyList()
+                notice.show("环境清单读取失败：${it.message ?: "无响应"}", isError = true)
+            }
+        // 两张入口卡的数字：临时区（条数 + 总占用）与记忆（篇数 + 最近一篇）。
+        // 读不到就保持上一次的数，卡上写「--」，不拿 0 冒充。
+        runCatching { parseFiles(DocsApi.files("/api/v1/files?path=~/AI/.tmp")) }
+            .onSuccess { files = it }
+        runCatching { parseMemoryCard(DocsApi.memoryIndex()) }
+            .onSuccess { memory = it }
+        // 中枢卡只报功能模块个数：与中枢页同一份解析，模块清单变了这里跟着变
+        runCatching { parseApiDocs(DocsApi.json("/api/v1/api-docs")) }
+            .onSuccess { hubModules = it.size }
+    }
+
+    suspend fun loadProcs() {
+        procsLoading = true
+        runCatching { parseProcesses(DocsApi.json("/api/v1/mac/processes")) }
+            .onSuccess { procs = it; procsError = null }
+            .onFailure { procsError = it.message ?: "读取失败" }
+        procsLoading = false
+    }
+
+    LaunchedEffect(Unit) { load() }
+    LaunchedEffect(sheet) {
+        sheet?.let { keptSheet = it }
+        // 每次拉开 Mac 抽屉都取一份新读数：进程占用是即时量，不该拿上次的
+        if (sheet == "mac") loadProcs()
+    }
+
+    // 抽屉开着时返回键先收抽屉（与方寸同口径），不直接退出页面。
+    BackHandler(enabled = sheet != null) { sheet = null }
+
+    fun setAutoRelaunch(want: Boolean) {
+        if (autoBusy) return
+        autoBusy = true
+        scope.launch {
+            val ok = runCatching {
+                DocsApi.post("/api/v1/settings", JSONObject().put("autoRelaunch", want))
+            }.isSuccess
+            autoBusy = false
+            if (ok) load() else notice.show("切换自动重启失败：无响应", isError = true)
+        }
+    }
+
+    fun toggleService(service: DashService, want: Boolean) {
+        if (service.id in busy) return
+        busy = busy + service.id
+        scope.launch {
+            val path = if (service.taskId.isNotBlank()) {
+                "/api/v1/units/${service.taskId}/actions/${if (want) "enable" else "disable"}"
+            } else {
+                "/api/v1/units/${service.id}/actions/${if (want) "start" else "stop"}"
+            }
+            val ok = runCatching { DocsApi.post(path) }.isSuccess
+            busy = busy - service.id
+            if (ok) load() else notice.show("${service.name} 操作失败：后端未确认状态", isError = true)
+        }
+    }
+
+    suspend fun checkOne(runtime: DashRuntime) {
+        if (runtime.missing) return
+        runCatching { DocsApi.post("/api/v1/units/${runtime.id}/actions/check", timeoutMs = 30_000) }
+            .onSuccess { out ->
+                checks[runtime.id] = CheckInfo(
+                    latest = out.optString("latest").takeIf { it.isNotBlank() && it != "null" },
+                    updateAvailable = out.optBoolean("updateAvailable"),
+                    note = out.optString("note").takeIf { it.isNotBlank() && it != "null" },
+                )
+            }
+            .onFailure { notice.show("${runtime.label} 检查失败：${it.message ?: "无响应"}", isError = true) }
+    }
+
+    fun checkAll() {
+        if (checkingAll) return
+        val targets = runtimes.orEmpty().filter { !it.missing }
+        if (targets.isEmpty()) return
+        checkingAll = true
+        scope.launch {
+            try {
+                targets.map { runtime -> async { checkOne(runtime) } }.awaitAll()
+            } finally {
+                checkingAll = false
+            }
+        }
+    }
+
+    val services = snapshot?.services.orEmpty()
+
+    // 从服务抽屉点进去的两层：先隧道明细、再服务日志；系统返回键按同一顺序退。
+    BackHandler(enabled = tunnelOpen || logService != null) {
+        if (logService != null) logService = null else tunnelOpen = false
+    }
+    val logTarget = logService
+    // 服务日志、隧道明细是页内压下去的又一层：首行就是返回键，把手浮在这会被当成菜单入口
+    // （2026-11-25 用户定：子页面一律不显示把手），顺带把常驻侧栏一起收掉、正文拿到满宽。
+    val chrome = LocalDocsChrome.current
+    SideEffect { chrome.onSubPage(tunnelOpen || logTarget != null) }
+    // 离开这一页时把回报位交回去，否则退回侧栏顶层也还是一直没有把手
+    DisposableEffect(Unit) { onDispose { chrome.onSubPage(false) } }
+    if (tunnelOpen) {
+        TunnelScreen(onBack = { tunnelOpen = false }, modifier = modifier)
+        return
+    }
+    if (logTarget != null) {
+        LogsScreen(
+            serviceId = logTarget.id,
+            serviceName = logTarget.name,
+            port = logTarget.port,
+            running = logTarget.running,
+            onBack = { logService = null },
+            modifier = modifier,
+        )
+        return
+    }
+
+    Box(modifier.fillMaxSize()) {
+        DocsPageColumn(Modifier.fillMaxSize()) {
+            DevTopBar(
+                title = "仪表盘",
+                onMenu = onMenu,
+                actions = {
+                    // 编辑态给一个明确的出口：拖完点它退出（点任意卡片也能退出）
+                    if (editing) {
+                        Text(
+                            text = "完成",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = FathomColors.Accent,
+                            modifier = Modifier
+                                .clickable { editing = false }
+                                .padding(horizontal = FathomSpace.sm, vertical = FathomSpace.xxs),
+                        )
+                    }
+                },
+            )
+            Spacer(Modifier.height(DocsLayout.headerToBody))
+            FathomPullRefresh(
+                refreshing = refreshing,
+                onRefresh = {
+                    refreshing = true
+                    scope.launch {
+                        try {
+                            load()
+                        } finally {
+                            refreshing = false
+                        }
+                    }
+                },
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            ) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize().fathomOverflowFade(listState),
+                    contentPadding = PaddingValues(bottom = FathomSpace.huge),
+                ) {
+                    if (editing) {
+                        item(key = "hint") {
+                            Text(
+                                text = "拖动卡片调整顺序，点一下退出",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = FathomColors.MutedDim,
+                                modifier = Modifier.padding(
+                                    start = FathomSpace.xs,
+                                    end = FathomSpace.xs,
+                                    top = FathomSpace.xs,
+                                    bottom = FathomSpace.xxs,
+                                ),
+                            )
+                        }
+                    }
+                    // 四张卡同在一个可拖拽宫格里：长按进编辑态，拖动换位，顺序存本地
+                    item(key = "cards") {
+                        FathomReorderGrid(
+                            slots = slots,
+                            editing = editing,
+                            onEditingChange = { editing = it },
+                            onSlotsChange = { next ->
+                                slots = next
+                                prefs.edit()
+                                    .putString("card_order", next.joinToString(",") { it.id })
+                                    .apply()
+                            },
+                            columns = 1,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { id ->
+                            when (id) {
+                                "mac" -> MacCard(
+                                    snapshot = snapshot,
+                                    error = error,
+                                    onOpen = { if (!editing) sheet = "mac" },
+                                )
+                                "services" -> ServiceCard(
+                                    snapshot = snapshot,
+                                    error = error,
+                                    onClick = if (editing) null else { { sheet = "services" } },
+                                )
+                                "env" -> EnvCard(
+                                    runtimes = runtimes,
+                                    onClick = if (editing) null else { { sheet = "env" } },
+                                )
+                                "hub" -> DashNavCard(
+                                    icon = R.drawable.ic_layout_grid,
+                                    title = "中枢",
+                                    value = hubModules?.toString() ?: "--",
+                                    note = if (hubModules == null) "功能模块读取中…" else "个功能模块",
+                                    onClick = if (editing) null else onOpenHub,
+                                )
+                                "files" -> DashNavCard(
+                                    icon = R.drawable.ic_file_dir,
+                                    title = "文件",
+                                    value = files?.count?.toString() ?: "--",
+                                    note = files?.let { "个 · 共 ${sizeLabel(it.sizeBytes)}" }
+                                        ?: "临时区读取中…",
+                                    onClick = if (editing) null else onOpenFiles,
+                                )
+                                "memory" -> DashNavCard(
+                                    icon = R.drawable.ic_memory,
+                                    title = "记忆",
+                                    value = memory?.count?.toString() ?: "--",
+                                    note = memory?.latest?.takeIf { it.isNotBlank() }
+                                        ?.let { "条 · 最近《$it》" }
+                                        ?: "记忆读取中…",
+                                    onClick = if (editing) null else onOpenMemory,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        FathomBottomDrawer(visible = sheet != null, onDismiss = { sheet = null }) {
+            when (sheet ?: keptSheet) {
+                "mac" -> MacSheet(
+                    procs = procs,
+                    error = procsError,
+                    loading = procsLoading,
+                    onRefresh = { scope.launch { loadProcs() } },
+                    onClose = { closingProc = it },
+                )
+                "services" -> ServicesSheet(
+                    snapshot = snapshot,
+                    autoBusy = autoBusy,
+                    busy = busy,
+                    onToggleAuto = ::setAutoRelaunch,
+                    onToggle = ::toggleService,
+                    onTunnel = { sheet = null; tunnelOpen = true },
+                    onLogs = { service -> sheet = null; logService = service },
+                )
+                "env" -> EnvSheet(
+                    runtimes = runtimes,
+                    checks = checks,
+                    checkingAll = checkingAll,
+                    onCheckAll = ::checkAll,
+                )
+            }
+        }
+
+        FathomNoticeHost(
+            state = notice,
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
+    }
+
+    // 关进程先问一句（与方寸原来的 Mac 进程页同一句话、同一个确认按钮）
+    val target = closingProc
+    if (target != null) {
+        FathomDialog(
+            onDismiss = { closingProc = null },
+            title = "关闭这个进程？",
+            message = "关闭「${target.name}」可能导致未保存内容丢失。",
+            confirm = FathomDialogAction("确认关闭", tone = FathomButtonTone.Danger) {
+                closingProc = null
+                scope.launch {
+                    runCatching {
+                        DocsApi.post(
+                            "/api/v1/mac/processes/close",
+                            JSONObject().put("pid", target.pid),
+                        )
+                    }
+                    loadProcs()
+                }
+            },
+            cancel = FathomDialogAction("取消", tone = FathomButtonTone.Transparent) {
+                closingProc = null
+            },
+        )
+    }
+}
+
+/**
+ * 服务卡：只报正常/总数与一句说明，清单点开走底部抽屉（2026-11-25 用户定：与环境拆成两张卡）。
+ */
+@Composable
+private fun ServiceCard(snapshot: DashSnapshot?, error: String?, onClick: (() -> Unit)?) {
+    val services = snapshot?.services.orEmpty()
+    val normal = services.count { it.running }
+    val abnormal = services.size - normal
+    FathomCard {
+        QuickStat(
+            icon = R.drawable.ic_server,
+            title = "服务",
+            value = if (snapshot == null) "--" else "$normal/${services.size}",
+            valueColor = if (abnormal > 0) FathomColors.Amber else FathomColors.White,
+            note = when {
+                snapshot == null -> if (error != null) "读取失败" else "读取中…"
+                services.isEmpty() -> "暂无服务"
+                abnormal > 0 -> "正常 $normal · 异常 $abnormal"
+                else -> "全部正常"
+            },
+            modifier = Modifier.fillMaxWidth(),
+            onClick = onClick,
+        )
+    }
+}
+
+/**
+ * 环境卡：只报运行时个数，清单点开走底部抽屉（2026-11-25 用户定：与服务拆成两张卡）。
+ */
+@Composable
+private fun EnvCard(runtimes: List<DashRuntime>?, onClick: (() -> Unit)?) {
+    FathomCard {
+        QuickStat(
+            icon = R.drawable.ic_tool_package,
+            title = "环境",
+            value = runtimes?.size?.toString() ?: "--",
+            note = "个运行时",
+            modifier = Modifier.fillMaxWidth(),
+            onClick = onClick,
+        )
+    }
+}
+
+/** 入口卡里的一格：图标＋名字在上，大数字与说明同一排，整格可点（方寸首页同款）。 */
+@Composable
+private fun QuickStat(
+    icon: Int?,
+    title: String,
+    value: String,
+    note: String,
+    modifier: Modifier,
+    valueColor: Color = FathomColors.White,
+    onClick: (() -> Unit)?,
+) {
+    val view = LocalView.current
+    val interaction = remember { MutableInteractionSource() }
+    Column(
+        modifier
+            .then(
+                if (onClick != null) {
+                    Modifier
+                        .pressFeedback(interaction, 0.985f)
+                        .clickable(
+                            interactionSource = interaction,
+                            indication = ripple(color = FathomColors.Accent),
+                            role = Role.Button,
+                        ) {
+                            Haptics.tap(view)
+                            onClick()
+                        }
+                } else {
+                    Modifier
+                },
+            )
+            .padding(horizontal = FathomSpace.xl, vertical = FathomSpace.lg),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (icon != null) {
+                Image(
+                    painter = painterResource(icon),
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    colorFilter = ColorFilter.tint(FathomColors.FgSoft),
+                )
+                Spacer(Modifier.width(FathomSpace.sm))
+            }
+            Text(
+                title,
+                style = MaterialTheme.typography.labelSmall,
+                color = FathomColors.FgSoft,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Row(
+            Modifier.padding(top = FathomSpace.sm),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            AnimatedNumber(
+                value = value,
+                style = MaterialTheme.typography.headlineSmall,
+                color = valueColor,
+            )
+            Text(
+                note,
+                style = MaterialTheme.typography.labelSmall,
+                color = FathomColors.MutedDim,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 4.dp, bottom = 3.dp).weight(1f, fill = false),
+            )
+        }
+    }
+}
+
+/** 仪表盘上的入口卡（文件 / 记忆）：图标＋名字，下面大数字与一句说明，整卡可点（编辑态不给点）。 */
+@Composable
+private fun DashNavCard(
+    icon: Int,
+    title: String,
+    value: String,
+    note: String,
+    onClick: (() -> Unit)?,
+) {
+    FathomCard(onClick = onClick) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.lg),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Image(
+                painter = painterResource(icon),
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                colorFilter = ColorFilter.tint(FathomColors.FgSoft),
+            )
+            Spacer(Modifier.width(FathomSpace.sm))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = FathomColors.FgSoft,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    Modifier.padding(top = FathomSpace.xxs),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    AnimatedNumber(
+                        value = value,
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = FathomColors.White,
+                    )
+                    Text(
+                        text = note,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = FathomColors.MutedDim,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 6.dp, bottom = 3.dp).weight(1f, fill = false),
+                    )
+                }
+            }
+            if (onClick != null) {
+                Image(
+                    painter = painterResource(R.drawable.ic_chevron_right),
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                    colorFilter = ColorFilter.tint(FathomColors.MutedDim),
+                )
+            }
+        }
+    }
+}
+
+/** 服务抽屉：最上面是自动重启总开关，下面逐条服务；托管关掉时行尾给单独启停。 */
+@Composable
+private fun ServicesSheet(
+    snapshot: DashSnapshot?,
+    autoBusy: Boolean,
+    busy: Set<String>,
+    onToggleAuto: (Boolean) -> Unit,
+    onToggle: (DashService, Boolean) -> Unit,
+    onTunnel: () -> Unit,
+    onLogs: (DashService) -> Unit,
+) {
+    val services = snapshot?.services.orEmpty()
+    val normal = services.count { it.running }
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = FathomSpace.pageEdge,
+            top = FathomSpace.md,
+            end = FathomSpace.pageEdge,
+            bottom = FathomSpace.xxxl,
+        ),
+        verticalArrangement = Arrangement.spacedBy(FathomSpace.xs),
+    ) {
+        item(key = "auto") {
+            FathomListCard(
+                title = "守护托管",
+                subtitle = when (snapshot?.autoRelaunch) {
+                    true -> "AI 自动拉起服务，行上不给单独开关"
+                    false -> "未托管：每行可以自己启停"
+                    null -> "读取中…"
+                },
+                trailing = {
+                    when (val auto = snapshot?.autoRelaunch) {
+                        null -> Text(
+                            "读取中…",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = FathomColors.MutedDim,
+                        )
+                        else -> FathomToggleSwitch(
+                            checked = auto,
+                            onCheckedChange = onToggleAuto,
+                            enabled = !autoBusy,
+                        )
+                    }
+                },
+            )
+        }
+        items(services, key = { it.id }) { service ->
+            ServiceRow(
+                service = service,
+                autoRelaunch = snapshot?.autoRelaunch,
+                busy = service.id in busy,
+                onToggle = { want -> onToggle(service, want) },
+                // 隧道点开看流量明细，其余服务（有端口）点开看日志：
+                // 原来是服务详情页里的两个按钮，服务页删掉后从这一行接着进（2026-11-25 用户定）。
+                onOpen = when {
+                    service.id == "tunnel" -> onTunnel
+                    service.hasLogs && service.port > 0 -> { { onLogs(service) } }
+                    else -> null
+                },
+            )
+        }
+    }
+}
+
+/** 环境抽屉：顶部一行汇总 + 「检查全部」，下面逐条运行时。 */
+@Composable
+private fun EnvSheet(
+    runtimes: List<DashRuntime>?,
+    checks: Map<String, CheckInfo>,
+    checkingAll: Boolean,
+    onCheckAll: () -> Unit,
+) {
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = FathomSpace.pageEdge,
+            top = FathomSpace.md,
+            end = FathomSpace.pageEdge,
+            bottom = FathomSpace.xxxl,
+        ),
+        verticalArrangement = Arrangement.spacedBy(FathomSpace.xs),
+    ) {
+        item(key = "summary") {
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = FathomSpace.xxs),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = runtimes?.let { "${it.count { r -> !r.missing }}/${it.size} 已安装" } ?: "读取中…",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = FathomColors.MutedDim,
+                )
+                Spacer(Modifier.weight(1f))
+                FathomButton(
+                    text = if (checkingAll) "检查中…" else "检查全部",
+                    onClick = onCheckAll,
+                    size = FathomButtonSize.Small,
+                    tone = FathomButtonTone.Ghost,
+                    enabled = !checkingAll && runtimes.orEmpty().any { !it.missing },
+                )
+            }
+        }
+        items(runtimes.orEmpty(), key = { it.id }) { runtime ->
+            RuntimeRow(runtime = runtime, check = checks[runtime.id])
+        }
+    }
+}
+
+/**
+ * Mac 抽屉：进程级清单（一个 PID 一条），点「关闭」先确认再发关闭请求。
+ *
+ * 与方寸原来的 Mac 进程页同一口径：`closable=false` 的系统/守护进程不列，
+ * CPU+内存合计不到 1% 的不列，按合计降序。
+ */
+@Composable
+private fun MacSheet(
+    procs: List<DashProc>?,
+    error: String?,
+    loading: Boolean,
+    onRefresh: () -> Unit,
+    onClose: (DashProc) -> Unit,
+) {
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = FathomSpace.pageEdge,
+            top = FathomSpace.md,
+            end = FathomSpace.pageEdge,
+            bottom = FathomSpace.xxxl,
+        ),
+        verticalArrangement = Arrangement.spacedBy(FathomSpace.xs),
+    ) {
+        item(key = "caption") {
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = FathomSpace.xxs),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = when {
+                        error != null -> "读取失败：$error"
+                        procs == null -> "正在读取 Mac 进程…"
+                        else -> "${procs.size} 个进程 · CPU+内存合计降序"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (error != null) FathomColors.Amber else FathomColors.MutedDim,
+                )
+                Spacer(Modifier.weight(1f))
+                FathomButton(
+                    text = if (loading) "刷新中…" else "刷新",
+                    onClick = onRefresh,
+                    size = FathomButtonSize.Small,
+                    tone = FathomButtonTone.Ghost,
+                    enabled = !loading,
+                )
+            }
+        }
+        val list = procs.orEmpty()
+        items(list, key = { it.pid }) { proc ->
+            FathomListCard(
+                title = proc.name,
+                subtitle = "pid ${proc.pid}",
+                subtitleColor = FathomColors.MutedDim,
+                trailing = {
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = "CPU ${proc.cpu.toInt()}%",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = FathomColors.Accent,
+                        )
+                        Text(
+                            text = "内存 ${proc.memory.toInt()}%",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = FathomColors.Muted,
+                        )
+                    }
+                    Spacer(Modifier.width(FathomSpace.md))
+                    FathomButton(
+                        text = "关闭",
+                        onClick = { onClose(proc) },
+                        size = FathomButtonSize.Small,
+                        tone = FathomButtonTone.Danger,
+                    )
+                },
+            )
+        }
+        if (procs != null && list.isEmpty() && error == null) {
+            item(key = "empty") {
+                Text(
+                    text = "没有占用超过 1% 的进程",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = FathomColors.MutedDim,
+                    modifier = Modifier.padding(vertical = FathomSpace.md),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Mac 指标卡：CPU / 内存 / 磁盘 / 电量四格铺满（与方寸首页同一排布、同一分档线）。
+ *
+ * 电量是剩余量、越低越糟，阈值要反过来；其余三项越高越警告。
+ * 整卡可点：从底部抽屉看进程（2026-11-25 用户定），卡面本身只报指标。
+ */
+@Composable
+private fun MacCard(snapshot: DashSnapshot?, error: String?, onOpen: () -> Unit) {
+    val mac = snapshot?.mac
+    val uptime = uptimeText(mac?.uptimeSeconds)
+    FathomCard(onClick = onOpen) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = FathomSpace.sm).padding(top = FathomSpace.sm)) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = FathomSpace.xs, vertical = FathomSpace.xxs),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = snapshot?.macName ?: "Mac",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = FathomColors.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.weight(1f))
+                if (uptime.isNotBlank()) {
+                    Text(
+                        text = "已开机 $uptime",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = FathomColors.MutedDim,
+                    )
+                }
+                // 卡可点进抽屉看进程：给一个小箭头，别让人靠猜
+                Image(
+                    painter = painterResource(R.drawable.ic_chevron_right),
+                    contentDescription = "查看进程",
+                    modifier = Modifier.padding(start = FathomSpace.xs).size(14.dp),
+                    colorFilter = ColorFilter.tint(FathomColors.MutedDim),
+                )
+            }
+            Spacer(Modifier.height(FathomSpace.xs))
+            Row(Modifier.fillMaxWidth()) {
+                MetricBox("CPU", R.drawable.ic_cpu, mac?.cpu, Modifier.weight(1f))
+                Spacer(Modifier.width(FathomSpace.sm))
+                MetricBox("内存", R.drawable.ic_memory, mac?.memory, Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(FathomSpace.sm))
+            Row(Modifier.fillMaxWidth()) {
+                MetricBox("磁盘", R.drawable.ic_disk, mac?.disk, Modifier.weight(1f))
+                MetricBox(
+                    "电量",
+                    R.drawable.ic_battery,
+                    mac?.battery,
+                    Modifier.weight(1f),
+                    lowerIsWorse = true,
+                )
+            }
+            when {
+                snapshot == null && error == null -> Text(
+                    "正在读取设备…",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = FathomColors.MutedDim,
+                    modifier = Modifier.padding(horizontal = FathomSpace.xs, vertical = FathomSpace.sm),
+                )
+                error != null -> Text(
+                    "设备读取失败：$error",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = FathomColors.MutedDim,
+                    modifier = Modifier.padding(horizontal = FathomSpace.xs, vertical = FathomSpace.sm),
+                )
+                mac == null -> Text(
+                    "守护没回设备指标",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = FathomColors.MutedDim,
+                    modifier = Modifier.padding(horizontal = FathomSpace.xs, vertical = FathomSpace.sm),
+                )
+                else -> Spacer(Modifier.height(FathomSpace.sm))
+            }
+        }
+    }
+}
+
+/** 电量这类「越低越糟」的指标：低于 25% 警告、10% 危险（与方寸首页同一条线）。 */
+private const val BatteryWarnBelow = 25.0
+private const val BatteryDangerBelow = 10.0
+
+@Composable
+private fun MetricBox(
+    label: String,
+    icon: Int,
+    value: Double?,
+    modifier: Modifier = Modifier,
+    lowerIsWorse: Boolean = false,
+) {
+    val level = fathomLevelOf(
+        percent = value,
+        warnAt = if (lowerIsWorse) BatteryWarnBelow else FathomWarnAt,
+        dangerAt = if (lowerIsWorse) BatteryDangerBelow else FathomDangerAt,
+        lowerIsWorse = lowerIsWorse,
+    )
+    Column(
+        modifier
+            .clip(RoundedCornerShape(FathomRadius.row))
+            .background(FathomColors.CardInner)
+            .padding(horizontal = FathomSpace.sm, vertical = FathomSpace.sm),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Image(
+                painter = painterResource(icon),
+                contentDescription = null,
+                modifier = Modifier.size(14.dp),
+                colorFilter = ColorFilter.tint(FathomColors.MutedDim),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = FathomColors.MutedDim,
+                modifier = Modifier.padding(start = 5.dp),
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = value?.let { "${it.toInt()}%" } ?: "--",
+                style = MaterialTheme.typography.titleSmall,
+                color = level.tone,
+                maxLines = 1,
+            )
+        }
+        Spacer(Modifier.height(FathomSpace.xs))
+        FathomBar(((value ?: 0.0) / 100.0).toFloat().coerceIn(0f, 1f), level = level)
+    }
+}
+
+/** 服务行：名字 + 运行状态胶囊，副行是端口与服务进程；托管关掉时右侧给单独启停。 */
+@Composable
+private fun ServiceRow(
+    service: DashService,
+    autoRelaunch: Boolean?,
+    busy: Boolean,
+    onToggle: (Boolean) -> Unit,
+    onOpen: (() -> Unit)? = null,
+) {
+    FathomListCard(
+        title = service.name,
+        subtitle = listOfNotNull(
+            if (service.port > 0) "端口 ${service.port}" else null,
+            processLabel(service.process),
+            if (!service.running && !service.healthy) "健康检查未通过" else null,
+        ).joinToString(" · ").ifBlank { "—" },
+        titleTrailing = {
+            FathomChip(
+                if (service.running) "运行中" else "已停止",
+                tone = if (service.running) FathomChipTone.Green else FathomChipTone.Red,
+            )
+        },
+        onClick = onOpen,
+        trailing = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // 托管开着时服务由 AI 拉起，行上不给开关；隧道没有独立启停入口（与方寸同口径）
+                when {
+                    service.id == "tunnel" -> Unit
+                    autoRelaunch == false -> FathomToggleSwitch(
+                        checked = service.running,
+                        onCheckedChange = onToggle,
+                        enabled = !busy,
+                    )
+                    autoRelaunch == null -> Text(
+                        "读取中…",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = FathomColors.MutedDim,
+                    )
+                }
+                if (onOpen != null) {
+                    Spacer(Modifier.width(FathomSpace.sm))
+                    Image(
+                        painter = painterResource(R.drawable.ic_chevron_right),
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                        colorFilter = ColorFilter.tint(FathomColors.MutedDim),
+                    )
+                }
+            }
+        },
+    )
+}
+
+/** 运行时行：名字 + 状态副行，右侧版本；检查结果只在副行说（与方寸环境页同一句口径）。 */
+@Composable
+private fun RuntimeRow(runtime: DashRuntime, check: CheckInfo?) {
+    val hint = runtimeHint(runtime, check)
+    FathomListCard(
+        title = runtime.label,
+        subtitle = hint.first,
+        subtitleColor = hint.second,
+        trailing = {
+            Text(
+                text = if (runtime.missing) "未安装" else runtime.version,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (runtime.missing) FathomColors.Amber else FathomColors.Muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+    )
+}
+
+private fun runtimeHint(runtime: DashRuntime, check: CheckInfo?): Pair<String, Color> {
+    if (runtime.missing) return "目录里还没有这个运行时" to FathomColors.Amber
+    if (check != null) {
+        if (check.updateAvailable && check.latest != null) {
+            return "可更新到 ${check.latest}" to FathomColors.AccentHi
+        }
+        if (check.note != null) return check.note to FathomColors.Amber
+        if (check.latest != null) return "已是最新 ${check.latest}" to FathomColors.Green
+        return "上游没有返回可用版本" to FathomColors.Amber
+    }
+    return (if (runtime.channel == "pinned") "锁定通道：${runtime.provider}" else runtime.provider) to
+        FathomColors.MutedDim
+}
+
+/** 服务进程 → 语言名（副行说清用什么写的，不塞巡检说明）。 */
+private fun processLabel(process: String): String = when (process.lowercase()) {
+    "python3", "python", "guard" -> "Python3"
+    "node", "nodejs" -> "Node"
+    "frpc" -> "Go"
+    "opencode" -> "TypeScript"
+    "" -> ""
+    else -> process
+}
+
+/** 开机时长：天 + 小时，不足一小时给分钟。 */
+private fun uptimeText(seconds: Double?): String {
+    if (seconds == null || seconds <= 0) return ""
+    val total = seconds.toLong()
+    val days = total / 86_400
+    val hours = (total % 86_400) / 3_600
+    return when {
+        days > 0 -> "$days 天 $hours 小时"
+        hours > 0 -> "$hours 小时"
+        else -> "${(total / 60).coerceAtLeast(1)} 分钟"
+    }
+}

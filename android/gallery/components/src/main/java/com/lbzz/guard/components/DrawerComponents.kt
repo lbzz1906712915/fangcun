@@ -81,9 +81,11 @@ import androidx.compose.ui.unit.dp
 enum class FathomDrawerSide { Start, End }
 
 /**
- * 抽屉宽度（唯一口径）：只有两档，按 [FathomBreakpoint.tablet] 分——手机 160dp、平板 200dp。
+ * 抽屉宽度（唯一口径）：默认两档，按 [FathomBreakpoint.tablet] 分——手机 160dp、平板 200dp。
  *
- * 不按屏宽比例算：比例在窄屏只够半句标题，在宽屏越算越胖。页面不要自己写宽度。
+ * 默认不按屏宽比例算：比例在窄屏只够半句标题，在宽屏越算越胖。页面不要自己写宽度。
+ * 例外只有方寸手机档的会话抽屉：要铺到屏宽 70%（2026-11-25 用户定），走 [ofFraction]；
+ * 组件库默认档不动，其它 App（开发文档、浏览器）的侧栏宽度保持 160/200dp。
  */
 object FathomDrawerWidth {
     /** 手机档宽度（2026-11-17 用户定）。 */
@@ -91,6 +93,9 @@ object FathomDrawerWidth {
 
     /** 平板档宽度（2026-11-17 用户定）。 */
     val tablet = 200.dp
+
+    /** 方寸手机档会话抽屉的屏宽占比（2026-11-25 用户定）。 */
+    const val phoneFraction = 0.70f
 
     /**
      * 面板宽度：手机档 160dp、平板档 200dp。
@@ -100,6 +105,20 @@ object FathomDrawerWidth {
     fun of(screenWidth: Dp): Dp {
         val base = if (screenWidth >= FathomBreakpoint.tablet) tablet else phone
         return base.coerceAtMost(screenWidth - 40.dp).coerceAtLeast(140.dp)
+    }
+
+    /**
+     * 按屏宽比例取面板宽度：只对手机档生效。
+     *
+     * 平板档（[FathomBreakpoint.tablet] 及以上）一律返回 [tablet]——那一档的侧栏是常驻栏，
+     * 右边还要并排聊天与工具页，按比例放大会把正文挤没。
+     * 手机档同样兜底：右边至少留 40dp 能点到，窄屏不低于 140dp。
+     */
+    fun ofFraction(screenWidth: Dp, fraction: Float): Dp {
+        if (screenWidth >= FathomBreakpoint.tablet) return tablet
+        return (screenWidth * fraction)
+            .coerceAtMost(screenWidth - 40.dp)
+            .coerceAtLeast(140.dp)
     }
 }
 
@@ -314,6 +333,8 @@ fun FathomDrawer(
                         val open = (1f - abs(shift.value) / abs(closed)).coerceIn(0f, 1f)
                         if (open <= 0.01f) return@drawBehind
                         // 展开时面板外沿的位置；另一端就是屏幕边。把手不算在内。
+                        // 起点跟着面板宽（[width]）走，面板加宽/收窄时这条边自动跟着移——
+                        // 手机档铺到屏宽 70% 时影子就从 70% 处起，不要在这里写死 160dp 之类的字面量。
                         val edgeOpen = travel
                         val far = if (fromStart) size.width else 0f
                         val start = if (fromStart) edgeOpen else size.width - edgeOpen

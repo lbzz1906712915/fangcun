@@ -31,9 +31,9 @@ import com.lbzz.guard.components.fathomOverflowFade
 /**
  * 「开发功能」：开发相关的东西都收进这一页，再分两层子目录。
  *
- * 一层是固定的三个工具入口（组件库 / 功能模块 / 字体），一层是服务端给的文档
+ * 一层是固定的两个工具入口（组件库 / 字体），一层是服务端给的文档
  * （`assets/Document/` 根目录与子目录，子目录名就是分组）。首页与侧边栏不再逐份列文档，
- * 侧边栏只留模块（2026-11-24 用户定）。
+ * 侧边栏只留模块（2026-11-24 用户定）。功能模块已单列成侧边栏「中枢」（2026-11-25 用户定）。
  */
 @Composable
 internal fun DevelopScreen(
@@ -41,7 +41,6 @@ internal fun DevelopScreen(
     loaded: Boolean,
     onMenu: () -> Unit,
     onOpenLibrary: () -> Unit,
-    onOpenApi: () -> Unit,
     onOpenFont: () -> Unit,
     onOpenDoc: (DocEntry) -> Unit,
     modifier: Modifier = Modifier,
@@ -62,9 +61,6 @@ internal fun DevelopScreen(
                 item(key = "g:tools") { GroupLabel("工具") }
                 item(key = "o:library") {
                     ModuleRow("组件库", "设计系统与共享组件的真样品、参数与用法", onOpenLibrary)
-                }
-                item(key = "o:api") {
-                    ModuleRow("功能模块", "各功能模块的接口文档", onOpenApi)
                 }
                 item(key = "o:font") {
                     ModuleRow("字体", "内置字体与字号预览", onOpenFont)

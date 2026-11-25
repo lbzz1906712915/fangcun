@@ -1,0 +1,206 @@
+package com.lbzz.browser.data
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.IBinder
+import android.webkit.URLUtil
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.lbzz.browser.MainActivity
+import com.lbzz.browser.R
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+
+/**
+ * 下载前台服务：文件照旧落手机「下载」目录，服务只负责两件事——
+ * 切到后台也把这次下载跑完，并在通知栏挂一条带进度条的常驻通知。
+ *
+ * 进度同时写进 [PhoneDownloads.tasks]，主页「下载」列表照着画同一份进度。
+ */
+class DownloadService : Service() {
+
+    companion object {
+        private const val CHANNEL = "browser_download_progress"
+        private const val NOTIF_ID = 4101
+        private const val EXTRA_URL = "url"
+        private const val EXTRA_UA = "ua"
+        private const val EXTRA_DISPOSITION = "disposition"
+        private const val EXTRA_MIME = "mime"
+        private const val EXTRA_COOKIE = "cookie"
+
+        /** 从当前页发起一次下载；WebView 的 UA/Cookie 一并带过去，登录态才下得到真文件。 */
+        fun start(
+            context: Context,
+            url: String,
+            userAgent: String?,
+            contentDisposition: String?,
+            mimeType: String?,
+            cookie: String?,
+        ) {
+            val intent = Intent(context, DownloadService::class.java).apply {
+                putExtra(EXTRA_URL, url)
+                putExtra(EXTRA_UA, userAgent)
+                putExtra(EXTRA_DISPOSITION, contentDisposition)
+                putExtra(EXTRA_MIME, mimeType)
+                putExtra(EXTRA_COOKIE, cookie)
+            }
+            ContextCompat.startForegroundService(context, intent)
+        }
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val running = LinkedHashMap<String, DownloadTask>()
+    private var seq = 0
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        ensureChannel()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val url = intent?.getStringExtra(EXTRA_URL)
+        if (url.isNullOrBlank()) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        val userAgent = intent.getStringExtra(EXTRA_UA)
+        val disposition = intent.getStringExtra(EXTRA_DISPOSITION)
+        val mime = intent.getStringExtra(EXTRA_MIME)
+        val cookie = intent.getStringExtra(EXTRA_COOKIE)
+        val id = "${System.currentTimeMillis().toString(36)}-${seq++}"
+        val name = URLUtil.guessFileName(url, disposition, mime)
+            .takeIf { it.isNotBlank() } ?: "文件"
+        val task = DownloadTask(id, name, 0, 0)
+
+        synchronized(running) { running[id] = task }
+        PhoneDownloads.beginTask(id, name)
+        // 先挂上前台通知，系统才肯让下载在后台接着跑
+        startForeground(NOTIF_ID, buildNotification())
+
+        scope.launch {
+            val result = runCatching {
+                PhoneDownloads.download(
+                    context = this@DownloadService,
+                    url = url,
+                    userAgent = userAgent,
+                    contentDisposition = disposition,
+                    mimeType = mime,
+                    cookie = cookie,
+                ) { read, total ->
+                    synchronized(running) {
+                        running[id]?.let { running[id] = it.copy(read = read, total = total) }
+                    }
+                    PhoneDownloads.updateTask(id, read, total)
+                    notify(buildNotification())
+                }
+            }
+
+            val last: DownloadTask?
+            synchronized(running) {
+                last = running.remove(id)
+            }
+            PhoneDownloads.endTask(id)
+            result.onSuccess { item ->
+                PhoneDownloads.emitEvent(
+                    if (InstallPackages.isApk(item)) "已下载安装包：${item.name}，点它即可安装"
+                    else "已存到手机「下载」：${item.name}",
+                )
+            }.onFailure { e ->
+                PhoneDownloads.emitEvent("下载失败：${e.message ?: "网络错误"}")
+            }
+
+            if (synchronized(running) { running.isEmpty() }) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                result.onSuccess { item -> notify(doneNotification(item)) }
+                stopSelf()
+            } else {
+                notify(buildNotification())
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    // ---- 通知 ----------------------------------------------------------------
+
+    private fun ensureChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val channel = NotificationChannel(
+            CHANNEL,
+            "下载进度",
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = "浏览器下载文件的进度与结果"
+            setShowBadge(false)
+        }
+        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+    }
+
+    private fun notify(notification: Notification) {
+        getSystemService(NotificationManager::class.java).notify(NOTIF_ID, notification)
+    }
+
+    /** 常驻通知：一条显示正在下（多条时显示整体进度），进度条跟着字节走。 */
+    private fun buildNotification(): Notification {
+        val tasks = synchronized(running) { running.values.toList() }
+        val count = tasks.size
+        val name = tasks.lastOrNull()?.name ?: "文件"
+        val read = tasks.sumOf { it.read }
+        val total = tasks.sumOf { it.total }
+        val title = if (count <= 1) name else "正在下载 $count 个文件"
+        val percent = if (total > 0) ((read * 100) / total).toInt().coerceIn(0, 100) else 0
+        val text = when {
+            total > 0 -> "${H5Apps.fmtBytes(read)} / ${H5Apps.fmtBytes(total)} · $percent%"
+            read > 0 -> "已下载 ${H5Apps.fmtBytes(read)}"
+            else -> "正在连接…"
+        }
+        return NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_download)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setContentIntent(openAppIntent())
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setProgress(100, percent, total <= 0)
+            .build()
+    }
+
+    /** 下完的那条：人离开 App 也看得到结果，点一下回浏览器。 */
+    private fun doneNotification(item: PhoneDownload): Notification =
+        NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_download)
+            .setContentTitle("下载完成")
+            .setContentText(item.name)
+            .setContentIntent(openAppIntent())
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .build()
+
+    private fun openAppIntent(): PendingIntent {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        return PendingIntent.getActivity(
+            this,
+            0,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+}

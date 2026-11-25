@@ -5,14 +5,25 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import android.webkit.URLUtil
+import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
@@ -27,6 +38,14 @@ data class PhoneDownload(
     val bytes: Long,
     val createdAt: String,
     val mime: String,
+)
+
+/** 正在落盘的一条：下载列表与通知栏都按它画进度（total=0 表示对方没报长度）。 */
+data class DownloadTask(
+    val id: String,
+    val name: String,
+    val read: Long,
+    val total: Long,
 )
 
 /**
@@ -44,6 +63,30 @@ object PhoneDownloads {
     private const val PREFS = "browser_downloads"
     private const val KEY = "items"
     private const val MAX = 300
+
+    /** 正在下载的任务：界面订阅它画进度条，下完就从列表消失。 */
+    private val _tasks = MutableStateFlow<List<DownloadTask>>(emptyList())
+    val tasks: StateFlow<List<DownloadTask>> = _tasks.asStateFlow()
+
+    /** 下载结束的提示（成功/失败都发一条），界面层收下后弹自己的提示条。 */
+    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    val events: SharedFlow<String> = _events.asSharedFlow()
+
+    fun beginTask(id: String, name: String) {
+        _tasks.update { listOf(DownloadTask(id, name, 0, 0)) + it.filterNot { t -> t.id == id } }
+    }
+
+    fun updateTask(id: String, read: Long, total: Long) {
+        _tasks.update { list -> list.map { if (it.id == id) it.copy(read = read, total = total) else it } }
+    }
+
+    fun endTask(id: String) {
+        _tasks.update { list -> list.filterNot { it.id == id } }
+    }
+
+    fun emitEvent(text: String) {
+        _events.tryEmit(text)
+    }
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -84,6 +127,7 @@ object PhoneDownloads {
      * 下一个文件并记账；失败抛异常，调用方按如实文案提示。
      *
      * [cookie] 与 [userAgent] 由调用方从 WebView 拿来——站点登录态下载才不会拿到 403 页面。
+     * [onProgress] 边写边报（总量未知时 total=0）。
      */
     suspend fun download(
         context: Context,
@@ -92,6 +136,7 @@ object PhoneDownloads {
         contentDisposition: String?,
         mimeType: String?,
         cookie: String?,
+        onProgress: (Long, Long) -> Unit = { _, _ -> },
     ): PhoneDownload = withContext(Dispatchers.IO) {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             instanceFollowRedirects = true
@@ -106,11 +151,13 @@ object PhoneDownloads {
             val guessed = URLUtil.guessFileName(url, contentDisposition, mimeType)
             val name = sanitize(guessed.ifBlank { "download" })
             val mime = mimeType?.takeIf { it.isNotBlank() } ?: mimeOf(name)
+            val total = conn.contentLengthLong.takeIf { it > 0 } ?: 0L
+            onProgress(0L, total)
 
             val saved: Uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                saveToDownloads(context, name, mime, conn)
+                saveToDownloads(context, name, mime, conn, total, onProgress)
             } else {
-                saveToPrivate(context, name, conn)
+                saveToPrivate(context, name, conn, total, onProgress)
             }
             val resolved = readBack(context, saved)
             val item = PhoneDownload(
@@ -146,7 +193,7 @@ object PhoneDownloads {
 
     /** 点开：交给系统按 MIME 打开（content:// 自带临时读权限，文件管理器里那份也能用）。 */
     fun open(context: Context, item: PhoneDownload): Boolean = runCatching {
-        val uri = Uri.parse(item.uri)
+        val uri = shareUri(context, item)
         val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
             setDataAndType(uri, item.mime.ifBlank { mimeOf(item.name) })
             addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
@@ -155,6 +202,17 @@ object PhoneDownloads {
         context.startActivity(intent)
     }.isSuccess
 
+    /**
+     * 交给别的 App（打开/安装）用的 URI：Android 9 及以下落的是私有目录 file://，
+     * targetSdk 24+ 直接外发会抛 FileUriExposedException，改为 FileProvider 授权读。
+     */
+    fun shareUri(context: Context, item: PhoneDownload): Uri {
+        val uri = Uri.parse(item.uri)
+        if (uri.scheme != "file") return uri
+        val file = File(uri.path.orEmpty())
+        return FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+    }
+
     // ---- 落盘 ----------------------------------------------------------------
 
     private fun saveToDownloads(
@@ -162,6 +220,8 @@ object PhoneDownloads {
         name: String,
         mime: String,
         conn: HttpURLConnection,
+        total: Long,
+        onProgress: (Long, Long) -> Unit,
     ): Uri {
         val resolver = context.contentResolver
         val values = ContentValues().apply {
@@ -174,7 +234,7 @@ object PhoneDownloads {
             ?: throw IllegalStateException("系统下载目录不可写")
         try {
             resolver.openOutputStream(uri)?.use { out ->
-                conn.inputStream.use { input -> input.copyTo(out, 64 * 1024) }
+                conn.inputStream.use { input -> copyWithProgress(input, out, total, onProgress) }
             } ?: throw IllegalStateException("系统下载目录不可写")
             resolver.update(
                 uri,
@@ -190,14 +250,44 @@ object PhoneDownloads {
     }
 
     /** Android 9 及以下没有 MediaStore.Downloads：落 App 外部私有目录，不需要存储权限。 */
-    private fun saveToPrivate(context: Context, name: String, conn: HttpURLConnection): Uri {
+    private fun saveToPrivate(
+        context: Context,
+        name: String,
+        conn: HttpURLConnection,
+        total: Long,
+        onProgress: (Long, Long) -> Unit,
+    ): Uri {
         val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
             ?: throw IllegalStateException("没有可写目录")
         val file = File(dir, name)
         conn.inputStream.use { input ->
-            file.outputStream().use { out -> input.copyTo(out, 64 * 1024) }
+            file.outputStream().use { out -> copyWithProgress(input, out, total, onProgress) }
         }
         return Uri.fromFile(file)
+    }
+
+    /** 边写边报进度：太密会把界面和通知栏刷爆，按 120ms 或整段结束才报一次。 */
+    private fun copyWithProgress(
+        input: InputStream,
+        output: OutputStream,
+        total: Long,
+        onProgress: (Long, Long) -> Unit,
+    ) {
+        val buffer = ByteArray(64 * 1024)
+        var read = 0L
+        var last = 0L
+        while (true) {
+            val n = input.read(buffer)
+            if (n < 0) break
+            output.write(buffer, 0, n)
+            read += n
+            val now = SystemClock.elapsedRealtime()
+            if (now - last >= 120 || (total > 0 && read >= total)) {
+                last = now
+                onProgress(read, total)
+            }
+        }
+        onProgress(read, total)
     }
 
     /** 系统可能给同名文件自动改名：回读真实名与体积，台账才对得上文件管理器。 */

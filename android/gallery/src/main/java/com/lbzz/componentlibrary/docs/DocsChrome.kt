@@ -66,6 +66,14 @@ import kotlinx.coroutines.delay
 internal data class DocsChrome(
     val showMenu: Boolean = true,
     val startInset: Dp = 0.dp,
+    /**
+     * 页内二级页回报口：页面自己再压一层（服务日志、隧道明细、文件阅读器……）时调它，
+     * 根页面据此收掉侧栏与把手——子页面首行是返回键，把手浮上去就正好压在返回键的位置
+     * （2026-11-25 用户定：子页面一律不显示把手）。
+     *
+     * 离开这一层时记得回报 false（`DisposableEffect` 的 `onDispose`）。
+     */
+    val onSubPage: (Boolean) -> Unit = {},
 )
 
 internal val LocalDocsChrome = compositionLocalOf { DocsChrome() }

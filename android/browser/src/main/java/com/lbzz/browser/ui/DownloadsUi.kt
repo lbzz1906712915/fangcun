@@ -7,11 +7,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -19,12 +21,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.lbzz.browser.data.DownloadTask
 import com.lbzz.browser.data.H5Apps
 import com.lbzz.browser.data.PhoneDownload
 import com.lbzz.guard.components.FathomButton
@@ -102,6 +106,96 @@ fun DownloadRow(
                         if (isNotEmpty()) append(" · ")
                         append(item.createdAt)
                     }
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = FathomColors.MutedDim,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = FathomSpace.xxs),
+            )
+        }
+    }
+}
+
+/**
+ * 正在下载的一行：和已下完的行同一套外观，只是右侧换成进度。
+ * 总量未知（对方没报 Content-Length）时画不定量进度条，只报已下体积。
+ */
+@Composable
+fun DownloadProgressRow(item: DownloadTask) {
+    val fraction = if (item.total > 0) (item.read.toFloat() / item.total).coerceIn(0f, 1f) else null
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(FathomRadius.pill))
+            .background(FathomColors.Card)
+            .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.sm + FathomSpace.xxs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(26.dp)
+                .clip(RoundedCornerShape(FathomRadius.row))
+                .background(FathomColors.PanelDark),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = item.name.trim().take(1).ifBlank { "文" },
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = FathomColors.FgSoft,
+            )
+        }
+        Column(Modifier.weight(1f).padding(start = FathomSpace.md)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = item.name,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                    color = FathomColors.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (fraction != null) {
+                    Text(
+                        text = "${(fraction * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = FathomColors.Accent,
+                        maxLines = 1,
+                        modifier = Modifier.padding(start = FathomSpace.sm),
+                    )
+                }
+            }
+            if (fraction != null) {
+                LinearProgressIndicator(
+                    progress = { fraction },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = FathomSpace.xs)
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(FathomRadius.row)),
+                    color = FathomColors.Accent,
+                    trackColor = FathomColors.Track,
+                    strokeCap = StrokeCap.Butt,
+                    gapSize = 0.dp,
+                )
+            } else {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = FathomSpace.xs)
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(FathomRadius.row)),
+                    color = FathomColors.Accent,
+                    trackColor = FathomColors.Track,
+                    strokeCap = StrokeCap.Butt,
+                    gapSize = 0.dp,
+                )
+            }
+            Text(
+                text = if (item.total > 0) {
+                    "${H5Apps.fmtBytes(item.read)} / ${H5Apps.fmtBytes(item.total)} · 正在下载"
+                } else {
+                    "已下载 ${H5Apps.fmtBytes(item.read)} · 正在下载"
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = FathomColors.MutedDim,

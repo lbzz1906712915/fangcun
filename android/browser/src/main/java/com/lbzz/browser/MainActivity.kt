@@ -1,9 +1,12 @@
 package com.lbzz.browser
 
+import android.Manifest
 import android.content.Intent
 import android.content.Context
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.drawable.ColorDrawable
+import android.os.Build
 import android.os.Bundle
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
@@ -18,6 +21,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
+import androidx.core.content.ContextCompat
 import com.lbzz.browser.data.GuardApi
 import com.lbzz.browser.ui.BrowserScreen
 import com.lbzz.browser.ui.BrowserTheme
@@ -72,6 +76,13 @@ class MainActivity : ComponentActivity() {
         }
         enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
         window.setBackgroundDrawable(ColorDrawable(FathomColors.Bg.toArgb()))
+        // 下载进度条要挂通知栏：Android 13+ 首次进来把通知权限问了，不给也不影响下载本身
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 4301)
+        }
         setContent {
             FathomTheme {
                 Box(Modifier.fillMaxSize().background(FathomColors.Bg)) {

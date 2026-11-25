@@ -183,19 +183,32 @@ private fun MdText(
     onLink: ((String) -> Unit)? = null,
 ) {
     val parsed = MdCache.inlineOf(markdown)
-    val shown = remember(parsed, onLink) {
-        if (onLink == null || parsed.links.isEmpty()) parsed.text
-        else AnnotatedString.Builder(parsed.text).apply {
-            parsed.links.forEach { link ->
-                addLink(
-                    LinkAnnotation.Clickable(
-                        tag = link.url,
-                        styles = MdLinkStyles,
-                        linkInteractionListener = LinkInteractionListener { onLink(link.url) },
-                    ),
-                    link.start,
-                    link.end,
-                )
+    // 主题是渲染输入的一部分：同一段正文在浅色/深色下的强调色不同，而缓存里只有结构。
+    // 键带上当前档，切主题后重新叠色；正文没变、主题没变时仍是同一个实例，照样跳过测量。
+    val mode = FathomThemeState.mode
+    val shown = remember(parsed, onLink, mode) {
+        val boldColor = FathomColors.White
+        val codeColor = FathomColors.AccentHi
+        val linkStyle = TextLinkStyles(style = SpanStyle(color = FathomColors.Accent))
+        AnnotatedString.Builder(parsed.text).apply {
+            parsed.boldRanges.forEach { range ->
+                if (!range.isEmpty()) addStyle(SpanStyle(color = boldColor), range.first, range.last + 1)
+            }
+            parsed.codeRanges.forEach { range ->
+                if (!range.isEmpty()) addStyle(SpanStyle(color = codeColor), range.first, range.last + 1)
+            }
+            if (onLink != null) {
+                parsed.links.forEach { link ->
+                    addLink(
+                        LinkAnnotation.Clickable(
+                            tag = link.url,
+                            styles = linkStyle,
+                            linkInteractionListener = LinkInteractionListener { onLink(link.url) },
+                        ),
+                        link.start,
+                        link.end,
+                    )
+                }
             }
         }.toAnnotatedString()
     }
@@ -232,8 +245,6 @@ private fun SwatchDot(color: Color) {
             .border(1.dp, FathomColors.Border, RoundedCornerShape(3.dp)),
     )
 }
-
-private val MdLinkStyles = TextLinkStyles(style = SpanStyle(color = FathomColors.Accent))
 
 /** 代码块：等宽、横向可滑、可长按选字复制。md 正文与数据块共用这一份，不各写一套。 */
 @Composable
@@ -352,10 +363,20 @@ internal sealed interface MdBlock {
     data class Sample(val key: String) : MdBlock
 }
 
-/** 行内解析结果：拼好的正文 + 其中哪些区间是链接（区间按 [text] 的下标算，渲染时直接挂 LinkAnnotation）。 */
+/**
+ * 行内解析结果：拼好的正文 + 其中哪些区间是链接（区间按 [text] 的下标算，渲染时直接挂 LinkAnnotation）。
+ *
+ * **解析期不上颜色**（只带字重、等宽这类主题无关的属性）：这份结果进的是进程级缓存，
+ * 一旦把颜色烤进去，切主题后缓存不失效，浅色档的近黑粗体就会留在深色底上（2026-11-25 用户报
+ * 「DeepSeek V4 Pro / Qwen3.8-Flash 这几个字深色下看不清」）。颜色由 [MdText] 按当前主题补。
+ */
 internal class MdInline(
     val text: AnnotatedString,
     val links: List<MdLink>,
+    /** 粗体区间：解析期只给字重，颜色（强调白/墨）渲染期按主题补。 */
+    val boldRanges: List<IntRange> = emptyList(),
+    /** 行内代码区间：解析期只给等宽字体，颜色（AccentHi）渲染期按主题补。 */
+    val codeRanges: List<IntRange> = emptyList(),
     /** 正文里的色块，按出现顺序排：第 i 个占位符 id 是 `sw{i}`，值是不带 `#` 的六位十六进制。 */
     val swatches: List<String> = emptyList(),
 )
@@ -546,6 +567,8 @@ private fun splitRow(line: String): List<String> =
 private fun inlineMarkdown(text: String): MdInline {
     val links = ArrayList<MdLink>(2)
     val swatches = ArrayList<String>(2)
+    val boldRanges = ArrayList<IntRange>(2)
+    val codeRanges = ArrayList<IntRange>(2)
     val built = buildAnnotatedString {
         var i = 0
         while (i < text.length) {
@@ -553,9 +576,12 @@ private fun inlineMarkdown(text: String): MdInline {
                 text.startsWith("**", i) -> {
                     val end = text.indexOf("**", i + 2)
                     if (end > 0) {
-                        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = FathomColors.White)) {
+                        val start = length
+                        // 只上字重：颜色（强调白/墨）由渲染期按主题补，不许烤进缓存
+                        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
                             append(text.substring(i + 2, end))
                         }
+                        boldRanges.add(start until length)
                         i = end + 2
                     } else { append(text[i]); i++ }
                 }
@@ -565,9 +591,11 @@ private fun inlineMarkdown(text: String): MdInline {
                     if (end > 0) {
                         val code = text.substring(i + 1, end)
                         val start = length
-                        withStyle(SpanStyle(fontFamily = FathomFonts.Mono, color = FathomColors.AccentHi)) {
+                        // 同上：只给等宽，颜色渲染期按主题补
+                        withStyle(SpanStyle(fontFamily = FathomFonts.Mono)) {
                             append(code)
                         }
+                        codeRanges.add(start until length)
                         // 反引号里的绝对路径/网址也当链接：回答里常把产物写成 `~/AI/output/x.md`，
                         // 用户点它就是"打开这份文件"，和 Markdown 链接同一个落点。
                         if (looksLikeLink(code)) {
@@ -581,7 +609,7 @@ private fun inlineMarkdown(text: String): MdInline {
                     // 裸写的链接（https://… / file:///… / ~/… / /Users/…）：没有 Markdown 语法也要能点
                     val target = bareTargetAt(text, i)!!
                     val start = length
-                    withStyle(SpanStyle(color = FathomColors.Accent)) { append(target) }
+                    append(target)
                     links.add(MdLink(target, start, start + target.length))
                     i += target.length
                 }
@@ -599,7 +627,7 @@ private fun inlineMarkdown(text: String): MdInline {
                         val label = text.substring(i + 1, mid)
                         val url = text.substring(mid + 2, end).trim()
                         val start = length
-                        withStyle(SpanStyle(color = FathomColors.Accent)) { append(label) }
+                        append(label)
                         if (url.isNotEmpty()) links.add(MdLink(url, start, start + label.length))
                         i = end + 1
                     } else { append(text[i]); i++ }
@@ -609,7 +637,7 @@ private fun inlineMarkdown(text: String): MdInline {
             }
         }
     }
-    return MdInline(built, links, swatches)
+    return MdInline(built, links, boldRanges, codeRanges, swatches)
 }
 
 /** 组件样品标记：整行 `@@组件名`，名字得在 [FathomSamples] 里登记过，否则按原文显示。 */

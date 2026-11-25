@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 从方寸搬过来的文件图标按这个色描边；值与方寸 res/values/colors.xml 同一档 -->
+<resources>
+    <color name="muted">#91A2AF</color>
+</resources>

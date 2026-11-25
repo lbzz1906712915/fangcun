@@ -45,24 +45,3 @@ object LinkDownload {
         pending = null
     }
 }
-
-/**
- * 跨页动作：页面要求「回聊天页」（如文件页把选中文件引用进聊天附件条）。
- *
- * 页面不直接操作 pager 与页面栈——它们归外壳管；这里只登记一个意图，
- * 外壳每轮取一次并执行（子页退干净 + 滑回第 1 页）。
- */
-object GuardShell {
-    var chatRequested by mutableStateOf(false)
-        private set
-
-    fun goChat() {
-        chatRequested = true
-    }
-
-    fun consumeChatRequest(): Boolean {
-        if (!chatRequested) return false
-        chatRequested = false
-        return true
-    }
-}

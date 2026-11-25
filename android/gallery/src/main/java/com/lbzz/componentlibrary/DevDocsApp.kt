@@ -27,6 +27,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.lbzz.componentlibrary.docs.ApiDocsScreen
 import com.lbzz.componentlibrary.docs.ApiTarget
+import com.lbzz.componentlibrary.docs.DashboardScreen
 import com.lbzz.componentlibrary.docs.DevelopScreen
 import com.lbzz.componentlibrary.docs.OcrScreen
 import com.lbzz.componentlibrary.docs.DocsAddressScreen
@@ -39,13 +40,13 @@ import com.lbzz.componentlibrary.docs.DocSearchState
 import com.lbzz.componentlibrary.docs.DocSearchScreen
 import com.lbzz.componentlibrary.docs.DocSnippetScreen
 import com.lbzz.componentlibrary.docs.DocSnippetState
-import com.lbzz.componentlibrary.docs.DreamsScreen
 import com.lbzz.guard.components.FathomCatalog
 import com.lbzz.componentlibrary.docs.DocsTheme
 import com.lbzz.componentlibrary.docs.DocsUiState
 import com.lbzz.componentlibrary.docs.LocalDocsChrome
 import com.lbzz.componentlibrary.docs.MdDocScreen
 import com.lbzz.componentlibrary.docs.MemoryScreen
+import com.lbzz.componentlibrary.files.FilesScreen
 import com.lbzz.guard.components.FathomBreakpoint
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomDrawer
@@ -70,9 +71,14 @@ internal data class DocEntry(
 /** 文档分组口径（与 `guard/documents.py` 一致）。 */
 internal const val GROUP_DEV = "开发"
 
-/** 板块：搜索（首页）/ 某份文档 / 组件库 / 接口 / 字体 / 开发功能 / OCR。 */
+/** 板块：仪表盘（首页）/ 中枢 / 搜索 / 某份文档 / 组件库 / 字体 / 开发功能 / OCR。 */
 private sealed interface DevSection {
+    /** 首页：仪表盘（Mac 指标 + 服务 + 环境 + 中枢 / 文件 / 记忆卡），2026-11-25 用户定。 */
     data object Home : DevSection
+    /** 文件页：电脑侧文件浏览、预览与批量操作，从方寸整页接管（2026-11-25 用户定）。 */
+    data object Files : DevSection
+    /** 全局搜索（原首页，2026-11-25 搬到仪表盘之后）。 */
+    data object Search : DevSection
     data class Doc(
         val id: String,
         val title: String,
@@ -80,7 +86,7 @@ private sealed interface DevSection {
         val sectionOnly: Boolean,
     ) : DevSection
     data object Library : DevSection
-    /** 「开发功能」：组件库、功能模块、字体与文档的入口页（子目录都在这页里）。 */
+    /** 「开发功能」：组件库、字体与文档的入口页（功能模块已单列成侧边栏「中枢」）。 */
     data object Develop : DevSection
     /** 「OCR」：先占位，内容留空。 */
     data object Ocr : DevSection
@@ -88,15 +94,11 @@ private sealed interface DevSection {
     data object Memory : DevSection
     /** 一篇记忆的整篇；从搜索结果进来时 anchor 是命中的段标题。 */
     data class MemoryDoc(val file: String, val name: String) : DevSection
-    /** 「梦境」板块：每晚巩固班次的报告列表（记忆的二级页），点一条进整篇。 */
-    data object Dreams : DevSection
-    /** 某一天的梦境报告整篇。 */
-    data class DreamDoc(val date: String) : DevSection
     /** 搜索命中的那一段（记忆/技能/接口/工具/文档）：只渲染这一段，不取整份文件。 */
     data object Snippet : DevSection
     /** 菜单里的那个组件（真样品 + 参数 + 用法），从搜索结果命中组件时进来。 */
     data class Component(val name: String) : DevSection
-    /** 接口页；target 非空时是搜索点进来的那条接口，进去直接定位。 */
+    /** 中枢（功能模块接口）；target 非空时是搜索点进来的那条接口，进去直接定位。 */
     data class Api(val target: ApiTarget?) : DevSection
     data object Font : DevSection
 }
@@ -105,24 +107,27 @@ private sealed interface DevSection {
 private const val PICK_LIBRARY = "library"
 
 private const val PICK_API = "api"
-/** 「开发功能」入口页：组件库 / 功能模块 / 字体 / 文档都收进这一页（2026-11-24 用户定）。 */
+/** 「开发功能」入口页：组件库 / 字体 / 文档都收进这一页（2026-11-24 用户定）。 */
 private const val PICK_DEV = "dev"
 /** 「OCR」模块：先占位，内容留空。 */
 private const val PICK_OCR = "ocr"
+/** 「文件」板块：电脑侧文件浏览与预览（2026-11-25 从方寸接管）。 */
+private const val PICK_FILES = "files"
+/** 「搜索」板块：原来就是首页，首页改成仪表盘之后单列一项（2026-11-25 用户定）。 */
+private const val PICK_SEARCH = "search"
 /** 「记忆」板块的列表页（只读浏览，与工具面的 /v1/memory 同一实现）。 */
 private const val PICK_MEMORY = "memory"
-/** 「梦境」列表页：记忆的二级页，从记忆页头进去，侧边栏不占一格。 */
-private const val PICK_DREAMS = "dreams"
 private const val PICK_FONT = "font"
 
 /** 搜索命中段那一页（不是侧边栏项：只有从搜索结果点进来才会到）。 */
 private const val PICK_SNIPPET = "snippet"
 
 /**
- * AI资产 App 的根页面：**首页只有搜索框**（侧边栏第一项也叫「搜索」），全局搜全部内容按段命中。
+ * AI资产 App 的根页面：**首页是仪表盘**（Mac 指标 + 服务 + 环境，2026-11-25 用户定），
+ * 侧边栏第一项也叫「仪表盘」，原搜索页单列成第二项「搜索」。
  *
- * 侧边栏只列模块（2026-11-24 用户定）：搜索 / 开发功能 / OCR / 记忆。
- * 开发相关的一切（组件库、功能模块、字体、文档与子目录）都收进「开发功能」；
+ * 侧边栏只列模块（2026-11-24 用户定）：仪表盘 / 中枢 / 文件 / 搜索 / 开发功能 / OCR / 记忆。
+ * 功能模块单列成「中枢」（2026-11-25 用户定）；开发相关的一切（组件库、字体、文档与子目录）都收进「开发功能」；
  * OCR 先占位。最下方脚栏是设置图标（地址 / 主题 / 字号）。
  *
  * 搜索结果点一条只打开命中的那一段（顶栏「全文」再摊开整份），从模块页进来是整份；
@@ -161,8 +166,8 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
     // 正在看的记忆（记忆根内的文件名与显示名）：非空就走记忆详情页；转屏不丢
     var memoryFile by rememberSaveable { mutableStateOf("") }
     var memoryName by rememberSaveable { mutableStateOf("") }
-    // 正在看的梦境（日期）：非空就走梦境整篇；转屏不丢
-    var dreamDate by rememberSaveable { mutableStateOf("") }
+    // 文件页进来时直接落的目录：从仪表盘「文件」卡进落在临时区，从侧栏进走默认落点
+    var filesStart by rememberSaveable { mutableStateOf("") }
     var drawer by remember { mutableStateOf(false) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var addressOpen by rememberSaveable { mutableStateOf(false) }
@@ -201,8 +206,13 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
     val entries = docs.orEmpty()
     // 文档一律进「开发功能」：根目录的归「通用」，各子目录名就是分组（不再有独立模块）
     val pickedComponent = componentName?.let { FathomCatalog.entry(it) }
+    // 页内二级页的回报位：页面自己压了第二层（服务日志、隧道明细、文件阅读器）就往这里写 true
+    val nestedSubPage = remember { mutableStateOf(false) }
+    // 回报 lambda 记一次：每次重组新建会换掉 DocsChrome，把所有读它的页面一起重组
+    val reportSubPage: (Boolean) -> Unit = remember { { on -> nestedSubPage.value = on } }
+
     // 子页面：从列表点进去看的那一层，不再挂侧边栏（2026-11-22 用户定）——
-    // 组件详情（组件库清单点进来、或搜索命中组件）、记忆整篇、梦境列表与整篇、搜索命中段、
+    // 组件详情（组件库清单点进来、或搜索命中组件）、记忆整篇、搜索命中段、
     // 设置与接口地址。判断口径就是「这页是点进去的一层」：返回与把手不同时出现。
     // 文档/记忆从侧边栏进来是整份（顶层，保留把手），从搜索进来只看命中段（子页，不挂）。
     // 顶层菜单页（搜索、开发功能、OCR、记忆列表、组件库清单、功能模块）照旧保留把手；
@@ -210,10 +220,13 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
     // 设置两页虽然是盖上去的页面层，但手机浮层抽屉是内容之上的兄弟层，不一起收掉，
     // 把手就浮在返回键旁边。
     val subPage = pickedComponent != null || (picked == PICK_LIBRARY && libraryDetail) ||
-        memoryFile.isNotBlank() || dreamDate.isNotBlank() ||
-        picked == PICK_DREAMS || picked == PICK_SNIPPET || sectionOnly ||
-        (origin.isNotEmpty() && picked.isNotEmpty() && picked != PICK_MEMORY) ||
-        settingsOpen || addressOpen
+        memoryFile.isNotBlank() || picked == PICK_SNIPPET || sectionOnly ||
+        (origin.isNotEmpty() && picked.isNotEmpty() && picked != PICK_MEMORY &&
+            origin != PICK_SEARCH) ||
+        settingsOpen || addressOpen ||
+        // 页内二级页（服务日志、隧道明细、文件阅读器）由页面自己回报：
+        // 首行是返回键，把手浮上去正好压住它，所以同样按子页面处理（2026-11-25 用户定）
+        nestedSubPage.value
     val apiTarget = if (apiModule.isNotBlank() && apiMethod.isNotBlank() && apiPath.isNotBlank()) {
         ApiTarget(apiModule, apiMethod, apiPath)
     } else {
@@ -223,16 +236,15 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
         DevSection.Component(pickedComponent.name)
     } else if (memoryFile.isNotBlank()) {
         DevSection.MemoryDoc(memoryFile, memoryName.ifBlank { memoryFile.removeSuffix(".md") })
-    } else if (dreamDate.isNotBlank()) {
-        DevSection.DreamDoc(dreamDate)
     } else when (picked) {
         "" -> DevSection.Home
+        PICK_FILES -> DevSection.Files
+        PICK_SEARCH -> DevSection.Search
         PICK_DEV -> DevSection.Develop
         PICK_OCR -> DevSection.Ocr
         PICK_LIBRARY -> DevSection.Library
         PICK_API -> DevSection.Api(apiTarget)
         PICK_MEMORY -> DevSection.Memory
-        PICK_DREAMS -> DevSection.Dreams
         PICK_FONT -> DevSection.Font
         PICK_SNIPPET -> DevSection.Snippet
         else -> {
@@ -241,7 +253,7 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
         }
     }
 
-    // 子页返回：从开发功能点进来的先回开发功能，其余回首页。
+    // 子页返回：从开发功能点进来的先回开发功能，搜索命中回搜索页，其余回首页。
     // 文档页/组件页按返回退到首页（列表与输入框都还在），不用先开侧边栏再点「搜索」
     BackHandler(
         enabled = (picked.isNotEmpty() || componentName != null) && !drawer && !settingsOpen && !addressOpen,
@@ -251,7 +263,6 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
         sectionOnly = false
         memoryFile = ""
         memoryName = ""
-        dreamDate = ""
         picked = origin
         origin = ""
     }
@@ -264,27 +275,20 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
         anchor = null
         sectionOnly = false
     }
-    // 梦境挂在记忆下面：列表退回记忆，整篇退回列表，都不一步跳回首页
-    BackHandler(
-        enabled = picked == PICK_DREAMS && dreamDate.isBlank() && !drawer && !settingsOpen && !addressOpen,
-    ) {
-        picked = PICK_MEMORY
-    }
-    BackHandler(
-        enabled = dreamDate.isNotBlank() && !drawer && !settingsOpen && !addressOpen,
-    ) {
-        dreamDate = ""
-    }
     BackHandler(enabled = addressOpen) { addressOpen = false }
     BackHandler(enabled = settingsOpen && !addressOpen) { settingsOpen = false }
     BackHandler(enabled = drawer && !settingsOpen) { drawer = false }
 
     BoxWithConstraints(modifier.fillMaxSize().background(FathomColors.Bg)) {
-        // 侧栏与方寸同一套标准：平板常驻展开（docked、可收起），手机浮层、默认收起；
-        // 开合入口都是面板外沿的把手，页头不再放菜单按钮（2026-11-18 用户定）
+        // 侧栏与方寸同一套标准：开合入口都是面板外沿的把手，页头不再放菜单按钮（2026-11-18）
         val wide = maxWidth >= FathomBreakpoint.tablet
         val drawerWidth = FathomDrawerWidth.of(maxWidth)
-        // 平板默认展开，可以收起来
+        // 常驻不常驻看「并排后正文还剩多少」，不只看屏宽（2026-11-25 用户定）：
+        // 把手只该作用在页头，子页面正文要满宽。并排后正文不足一列（600dp）就退成
+        // 手机档的浮层——把手压在页头、正文满宽，侧栏点开才盖到内容上。
+        // 例：777dp 折叠屏并排后只剩 577dp，按浮层走；1280dp 平板仍常驻分栏。
+        val dockedSidebar = wide && maxWidth - drawerWidth >= FathomBreakpoint.tablet
+        // 常驻档默认展开、可以收起来；浮层档不看这个状态（浮层由 drawer 控制，默认收起）
         var sidebarOpen by remember { mutableStateOf(true) }
         val openSettings = {
             drawer = false
@@ -295,10 +299,13 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
         val drawerContent: @Composable () -> Unit = {
             DevDrawerContent(
                 homeSelected = picked == "" && componentName == null,
-                devSelected = picked == PICK_DEV || picked == PICK_LIBRARY || picked == PICK_API ||
+                filesSelected = picked == PICK_FILES,
+                searchSelected = picked == PICK_SEARCH,
+                hubSelected = picked == PICK_API,
+                devSelected = picked == PICK_DEV || picked == PICK_LIBRARY ||
                     picked == PICK_FONT || componentName != null ||
                     (origin == PICK_DEV && picked.isNotEmpty()),
-                memorySelected = picked == PICK_MEMORY || picked == PICK_DREAMS || memoryFile.isNotBlank(),
+                memorySelected = picked == PICK_MEMORY || memoryFile.isNotBlank(),
                 ocrSelected = picked == PICK_OCR,
                 onPick = { key ->
                     anchor = null
@@ -314,8 +321,8 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
                     // 侧边栏进「记忆」看列表；要看某一篇由列表点进去
                     memoryFile = ""
                     memoryName = ""
-                    // 梦境挂在记忆下面：从侧栏点记忆或别的板块，梦境整篇也一并收起
-                    dreamDate = ""
+                    // 侧边栏进「文件」走默认落点；仪表盘卡片那条路自己带目录
+                    filesStart = ""
                     picked = key
                     drawer = false
                 },
@@ -330,12 +337,13 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
                 showMenu = false,
                 startInset = if (subPage) 0.dp
                 else FathomDrawerHandleWidth + FathomSpace.sm - FathomSpace.pageEdge,
+                onSubPage = reportSubPage,
             ),
         ) {
             Row(Modifier.fillMaxSize()) {
                 // 平板：常驻在内容左侧，默认展开，点把手收起后这一栏完全让出来；
                 // 子页面连这一栏一起收掉，返回上一级时按离开时的开合状态回来
-                if (wide && !subPage) {
+                if (dockedSidebar && !subPage) {
                     FathomDrawer(
                         visible = sidebarOpen,
                         onDismiss = { sidebarOpen = false },
@@ -350,7 +358,30 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
                 }
                 Box(Modifier.weight(1f).fillMaxHeight()) {
             when (val now = section) {
-                DevSection.Home -> DocSearchScreen(
+                DevSection.Home -> DashboardScreen(
+                    onMenu = { drawer = true },
+                    // 中枢卡进功能模块页（与侧栏同一落点）：进去看总览，不带搜索定位
+                    onOpenHub = {
+                        apiModule = ""
+                        apiMethod = ""
+                        apiPath = ""
+                        picked = PICK_API
+                    },
+                    // 文件卡落在临时区（卡上的数就是那里的），记忆卡进记忆列表
+                    onOpenFiles = {
+                        filesStart = "~/AI/.tmp"
+                        picked = PICK_FILES
+                    },
+                    onOpenMemory = { picked = PICK_MEMORY },
+                )
+
+                DevSection.Files -> FilesScreen(
+                    onMenu = { drawer = true },
+                    initialPath = filesStart,
+                )
+
+
+                DevSection.Search -> DocSearchScreen(
                     state = search,
                     base = base,
                     onMenu = { drawer = true },
@@ -358,8 +389,8 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
                         // 命中组件直接进组件页（真样品 + 参数 + 用法）
                         val entry = hit.component
                         val api = hit.apiTarget
-                        // 搜索是全局入口，进去后返回回首页，不记模块来源
-                        origin = ""
+                        // 搜索是全局入口，进去后返回回搜索页，不记别的模块来源
+                        origin = PICK_SEARCH
                         when {
                             entry != null -> componentName = entry.name
                             // 接口命中进菜单里那一页接口文档，定位到这条接口（同一份正文，不截断）
@@ -411,13 +442,6 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
                         origin = PICK_DEV
                         picked = PICK_LIBRARY
                     },
-                    onOpenApi = {
-                        origin = PICK_DEV
-                        apiModule = ""
-                        apiMethod = ""
-                        apiPath = ""
-                        picked = PICK_API
-                    },
                     onOpenFont = {
                         origin = PICK_DEV
                         picked = PICK_FONT
@@ -440,7 +464,6 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
                 DevSection.Memory -> MemoryScreen(
                     base = base,
                     onMenu = { drawer = true },
-                    onOpenDreams = { picked = PICK_DREAMS },
                     onOpen = { entry ->
                         memoryFile = entry.file
                         memoryName = entry.name
@@ -459,29 +482,6 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
                     onMenu = { drawer = true },
                     loader = { DocsApi.memoryDoc(now.file) },
                 )
-
-                DevSection.Dreams -> DreamsScreen(
-                    base = base,
-                    onMenu = { drawer = true },
-                    onOpen = { entry -> dreamDate = entry.date },
-                    onBackToMemory = { picked = PICK_MEMORY },
-                )
-
-                is DevSection.DreamDoc -> {
-                    // 正文取 body 不取 markdown：frontmatter 是指标，页头单摆一行，不进正文
-                    var meta by remember(now.date) { mutableStateOf<String?>(null) }
-                    LaunchedEffect(now.date) {
-                        meta = runCatching { DocsApi.dreamDocMeta(now.date) }.getOrNull()
-                    }
-                    MdDocScreen(
-                        id = now.date,
-                        title = now.date,
-                        base = base,
-                        onMenu = { drawer = true },
-                        meta = meta,
-                        loader = { DocsApi.dreamDoc(now.date) },
-                    )
-                }
 
                 is DevSection.Component -> {
                     // 组件名来自登记表，解析不到就什么都不渲染（section 决议时已拦下）
@@ -535,11 +535,11 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
             }
                 }
             }
-            // 手机：浮层抽屉，默认收起；入口与平板同一套把手。
+            // 浮层抽屉（手机档，以及并排后正文不够宽的宽屏）：默认收起，入口与常驻档同一套把手。
             // 它必须是内容之上的兄弟层，不能塞进上面那行 Row 里——浮层是 fillMaxSize，
             // 放进 Row 会先把整行宽度吃掉，带 weight 的正文就只剩 0 宽（2026-11-18 白屏）
             // 子页面不给入口，也就不挂这一层（2026-11-22 用户定）
-            if (!wide && !subPage) {
+            if (!dockedSidebar && !subPage) {
                 FathomDrawer(
                     visible = drawer,
                     onDismiss = { drawer = false },
@@ -558,12 +558,15 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
 /**
  * 侧边栏内容：只列模块，不逐份列文档（2026-11-24 用户定）。
  *
- * 顺序：搜索 / 开发功能 / OCR / 记忆。开发相关的一切（组件库、接口、字体、文档）
- * 都收进「开发功能」的子目录；OCR 先占位。
+ * 顺序：仪表盘 / 中枢 / 文件 / 搜索 / 开发功能 / OCR / 记忆。功能模块单列成「中枢」；
+ * 开发相关的一切（组件库、字体、文档）都收进「开发功能」的子目录；OCR 先占位。
  */
 @Composable
 private fun DevDrawerContent(
     homeSelected: Boolean,
+    filesSelected: Boolean,
+    searchSelected: Boolean,
+    hubSelected: Boolean,
     devSelected: Boolean,
     memorySelected: Boolean,
     ocrSelected: Boolean,
@@ -580,9 +583,30 @@ private fun DevDrawerContent(
     ) {
         item {
             FathomDrawerItem(
-                text = "搜索",
+                text = "仪表盘",
                 selected = homeSelected,
                 onClick = { onPick("") },
+            )
+        }
+        item {
+            FathomDrawerItem(
+                text = "中枢",
+                selected = hubSelected,
+                onClick = { onPick(PICK_API) },
+            )
+        }
+        item {
+            FathomDrawerItem(
+                text = "文件",
+                selected = filesSelected,
+                onClick = { onPick(PICK_FILES) },
+            )
+        }
+        item {
+            FathomDrawerItem(
+                text = "搜索",
+                selected = searchSelected,
+                onClick = { onPick(PICK_SEARCH) },
             )
         }
         item {

@@ -86,8 +86,10 @@ data class FathomRim(
  *    的路线在 Compose 里实测画出来是空的，已废弃。
  * 2. **块自己负责坐标**：节点画在玻璃自己的 `drawBehind` 里，坐标系原点就是玻璃左上角，
  *    不需要按窗口坐标对位，也没有跨层采样。
- * 3. **雾面只有黑/白两档**（[FathomGlassMist]）：雾负责让下层后退、让文字可读，
- *    语义 wash 与断光边仍由调用点叠。
+ * 3. **雾面只有黑/白两档**（[FathomGlassMist]），并且必须跟主题走（2026-11-25 用户定，
+ *    组件库标准规范）：所有玻璃面板一律用 [FathomGlassMist.Auto]（调用点直接不传 `mist`），
+ *    深色档黑雾、浅色档白雾；页面里不许写死 `Black` / `White`，构建前的设计闸门会拦。
+ *    雾负责让下层后退、让文字可读，语义 wash 与断光边仍由调用点叠。
  * 4. **降级**：Android 16（API 36）以前、或低内存机，退回调用点给的实底色，
  *    版式、尺寸、交互一律不变，只是少了那层光学。
  *
@@ -240,8 +242,9 @@ fun Modifier.fathomBackdropSource(backdrop: FathomBackdrop): Modifier = this
  * @param blurBackground 是否做真模糊。列表里成片的卡片必须关掉：原生 backdrop 由合成器
  *        直接取真实背景，不是画布内容，列表的 clip 与渐隐图层都盖不住它，滚动时会溢到
  *        列表上边界外；关掉后用 [fallback] 传调用点原本的薄底，再靠雾面成板。
- * @param mist 雾面形态：黑雾 / 白雾 / 按主题自动（深色档黑雾、浅色档白雾）。
- *        不传（`null`）时先跟外层玻璃的雾（[LocalFathomGlassMist]），没有外层才按主题自动。
+ * @param mist 雾面形态。标准规范：一律不传（`null`）——先跟外层玻璃的雾
+ *        （[LocalFathomGlassMist]），没有外层就按主题自动（深色档黑雾、浅色档白雾）。
+ *        页面里不许写死 `Black` / `White`（2026-11-25 用户定，设计闸门会拦）。
  * @param mistAlpha 雾的浓度；不传就按形态取默认（黑雾淡、白雾厚）。传 `0f` 是"只模糊不下雾"。
  * @param panel 这一层是背板（抽屉、侧栏、整页）：置 true 后，里面的卡片与幽灵按钮
  *        自动切成玻璃（[LocalFathomGlassPanel]），宿主不用自己包一层 composition local。

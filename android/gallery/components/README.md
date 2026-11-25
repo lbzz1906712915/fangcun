@@ -20,7 +20,8 @@ gallery/components/src/main/java/com/lbzz/guard/components/
 ## 机械闸门
 
 `tools/check-design-rules.py` 接在 `preBuild`，任何模块构建都会先跑：裸写颜色与字号、在
-`ui/feature/**` 直接 import 平台 View、新组件未登记，三者任一命中就不过。
+`ui/feature/**` 直接 import 平台 View、新组件未登记、玻璃雾面写死（页面一律 `Auto` 跟主题：
+浅色白雾、深色黑雾），任一命中就不过。
 `tools/gen-component-doc.py --check` 另外保证「组件库」文档与登记表一致。
 
 页面侧只需 `implementation(project(":gallery:components"))`，字体资源随模块合并，页面不写 `R.font.*`。

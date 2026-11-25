@@ -87,6 +87,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -111,6 +112,7 @@ import com.lbzz.guard.components.EmptyHint
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomDuration
 import com.lbzz.guard.components.FathomDrawerHandleWidth
+import com.lbzz.guard.components.FathomFonts
 import com.lbzz.guard.components.FathomOverflowFade
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.fathomResize
@@ -142,6 +144,11 @@ import com.lbzz.servicemanager.ui.data.ChatTool
 import com.lbzz.servicemanager.ui.data.GuardApi
 import com.lbzz.servicemanager.ui.data.body
 import com.lbzz.servicemanager.ui.data.parseModels
+import com.lbzz.servicemanager.ui.feature.quota.ChatModelSelection
+import com.lbzz.servicemanager.ui.feature.quota.TopQuota
+import com.lbzz.servicemanager.ui.feature.quota.pushSelection
+import com.lbzz.servicemanager.ui.feature.quota.readVariant
+import com.lbzz.servicemanager.ui.feature.quota.writeSelection
 import com.lbzz.servicemanager.ui.shell.AgentMode
 import com.lbzz.servicemanager.ui.shell.ChatAgenda
 import com.lbzz.servicemanager.ui.shell.GuardSettings
@@ -164,7 +171,7 @@ import java.util.Locale
 
 /**
  * 聊天页（Compose 版），对照旧 buildChatPage 的布局与交互：
- * 顶栏（抽屉 + 当前会话标题，新建在抽屉右上角）、模型入口、消息流、提问卡、附件条、输入行。
+ * 顶栏（抽屉 + 模型选择器 + b.ai 余额 + 新建）、消息流、提问卡、附件条、输入行。
  *
  * 事件解析、轮次与工具动作名仍由守护侧归一；这里只维护当前会话的时间线，
  * 以及发送、停止、答题、删/分支/压缩、附件上传这几个用户动作。
@@ -709,11 +716,27 @@ fun ChatScreen(
     var streamGen by remember { mutableStateOf(0) }
     // 回前台补数正在跑：避免 resume 连发两次拉两份历史
     var resuming by remember { mutableStateOf(false) }
-    // 输入框左侧工具区展开态：图片/文件/模式切换三个圆钮从加号上方长出（2026-11-18 用户定）
+    // 输入框左侧工具区展开态：拍照/图片/文件三个圆钮从加号上方长出（2026-11-18 用户定）
     var toolsOpen by remember { mutableStateOf(false) }
+    // 顶栏模型浮层（2026-11-25 用户定）：点顶栏模型名就地弹面板，不进「模型」页；
+    // 面板要贴在模型名正下方，所以把那一格的根坐标量下来，按页面级 Box 的坐标系摆。
+    var modelPickerOpen by remember { mutableStateOf(false) }
+    var pickerLeftPx by remember { mutableIntStateOf(0) }
+    var pickerBottomPx by remember { mutableIntStateOf(0) }
+    // 顶栏「思考」档位浮层：同一套坐标口径，贴着档位那颗字的下沿弹
+    var effortPickerOpen by remember { mutableStateOf(false) }
+    var effortLeftPx by remember { mutableIntStateOf(0) }
+    var effortBottomPx by remember { mutableIntStateOf(0) }
+    var pageLeftPx by remember { mutableIntStateOf(0) }
+    var pageTopPx by remember { mutableIntStateOf(0) }
+    var pageWidthPx by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
     val lastEventAt = remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     var modelCatalog by remember { mutableStateOf<com.lbzz.servicemanager.ui.data.ModelCatalog?>(null) }
+    // 落盘的模型选择：顶栏标签与模型浮层都拿它兜底（进程内真源优先）
+    val diskModel = remember { ChatExtras.readModel(context) }
+    val diskVariant = remember { readVariant(context) }
 
     val bufferedEvents = remember { mutableListOf<ChatEvent>() }
 
@@ -1002,6 +1025,13 @@ fun ChatScreen(
                 missingCount = 0
             }
             scope.launch { loadSessions() }
+            // 标题由 serve 的标题代理在首轮结束后才写（实测 2–6 秒），紧跟着的这一次
+            // 清单里还是「首句兜底」。隔几秒再拉一次，抽屉里的名字才会换成生成的短标题
+            //（扛不住就等下一次 idle / 回前台刷新，不会丢）。
+            scope.launch {
+                delay(6000)
+                loadSessions()
+            }
         }
     }
 
@@ -1039,6 +1069,12 @@ fun ChatScreen(
             val saved = ChatExtras.readModel(context)
             catalog.effectiveSelection(saved?.first, saved?.second)
         } ?: ChatExtras.readModel(context)
+        // 思考强度只在当前模型支持这个档位时才带，避免把 A 的档位塞给 B
+        val selectedVariant = selected?.let { (provider, model) ->
+            readVariant(context)?.takeIf {
+                it in modelCatalog?.variantsOf(provider, model).orEmpty()
+            }
+        }
         scope.launch {
             runCatching {
                 ChatExtras.prompt(
@@ -1048,6 +1084,7 @@ fun ChatScreen(
                     provider = selected?.first,
                     model = selected?.second,
                     agent = GuardSettings.agentMode.key,
+                    variant = selectedVariant,
                 )
             }.onSuccess { newId ->
                 if (ready.isNotEmpty()) ChatAttachments.removeAll(ready)
@@ -1388,12 +1425,16 @@ fun ChatScreen(
         }
     }
 
-    // 模型库：发送时按本地选择算出实际生效的 provider/model（模型入口已从聊天页移除，
-    // 选择在「模型」页做，这里只读）
+    // 模型库：发送时按本地选择算出实际生效的 provider/model，顶栏模型选择器也读它取显示名
     LaunchedEffect(nav.stack.size) {
         // 模型库是启动期最大的一包 JSON：解析放 IO，别在首屏那几帧上抢时间
         runCatching { withContext(Dispatchers.IO) { parseModels(GuardApi.json("/api/v1/models").body()) } }
             .onSuccess { catalog -> modelCatalog = catalog }
+    }
+
+    // 顶栏额度：进聊天页取一次，从余额页退回来再取一次（额度是即时量，不轮询）
+    LaunchedEffect(nav.stack.isEmpty()) {
+        if (nav.stack.isEmpty()) TopQuota.load()
     }
 
     // 静默不等于卡住（长工具、长思考本来就没有增量）。隔 5 秒看一次，超 90 秒没有事件
@@ -1540,6 +1581,10 @@ fun ChatScreen(
             .fillMaxSize()
             .onGloballyPositioned { coords ->
                 pageBottomPx = (coords.positionInRoot().y + coords.size.height).toInt()
+                // 模型浮层也吃这一套坐标：页面左上角与整页宽度都从这里量
+                pageLeftPx = coords.positionInRoot().x.toInt()
+                pageTopPx = coords.positionInRoot().y.toInt()
+                pageWidthPx = coords.size.width
             },
     ) {
         Column(
@@ -1549,7 +1594,7 @@ fun ChatScreen(
                 .imePadding()
                 .navigationBarsPadding(),
         ) {
-            // ---- 顶栏：左边抽屉入口（手机才给，平板会话栏常驻），中间当前会话标题，右端新建会话 ----
+            // ---- 顶栏：左边抽屉入口（手机才给，平板会话栏常驻），中间模型选择器，右端 b.ai 余额 + 思考构建切换 ----
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -1568,15 +1613,93 @@ fun ChatScreen(
                     // 侧栏把手浮在这一带上，标题从把手右边开始，不压在把手上
                     Spacer(Modifier.width(FathomDrawerHandleWidth + FathomSpace.sm))
                 }
-                Text(
-                    text = chat.title.ifBlank { "新对话" },
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = FathomColors.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                NewChatButton(onClick = { newChat() })
+                // 会话标题换成模型选择器（2026-11-25 用户定）：点开不再跳「模型」页，
+                // 就地在这行正下方弹悬浮面板挑（2026-11-25 用户定），挑完写 chat_model 偏好
+                // 并推守护，下一发聊天即生效。顶栏只摆模型名，分组名在面板里看。
+                val savedModel = ChatModelSelection.current ?: diskModel
+                val modelLabel = savedModel?.let { (provider, model) ->
+                    modelCatalog?.modelName(provider, model) ?: model
+                } ?: "选择模型"
+                // 当前模型支持的思考强度档位（OpenCode variant）；空=这枚模型不支持选，
+                // 顶栏不摆「思考」那颗（不拿不存在的档位骗人）。
+                val variantOptions = savedModel
+                    ?.let { (provider, model) -> modelCatalog?.variantsOf(provider, model) }
+                    .orEmpty()
+                val savedVariant =
+                    if (ChatModelSelection.current != null) ChatModelSelection.variant
+                    else diskVariant
+                val shownVariant = savedVariant?.takeIf { it in variantOptions }
+                Row(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(FathomRadius.row))
+                        .clickable {
+                            modelPickerOpen = true
+                            effortPickerOpen = false
+                            // 打开时顺手刷新一次各家用量（有缓存密钥，不回包也不挡面板）
+                            scope.launch { TopQuota.load() }
+                        }
+                        // 只报位置：面板贴着这一格的下沿弹出
+                        .onGloballyPositioned { coords ->
+                            pickerLeftPx = coords.positionInRoot().x.toInt()
+                            pickerBottomPx =
+                                (coords.positionInRoot().y + coords.size.height).toInt()
+                        }
+                        .padding(vertical = FathomSpace.xxs),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = modelLabel,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = FathomColors.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.width(FathomSpace.xxs))
+                    Image(
+                        painter = painterResource(R.drawable.ic_arrow_down),
+                        contentDescription = "选择模型",
+                        modifier = Modifier.size(12.dp),
+                        colorFilter = ColorFilter.tint(FathomColors.MutedDim),
+                    )
+                }
+                // 「思考」档位：模型支持才摆，紧挨模型名右侧（2026-11-25 用户定）。
+                // 只显示当前档位一个字（默认/低/中/高），不写「思考」二字（同日用户定：
+                // 更紧凑）。点它弹一列档位，与模型浮层同样的交互。
+                if (variantOptions.isNotEmpty()) {
+                    Spacer(Modifier.width(FathomSpace.xxs))
+                    Row(
+                        Modifier
+                            .clip(RoundedCornerShape(FathomRadius.row))
+                            .clickable {
+                                effortPickerOpen = true
+                                modelPickerOpen = false
+                            }
+                            .onGloballyPositioned { coords ->
+                                effortLeftPx = coords.positionInRoot().x.toInt()
+                                effortBottomPx =
+                                    (coords.positionInRoot().y + coords.size.height).toInt()
+                            }
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = thinkingLabel(shownVariant),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = FathomFonts.Mono,
+                            ),
+                            color = if (shownVariant != null) FathomColors.Accent
+                            else FathomColors.MutedDim,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                // 额度不再摆在选择器右侧（2026-11-25 用户定）：各家用量挪进模型浮层的
+                // 分组行右端，点那枚数字才进余额页看三家明细。
+                Spacer(Modifier.width(FathomSpace.xs))
+                // 「思考构建」切换（执行／规划）：原在输入框左侧工具区，2026-11-25 用户定挪到
+                // 原「新建会话」的位置（顶栏最右）；新建会话改到侧栏独占一整排。
+                AgentModeButton(sessionId = chat.sessionId)
             }
 
             // 顶栏状态行：只在「加载中 / 正在重连」时占位，回到常态就把这一行的高度收掉。
@@ -1831,7 +1954,6 @@ fun ChatScreen(
         // 输入框左侧工具区的浮层：底边钉在加号上方，输入框此刻多高都不改变它的位置
         ComposerToolTray(
             open = toolsOpen,
-            sessionId = chat.sessionId,
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .offset {
@@ -1857,6 +1979,71 @@ fun ChatScreen(
                 filePicker.launch("*/*")
             },
         )
+
+        // 模型选择浮层（2026-11-25 用户定）：贴在顶栏模型名正下方，分组只占一行字、
+        // 用量压在同一行右端靠右，模型全部平铺不折叠；点面板外任一位置收起。
+        if (modelPickerOpen) {
+            val gapPx = with(density) { FathomSpace.sm.toPx() }.toInt()
+            val edgePx = with(density) { FathomSpace.md.toPx() }.toInt()
+            val left = (pickerLeftPx - pageLeftPx).coerceAtLeast(edgePx)
+            val top = pickerBottomPx - pageTopPx + gapPx
+            val widthPx = (pageWidthPx - left - edgePx).coerceAtLeast(0)
+            val curSel = ChatModelSelection.current ?: diskModel
+            val curVariant = (if (ChatModelSelection.current != null) ChatModelSelection.variant
+            else diskVariant)?.takeIf { v ->
+                curSel != null && v in modelCatalog?.variantsOf(curSel.first, curSel.second).orEmpty()
+            }
+            ModelPickerOverlay(
+                offset = IntOffset(left, top),
+                width = with(density) { widthPx.toDp() },
+                catalog = modelCatalog,
+                selected = curSel,
+                onPick = { group, model ->
+                    // 同一个思考档位在新模型上也支持就留着，否则回到默认档
+                    val keep = curVariant?.takeIf { it in model.variants }
+                    writeSelection(context, group.id, model.id, keep)
+                    scope.launch { pushSelection(group.id, model.id, keep) }
+                    modelPickerOpen = false
+                },
+                // 余额页入口：点分组行右端的用量数字（顶栏不再挂这枚数字）
+                onOpenBalance = {
+                    modelPickerOpen = false
+                    nav.push(Route("balance", "余额"))
+                },
+                onDismiss = { modelPickerOpen = false },
+            )
+        }
+
+        // 思考强度浮层（2026-11-25 用户定）：贴着顶栏「思考·档位」那颗字正下方，
+        // 只摆当前模型支持的档位 + 默认；点外面任一位置收起。
+        if (effortPickerOpen) {
+            val sel = ChatModelSelection.current ?: diskModel
+            val options = sel?.let { (provider, model) ->
+                modelCatalog?.variantsOf(provider, model)
+            }.orEmpty()
+            val current = (if (ChatModelSelection.current != null) ChatModelSelection.variant
+            else diskVariant)?.takeIf { it in options }
+            if (sel != null && options.isNotEmpty()) {
+                val gapPx = with(density) { FathomSpace.sm.toPx() }.toInt()
+                val edgePx = with(density) { FathomSpace.md.toPx() }.toInt()
+                val left = (effortLeftPx - pageLeftPx).coerceAtLeast(edgePx)
+                val top = effortBottomPx - pageTopPx + gapPx
+                val widthPx = (pageWidthPx - left - edgePx).coerceAtLeast(0)
+                ThinkingPickerOverlay(
+                    offset = IntOffset(left, top),
+                    // 档位名最长两个字：面板只按内容宽（2026-11-25 用户定：更紧凑）
+                    width = with(density) { widthPx.toDp().coerceAtMost(88.dp) },
+                    options = options,
+                    selected = current,
+                    onPick = { variant ->
+                        writeSelection(context, sel.first, sel.second, variant)
+                        scope.launch { pushSelection(sel.first, sel.second, variant) }
+                        effortPickerOpen = false
+                    },
+                    onDismiss = { effortPickerOpen = false },
+                )
+            }
+        }
     }
 }
 
@@ -1947,12 +2134,13 @@ private fun LinkDownloadBar(onNotice: (String) -> Unit) {
 }
 
 /**
- * 输入框左侧的展开工具区：拍照、图片、文件、模式切换四枚圆钮，浮在输入框上方。
+ * 输入框左侧的展开工具区：拍照、图片、文件三枚圆钮，浮在输入框上方。
  *
  * 画在页面级的 Box 里、不进 Column 的布局流——展开／收起只动这几枚按钮，
  * 消息区、输入行的高度都不跟着变（2026-11-18 用户定）。
  * 位置钉在加号上沿（见调用处的 offset）：输入框长高只动框自己，这列圆钮原地不动
  * （2026-11-19 用户定）。底边钉住往上长，收起时缩回加号那一侧。
+ * 模式切换 2026-11-25 已挪到顶栏最右（原「新建会话」的位置）。
  *
  * 单独拆成函数还带着一个目的：这里不能再落到 Column 的 ColumnScope 重载上，
  * 否则浮层会被当成 Column 的一项，位置和命中区都会跟着列走。
@@ -1960,7 +2148,6 @@ private fun LinkDownloadBar(onNotice: (String) -> Unit) {
 @Composable
 private fun ComposerToolTray(
     open: Boolean,
-    sessionId: String?,
     modifier: Modifier = Modifier,
     onCamera: () -> Unit,
     onImage: () -> Unit,
@@ -1986,8 +2173,6 @@ private fun ComposerToolTray(
             ComposerToolButton(icon = R.drawable.ic_camera, label = "拍照", onClick = onCamera)
             ComposerToolButton(icon = R.drawable.ic_file_image, label = "图片", onClick = onImage)
             ComposerToolButton(icon = R.drawable.ic_file_doc, label = "文件", onClick = onFile)
-            // 模式切换钉在文件下面：这一列里只有它带状态，图标自己会变形
-            AgentModeButton(sessionId = sessionId)
         }
     }
 }
@@ -2016,8 +2201,9 @@ private fun ComposerToolButton(icon: Int, label: String, onClick: () -> Unit) {
 }
 
 /**
- * 模式切换（执行／规划）：原在侧边栏脚栏右端，现收进输入框左侧的工具区，钉在「文件」下面
- * （2026-11-18 用户定）。圆钮与加号同尺寸，单击即在两种模式间切——工具区不收起，好让人看着图标变完。
+ * 思考构建切换（执行／规划）：2026-11-25 用户定从输入框左侧工具区挪到顶栏最右，
+ * 占的正是原「新建会话」那颗钮的位置（新建会话改到侧栏独占一整排）。
+ * 单击即在两种模式间切——不收起任何东西，好让人看着图标变完。
  *
  * 图标从当前形态缩着淡出、从偏移角度拧回正位，看着像同一个图标在变形。
  */
@@ -2034,8 +2220,10 @@ private fun AgentModeButton(sessionId: String?) {
                 sessionId = sessionId,
             )
         },
-        edge = FathomSpace.huge,
-        // 同工具区其它圆钮：走玻璃（2026-11-22 用户定）
+        edge = 38.dp,
+        shape = FathomButtonShape.Pill,
+        // 顶栏这颗不铺玻璃：整屏没有可采的画面，玻璃只剩一层白雾（2026-11-22 用户定）
+        glass = false,
     ) { tint, _ ->
         AnimatedContent(
             targetState = planning,
@@ -2060,7 +2248,7 @@ private fun AgentModeButton(sessionId: String?) {
                 contentDescription = null,
                 tint = tint,
                 modifier = Modifier
-                    .size(18.dp)
+                    .size(20.dp)
                     .graphicsLayer { rotationZ = spin.value },
             )
         }
@@ -2098,28 +2286,6 @@ private fun ChatSendButton(busy: Boolean, onSend: () -> Unit, onStop: () -> Unit
 }
 
 // ---- 顶栏 ----
-
-/** 新建会话：聊天页右上角唯一入口（抽屉里不再有）。 */
-@Composable
-private fun NewChatButton(onClick: () -> Unit) {
-    FathomIconButtonSlot(
-        contentDescription = "新对话",
-        onClick = onClick,
-        edge = 38.dp,
-        shape = FathomButtonShape.Pill,
-        tint = FathomColors.Accent,
-        // 顶栏这颗也不要玻璃：整屏没有可采的画面，玻璃只剩一层白雾（2026-11-22 用户定）
-        glass = false,
-    ) { tint, _ ->
-        Icon(
-            painter = painterResource(R.drawable.ic_plus),
-            contentDescription = null,
-            tint = tint,
-            // 加号本身是 18dp 画布里的细描边，画到 20dp 会显小；给到 24dp 才是正常加号的比例
-            modifier = Modifier.size(24.dp),
-        )
-    }
-}
 
 /** 抽屉开关（只在手机档出现）：全部会话都在抽屉里。 */
 @Composable
