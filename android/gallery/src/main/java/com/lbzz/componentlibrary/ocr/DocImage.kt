@@ -1,7 +1,9 @@
 package com.lbzz.componentlibrary.ocr
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Matrix
+import android.graphics.Paint
 import android.util.Log
 import kotlin.math.abs
 import kotlin.math.cos
@@ -384,9 +386,11 @@ internal object DocImage {
     /**
      * 四点透视裁切；角点退化或面积太小返回 null。
      *
-     * 不走 `Canvas.drawBitmap(src, matrix, paint)`：交给绘图层做透视时，
-     * 远端那一侧实测不会被拉开（斜着拍的文档看起来就是「越远字越小」）。
-     * 这里自己解透视矩阵、逐像素反采样，远端按距离放大到与近端同宽，不依赖绘图层实现。
+     * 用 [Matrix.setPolyToPoly] 的 4 点模式解单应，再交给 Skia 的 `Canvas.drawBitmap` 重采样。
+     * 早先这里是自己逐像素反算的，理由写的是「交给绘图层做透视时远端不会拉开」——那条结论
+     * 只对 3 点（仿射）成立，仿射做不出透视缩放；4 点模式是真单应，远端照样被拉宽。
+     * 逐像素那版虽然几何正确，但一次裁切要几百万次 Kotlin 浮点运算，手机上就是秒级卡顿；
+     * Skia 在原生层向量化重采样同一张图是毫秒级。扫描类 App 都是后者。
      */
     fun warp(src: Bitmap, quad: FloatArray, insetRatio: Float = INSET): Bitmap? {
         val points = quadToPixels(inset(quad, insetRatio), src.width, src.height)
@@ -434,52 +438,26 @@ internal object DocImage {
             width.toFloat(), height.toFloat(),
             0f, height.toFloat(),
         )
-        // 反向映射：结果图每个像素反算回原照片坐标，双线性取样。
-        // 矩阵把「结果矩形」映到「原照片四边形」，所以远端（短边）自然被拉宽。
-        val h = homography(dest, points) ?: return null
+        // 交给 Skia 一次性做透视重采样，和自己逐像素反算得到的几何完全一致（都是单应变换），
+        // 但重采样在原生层按行向量化跑，整页只要几毫秒到几十毫秒；逐像素用 Kotlin 算，同样
+        // 2400×1600 也要几百万次浮点运算，在手机单核上是秒级——这就是「一直停在正在裁切…」的原因。
+        // 扫描全能王这类 App 走的也是这条路：一次带矩阵的 drawBitmap，不在 Java 层碰像素。
+        val matrix = Matrix()
+        val ok = matrix.setPolyToPoly(points, 0, dest, 0, 4)
+        if (!ok) return null
 
-        val columns = src.width
-        val rows = src.height
-        val sampler = Sampler(src)
+        val started = System.currentTimeMillis()
         val out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        // 一次只保留一行结果，写完就塞进位图：整幅留在 IntArray 里等于凭空多占一份内存
-        val line = IntArray(width)
-        val maxX = (columns - 1).toFloat()
-        val maxY = (rows - 1).toFloat()
-        for (y in 0 until height) {
-            // 一条结果行对应原照片里的一条直线，分子分母都随 x 线性走，逐像素做加法即可
-            var numX = h[1] * y + h[2]
-            var numY = h[4] * y + h[5]
-            var den = h[7] * y + 1f
-            var lastY0 = -1
-            var lastY1 = -1
-            var srcRow0: IntArray? = null
-            var srcRow1: IntArray? = null
-            for (x in 0 until width) {
-                val inv = if (den > 1e-6f) 1f / den else 0f
-                val sx = (numX * inv).coerceIn(0f, maxX)
-                val sy = (numY * inv).coerceIn(0f, maxY)
-                val x0 = sx.toInt()
-                val y0 = sy.toInt()
-                val x1 = min(x0 + 1, columns - 1)
-                val y1 = min(y0 + 1, rows - 1)
-                if (y0 != lastY0) {
-                    lastY0 = y0
-                    srcRow0 = sampler.row(y0)
-                }
-                if (y1 != lastY1) {
-                    lastY1 = y1
-                    srcRow1 = sampler.row(y1)
-                }
-                val row0 = srcRow0 ?: continue
-                val row1 = srcRow1 ?: continue
-                line[x] = blend(row0[x0], row0[x1], row1[x0], row1[x1], sx - x0, sy - y0)
-                numX += h[0]
-                numY += h[3]
-                den += h[6]
-            }
-            out.setPixels(line, 0, width, 0, y, width, 1)
-        }
+        val canvas = Canvas(out)
+        val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+        paint.isFilterBitmap = true
+        paint.isAntiAlias = true
+        // 照片整幅按矩阵画上去：四边形内部正好落在结果矩形里，四边形之外的部分被画布裁掉。
+        canvas.drawBitmap(src, matrix, paint)
+        Log.i(
+            "DocScan",
+            "裁切取样 ${src.width}×${src.height} → ${width}×${height} 用时 ${System.currentTimeMillis() - started}ms",
+        )
         return out
     }
 
@@ -513,36 +491,6 @@ internal object DocImage {
         if (a2 < 1e-9) return fallback
         val ratio = (a1 / a2).toFloat()
         return if (ratio.isFinite() && ratio in ASPECT_MIN..ASPECT_MAX) ratio else fallback
-    }
-
-    /** 结果图按行取样时的原图行缓存：一行约 12KB，8 行封顶，够覆盖一条结果行扫过的原图行。 */
-    private class Sampler(private val src: Bitmap) {        private val columns = src.width
-        private val cache = HashMap<Int, IntArray>()
-
-        fun row(y: Int): IntArray {
-            cache[y]?.let { return it }
-            if (cache.size >= 8) cache.clear()
-            val line = IntArray(columns)
-            src.getPixels(line, 0, columns, 0, y, columns, 1)
-            cache[y] = line
-            return line
-        }
-    }
-
-    /** 四个通道各自双线性插值。 */
-    private fun blend(p00: Int, p10: Int, p01: Int, p11: Int, fx: Float, fy: Float): Int {
-        val w00 = (1f - fx) * (1f - fy)
-        val w10 = fx * (1f - fy)
-        val w01 = (1f - fx) * fy
-        val w11 = fx * fy
-        fun channel(shift: Int): Int {
-            val value = ((p00 shr shift) and 0xFF) * w00 +
-                ((p10 shr shift) and 0xFF) * w10 +
-                ((p01 shr shift) and 0xFF) * w01 +
-                ((p11 shr shift) and 0xFF) * w11
-            return value.roundToInt().coerceIn(0, 255)
-        }
-        return (0xFF shl 24) or (channel(16) shl 16) or (channel(8) shl 8) or channel(0)
     }
 
     /**

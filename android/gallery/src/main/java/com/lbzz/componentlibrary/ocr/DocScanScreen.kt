@@ -22,7 +22,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -70,11 +69,12 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * 「OCR」入口：拍照 → 框角 → 出图 + 识别文字。
+ * 「OCR」入口：拍照 → 框角 → 出图（可手动旋转）。
  *
- * 方向不自动猜：实测文字行投影分不出 0°/180°，PP-OCR 的行方向分类器在已知正立行上
- * 只有 0.56，Apple Vision 四个方向都能认出五六十个汉字。桌上一张卡本来就怎么摆都合法，
- * 所以这里跟扫描类 App 一样，给用户四个旋转，而不是赌一个方向。
+ * 方向只手动调，不自动猜。裁切只把卡面摆正，照片里卡是正的，出图就是正的。自动判向
+ * 试过并放弃：实测 ML Kit 对倒置汉字照样能认出一串常用字，四个方向按「常用搭配命中率」
+ * 打出来是 23%/23%/25%/24%，分不开正反；猜错一次就把本来正常的图翻倒。
+ * 所以页面上只留一个「左转」按钮（每点一次逆时针 90°，点两下就是 180°），拨到正为止。
  */
 private sealed interface ScanStage {
     data object Camera : ScanStage
@@ -195,14 +195,29 @@ private fun CropStage(
                     busy = true
                     message = "正在裁切…"
                     scope.launch {
-                        val plain = withContext(Dispatchers.Default) { DocImage.warp(photo, quad) }
+                        // 必须兜住异常：裁切在 Default 线程池里跑，一旦抛出就会连带取消这个
+                        // 组合作用域，busy 永远停在 true——界面表现就是「正在裁切…」一直转圈、
+                        // 按钮再也点不动，而且日志里一条记录都没有（异常被协程吞掉）。
+                        val plain = try {
+                            withContext(Dispatchers.Default) {
+                                val t0 = System.currentTimeMillis()
+                                val bitmap = DocImage.warp(photo, quad)
+                                Log.i(
+                                    "DocScan",
+                                    "裁切完成 ${System.currentTimeMillis() - t0}ms " +
+                                        "源 ${photo.width}×${photo.height} 出 ${bitmap?.width}×${bitmap?.height}",
+                                )
+                                bitmap
+                            }
+                        } catch (e: Throwable) {
+                            Log.e("DocScan", "裁切失败", e)
+                            null
+                        }
                         busy = false
                         if (plain == null) {
-                            message = "框选区域太小，把四个角拉开一点"
-                            onError("框选区域太小")
+                            message = "裁切没成功，请点「重拍」再试一次"
+                            onError("裁切失败：${photo.width}×${photo.height}")
                         } else {
-                            // 留一条尺寸日志：出问题（比例、分辨率）时不用再猜是哪一步缩的
-                            Log.i("DocScan", "裁切 ${photo.width}×${photo.height} → ${plain.width}×${plain.height}")
                             onCropped(plain)
                         }
                     }
@@ -225,8 +240,10 @@ private fun ResultStage(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    // 方向默认不动：裁切只把卡面摆正，照片里卡是正的，出图就是正的。
+    // 自动判向试过并放弃——实测 ML Kit 对倒置汉字照样认出一串常用字，四个方向得分
+    // 23%/23%/25%/24% 分不开正反，猜错反而把本来正常的图翻倒。只留手动旋转。
     var rotation by remember { mutableIntStateOf(0) }
-    var detecting by remember { mutableStateOf(true) }
     var showOriginal by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
 
@@ -234,10 +251,6 @@ private fun ResultStage(
     // 不再依赖识别框——字就是原图的字，只是被压黑、纸面被抹白，位置天然对齐。
     val enhanced by produceState<Bitmap?>(null, plain) {
         value = withContext(Dispatchers.Default) { DocImage.enhance(plain, EnhanceMode.Text) }
-    }
-    // 判断方向用「增强」档：灰阶上认字比二值图稳
-    val grayBase by produceState<Bitmap?>(null, plain) {
-        value = withContext(Dispatchers.Default) { DocImage.enhance(plain, EnhanceMode.Gray) }
     }
     val shown by produceState<Bitmap?>(null, enhanced, rotation) {
         val base = enhanced
@@ -248,28 +261,15 @@ private fun ResultStage(
         value = withContext(Dispatchers.Default) { DocImage.rotate(plain, rotation) }
     }
 
-    // 自动转正：横拍、倒拍都能自己摆到文字朝上的方向；认不出来就保持原样
-    LaunchedEffect(grayBase) {
-        val base = grayBase ?: return@LaunchedEffect
-        val detected = withContext(Dispatchers.Default) {
-            runCatching { OcrEngine.detectRotation(base) }.getOrDefault(0)
-        }
-        if (detected != 0) rotation = detected
-        detecting = false
-    }
-
+    // 方向交给下面的按钮：不自动判、不自动转
     DocsPageColumn(Modifier.fillMaxSize()) {
         DevTopBar(title = "OCR", onMenu = onMenu)
         Spacer(Modifier.height(DocsLayout.headerToBody))
         val viewingOriginal = showOriginal
         PreviewPane(
             label = if (viewingOriginal) "原图" else "结果（白底黑字）",
-            bitmap = when {
-                detecting -> null
-                viewingOriginal -> original
-                else -> shown
-            },
-            hint = if (detecting) "正在判断方向…" else "正在出图…",
+            bitmap = if (viewingOriginal) original else shown,
+            hint = "正在出图…",
             modifier = Modifier.fillMaxWidth().weight(1f),
         )
         Spacer(Modifier.height(FathomSpace.sm))
@@ -284,7 +284,7 @@ private fun ResultStage(
                 tone = if (showOriginal) FathomChipTone.Accent else FathomChipTone.Neutral,
                 onClick = { showOriginal = !showOriginal },
             )
-            FathomChip(text = "旋转 90°", onClick = { rotation = (rotation + 90) % 360 })
+            FathomChip(text = "左转", onClick = { rotation = (rotation + 270) % 360 })
         }
         Spacer(Modifier.height(FathomSpace.md))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm)) {

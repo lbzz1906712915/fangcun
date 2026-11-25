@@ -48,9 +48,6 @@ dependencies {
 
     // 纸边检测：ONNX Runtime 端上推理，模型放 assets（Apache-2.0，4.8MB）
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
-
-    // 中文文字识别：模型随包内置，不依赖 Google Play 服务，国内机也能用
-    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
 }
 
 // 构建前先过设计闸门：组件库 App 也是界面代码，裸颜色/裸字号一样不让过
