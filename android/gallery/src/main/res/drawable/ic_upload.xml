@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 上传：Lucide upload（向上箭头 + 托盘，ISC 开源），描边走主题次要色（运行时再着色）。
+     与「下载到手机」方向相反：这个是把手机文件送到电脑 ~/AI/.tmp。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24"
+    android:tint="@color/muted">
+    <path
+        android:pathData="M12 3v12"
+        android:strokeColor="@color/muted"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="m17 8-5-5-5 5"
+        android:strokeColor="@color/muted"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"
+        android:strokeColor="@color/muted"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

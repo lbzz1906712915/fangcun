@@ -96,7 +96,7 @@ data class FathomMenuItem(
  * 也不套 Material `DropdownMenu`（那是 48dp 行高 + 最小 112dp 宽，弹出来一大坨）。
  *
  * 位置按锚点真实窗口坐标算，放在列表行、滚动区里都对；越界自动夹回屏幕内。
- * 进场用 [Motion.spatial] 从锚点那一角长出来，收起只淡出，动画跑完才摘浮层。
+ * 进场和收起都用 [Motion.spatial]：从锚点那一角长出来，收起沿原路缩回去，动画跑完才摘浮层。
  * 条目超长时限高 280dp、框内滚动。
  */
 @Composable
@@ -139,7 +139,8 @@ fun FathomMenu(
             mounted = true
             reveal.animateTo(1f, Motion.spatial)
         } else if (mounted) {
-            reveal.animateTo(0f, Motion.fade)
+            // 收起和展开同一组弹簧：沿原路缩回，不改成淡出
+            reveal.animateTo(0f, Motion.spatial)
             mounted = false
         }
     }

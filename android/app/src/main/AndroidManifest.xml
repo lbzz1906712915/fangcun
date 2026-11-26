@@ -3,18 +3,12 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <!-- 番茄钟：通知 + 前台服务 + 闹铃振动 -->
+    <!-- 检查更新：通知栏进度 + 前台服务 + 闹铃（番茄钟 2026-11-26 审计已删） -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- 检查更新：下载安装包走 dataSync 型前台服务（Android 14 起需单独声明） -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <!-- 手指跟踪：相机推流 + 指尖标记 -->
-    <uses-permission android:name="android.permission.CAMERA" />
-    <uses-feature android:name="android.hardware.camera" android:required="false" />
-    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
     <application android:theme="@style/AppTheme" android:allowBackup="false" android:usesCleartextTraffic="true" android:label="方寸" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round">
         <activity
             android:name=".ui.GuardComposeActivity"
@@ -41,18 +35,17 @@
                 <data android:scheme="http" />
                 <data android:scheme="https" />
             </intent-filter>
-            <!-- 系统文件器/图库"分享到 AI"：收 Android 标准分享流（单文件 EXTRA_STREAM、
-                 多选 EXTRA_STREAM 列表），收到手里的文件经守护上传到电脑 ~/AI/.tmp/。
-                 分享面板里这一项显示 intent-filter 的 label，App 本体叫"方寸"容易认错，
-                 所以给它单独一个"传到电脑"的名字；SEND_MULTIPLE 也要声明——
-                 多选分享（相册选多张、文件管理器选多个）走的是 SEND_MULTIPLE，
-                 只声明 SEND 时这些入口压根不会把本 App 列进面板。 -->
-            <intent-filter android:label="方寸·传到电脑">
+            <!-- 系统文件器/图库「分享到方寸」：2026-11-26 用户定，方寸这一项不再叫「传到电脑」
+                 （那件事归 AI资产 App），而是「引用到聊天」——收下的文件直接挂进聊天页的
+                 待发送附件条，写完话一起发，等于把文件当引用带进对话。
+                 单文件走 SEND、多选（相册选多张、文件管理器选多个）走 SEND_MULTIPLE，
+                 两个都必须声明，否则多选时本 App 压根不会出现在面板里。 -->
+            <intent-filter android:label="方寸·引用到聊天">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="*/*" />
             </intent-filter>
-            <intent-filter android:label="方寸·传到电脑">
+            <intent-filter android:label="方寸·引用到聊天">
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="*/*" />
@@ -67,14 +60,6 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
-        <service
-            android:name=".PomodoroService"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="countdown_timer" />
-        </service>
         <!-- 检查更新：前台服务挂着通知栏进度，取消按钮也靠它接收 -->
         <service
             android:name=".update.UpdateService"

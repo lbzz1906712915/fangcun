@@ -2,16 +2,12 @@ package com.lbzz.servicemanager.ui.feature.chat
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -20,7 +16,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,7 +28,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomFonts
-import com.lbzz.guard.components.FathomGlassSurface
+import com.lbzz.guard.components.FathomGlassPopover
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.servicemanager.ui.data.GuardModel
@@ -57,6 +52,7 @@ import com.lbzz.servicemanager.ui.feature.quota.TopQuota
  */
 @Composable
 internal fun ModelPickerOverlay(
+    open: Boolean,
     offset: IntOffset,
     width: Dp,
     catalog: ModelCatalog?,
@@ -65,26 +61,16 @@ internal fun ModelPickerOverlay(
     onOpenBalance: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    Box(Modifier.fillMaxSize()) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss,
-                ),
-        )
-        FathomGlassSurface(
-            modifier = Modifier
-                .offset { offset }
-                // 紧凑：只占选择器到屏幕右边的一段，最长 220dp，超出自己滚
-                .width(width.coerceAtMost(220.dp))
-                .heightIn(max = 300.dp),
-            shape = RoundedCornerShape(FathomRadius.card),
-            // 雾面跟着主题走（组件库标准规范）：深色档黑雾、浅色档白雾，调用点不写死
-            fallback = FathomColors.Panel,
-        ) {
+    FathomGlassPopover(
+        open = open,
+        onDismiss = onDismiss,
+        offset = offset,
+        modifier = Modifier
+            // 紧凑：只占选择器到屏幕右边的一段，最长 220dp，超出自己滚
+            .width(width.coerceAtMost(220.dp))
+            .heightIn(max = 300.dp),
+        shape = RoundedCornerShape(FathomRadius.card),
+    ) {
             if (catalog == null || catalog.groups.isEmpty()) {
                 Text(
                     text = "正在读取模型清单…",
@@ -138,7 +124,6 @@ internal fun ModelPickerOverlay(
                 }
             }
         }
-    }
 }
 
 /** 分组那一行字：组名靠左，用量靠右对齐；不再是可折叠的卡片头。 */
@@ -225,28 +210,20 @@ private fun ModelPanelRow(model: GuardModel, picked: Boolean, onClick: () -> Uni
     }
 }
 
-/** 思考强度档位的短标签：OpenCode variant id → 端上汉字，不认识的档位照原样显示。 */
-internal fun thinkingLabel(variant: String?): String = when (variant?.trim()?.lowercase()) {
-    null, "", "default" -> "默认"
-    "minimal" -> "极低"
-    "low" -> "低"
-    "medium" -> "中"
-    "high" -> "高"
-    "xhigh" -> "极高"
-    "max" -> "最高"
-    "none" -> "关"
-    else -> variant?.trim().orEmpty()
-}
+/** 思考强度档位的标签：直接照 OpenCode 的 variant id 原样显示（default / low / high / max…），不翻译。 */
+internal fun thinkingLabel(variant: String?): String =
+    variant?.trim()?.lowercase()?.ifEmpty { null } ?: "default"
 
 /**
  * 顶栏「思考」的悬浮弹窗（2026-11-25 用户定）：贴着思考档位那颗字的正下方弹出，
- * 只摆这枚模型支持的几档（来自 /api/v1/models 的 variants），加一档「默认」。
+ * 只摆这枚模型支持的几档（来自 /api/v1/models 的 variants），加一档 default。
  *
  * 与模型浮层同一套交互：垫层只接点击、不着色，点面板外任一位置即收；
  * 面板固定窄宽（档位名都很短），行距与选中样式跟模型行一致。
  */
 @Composable
 internal fun ThinkingPickerOverlay(
+    open: Boolean,
     offset: IntOffset,
     width: Dp,
     options: List<String>,
@@ -254,40 +231,29 @@ internal fun ThinkingPickerOverlay(
     onPick: (String?) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    Box(Modifier.fillMaxSize()) {
-        Box(
+    FathomGlassPopover(
+        open = open,
+        onDismiss = onDismiss,
+        offset = offset,
+        modifier = Modifier.width(width),
+        shape = RoundedCornerShape(FathomRadius.card),
+    ) {
+        Column(
             Modifier
-                .fillMaxSize()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss,
-                ),
-        )
-        FathomGlassSurface(
-            modifier = Modifier
-                .offset { offset }
-                .width(width),
-            shape = RoundedCornerShape(FathomRadius.card),
-            fallback = FathomColors.Panel,
+                .fillMaxWidth()
+                .padding(vertical = 2.dp),
         ) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 2.dp),
-            ) {
+            ThinkingRow(
+                label = "default",
+                picked = selected.isNullOrBlank(),
+                onClick = { onPick(null) },
+            )
+            options.forEach { variant ->
                 ThinkingRow(
-                    label = "默认",
-                    picked = selected.isNullOrBlank(),
-                    onClick = { onPick(null) },
+                    label = thinkingLabel(variant),
+                    picked = variant == selected,
+                    onClick = { onPick(variant) },
                 )
-                options.forEach { variant ->
-                    ThinkingRow(
-                        label = thinkingLabel(variant),
-                        picked = variant == selected,
-                        onClick = { onPick(variant) },
-                    )
-                }
             }
         }
     }

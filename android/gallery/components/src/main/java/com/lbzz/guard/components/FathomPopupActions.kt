@@ -66,7 +66,7 @@ data class FathomPopupAction(
  *   [FathomPopupSide.Above]，与锚点同一条右沿（镜像到左边时宿主自己镜像锚点即可）；
  * - 每颗自带按钮底色、圆角与 6dp 投影，跟背景分得开；投影是组件库统一分层手段，
  *   不做 RenderEffect 真模糊（会把图标一起糊掉，Android 12 以下还不生效）；
- * - 展开用 [Motion] 的 `spatial`、收起用 `fade`，动画跑完才把浮层摘掉，不会瞬没；
+ * - 展开和收起都用 [Motion] 的 `spatial`：收起沿展开原路缩回，动画跑完才把浮层摘掉，不会瞬没；
  * - 浮层不参与布局、不推挤正文，点外面收起。
  *
  * 位置按锚点的真实窗口坐标算，所以放在行里、卡片里、滚动区里都对，不要求锚点在屏幕角落。
@@ -93,7 +93,8 @@ fun FathomPopupActions(
             mounted = true
             reveal.animateTo(1f, Motion.spatial)
         } else if (mounted) {
-            reveal.animateTo(0f, Motion.fade)
+            // 收起和展开同一组弹簧：沿原路缩回，不改成淡出
+            reveal.animateTo(0f, Motion.spatial)
             mounted = false
         }
     }
@@ -108,7 +109,7 @@ fun FathomPopupActions(
                 onDismissRequest = onDismiss,
                 properties = PopupProperties(focusable = true),
             ) {
-                // 出现＝从锚点那一角长出来：位移 + 缩放 + 淡入共用同一个进度，收起只淡出
+                // 出现＝从锚点那一角长出来：位移 + 缩放 + 淡入共用同一个进度，收起沿原路缩回
                 Column(
                     Modifier.graphicsLayer {
                         alpha = reveal.value

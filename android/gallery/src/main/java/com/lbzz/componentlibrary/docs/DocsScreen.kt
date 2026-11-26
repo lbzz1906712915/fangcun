@@ -52,6 +52,7 @@ import com.lbzz.guard.components.FathomPullRefresh
 import com.lbzz.guard.components.FathomSideNav
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.components.fathomSidebarSwipe
 import com.lbzz.guard.components.FathomButtonShape
 import com.lbzz.guard.components.FathomButtonSize
 import com.lbzz.guard.components.LoadingBlock
@@ -78,15 +79,13 @@ internal sealed interface ApiPick {
  *
  * 会变的数据不进静态文件：调用频率在标题行右侧，调用情况是文末卡片，都取 `/api/v1/api-docs`。
  *
- * `target` 是搜索命中接口时带进来的定位：清单到齐后展开对应模块并选中那条接口，
- * 看到的就是菜单里同一页接口文档（正文仍按 `METHOD path` 取同一份 md）。从侧边栏进来时为空。
+ * 从侧边栏进来是总览：模块默认收起，点了再展开。
  */
 @Composable
 internal fun ApiDocsScreen(
     base: String,
     onMenu: () -> Unit,
     modifier: Modifier = Modifier,
-    target: ApiTarget? = null,
 ) {
     val compact = LocalConfiguration.current.screenWidthDp.dp < FathomBreakpoint.tablet
 
@@ -115,22 +114,6 @@ internal fun ApiDocsScreen(
         routeDocs.clear()
         routeDocErrors.clear()
         refreshing = false
-    }
-
-    // 搜索点进来的那条接口：清单到齐后展开它的模块并选中它（只定位一次，之后随用户点）。
-    // 模块/接口名对不上就退回模块页，绝不硬拼一个对不上的标题。
-    var targetApplied by remember { mutableStateOf(false) }
-    LaunchedEffect(modules, target) {
-        val want = target ?: return@LaunchedEffect
-        val list = modules ?: return@LaunchedEffect
-        if (targetApplied) return@LaunchedEffect
-        targetApplied = true
-        val module = list.firstOrNull { it.name == want.module } ?: return@LaunchedEffect
-        openModules = openModules + module.name
-        pick = module.routes
-            .firstOrNull { it.method.equals(want.method, ignoreCase = true) && it.path == want.path }
-            ?.let { ApiPick.Route(module.name, it) }
-            ?: ApiPick.Module(module.name)
     }
 
     // 选接口时回到正文顶部，别停在上一条的滚动位置
@@ -196,7 +179,17 @@ internal fun ApiDocsScreen(
                 refreshing = true
                 refreshToken++
             },
-            modifier = Modifier.fillMaxSize(),
+            // 手机档：往左划拉出右侧模块目录，往右划推回去（全 App 同一口径）。
+            // 这页没有左侧栏：右划不接（onOpenStart 不传），交给外层去拉出主侧栏。
+            modifier = Modifier
+                .fillMaxSize()
+                .fathomSidebarSwipe(
+                    startOpen = false,
+                    endOpen = phoneNav,
+                    onOpenEnd = { phoneNav = true },
+                    onClose = { phoneNav = false },
+                    enabled = compact,
+                ),
         ) {
             // 平板：模块树常驻右栏。整页放进正文栏，页头与接口正文才落在同一条左栏
             if (compact) {

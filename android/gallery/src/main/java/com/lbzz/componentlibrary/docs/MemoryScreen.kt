@@ -41,6 +41,7 @@ import com.lbzz.guard.components.FathomIconButton
 import com.lbzz.guard.components.FathomPullRefresh
 import com.lbzz.guard.components.FathomSideNav
 import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.components.fathomSidebarSwipe
 import com.lbzz.guard.components.LoadingBlock
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -93,7 +94,7 @@ internal fun memoryTypeLabel(type: String): String = TypeLabels[type] ?: type
 /**
  * 从正文 frontmatter 里读一行元信息（类型 · 作用域 · 更新时间）。
  *
- * 从首页搜索直接点进记忆详情时，列表页没被打开过、手上没有元数据，这一行只能现场从
+ * 记忆详情可能从别处直接进来、列表页没被打开过、手上没有元数据，这一行只能现场从
  * 正文头部取；取不到就返回 null，页头不占位。
  */
 internal fun memoryMetaFrom(markdown: String): String? {
@@ -118,8 +119,8 @@ internal fun memoryMetaFrom(markdown: String): String? {
  *
  * 一次拉 `kind=index` 的全目录（服务端已给名字、摘要、类型、更新时间与大分类），按大分类分组摆出来；
  * 右上角是分类导航（手机抽屉、平板常驻右栏，与文档页同一套），点一下跳到那一组。
- * 点一条进整篇（复用 [MdDocScreen] 的渲染与目录），首页搜索命中记忆也落到同一页并停在命中段。
- * 不在这里再放第二个搜索框——找记忆走首页搜索（全 App 只有一个输入框）。
+ * 点一条进整篇（复用 [MdDocScreen] 的渲染与目录）。
+ * 这里不放搜索框：找记忆就顺着分类翻，App 不再提供全局搜索（2026-11-26 用户定）。
  */
 @Composable
 internal fun MemoryScreen(
@@ -213,7 +214,16 @@ internal fun MemoryScreen(
                 refreshing = true
                 token++
             },
-            modifier = Modifier.fillMaxSize(),
+            // 手机档：往左划拉出右侧分类，往右划推回去（全 App 同一口径）。没有左栏：右划交给外层。
+            modifier = Modifier
+                .fillMaxSize()
+                .fathomSidebarSwipe(
+                    startOpen = false,
+                    endOpen = tocOpen && sections.isNotEmpty(),
+                    onOpenEnd = { tocOpen = true },
+                    onClose = { tocOpen = false },
+                    enabled = compact && sections.isNotEmpty(),
+                ),
         ) {
             // 平板：分类栏常驻右栏。整页放进正文栏，页头与列表才是同一条左栏
             if (!compact && sections.isNotEmpty()) {

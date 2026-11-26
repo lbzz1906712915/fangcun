@@ -6,7 +6,6 @@ import android.content.res.Configuration
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Bundle
-import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -24,17 +23,16 @@ import com.lbzz.guard.components.FathomTheme
 import com.lbzz.guard.components.FathomThemeState
 import com.lbzz.servicemanager.NetAnnouncer
 import com.lbzz.servicemanager.ui.data.GuardApi
+import com.lbzz.servicemanager.ui.feature.chat.ChatAttachments
 import com.lbzz.servicemanager.ui.shell.GuardApp
 import com.lbzz.servicemanager.ui.shell.GuardLaunch
 import com.lbzz.servicemanager.ui.shell.GuardSettings
 import com.lbzz.servicemanager.ui.shell.LinkDownload
+import com.lbzz.servicemanager.ui.shell.ShareQuote
 import com.lbzz.servicemanager.ui.shell.ForceUpdateGate
 import com.lbzz.servicemanager.update.UpdateCenter
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.FileOutputStream
 import java.util.concurrent.Executors
 
 /**
@@ -42,8 +40,8 @@ import java.util.concurrent.Executors
  *
  * 站内数据走 [GuardApi] 同一套管理面地址与鉴权头，不另开接口。
  * 站外入口与旧 MainActivity 同口径：
- * - 「分享到 AI·传到电脑」：SEND / SEND_MULTIPLE 收到的文件先落缓存，再原样传给守护，
- *   守护存进电脑 ~/AI/.tmp/（多选逐个传，收齐才报结果）；
+ * - 「分享到方寸·引用到聊天」：SEND / SEND_MULTIPLE 收到的文件挂进聊天页的待发送附件条
+ *   （与聊天页加号同一条上传链，多选逐个排队），发不发由用户写话时决定；
  * - OPEN_FILE 的 `path`：直接落到该文件的阅读页。
  *
  * 系统侧的后台动作也照旧保留：设备上线信号（[NetAnnouncer]）、每日缓存清扫、
@@ -137,7 +135,9 @@ class GuardComposeActivity : ComponentActivity() {
         if (intent == null) return
         when (intent.action) {
             Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> {
-                handleShare(intent)
+                // linkEntry=false 是 Activity 重建（转屏/换字号）时系统重放的同一个 Intent：
+                // 附件是进程内单例，重放会把同一批文件再引用一遍，得挡掉。
+                if (linkEntry) handleShare(intent)
                 return
             }
             Intent.ACTION_VIEW -> {
@@ -153,7 +153,14 @@ class GuardComposeActivity : ComponentActivity() {
         }
     }
 
-    /** 分享进来的文件逐个传到电脑；纯文本分享不接（旧口径：只收文件，如实说明）。 */
+    /**
+     * 其他 App 分享文件进来 = 引用进聊天：文件挂到聊天页的待发送附件条，等用户写完话一起发。
+     *
+     * 2026-11-26 用户定：方寸不再做「分享→传到电脑」，那件事归 AI资产 App；
+     * 方寸的分享面板入口叫「引用到聊天」，收下的文件走 [ChatAttachments.enqueue] 上传，
+     * 与聊天页加号完全同一套流程（多选逐个排队，最多 8 个）。
+     * 纯文本分享不接，如实说明——附件条只挂文件。
+     */
     private fun handleShare(intent: Intent) {
         val uris: List<Uri> = if (intent.action == Intent.ACTION_SEND_MULTIPLE) {
             intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java) ?: emptyList()
@@ -161,50 +168,33 @@ class GuardComposeActivity : ComponentActivity() {
             listOfNotNull(intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java))
         }
         if (uris.isEmpty()) {
-            toast("该分享没有携带文件，AI 只接收文件分享")
+            toast("该分享没有携带文件，方寸只接收文件引用")
             return
         }
-        toast(
-            if (uris.size == 1) "收到分享，正在把文件传到电脑…"
-            else "收到 ${uris.size} 个文件，正在逐个传到电脑…",
-        )
-        val fallbackExt = intent.type?.substringAfterLast('/', "bin") ?: "bin"
+        // 分享是从别的 App 进来的：界面可能停在阅读页/设置页，先退回聊天页才看得见附件条
+        ShareQuote.offer()
+        val context = applicationContext
+        val resolver = contentResolver
         lifecycleScope.launch {
-            val ok = ArrayList<String>()
+            var failed = 0
             var firstError: String? = null
             for (uri in uris) {
-                val name = queryDisplayName(uri) ?: "share-${System.currentTimeMillis()}.$fallbackExt"
-                val tmp = File.createTempFile("share-in-", "-$name", cacheDir)
-                try {
-                    withContext(Dispatchers.IO) {
-                        contentResolver.openInputStream(uri)?.use { input ->
-                            FileOutputStream(tmp).use { output -> input.copyTo(output, 8192) }
-                        } ?: throw IllegalStateException("没有可读的文件内容")
-                    }
-                    ok.add(GuardApi.upload(name, tmp))
-                } catch (e: Exception) {
-                    if (firstError == null) firstError = e.message ?: "未知错误"
-                } finally {
-                    runCatching { tmp.delete() }
+                val image = runCatching { resolver.getType(uri)?.startsWith("image/") == true }
+                    .getOrDefault(false)
+                val err = runCatching { ChatAttachments.enqueue(context, uri, image) }
+                    .getOrElse { it.message ?: "读不出来" }
+                if (err != null) {
+                    failed++
+                    if (firstError == null) firstError = err
                 }
             }
-            toast(
-                when {
-                    uris.size == 1 && ok.size == 1 -> "已传到电脑：${ok[0]}"
-                    firstError == null -> "已传到电脑 ${uris.size} 个文件"
-                    ok.isNotEmpty() -> "已传 ${ok.size}/${uris.size} 个文件，失败：$firstError"
-                    else -> "传输失败：$firstError"
-                },
-            )
+            if (failed > 0) {
+                toast(
+                    if (failed == uris.size) "引用失败：$firstError"
+                    else "有 $failed/${uris.size} 个没引用上：$firstError",
+                )
+            }
         }
-    }
-
-    private fun queryDisplayName(uri: Uri): String? = try {
-        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-            if (c.moveToFirst() && !c.isNull(0)) c.getString(0)?.takeIf { it.isNotBlank() } else null
-        }
-    } catch (_: Exception) {
-        null
     }
 
     /**

@@ -72,10 +72,17 @@ internal class FathomBackdropNode {
     /**
      * 在节点自己的矩形范围内糊掉真实背景。调用点的画布原点必须是这块玻璃的左上角，
      * 这样节点坐标 (0,0,w,h) 就等于玻璃在窗口里的那块区域。
+     *
+     * [intensity] 0..1 是这块玻璃"有多存在"：淡入淡出只能靠它，不能靠 Compose 的整层
+     * `alpha`。层透明度不会作用到系统合成器画的 backdrop 糊底上，压到一半就剩一块方角糊底
+     * （2026-11-26 用户报两次）。所以强度就是模糊半径本身——0 时什么都不画，1 时满档。
      */
-    fun draw(scope: DrawScope, radiusPx: Float) {
+    fun draw(scope: DrawScope, radiusPx: Float, intensity: Float) {
         if (!FathomNativeBackdrop.isSupported) return
-        val effect = FathomNativeBackdrop.effect(radiusPx.roundToInt()) ?: return
+        val scaled = radiusPx * intensity.coerceIn(0f, 1f)
+        // 半径小到看不见就别建节点：1px 以下没有观感，只剩一层等于背景的方角拷贝
+        if (scaled < 1f) return
+        val effect = FathomNativeBackdrop.effect(scaled.roundToInt()) ?: return
         val w = scope.size.width.roundToInt()
         val h = scope.size.height.roundToInt()
         if (w <= 0 || h <= 0) return
@@ -97,12 +104,15 @@ internal class FathomBackdropNode {
  * 给任意块挂"真·背景模糊"。块不需要自己的底色，下层画面会被系统糊在这块里；
  * 想压深/压亮由调用点在它上面再叠一层 tint。
  *
+ * [strength] 0..1 是模糊的强度，用来做淡入淡出：让半径从 0 长到满档，而不是把整层
+ * `alpha` 压下去——层透明度不作用于系统合成器的 backdrop 糊底，压一半就剩一块方角底。
+ *
  * 系统不支持时什么都不画（调用点自己退实底）。
  *
  * 节点按调用点各建一个（`composed` 里的 `remember`）：同一个 RenderNode 一帧画多处时，
  * 除了一处以外都拿不到 backdrop，抽屉里一堆玻璃叠在一起就会像没开模糊。
  */
-fun Modifier.fathomBackdropBlur(radiusPx: Float): Modifier = composed {
+fun Modifier.fathomBackdropBlur(radiusPx: Float, strength: () -> Float = { 1f }): Modifier = composed {
     val backdrop = remember { FathomBackdropNode() }
-    drawBehind { backdrop.draw(this, radiusPx) }
+    drawBehind { backdrop.draw(this, radiusPx, strength()) }
 }

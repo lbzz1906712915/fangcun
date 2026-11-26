@@ -32,12 +32,6 @@ import org.json.JSONObject
 
 internal data class ApiModule(val name: String, val routes: List<ApiRoute>)
 
-/**
- * 从搜索结果点开接口时要定位的那一条：模块名 + 方法 + 路径。
- * 与菜单「接口」页同一个页面、同一份正文（`/api/v1/api-docs/md`），不是搜索片段。
- */
-internal data class ApiTarget(val module: String, val method: String, val path: String)
-
 internal data class ApiRoute(
     val method: String,
     val path: String,

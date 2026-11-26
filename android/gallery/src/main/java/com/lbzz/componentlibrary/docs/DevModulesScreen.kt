@@ -21,7 +21,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import com.lbzz.componentlibrary.DocEntry
 import com.lbzz.componentlibrary.GROUP_DEV
-import com.lbzz.componentlibrary.ocr.DocScanScreen
 import com.lbzz.guard.components.FathomCard
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomSpace
@@ -76,16 +75,6 @@ internal fun DevelopScreen(
             }
         }
     }
-}
-
-/**
- * 「OCR」入口：整条扫描流程在 `ocr/DocScanScreen.kt`（拍照 → 框角 → 增强 → 识别 → 存 PDF）。
- *
- * 这里只留一个转接，侧边栏的路由（`DevSection.Ocr`）不用跟着搬。
- */
-@Composable
-internal fun OcrScreen(onMenu: () -> Unit, modifier: Modifier = Modifier) {
-    DocScanScreen(onMenu = onMenu, modifier = modifier)
 }
 
 /** 文档条目次行：子目录分区 + 更新时间，没有就不占位。 */

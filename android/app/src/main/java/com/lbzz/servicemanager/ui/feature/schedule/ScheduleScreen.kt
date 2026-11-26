@@ -40,7 +40,6 @@ import com.lbzz.guard.components.FathomChip
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomDialog
 import com.lbzz.guard.components.FathomDialogAction
-import com.lbzz.guard.components.FathomDivider
 import com.lbzz.guard.components.FathomIconButtonSlot
 import com.lbzz.guard.components.FathomListCard
 import com.lbzz.guard.components.FathomNoticeHost
@@ -251,7 +250,7 @@ private data class ScheduleTask(
 
 private data class ScheduleRun(val line: String, val result: String, val ok: Boolean)
 
-private data class ScheduleDetail(val state: String, val runs: List<ScheduleRun>)
+private data class ScheduleDetail(val runs: List<ScheduleRun>)
 
 private fun parseTasks(root: JSONObject): List<ScheduleTask> {
     val arr = root.optJSONArray("units") ?: JSONArray()
@@ -299,24 +298,7 @@ private fun cycleText(task: ScheduleTask): String {
 }
 
 private fun parseScheduleDetail(o: JSONObject): ScheduleDetail {
-    val t = o.optJSONObject("task") ?: JSONObject()
-    val sb = StringBuilder()
-    sb.append(
-        if (t.optBoolean("enabled")) t.optString("scheduleLabel")
-        else "已停用 · " + t.optString("scheduleLabel"),
-    )
-    if (!t.isNull("nextRunAt")) {
-        val next = t.optLong("nextRunAt")
-        sb.append(" · 下次 ").append(fmtTs(next)).append("（").append(fmtIn(next)).append("）")
-    }
-    if (!t.isNull("doneToday")) sb.append(if (t.optBoolean("doneToday")) " · 今天已交差" else " · 今天还没跑")
-    val stats = o.optJSONObject("runStats")
-    if (stats != null && stats.optInt("kept") > 0) {
-        sb.append("\n最近 ").append(stats.optInt("kept")).append(" 次：成功 ").append(stats.optInt("ok"))
-            .append(" · 失败 ").append(stats.optInt("fail"))
-    }
-    // 这里只拼排班与流水；用途、分类等长描述由详情页自己从任务对象取，不再塞进清单
-
+    // 弹窗只摆运行日志：排班状态、用途、分类都在列表卡上，不再拼进这里
     val raw = o.optJSONArray("runs") ?: JSONArray()
     val runs = ArrayList<ScheduleRun>(raw.length())
     for (i in 0 until raw.length()) {
@@ -332,7 +314,7 @@ private fun parseScheduleDetail(o: JSONObject): ScheduleDetail {
             ),
         )
     }
-    return ScheduleDetail(state = sb.toString(), runs = runs)
+    return ScheduleDetail(runs = runs)
 }
 
 /** 这一班是谁触发的：守护给的英文口径，App 翻成人话，未知值不猜。 */
@@ -347,22 +329,14 @@ private fun triggerText(trigger: String): String = when (trigger) {
 private fun fmtTs(ms: Long): String =
     if (ms <= 0L) "--" else SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(ms))
 
-private fun fmtIn(ms: Long): String {
-    var left = ((ms - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L)
-    val d = left / 86400; left %= 86400
-    val h = left / 3600; left %= 3600
-    val m = left / 60
-    return if (d > 0L) "${d}天${h}小时后" else if (h > 0L) "${h}小时${m}分后" else if (m > 0L) "${m}分后" else "不到 1 分钟后"
-}
-
 private fun fmtSeconds(sec: Double): String =
     if (sec.isNaN() || sec <= 0.0) "--" else if (sec >= 60.0) "%.1f 分钟".format(sec / 60.0) else "%.1f 秒".format(sec)
 
 // ---- 组件 ----
 
 /**
- * 一任务一张卡（走 [FathomListCard]）：左边名字与「周期 · 下次」，右边 AI 角标与立即运行。
- * 用途、分类、上次触发方式与结果这些长描述不进清单，点卡片在详情里看。
+ * 一任务一张卡（走 [FathomListCard]）：左边名字、「周期 · 状态」与一句用途，右边 AI 角标与立即运行。
+ * 用途直接摆在卡面下方（最多两行），不再需要点进详情才知道这班在干什么。
  *
  * 启停开关不进列表（2026-11-18 用户定）：[onToggle] 与 [enabledBusy] 保留在签名里，
  * 启停接口与副作用照旧可用，只是当前没有入口；要恢复开关直接把它摆到右端即可。
@@ -390,6 +364,7 @@ private fun ScheduleCard(
         title = if (task.name.length > 8) task.name.take(8) + "…" else task.name,
         subtitle = sub,
         subtitleColor = if (failed) FathomColors.Amber else FathomColors.Muted,
+        description = task.purpose.ifBlank { null },
         // AI 角标贴标题右侧（2026-11-22 用户定）：不再跟右端的立即运行挤成一排
         titleTrailing = if (task.ai) {
             {
@@ -468,65 +443,42 @@ private fun ScheduleDetailDialog(task: ScheduleTask, onDismiss: () -> Unit) {
     val loaded = detail
     FathomDialog(
         onDismiss = onDismiss,
-        title = task.name,
+        title = "",
         cancel = FathomDialogAction("关闭", tone = FathomButtonTone.Transparent, onClick = onDismiss),
     ) {
-        val stateText = when {
-            loaded != null -> loaded.state
-            loadError != null -> "读不到执行情况：$loadError"
-            else -> "正在读这台守护的运行记录…"
-        }
-        Text(
-            text = stateText,
-            style = MaterialTheme.typography.bodySmall,
-            color = FathomColors.Muted,
-        )
-        // 清单里不再摆长描述，分类与用途收进详情：想细看的人点进来就能看到
-        val brief = listOf(task.tag, task.purpose)
-            .filter { it.isNotBlank() }
-            .joinToString(" · ")
-        if (brief.isNotBlank()) {
+        // 只摆运行日志：执行情况、用途、分类都已在列表卡上，弹窗不再重复
+        if (loaded == null) {
             Text(
-                text = brief,
+                text = if (loadError != null) "读不到执行情况：$loadError"
+                else "正在读这台守护的运行记录…",
+                style = MaterialTheme.typography.bodySmall,
+                color = FathomColors.Muted,
+            )
+        } else if (loaded.runs.isEmpty()) {
+            Text(
+                text = "这台守护还没留它的运行记录：刚登记、刚被删除过，或还没到点。可点「立即运行」试一次。",
                 style = MaterialTheme.typography.bodySmall,
                 color = FathomColors.MutedDim,
-                modifier = Modifier.padding(top = FathomSpace.xs),
             )
-        }
-        FathomDivider(Modifier.padding(top = FathomSpace.lg))
-        if (loaded != null) {
-            if (loaded.runs.isEmpty()) {
-                Text(
-                    text = "这台守护还没留它的运行记录：刚登记、刚被删除过，或还没到点。可点「立即运行」试一次。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = FathomColors.MutedDim,
-                    modifier = Modifier.padding(top = FathomSpace.lg),
-                )
-            } else {
-                LazyColumn(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(300.dp)
-                        .padding(top = FathomSpace.lg),
-                ) {
-                    itemsIndexed(loaded.runs) { index, run ->
-                        Column(Modifier.padding(top = if (index == 0) 0.dp else FathomSpace.sm)) {
+        } else {
+            LazyColumn(Modifier.fillMaxWidth().height(300.dp)) {
+                itemsIndexed(loaded.runs) { index, run ->
+                    Column(Modifier.padding(top = if (index == 0) 0.dp else FathomSpace.sm)) {
+                        Text(
+                            text = run.line,
+                            style = MaterialTheme.typography.labelSmall
+                                .copy(fontFamily = FathomFonts.Mono),
+                            color = if (run.ok) FathomColors.Green else FathomColors.Red,
+                        )
+                        if (run.result.isNotBlank()) {
                             Text(
-                                text = run.line,
-                                style = MaterialTheme.typography.labelSmall
-                                    .copy(fontFamily = FathomFonts.Mono),
-                                color = if (run.ok) FathomColors.Green else FathomColors.Red,
+                                text = run.result,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (run.ok) FathomColors.MutedDim else FathomColors.Amber,
+                                maxLines = 5,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = FathomSpace.xxs),
                             )
-                            if (run.result.isNotBlank()) {
-                                Text(
-                                    text = run.result,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (run.ok) FathomColors.MutedDim else FathomColors.Amber,
-                                    maxLines = 5,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(top = FathomSpace.xxs),
-                                )
-                            }
                         }
                     }
                 }

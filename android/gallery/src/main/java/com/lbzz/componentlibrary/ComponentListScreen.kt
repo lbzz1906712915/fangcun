@@ -28,8 +28,7 @@ import com.lbzz.guard.components.FathomSpace
 /**
  * 组件库清单：全部组件平铺，顺序与 [FathomCatalog.entries] 一致，不另排。
  *
- * 这里不再放搜索框——找东西统一回首页搜（全局搜索覆盖组件库与字体），
- * 免得同一个 App 里两套搜索各搜各的。
+ * 清单里不放搜索框：找组件就顺着这份清单翻，App 不再提供全局搜索（2026-11-26 用户定）。
  */
 @Composable
 fun ComponentListScreen(

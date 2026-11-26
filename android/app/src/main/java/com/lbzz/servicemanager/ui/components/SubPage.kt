@@ -178,19 +178,6 @@ private fun BackChip(onBack: () -> Unit) {
     }
 }
 
-/** 页头下的横条容器（chips、分段控件等），边距与旧页一致：左右 16dp、底部 6dp。 */
-@Composable
-fun SubPageStrip(content: @Composable RowScope.() -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(start = FathomSpace.xl, top = FathomSpace.xxs, end = FathomSpace.xl, bottom = FathomSpace.sm),
-        horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm),
-        verticalAlignment = Alignment.CenterVertically,
-        content = content,
-    )
-}
-
 /** 页面骨架里的空态/加载位：占满内容区、居中一行说明，不画假数据。 */
 @Composable
 fun SubPageHint(text: String) {

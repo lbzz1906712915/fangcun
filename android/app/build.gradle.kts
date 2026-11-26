@@ -11,8 +11,8 @@ android {
         applicationId = "com.lbzz.servicemanager"
         minSdk = 26
         targetSdk = 34
-        versionCode = 43
-        versionName = "1.3.13"
+        versionCode = 48
+        versionName = "1.3.18"
     }
     buildTypes {
         debug {

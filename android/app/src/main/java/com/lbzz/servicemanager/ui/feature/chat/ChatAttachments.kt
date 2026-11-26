@@ -1,16 +1,21 @@
 package com.lbzz.servicemanager.ui.feature.chat
 
+import android.content.Context
+import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.lbzz.servicemanager.ui.data.GuardApi
+import java.io.File
 
 /**
  * 待发送附件（进程内单例）。
  *
- * 聊天页的加号上传与文件页的「引用」共用这一份：
- * - 聊天页自己 add（先挂 uploading，上传完补 macPath）；
- * - 文件页拿电脑侧绝对路径直接 [add]。
+ * 三个入口共用这一份，谁都不用自己复制一套上传流程：
+ * - 聊天页加号（选文件/选图/拍照）走 [enqueue]；
+ * - 系统分享面板「引用到聊天」走 [enqueue]（在 Activity 里，多选逐个排队）；
+ * - 文件页拿电脑侧绝对路径直接 [add]（那条路径已经在电脑上，不用再传）。
  *
  * 字段都用 Compose 状态持有：上传回调在后台线程改状态，界面照样会重绘。
  */
@@ -43,6 +48,69 @@ object ChatAttachments {
 
     val items = mutableStateListOf<ChatAttachment>()
 
+    /**
+     * 收一条手机上的文件：先挂「上传中」占位，再备料 → 查大小 → 流式传给守护，
+     * 拿到电脑侧路径后这条就变成可发送状态。
+     *
+     * 聊天页加号与系统分享面板「引用到聊天」都走这里，两条链只维护这一份。
+     * 回 `null` = 已经挂上（上传中或已就绪）；回非空 = 失败原因，调用方自己弹提示。
+     *
+     * [cleanup] 是拍照这类"自己造出来的临时源文件"：内容已经被 [ChatExtras.prepare] 复制成
+     * 上传用的缓存件，这一份就没用了，备料一结束就删（无论成败）。
+     */
+    suspend fun enqueue(
+        context: Context,
+        uri: Uri,
+        image: Boolean,
+        cleanup: File? = null,
+    ): String? {
+        if (items.size >= MAX) {
+            cleanup?.delete()
+            return "最多 $MAX 个附件"
+        }
+        val item = ChatAttachment(
+            name = uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "附件",
+            image = image,
+        )
+        item.uploading = true
+        items.add(item)
+        try {
+            val prepared = ChatExtras.prepare(context, uri, image)
+            cleanup?.delete()
+            val file = prepared.file
+            if (ChatExtras.tooLarge(file)) {
+                file.delete()
+                item.err = "超过 128 MB"
+                return "文件超过 128 MB 上传上限"
+            }
+            item.name = prepared.displayName
+            item.image = prepared.looksImage
+            return try {
+                item.macPath = GuardApi.upload(ChatExtras.uploadName(prepared.displayName), file)
+                item.err = null
+                null
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                item.err = e.message ?: "上传失败"
+                "「${item.name}」上传失败：${item.err}"
+            } finally {
+                file.delete()
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            items.remove(item)
+            cleanup?.delete()
+            throw e
+        } catch (e: Exception) {
+            // 失败的那条留在附件条上（带 ⨯ 可摘）：Toast 一闪就没了，
+            // 用户事后要能看出是哪个文件没引用上、为什么。
+            cleanup?.delete()
+            item.err = e.message ?: "读不出来"
+            return "附件读不出来：${item.err}"
+        } finally {
+            item.uploading = false
+        }
+    }
     /** 文件页「引用」入口：已有路径直接挂进来，重复路径不叠。 */
     fun add(macPath: String, name: String) {
         if (macPath.isBlank()) return

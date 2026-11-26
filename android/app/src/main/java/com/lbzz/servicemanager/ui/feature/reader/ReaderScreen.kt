@@ -19,6 +19,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -88,6 +89,10 @@ import com.lbzz.servicemanager.R
 import com.lbzz.servicemanager.ui.components.GuardSubPage
 import com.lbzz.servicemanager.ui.shell.rememberLinkOpener
 import com.lbzz.guard.components.MarkdownView
+import com.lbzz.guard.components.SheetTable
+import com.lbzz.guard.components.FathomChip
+import com.lbzz.guard.components.FathomChipPadding
+import com.lbzz.guard.components.FathomChipTone
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -139,15 +144,17 @@ fun ReaderScreen(
     var editing by remember(path) { mutableStateOf(false) }
     var draft by remember(path) { mutableStateOf(TextFieldValue("")) }
     var saving by remember(path) { mutableStateOf(false) }
+    // xlsx 多工作表：记住用户选的那一张（空 = 第一张），点 chips 换表即重新取
+    var sheet by remember(path) { mutableStateOf<String?>(null) }
     // 提示条走组件库统一出口：自己定时、自己淡出，页面只负责 show 一句
     val notice = rememberFathomNotice()
     val readingScroll = rememberScrollState()
     val scope = rememberCoroutineScope()
     val body = doc as? DocState.Body
 
-    LaunchedEffect(path, mode) {
+    LaunchedEffect(path, mode, sheet) {
         if (mode != ReaderMode.Document) return@LaunchedEffect
-        val result = loadDocument(context, path)
+        val result = loadDocument(context, path, sheet)
         pdfCache?.let { old -> if (old !== result.cache) runCatching { old.delete() } }
         pdfCache = result.cache
         doc = result.state
@@ -249,6 +256,18 @@ fun ReaderScreen(
                                     .padding(top = FathomSpace.md),
                             )
                         }
+                        is DocState.Table -> SheetPane(
+                            state = state,
+                            onPickSheet = { picked ->
+                                if (picked != state.sheet) {
+                                    sheet = picked
+                                    doc = DocState.Loading
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = FathomSpace.md),
+                        )
                     }
                 }
                 // 悬浮提示：组件库统一出口，贴屏幕下方居中，出现消失都不占布局、不推动正文
@@ -270,6 +289,18 @@ private sealed interface DocState {
 
     data class Body(val text: String, val html: Boolean, val markdown: Boolean) : DocState
 
+    /** 表格：守护解析好的表头 + 行；sheets 多于一张时页面给一行切换钮。 */
+    data class Table(
+        val header: List<String>,
+        val rows: List<List<String>>,
+        val sheets: List<String>,
+        val sheet: String,
+        val totalRows: Int?,
+        val totalCols: Int,
+        val droppedRows: Int,
+        val droppedCols: Int,
+    ) : DocState
+
     data class Pdf(
         val file: File,
         val pageCount: Int,
@@ -280,12 +311,12 @@ private sealed interface DocState {
 
 private data class DocResult(val state: DocState, val cache: File? = null)
 
-/** 文本 / HTML / PDF 走内容接口；音频、图片、SVG 不走它（旧页同样在 openFile 里提前分流）。 */
-private suspend fun loadDocument(context: Context, path: String): DocResult {
+/** 文本 / 表格 / HTML / PDF 走内容接口；音频、图片、SVG 不走它（旧页同样在 openFile 里提前分流）。 */
+private suspend fun loadDocument(context: Context, path: String, sheet: String? = null): DocResult {
+    val query = "/api/v1/files/content?path=" + URLEncoder.encode(path, "UTF-8") +
+        if (sheet.isNullOrBlank()) "" else "&sheet=" + URLEncoder.encode(sheet, "UTF-8")
     val root = withContext(Dispatchers.IO) {
-        runCatching {
-            ControlLink.get(context, "/api/v1/files/content?path=" + URLEncoder.encode(path, "UTF-8"))
-        }
+        runCatching { ControlLink.get(context, query) }
     }.getOrElse { return DocResult(DocState.Failed("读取失败：${it.message ?: "未知错误"}")) }
 
     if (!root.optBoolean("ok")) {
@@ -312,6 +343,31 @@ private suspend fun loadDocument(context: Context, path: String): DocResult {
                 markdown = root.optBoolean("markdown"),
             ),
         )
+        "table" -> {
+            val array = root.optJSONArray("rows")
+            val rows = buildList {
+                for (i in 0 until (array?.length() ?: 0)) {
+                    val row = array?.optJSONArray(i) ?: continue
+                    add(buildList { for (j in 0 until row.length()) add(row.optString(j, "")) })
+                }
+            }
+            val head = root.optJSONArray("header")
+            val header = buildList { for (i in 0 until (head?.length() ?: 0)) add(head?.optString(i, "") ?: "") }
+            val sheetArray = root.optJSONArray("sheets")
+            val sheets = buildList { for (i in 0 until (sheetArray?.length() ?: 0)) add(sheetArray?.optString(i, "") ?: "") }
+            DocResult(
+                DocState.Table(
+                    header = header,
+                    rows = rows,
+                    sheets = sheets.filter { it.isNotBlank() },
+                    sheet = root.optString("sheet"),
+                    totalRows = if (root.isNull("totalRows")) null else root.optInt("totalRows"),
+                    totalCols = root.optInt("totalCols"),
+                    droppedRows = root.optInt("droppedRows"),
+                    droppedCols = root.optInt("droppedCols"),
+                ),
+            )
+        }
         else -> DocResult(DocState.Failed(root.optString("message", "这个文件不是文本")))
     }
 }
@@ -369,6 +425,67 @@ private fun ReadingPane(body: DocState.Body, scroll: ScrollState, modifier: Modi
                 )
             }
         }
+    }
+}
+
+/** 表格预览：守护解析好的表头 + 行交给 [SheetTable]，多工作表时上面给一行切换钮。 */
+@Composable
+private fun SheetPane(
+    state: DocState.Table,
+    onPickSheet: (String) -> Unit,
+    modifier: Modifier,
+) {
+    Column(modifier) {
+        if (state.sheets.size > 1) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(start = FathomSpace.pageEdge, end = FathomSpace.pageEdge, bottom = FathomSpace.md),
+            ) {
+                // 工作表名可能很长：整行横滑，不折行也不省略到认不出
+                state.sheets.forEach { name ->
+                    FathomChip(
+                        text = name,
+                        tone = if (name == state.sheet) FathomChipTone.Accent else FathomChipTone.Neutral,
+                        padding = FathomChipPadding.Normal,
+                        onClick = { onPickSheet(name) },
+                        modifier = Modifier.padding(end = FathomSpace.sm),
+                    )
+                }
+            }
+        }
+        SheetTable(
+            header = state.header,
+            rows = state.rows,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .padding(horizontal = FathomSpace.pageEdge),
+        )
+        // 规模与截断如实写出来：看的人得知道手上是不是全表
+        val summary = buildString {
+            if (state.totalRows != null) {
+                // totalRows 含表头（第一行就是表头），数据行要减 1
+                append("共 ${(state.totalRows - 1).coerceAtLeast(0)} 行 × ${state.totalCols} 列")
+                if (state.droppedRows > 0) append("，仅显示前 ${state.rows.size} 行")
+                if (state.droppedCols > 0) append("，仅显示前 ${state.header.size} 列")
+            } else {
+                // 文件太大只读了一段：真实总行数没数到底，不能报个数骗人
+                append("已读 ${state.rows.size} 行 × ${state.header.size} 列，文件更大，后面还有内容未显示")
+            }
+        }
+        Text(
+            text = summary,
+            style = MaterialTheme.typography.labelSmall,
+            color = FathomColors.Muted,
+            modifier = Modifier.padding(
+                start = FathomSpace.pageEdge,
+                end = FathomSpace.pageEdge,
+                top = FathomSpace.md,
+                bottom = FathomSpace.xxl,
+            ),
+        )
     }
 }
 

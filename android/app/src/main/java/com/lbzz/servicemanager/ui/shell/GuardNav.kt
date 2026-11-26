@@ -25,7 +25,6 @@ import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.LoadingBlock
 import com.lbzz.servicemanager.ui.components.LocalGuardSubPageInDrawer
 import com.lbzz.servicemanager.ui.feature.quota.BalanceScreen
-import com.lbzz.servicemanager.ui.feature.quota.ModelsScreen
 import com.lbzz.servicemanager.ui.feature.reader.ReaderScreen
 import com.lbzz.servicemanager.ui.feature.schedule.ScheduleScreen
 import com.lbzz.servicemanager.ui.feature.settings.SettingsScreen
@@ -41,15 +40,6 @@ import com.lbzz.servicemanager.ui.feature.settings.SettingsScreen
 data class Route(
     val id: String,
     val title: String = id,
-    /** 页面参数（如某服务的日志页要服务 id/端口/是否在跑），不进标题、不参与相等判断以外的逻辑。 */
-    val extra: String = "",
-    /**
-     * 这次打开是「从别的 App 点链接进来」的（系统默认浏览器的口径）。
-     *
-     * 只有浏览页认这个位：它决定返回是回方寸自己的界面，还是直接退回去链接的那个 App。
-     * 别处留默认 false，页面不用关心自己是怎么进来的。
-     */
-    val external: Boolean = false,
 )
 
 /** 阅读页路由前缀：`reader:<绝对路径>`。 */
@@ -145,8 +135,6 @@ fun GuardNavHost(nav: GuardNavState, modifier: Modifier = Modifier) {
  */
 private val BottomDrawerRoutes = setOf(
     "schedule",
-    "quota",
-    "models",
     "balance",
 )
 
@@ -161,7 +149,6 @@ private fun GuardScreenHost(route: Route, onBack: () -> Unit) {
     val nav = LocalGuardNav.current
     when {
         // ---- 侧栏与聊天页顶栏入口 ----
-        route.id == "quota" || route.id == "models" -> ModelsScreen(onBack = onBack)
         route.id == "balance" -> BalanceScreen(onBack = onBack)
         route.id == "schedule" -> ScheduleScreen(onBack = onBack)
         route.id == "settings" -> SettingsScreen(onBack = onBack)

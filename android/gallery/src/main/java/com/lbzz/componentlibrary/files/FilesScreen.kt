@@ -6,8 +6,11 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.webkit.MimeTypeMap
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -69,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.lbzz.componentlibrary.AppIntents
 import com.lbzz.guard.components.FathomButtonShape
 import com.lbzz.guard.components.FathomButtonTone
 import androidx.activity.compose.BackHandler
@@ -94,6 +98,8 @@ import com.lbzz.guard.components.LoadingBlock
 import com.lbzz.guard.components.LoadingHint
 import com.lbzz.componentlibrary.R
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -121,6 +127,9 @@ fun FilesScreen(
     modifier: Modifier = Modifier,
     /** 进页直接落的目录（仪表盘「文件」卡落在 `~/AI/.tmp`）；空串走守护默认落点。 */
     initialPath: String = "",
+    /** 外部（别的 App「打开方式」）指定要打开的文件；打开后回调 [onOpenHandled] 清掉。 */
+    openPath: String = "",
+    onOpenHandled: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("file_view", android.content.Context.MODE_PRIVATE) }
@@ -143,6 +152,7 @@ fun FilesScreen(
     var refreshing by remember { mutableStateOf(false) }
     var loadedOnce by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
+    var uploading by remember { mutableStateOf(false) }
 
     // 选择态：长按进入、清空选择退出（旧实现里 fileSelectMode 与 selectedPaths 同生共死）
     val selected = remember { mutableStateListOf<String>() }
@@ -164,6 +174,8 @@ fun FilesScreen(
     var readerTarget by remember { mutableStateOf<FileRow?>(null) }
 
     var pathBarHeight by remember { mutableStateOf(0.dp) }
+    // 批量操作栏两排，高度跟着字号变，量出来给提示挂让位，不写死
+    var editBarHeight by remember { mutableStateOf(0.dp) }
     val density = LocalDensity.current
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
@@ -197,14 +209,19 @@ fun FilesScreen(
                     gridState.requestScrollToItem(0)
                 }
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // 页面走了 / 又发了一次 load：这是取消不是失败，别把取消的话写成错误摘要
+            throw e
         } catch (e: Exception) {
             summary = "读取失败：${e.message ?: "网络错误"}"
             summaryTone = FathomColors.Red
         } finally {
-            // 取消、异常、正常返回都复位，加载态不许靠调用方收尾
-            loading = false
-            refreshing = false
-            loadedOnce = true
+            // 被取消的那一次不回来收尾：否则会把后发那次刚置上的加载态抹掉
+            if (currentCoroutineContext().isActive) {
+                loading = false
+                refreshing = false
+                loadedOnce = true
+            }
         }
     }
 
@@ -277,7 +294,56 @@ fun FilesScreen(
         }
     }
 
+    // 手机 → 电脑：系统文件器多选，逐个原样传给守护（落 ~/AI/.tmp/，重名自动加时分秒）
+    val pickFiles = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isNullOrEmpty()) return@rememberLauncherForActivityResult
+        scope.launch {
+            uploading = true
+            notice = if (uris.size == 1) {
+                "正在把「${displayNameOf(context, uris[0]) ?: "文件"}」传到电脑…"
+            } else {
+                "正在把 ${uris.size} 个文件传到电脑…"
+            }
+            notice = uploadToComputer(context, uris)
+            uploading = false
+            // 落点就是 ~/AI/.tmp/：正在看那个目录时传完立刻能看到
+            load(path)
+        }
+    }
+
+    // 外部指定要打开的文件（别的 App「打开方式」选 AI资产，或开页前已登记）：
+    // 先落到它所在目录，再进阅读器。只挂在 openPath 上，不能把 load() 会改的状态当 key——
+    // 那样一调 load 就把本 effect 自己取消掉（平板实测：文件传上去了，页面停在目录没进阅读器）。
+    // 回报 [onOpenHandled] 放最后：它会把 openPath 清空、并取消本 effect 的剩余部分。
+    val openedFor = remember { mutableStateOf("") }
+    LaunchedEffect(openPath) {
+        val want = openPath
+        if (want.isBlank() || openedFor.value == want) return@LaunchedEffect
+        openedFor.value = want
+        val dir = want.substringBeforeLast('/', "")
+        if (dir.isNotEmpty() && dir != path) load(dir)
+        val hit = rows.firstOrNull { it.path == want }
+        if (hit != null) openFile(hit) else notice = "找不到这个文件：${want.substringAfterLast('/')}"
+        onOpenHandled()
+    }
+
     LaunchedEffect(Unit) { load(path) }
+    // 站外点链接进来：先退回目录，好让页面顶部的「下载到电脑」条露出来
+    // （不然正开着阅读页时，条被阅读页整页盖住，人根本看不到）
+    LaunchedEffect(AppIntents.pendingLink) {
+        if (AppIntents.pendingLink != null) readerTarget = null
+    }
+    // 站外分享/「打开方式」把文件传到电脑后（Activity 里做的，不经过本页）：
+    // 正在看 ~/AI/.tmp/ 就自动重读，不用手动下拉
+    var seenUploads by remember { mutableStateOf(AppIntents.uploads) }
+    LaunchedEffect(AppIntents.uploads) {
+        if (AppIntents.uploads != seenUploads) {
+            seenUploads = AppIntents.uploads
+            load(path)
+        }
+    }
     // 回前台重读当前目录（旧 onResume 里的 files 分支）；首次加载还没完成时 resume 事件不重复拉
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (loadedOnce) scope.launch { load(path) }
@@ -334,6 +400,21 @@ fun FilesScreen(
                     )
                 }
             }
+            // 手机 → 电脑：系统文件器里选文件，传进电脑 ~/AI/.tmp/（2026-11-26 用户定）
+            IconChip(
+                icon = R.drawable.ic_upload,
+                description = "上传手机文件到电脑",
+                tint = FathomColors.Accent,
+                onClick = {
+                    if (uploading) {
+                        notice = "上一批还在传，稍等…"
+                    } else {
+                        runCatching { pickFiles.launch(arrayOf("*/*")) }
+                            .onFailure { notice = "打不开系统文件选择器：${it.message ?: "未知错误"}" }
+                    }
+                },
+            )
+            Spacer(Modifier.width(FathomSpace.md))
             // 隐藏/排序/排布三枚小按钮留在右侧
             IconChip(
                 icon = if (showHidden) R.drawable.ic_eye else R.drawable.ic_eye_off,
@@ -363,6 +444,12 @@ fun FilesScreen(
                 onClick = { grid = !grid },
             )
         }
+        // 站外点链接进来（「打开方式」选了 AI资产）：一条待办，问一句要不要下载到电脑。
+        // AI资产不当浏览器：链接只交给守护代抓，落 ~/AI/.tmp/，与「浏览器」App 同一接口。
+        LinkDownloadBar(
+            onNotice = { notice = it },
+            modifier = Modifier.padding(top = FathomSpace.md),
+        )
         FathomPullRefresh(
             refreshing = refreshing,
             onRefresh = {
@@ -548,7 +635,8 @@ fun FilesScreen(
                             start = FathomSpace.xl,
                             end = FathomSpace.xl,
                             bottom = pathBarHeight + 18.dp,
-                        ),
+                        )
+                        .onSizeChanged { editBarHeight = with(density) { it.height.toDp() } },
                 )
             }
 
@@ -557,7 +645,8 @@ fun FilesScreen(
                 text = notice,
                 onDismiss = { notice = null },
                 modifier = Modifier.align(Alignment.BottomCenter),
-                extraBottom = pathBarHeight + if (selecting) 52.dp else 0.dp,
+                // 让过路径栏 + 操作栏真实高度（+ 面板自身离路径栏那 18dp 与一档间距），大字号下也对
+                extraBottom = pathBarHeight + if (selecting) editBarHeight + 30.dp else 0.dp,
             )
         }
         }
@@ -814,6 +903,8 @@ private fun IconChip(
     modifier: Modifier = Modifier,
     size: Dp = 28.dp,
     padding: Dp = FathomSpace.sm,
+    /** 传 null 就是不要实底面：按钮自己切玻璃，只留雾。画在玻璃面板里时用这一档。 */
+    background: Color? = FathomColors.CardInner,
 ) {
     FathomIconButtonSlot(
         contentDescription = description,
@@ -821,7 +912,8 @@ private fun IconChip(
         modifier = modifier,
         edge = size,
         shape = FathomButtonShape.Square,
-        background = FathomColors.CardInner,
+        // null 落到组件库那一档「面」：按钮自己走玻璃，不再铺实心方块
+        background = background ?: FathomColors.Panel,
         tint = tint,
     ) { fg, _ ->
         Icon(
@@ -1041,50 +1133,53 @@ private fun EditBar(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(FathomRadius.pill))
-            .background(FathomColors.Panel.copy(alpha = 0.95f))
-            .padding(horizontal = 14.dp, vertical = FathomSpace.sm),
-        verticalAlignment = Alignment.CenterVertically,
+    // 一排到底（2026-11-26 用户定）：左边只报「N 项」，右边六个小按钮紧跟其后。
+    // 面板压在文件列表上，是玻璃该待的地方：模糊+雾+断光边，不支持模糊时退回实底 Panel。
+    FathomGlassSurface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(FathomRadius.pill),
+        panel = true,
+        fallback = FathomColors.Panel,
     ) {
-        Text(
-            text = "已选 $count 项",
-            style = MaterialTheme.typography.labelMedium.copy(
-                fontFamily = FathomFonts.Mono,
-                fontWeight = FontWeight.Bold,
-            ),
-            color = FathomColors.FgSoft,
-            maxLines = 1,
-        )
-        Spacer(Modifier.weight(1f))
-        IconChip(
-            icon = R.drawable.ic_check_square,
-            description = "全选",
-            tint = FathomColors.FgSoft,
-            onClick = onSelectAll,
-            size = 32.dp,
-            padding = 7.dp,
-        )
-        EditChip(R.drawable.ic_pencil, "重命名", FathomColors.Accent, onRename)
-        EditChip(R.drawable.ic_share, "分享", FathomColors.Accent, onShare)
-        EditChip(R.drawable.ic_download, "下载到手机", FathomColors.Accent, onDownload)
-        EditChip(R.drawable.ic_archive, "压缩", FathomColors.Accent, onCompress)
-        EditChip(R.drawable.ic_trash, "删除", FathomColors.Red, onDelete)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.sm),
+            horizontalArrangement = Arrangement.spacedBy(FathomSpace.xs),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "$count 项",
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontFamily = FathomFonts.Mono,
+                    fontWeight = FontWeight.Bold,
+                ),
+                color = FathomColors.FgSoft,
+                maxLines = 1,
+            )
+            Spacer(Modifier.weight(1f))
+            EditChip(R.drawable.ic_check_square, "全选", FathomColors.FgSoft, onSelectAll)
+            EditChip(R.drawable.ic_pencil, "重命名", FathomColors.Accent, onRename)
+            EditChip(R.drawable.ic_share, "分享", FathomColors.Accent, onShare)
+            EditChip(R.drawable.ic_download, "下载到手机", FathomColors.Accent, onDownload)
+            EditChip(R.drawable.ic_archive, "压缩", FathomColors.Accent, onCompress)
+            EditChip(R.drawable.ic_trash, "删除", FathomColors.Red, onDelete)
+        }
     }
 }
 
 @Composable
 private fun EditChip(icon: Int, description: String, tint: Color, onClick: () -> Unit) {
-    Spacer(Modifier.width(FathomSpace.sm))
     IconChip(
         icon = icon,
         description = description,
         tint = tint,
         onClick = onClick,
-        size = 32.dp,
+        // 六个挤一排，钮做小一档：30dp 边长、16dp 图标
+        size = 30.dp,
         padding = 7.dp,
+        // 面板本身是玻璃，里面的小钮也跟着切玻璃，不再铺一层实心方块
+        background = null,
     )
 }
 
@@ -1295,4 +1390,134 @@ private suspend fun installApk(context: Context, row: FileRow): String {
     }
     return runCatching { context.startActivity(intent); "已打开安装器" }
         .getOrElse { "无法安装：${it.message ?: "未知错误"}" }
+}
+
+/** 系统文件器给的 content URI 取显示名；取不到回 null，由调用方自己兜底。 */
+private fun displayNameOf(context: Context, uri: Uri): String? = runCatching {
+    context.contentResolver
+        .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+        ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+}.getOrNull()?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+
+/**
+ * 手机 → 电脑：选中的 content URI 逐个落缓存，再流式交给守护写进电脑 `~/AI/.tmp/`。
+ *
+ * 重名由守护加时分秒后缀，这里不管；只汇总成功数与第一条错误，一次称手报完。
+ * 缓存副本放 `cacheDir/upload/`，传给守护后立刻删，别攒着占手机空间。
+ */
+private suspend fun uploadToComputer(context: Context, uris: List<Uri>): String {
+    val dir = File(context.cacheDir, "upload").apply { mkdirs() }
+    var done = 0
+    var lastPath = ""
+    var firstError: String? = null
+    withContext(Dispatchers.IO) {
+        for (uri in uris) {
+            try {
+                val name = displayNameOf(context, uri) ?: "upload-${System.currentTimeMillis()}"
+                val temp = File(dir, name)
+                try {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        temp.outputStream().use { out -> input.copyTo(out, 8192) }
+                    } ?: throw IllegalStateException("读不到这个文件")
+                    lastPath = DocsApi.upload(name, temp)
+                    done++
+                } finally {
+                    runCatching { temp.delete() }
+                }
+            } catch (e: Exception) {
+                if (firstError == null) firstError = e.message ?: "未知错误"
+            }
+        }
+    }
+    return when {
+        done == 0 -> "上传失败：${firstError ?: "没有可上传的文件"}"
+        firstError != null -> "已传 $done/${uris.size} 个到 .tmp，失败：$firstError"
+        uris.size == 1 -> "已传到电脑 .tmp/${lastPath.substringAfterLast('/')}"
+        else -> "已传 $done 个到电脑 .tmp/"
+    }
+}
+
+/**
+ * 「下载到电脑」条：别的 App 点链接、在「打开方式」里选了「AI资产·下载到电脑」时挂在页头下方。
+ *
+ * AI资产不渲染网页、也不当浏览器：链接进来只是一件待办——点一下让守护去抓，
+ * 落电脑 `~/AI/.tmp/`，回执与「浏览器」App 里点下载完全同一套（同一接口、同一句提示）。
+ * 抓完自动收条；失败只把原因留在页面上，条不动，方便再点一次。
+ */
+@Composable
+private fun LinkDownloadBar(onNotice: (String) -> Unit, modifier: Modifier = Modifier) {
+    val url = AppIntents.pendingLink ?: return
+    var busy by remember(url) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val host = remember(url) { Uri.parse(url).host.orEmpty().ifBlank { url } }
+
+    fun grab() {
+        if (busy) return
+        busy = true
+        scope.launch {
+            runCatching {
+                // 守护侧限公网 80/443、128MB/60s，同步等结果，读超时放到 75 秒
+                DocsApi.json(
+                    "/api/v1/browser/download",
+                    "POST",
+                    JSONObject().put("url", url).toString(),
+                    readTimeoutMs = 75_000,
+                )
+            }.onSuccess { r ->
+                val name = r.optString("name").ifBlank { "文件" }
+                val days = r.optInt("expiresDays", 0)
+                onNotice("已存到电脑 .tmp/$name" + if (days > 0) "（$days 天后自动清理）" else "")
+                AppIntents.dismissLink()
+            }.onFailure { e ->
+                onNotice("下载失败：${e.message ?: "网络错误"}")
+            }
+            busy = false
+        }
+    }
+
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(FathomRadius.pill))
+            .background(FathomColors.Panel.copy(alpha = 0.95f))
+            .clickable(enabled = !busy) { grab() }
+            .padding(start = FathomSpace.lg, end = FathomSpace.xs, top = FathomSpace.sm, bottom = FathomSpace.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_download),
+            contentDescription = null,
+            tint = FathomColors.Accent,
+            modifier = Modifier.size(FathomSpace.xl),
+        )
+        Spacer(Modifier.width(FathomSpace.md))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = if (busy) "正在交给电脑下载…" else "下载到电脑",
+                style = MaterialTheme.typography.labelLarge,
+                color = FathomColors.White,
+            )
+            Text(
+                text = host,
+                style = MaterialTheme.typography.bodySmall,
+                color = FathomColors.Muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        FathomIconButtonSlot(
+            contentDescription = "不下载了",
+            onClick = { AppIntents.dismissLink() },
+            edge = FathomSpace.huge,
+            background = Color.Transparent,
+            tint = FathomColors.Muted,
+        ) { tint, _ ->
+            Icon(
+                painter = painterResource(R.drawable.ic_close),
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(FathomSpace.xl),
+            )
+        }
+    }
 }

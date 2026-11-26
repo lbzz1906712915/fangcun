@@ -6,18 +6,10 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -26,19 +18,18 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -49,7 +40,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -57,7 +47,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
@@ -71,7 +60,6 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -83,79 +71,56 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
-import com.lbzz.guard.components.EmptyHint
-import com.lbzz.guard.components.FathomColors
-import com.lbzz.guard.components.FathomDuration
-import com.lbzz.guard.components.FathomDrawerHandleWidth
-import com.lbzz.guard.components.FathomFonts
-import com.lbzz.guard.components.FathomOverflowFade
-import com.lbzz.guard.components.FathomRadius
-import com.lbzz.guard.components.fathomResize
-import com.lbzz.guard.components.FathomSpace
-import com.lbzz.guard.components.MessageBubble
-import com.lbzz.guard.components.Motion
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.lbzz.guard.components.FathomBackToBottom
-import com.lbzz.guard.components.FathomButton
 import com.lbzz.guard.components.FathomButtonShape
 import com.lbzz.guard.components.FathomButtonSize
-import com.lbzz.guard.components.ScrollPause
-import com.lbzz.guard.components.FathomButtonTone
+import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomDrawerHandleWidth
+import com.lbzz.guard.components.FathomFonts
 import com.lbzz.guard.components.FathomIconButton
-import com.lbzz.guard.components.FathomInput
 import com.lbzz.guard.components.FathomIconButtonSlot
-import com.lbzz.guard.components.rememberFathomBackdrop
-import com.lbzz.guard.components.fathomBackdropSource
+import com.lbzz.guard.components.FathomInput
 import com.lbzz.guard.components.FathomNoticeHost
-import com.lbzz.guard.components.ToolLine
+import com.lbzz.guard.components.FathomOverflowFade
+import com.lbzz.guard.components.FathomRadius
+import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.components.Motion
+import com.lbzz.guard.components.ScrollPause
+import com.lbzz.guard.components.fathomBackdropSource
+import com.lbzz.guard.components.prewarmMarkdown
+import com.lbzz.guard.components.rememberFathomBackdrop
 import com.lbzz.servicemanager.R
 import com.lbzz.servicemanager.ui.components.ChatEmptyState
-import com.lbzz.guard.components.MarkdownView
-import com.lbzz.servicemanager.ui.components.ProcessPanelView
-import com.lbzz.guard.components.prewarmMarkdown
 import com.lbzz.servicemanager.ui.data.ChatApi
 import com.lbzz.servicemanager.ui.data.ChatEvent
-import com.lbzz.servicemanager.ui.data.ChatQuestion
-import com.lbzz.servicemanager.ui.data.ChatTool
 import com.lbzz.servicemanager.ui.data.GuardApi
 import com.lbzz.servicemanager.ui.data.body
 import com.lbzz.servicemanager.ui.data.parseModels
-import com.lbzz.servicemanager.ui.feature.quota.ChatModelSelection
 import com.lbzz.servicemanager.ui.feature.quota.TopQuota
-import com.lbzz.servicemanager.ui.feature.quota.pushSelection
-import com.lbzz.servicemanager.ui.feature.quota.readVariant
-import com.lbzz.servicemanager.ui.feature.quota.writeSelection
 import com.lbzz.servicemanager.ui.shell.AgentMode
 import com.lbzz.servicemanager.ui.shell.ChatAgenda
 import com.lbzz.servicemanager.ui.shell.GuardSettings
 import com.lbzz.servicemanager.ui.shell.LocalGuardNav
-import com.lbzz.servicemanager.ui.shell.LinkDownload
-import com.lbzz.servicemanager.ui.shell.Route
-import com.lbzz.servicemanager.ui.shell.rememberLinkOpener
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -163,475 +128,17 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
-import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /**
- * 聊天页（Compose 版），对照旧 buildChatPage 的布局与交互：
- * 顶栏（抽屉 + 模型选择器 + b.ai 余额 + 新建）、消息流、提问卡、附件条、输入行。
+ * 聊天页骨架：顶栏、消息流、提问卡、附件条、输入行的装配，以及发送/停止/答题这些用户动作。
  *
- * 事件解析、轮次与工具动作名仍由守护侧归一；这里只维护当前会话的时间线，
- * 以及发送、停止、答题、删/分支/压缩、附件上传这几个用户动作。
+ * 2026-11-26 审计按功能点拆开（同一包内，行为不变）：
+ * - ChatStream.kt 行模型与会话状态、SSE 事件归并
+ * - ChatMessage.kt 消息流渲染
+ * - ChatCards.kt 权限卡与提问卡
+ * - ChatComposer.kt 输入区与工具托盘
+ * - ChatPickers.kt 模型与思考档位浮层
  */
-/**
- * 滚动让位闸（旧版实测定案：滚动中顺手换字本身就是负担）。
- *
- * 双击快滑之间 `isScrollInProgress` 会短暂为 false，只看它会漏检，
- * 所以再加一条"最近 250ms 有过滚动"。两条都过才允许落新正文。
- */
-/** 消息流底边渐隐的触发余量：只剩这点（内容内边距级别）不算溢出，别挂遮罩。 */
-private val CHAT_FADE_SLACK = 12.dp
-
-private class ScrollGate {
-    @Volatile private var scrolling = false
-    @Volatile private var lastScrollAt = 0L
-
-    fun set(value: Boolean) {
-        scrolling = value
-        if (value) lastScrollAt = System.currentTimeMillis()
-    }
-
-    fun busy(): Boolean = scrolling || System.currentTimeMillis() - lastScrollAt < 250L
-}
-
-private class Line(
-    val key: String,
-    val role: String,          // user | assistant | thought | tool | error | abort | note
-    text: String,
-    val title: String = "",    // 工具行：中文动作名
-    val raw: String = "",      // 工具行：引擎原名（read / bash / guard_*），图标按它分类
-) {
-    var text by mutableStateOf(text)
-    var state by mutableStateOf("done")   // 工具行：running | done | error
-}
-
-/** 等人工放行的权限框（permission.asked 是一次性事件，快照不带，只能靠事件流记）。 */
-private class ChatPermission(
-    val sessionId: String,
-    val requestId: String,
-)
-
-private class ChatSession {
-    var sessionId by mutableStateOf<String?>(null)
-    var title by mutableStateOf("新会话")
-    var busy by mutableStateOf(false)
-    var inTurn by mutableStateOf(false)
-    var loading by mutableStateOf(false)
-    var lastSeq by mutableLongStateOf(0L)
-    var pending by mutableStateOf<List<ChatQuestion>>(emptyList())
-    val permissions = mutableStateListOf<ChatPermission>()
-    val lines = mutableStateListOf<Line>()
-
-    /** key → 行索引：流式增量按 partId 找行，不能每来一个 delta 就扫全表。 */
-    private val byKey = HashMap<String, Line>()
-
-    /** 攒着的流式正文：delta 不逐条写状态，按帧合批落盘（见 ChatScreen 的合批协程）。 */
-    private val streamBuf = LinkedHashMap<String, StringBuilder>()
-    private val streamRole = HashMap<String, String>()
-
-    /** 本轮是否已向用户显示过错误：收尾时不再补"（本轮没有回复）"，也不叠"已结束"。 */
-    private var turnErrored by mutableStateOf(false)
-
-    /** 本轮是否被打断：打断是终态，收尾时不再补"已结束"，避免两条标记并排。 */
-    private var turnAborted by mutableStateOf(false)
-
-    /** 本轮出现过执行熔断：正文已落「熔断续跑」，引擎随后若补 aborted 终错就不再叠「已打断」。 */
-    private var turnFused by mutableStateOf(false)
-
-    /** 历史行的 key 序号：翻页前插时不能和已有行重号。 */
-    private var histSeq = 0L
-
-    /**
-     * 本轮里已经画过的同一段助手正文。
-     *
-     * 列表里正文只有一行才是对的；可它有三条来路——历史回填、翻页前插、流式续写——
-     * key 又分 `hist:n` 与 `part:<partId>` 两套，彼此认不出来，于是同一段正文能站两次。
-     * 按内容认人最稳，但只在「本轮」范围里认（上一次用户发言之后），
-     * 免得把上一轮一句「好的」和新说的一句「好的」也并掉。
-     */
-    private fun duplicateAssistantLine(text: String): Line? {
-        val body = text.trim()
-        if (body.isEmpty()) return null
-        var turnStart = 0
-        lines.forEachIndexed { index, line -> if (line.role == "user") turnStart = index + 1 }
-        for (index in lines.indices.reversed()) {
-            if (index < turnStart) break
-            val line = lines[index]
-            if (line.role == "assistant" && line.text.trim() == body) return line
-        }
-        return null
-    }
-
-    fun addHistoryLine(role: String, text: String) {
-        // 回放把一轮里的工具调用合并成一条文本（每行「⚙ 动作：目标 · 完成」），
-        // 原样当一行渲染会全用同一个兜底图标，这里拆回逐条工具行各配自己的图标。
-        if (role == "tool" && text.contains('⚙')) {
-            for (block in text.split('\n')) {
-                val row = block.trim()
-                if (row.isEmpty()) continue
-                if (!row.startsWith("⚙")) {
-                    lines.add(Line("hist:${histSeq++}", role, row))
-                    continue
-                }
-                val body = row.removePrefix("⚙").trim()
-                    .removeSuffix(" · 完成").removeSuffix(" · 出错").trim()
-                val cut = body.indexOf('：')
-                val title = if (cut >= 0) body.substring(0, cut).trim() else body
-                val detail = if (cut >= 0) body.substring(cut + 1).trim() else ""
-                lines.add(Line("hist:${histSeq++}", role, detail, title = title))
-            }
-            return
-        }
-        // 同一段正文本轮已经站着（流式刚写完／上一页刚回填过），别再落第二行
-        if (role == "assistant" && duplicateAssistantLine(text) != null) return
-        lines.add(Line("hist:${histSeq++}", role, text))
-    }
-
-    fun nextHistKey(): Long = histSeq++
-
-    /** 一轮里同一段助手正文只留一份：回填与翻页切片都可能把同一条带两遍。 */
-    fun dropDuplicateAssistantRows(rows: List<Line>): List<Line> {
-        val skip = HashSet<Int>()
-        val seen = HashSet<String>()
-        // 倒着扫：同一段留靠后那份，靠前那份才是重复插进来的
-        for (index in rows.indices.reversed()) {
-            val row = rows[index]
-            when (row.role) {
-                "user", "note", "abort", "fuse" -> seen.clear()
-                "assistant" -> {
-                    val body = row.text.trim()
-                    if (body.isNotEmpty() && !seen.add(body)) skip.add(index)
-                }
-            }
-        }
-        if (skip.isEmpty()) return rows
-        return rows.filterIndexed { index, _ -> index !in skip }
-    }
-
-    private fun find(key: String): Line? = byKey[key]
-
-    private fun track(line: Line) {
-        // 正文占位/落盘同理：本轮已有同文行就把 key 指过去，后续增量接着写那一行，
-        // 不能再起一行（否则就是截图里正文上下各一份、中间夹着工具面板）。
-        if (line.role == "assistant") {
-            val same = duplicateAssistantLine(line.text)
-            if (same != null) {
-                byKey[line.key] = same
-                return
-            }
-        }
-        lines.add(line)
-        byKey[line.key] = line
-    }
-
-    private fun drop(line: Line) {
-        lines.remove(line)
-        byKey.remove(line.key)
-    }
-
-    /** 流式正文先入缓冲；同一个 part 的多条 delta 合成一次状态写入。 */
-    fun bufferDelta(key: String, part: String, delta: String) {
-        streamBuf.getOrPut(key) { StringBuilder() }.append(delta)
-        val role = streamRole.getOrPut(key) { if (part == "reasoning") "thought" else "assistant" }
-        // 占位行在这里就建：正文要等合批才落盘，行本身得按到达顺序先站好位，
-        // 否则中间夹了工具行，正文会被补到列表末尾去。
-        if (find(key) == null) track(Line(key, role, ""))
-    }
-
-    /** 把攒下的正文写进行里；返回这一批是否有内容变化。 */
-    fun flushDeltas(): Boolean {
-        if (streamBuf.isEmpty()) return false
-        var wrote = false
-        val it = streamBuf.entries.iterator()
-        while (it.hasNext()) {
-            val (key, sb) = it.next()
-            if (sb.isEmpty()) {
-                it.remove()
-                streamRole.remove(key)
-                continue
-            }
-            val text = sb.toString()
-            sb.setLength(0)
-            val line = find(key)
-            if (line != null) line.text += text else track(Line(key, streamRole[key] ?: "assistant", text))
-            // 正文落地这一帧就顺手收重：历史回填与流式续写都写过同一段时，
-            // 靠前那份删掉、key 改指靠后那份，后续增量才不会写进没人画的孤儿行。
-            find(key)?.let { unifyAssistantBody(key, it) }
-            wrote = true
-        }
-        return wrote
-    }
-
-    /**
-     * 同一段助手正文只留一份，留靠后的、也就是按事件顺序站好的那份。
-     *
-     * 靠前那份往往是历史回填早了一步：正文后来又从流里整段写了一遍，
-     * 于是列表成了「正文 · 工具面板 · 同一段正文」（2026-11-20 用户截图）。
-     */
-    private fun unifyAssistantBody(key: String?, line: Line) {
-        val body = line.text.trim()
-        if (body.isEmpty()) return
-        val turnStart = lines.indexOfLast { it.role == "user" } + 1
-        val same = lines.filterIndexed { index, row ->
-            if (index < turnStart || row.role != "assistant") return@filterIndexed false
-            if (row === line) return@filterIndexed true
-            // 长度先过一遍：正文动辄上千字，不必每帧对整段做 trim
-            val near = row.text.length - line.text.length
-            near in -4..4 && row.text.trim() == body
-        }
-        if (same.size < 2) return
-        val keep = same.last()
-        same.dropLast(1).forEach { drop(it) }
-        if (key != null) byKey[key] = keep
-    }
-
-    /** 换会话/断线重连时丢掉半截缓冲，别把上一段正文接到新列表上。 */
-    fun dropStreamBuffers() {
-        streamBuf.clear()
-        streamRole.clear()
-    }
-
-    /**
-     * 整表换成守护原文（resync 静默回填走这里）。
-     *
-     * 只清列表不够：`byKey` 还指着已经不在列表里的旧行，之后同 partID 的增量会写进
-     * 一个没人画的孤儿行——正文既看不见又不会停，下一条来路还能再立一行，重复就是这么攒出来的。
-     */
-    fun replaceHistory(newLines: List<Line>) {
-        resetLines()
-        newLines.forEach { line ->
-            lines.add(line)
-            byKey[line.key] = line
-        }
-    }
-
-    /** 清空列表连同 key 索引与半截缓冲：三者必须一起清，否则增量会写到没人画的旧行上。 */
-    fun resetLines() {
-        lines.clear()
-        byKey.clear()
-        dropStreamBuffers()
-    }
-
-    fun seedTool(tool: ChatTool) {
-        val key = "tool:${tool.id}"
-        val existing = find(key)
-        if (existing != null) {
-            existing.state = tool.state.ifBlank { "running" }
-            if (tool.detail.isNotBlank()) existing.text = tool.detail
-            return
-        }
-        track(
-            Line(key = key, role = "tool", text = tool.detail, title = tool.name, raw = tool.raw)
-                .also { it.state = tool.state.ifBlank { "running" } },
-        )
-    }
-
-    fun clear(newId: String?) {
-        sessionId = newId
-        title = if (newId == null) "新会话" else newId
-        lines.clear()
-        byKey.clear()
-        dropStreamBuffers()
-        pending = emptyList()
-        permissions.clear()
-        turnErrored = false
-        turnAborted = false
-        turnFused = false
-        histSeq = 0
-        busy = false
-        inTurn = false
-        loading = false
-    }
-
-    fun addError(text: String) {
-        lines.add(Line("error:${System.nanoTime()}", "error", text))
-    }
-
-    /** 上一轮的「已结束/已打断/熔断续跑」不能压在新发言下面继续杵着。 */
-    fun dropTrailingEndNote() {
-        while (true) {
-            val last = lines.lastOrNull() ?: return
-            val terminal = last.role == "note" || last.role == "abort" || last.role == "fuse"
-            val mark = last.role == "fuse" ||
-                last.text == "—— 已结束 ——" || last.text == "—— 已打断 ——"
-            if (terminal && mark) {
-                lines.remove(last)
-            } else {
-                return
-            }
-        }
-    }
-
-    /**
-     * 用户按下停止（或电脑端传来打断）时先打标记：服务端的 idle 常常比 abort 回包先到，
-     * 先落「已结束」再补「已打断」就会出现两条终态。标记打上后收尾只保留「已打断」。
-     */
-    fun markAborted() {
-        turnAborted = true
-        dropTrailingEndNote()
-    }
-
-    fun apply(event: ChatEvent) {
-        if (event.seq > lastSeq) lastSeq = event.seq
-        val mine = sessionId
-        if (event.sessionId.isNotBlank() && mine != null && event.sessionId != mine) return
-        if (mine == null) return
-        when (event.type) {
-            "status" -> when (event.status) {
-                "busy", "retry" -> {
-                    // 新一轮开跑：上一轮收尾留的「已结束/已打断」退场，错误标记按轮重置
-                    if (!busy) {
-                        turnErrored = false
-                        turnAborted = false
-                        turnFused = false
-                        dropTrailingEndNote()
-                    }
-                    busy = true
-                    inTurn = true
-                }
-                "idle" -> finishTurn()
-                "error" -> {
-                    busy = false
-                    turnErrored = true
-                    if (ChatExtras.isFuseError(event.error)) {
-                        // 执行熔断刹的车：与「已打断」同款终态，但要让人看出是自动刹的
-                        turnAborted = true
-                        turnFused = true
-                        dropTrailingEndNote()
-                        val shown = lines.lastOrNull()?.role == "fuse"
-                        if (!shown) {
-                            lines.add(
-                                Line(
-                                    "fuse:${System.nanoTime()}",
-                                    "fuse",
-                                    ChatExtras.fuseReason(event.error),
-                                ),
-                            )
-                        }
-                    } else if (ChatExtras.isAbortError(event.error) && !turnFused) {
-                        // 被打断（含电脑端触发）：与「已结束」同款标记，红字；本地已落过就不叠
-                        turnAborted = true
-                        dropTrailingEndNote()
-                        val shown = lines.lastOrNull()?.let {
-                            it.role == "abort" || (it.role == "note" && it.text == "—— 已打断 ——")
-                        } == true
-                        if (!shown) {
-                            lines.add(Line("abort:${System.nanoTime()}", "abort", "—— 已打断 ——"))
-                        }
-                    } else if (event.error.isNotBlank()) {
-                        addError(ChatExtras.errorText(event.error))
-                    }
-                    finishTurn(errored = true)
-                }
-            }
-            "fuse" -> {
-                // 执行熔断只拦了这一次工具调用，模型拿到原因后同一轮接着干：
-                // 正文里插一行「熔断续跑」+ 原因，busy/inTurn 一律不动，不能当终态收尾。
-                inTurn = true
-                turnFused = true
-                lines.add(Line("fuse:${System.nanoTime()}", "fuse", event.reason))
-            }
-            "tool" -> {
-                inTurn = true
-                val key = "tool:${event.toolId}"
-                val existing = find(key)
-                if (existing != null) {
-                    existing.state = event.state.ifBlank { "running" }
-                    if (event.detail.isNotBlank()) existing.text = event.detail
-                } else {
-                    track(
-                        Line(
-                            key = key,
-                            role = "tool",
-                            text = event.detail,
-                            title = event.toolName,
-                            raw = event.raw,
-                        ).also { it.state = event.state.ifBlank { "running" } },
-                    )
-                }
-            }
-            "message" -> {
-                inTurn = true
-                val key = "part:${event.partId}"
-                if (event.state == "start") {
-                    if (find(key) == null) {
-                        track(
-                            Line(key, if (event.part == "reasoning") "thought" else "assistant", ""),
-                        )
-                    }
-                } else if (event.delta.isNotEmpty()) {
-                    bufferDelta(key, event.part, event.delta)
-                }
-            }
-            "question" -> {
-                pending = when (event.state) {
-                    "asked" -> pending.filterNot { it.requestId == event.requestId } + event.questions
-                    else -> pending.filterNot { it.requestId == event.requestId }
-                }
-            }
-            "permission" -> {
-                if (event.state == "asked") {
-                    if (permissions.none { it.requestId == event.requestId }) {
-                        permissions.add(ChatPermission(event.sessionId, event.requestId))
-                    }
-                } else {
-                    val had = permissions.any { it.requestId == event.requestId }
-                    permissions.removeAll { it.requestId == event.requestId }
-                    if (had) {
-                        // 终态文案与旧版一致；具体放行方式契约没透出，只记结果
-                        lines.add(Line("note:${System.nanoTime()}", "note", "权限确认已处理"))
-                    }
-                }
-            }
-        }
-    }
-
-    /**
-     * 轮次收尾的唯一出口：剪掉空正文，没有回复就说一句，最后落一条「已结束」；
-     * 出错/用户打断不叠「已结束」，错误行本身就是终态。
-     */
-    fun finishTurn(errored: Boolean = false) {
-        if (!inTurn) {
-            busy = false
-            return
-        }
-        // 收尾前把缓冲落定，否则「有没有回复」会按半截正文判断
-        flushDeltas()
-        inTurn = false
-        busy = false
-        // 轮次终态：挂在半空的提问与权限框一起作废（旧版同一口径）
-        pending = emptyList()
-        permissions.clear()
-        val bad = errored || turnErrored || turnAborted
-        lines.forEach { if (it.role == "tool" && it.state == "running") it.state = "done" }
-        lines.filter { it.role == "assistant" && it.text.isBlank() }.forEach { drop(it) }
-        lines.lastOrNull { it.role == "assistant" }?.let { it.text = it.text.trim() }
-        lines.filter { it.role == "assistant" && it.text.isBlank() }.forEach { drop(it) }
-        // 收尾兜底：本轮同一段正文只留一份。历史上它是上下各画一遍、中间夹着工具面板的来源之一。
-        val turnStart = lines.indexOfLast { it.role == "user" } + 1
-        val keptText = HashSet<String>()
-        val repeated = ArrayList<Line>()
-        for (index in lines.lastIndex downTo turnStart) {
-            val line = lines[index]
-            if (line.role != "assistant") continue
-            val body = line.text.trim()
-            if (body.isEmpty()) continue
-            if (!keptText.add(body)) repeated.add(line)
-        }
-        repeated.forEach { drop(it) }
-        val replied = lines.any { it.role == "assistant" && it.text.isNotBlank() }
-        if (!replied && !bad) {
-            lines.add(Line("note:${System.nanoTime()}", "note", "（本轮没有回复）"))
-        }
-        if (!bad) {
-            lines.add(Line("note:${System.nanoTime()}", "note", "—— 已结束 ——"))
-        }
-    }
-}
-
 /**
  * 聊天页。
  *
@@ -1211,48 +718,13 @@ fun ChatScreen(
         }
     }
 
-    /** 选完附件：先挂一条"上传中"占位，备好本机缓存再流式上传；失败把原因留在 chip 上。
+    /** 选完附件：交给 [ChatAttachments.enqueue] 挂占位 → 备料 → 流式上传；失败原因留在 chip 上。
      *
-     * [cleanup] 是拍照这类"自己造出来的临时源文件"：内容已经被 [ChatExtras.prepare] 复制成
-     * 上传用的缓存件，这一份就没用了，备料一结束就删（无论成败）。
+     * 这里只把失败原因转成页面提示，上传链本身在单例里（分享面板「引用到聊天」走同一条）。
      */
     fun enqueueAttachment(uri: Uri, image: Boolean, cleanup: File? = null) {
-        if (ChatAttachments.items.size >= ChatAttachments.MAX) {
-            notice = "最多 ${ChatAttachments.MAX} 个附件"
-            cleanup?.delete()
-            return
-        }
-        val item = ChatAttachment(
-            name = uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "附件",
-            image = image,
-        )
-        item.uploading = true
-        ChatAttachments.items.add(item)
         scope.launch {
-            val prepared = runCatching { ChatExtras.prepare(context, uri, image) }
-            cleanup?.delete()
-            val file = prepared.getOrNull()
-            if (file == null) {
-                ChatAttachments.remove(item)
-                notice = "附件读不出来：${prepared.exceptionOrNull()?.message ?: "?"}"
-                return@launch
-            }
-            if (ChatExtras.tooLarge(file.file)) {
-                file.file.delete()
-                ChatAttachments.remove(item)
-                notice = "文件超过 128 MB 上传上限"
-                return@launch
-            }
-            item.name = file.displayName
-            item.image = file.looksImage
-            runCatching { GuardApi.upload(ChatExtras.uploadName(file.displayName), file.file) }
-                .onSuccess { path ->
-                    item.macPath = path
-                    item.err = null
-                }
-                .onFailure { error -> item.err = error.message ?: "上传失败" }
-            item.uploading = false
-            file.file.delete()
+            ChatAttachments.enqueue(context, uri, image, cleanup)?.let { notice = it }
         }
     }
 
@@ -1406,30 +878,41 @@ fun ChatScreen(
         }
     }
 
-    // 流式正文按 90ms 合批落盘：token 级写状态会让整页每帧重组，是滚动发涩的主因
+    // 流式正文按 90ms 合批落盘：token 级写状态会让整页每帧重组，是滚动发涩的主因。
+    // 2026-11-26 审计：改成「来一条增量才醒一次」，不再死循环空转——
+    // 上一版 while(true) + delay(90) 在没有流式正文时也每 90ms 醒一次并空跑 flushDeltas，
+    // 常驻白占一个协程、每 90ms 唤醒一次主线程。合并信道保证既不漏也不会越攒越多。
     LaunchedEffect(Unit) {
-        while (true) {
+        for (signal in chat.deltaSignal) {
             delay(90)
             // 滚动让位（旧版同口径实测定案）：拖动或惯性中落正文，等于在滚动的帧上再塞一次
             // 重排，越滑越涩。让开整段滚动，抬手 250ms 后合并刷一次，一个字都不丢。
-            if (scrollGate.busy()) continue
+            while (scrollGate.busy()) delay(60)
             chat.flushDeltas()
         }
     }
 
-    // 会话清单读取失败时自己重试（旧版文案就是"自动重试中"，不能只是说说）
-    LaunchedEffect(Unit) {
-        while (true) {
+    // 会话清单读取失败时自己重试（旧版文案就是"自动重试中"，不能只是说说）。
+    // 2026-11-26 审计：原来是无条件 while(true) + delay(8s)，成功之后也照跳一辈子；
+    // 改成跟着 sessionsError 起停——错着才等下一次，读到就收工。
+    LaunchedEffect(sessionsError) {
+        while (sessionsError != null) {
             delay(8000)
-            if (sessionsError != null) loadSessions()
+            loadSessions()
         }
     }
 
-    // 模型库：发送时按本地选择算出实际生效的 provider/model，顶栏模型选择器也读它取显示名
-    LaunchedEffect(nav.stack.size) {
-        // 模型库是启动期最大的一包 JSON：解析放 IO，别在首屏那几帧上抢时间
+    // 模型库：发送时按本地选择算出实际生效的 provider/model，顶栏模型选择器也读它取显示名。
+    // 2026-11-26 审计：原来挂在 nav.stack.size 上，进出任何子页面都把整包模型 JSON 重新拉一遍、
+    // 重新解析一遍（这是启动期最大的一包 JSON）。改成起壳取一次，要选模型时再取一次新鲜的。
+    suspend fun refreshCatalog() {
         runCatching { withContext(Dispatchers.IO) { parseModels(GuardApi.json("/api/v1/models").body()) } }
             .onSuccess { catalog -> modelCatalog = catalog }
+    }
+    LaunchedEffect(Unit) { refreshCatalog() }
+    // 打开任一浮层就是「要看清单了」：更新一下，别拿半天前的清单让人选
+    LaunchedEffect(modelPickerOpen, effortPickerOpen) {
+        if (modelPickerOpen || effortPickerOpen) refreshCatalog()
     }
 
     // 顶栏额度：进聊天页取一次，从余额页退回来再取一次（额度是即时量，不轮询）
@@ -1656,15 +1139,17 @@ fun ChatScreen(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Spacer(Modifier.width(FathomSpace.xxs))
+                    // 模型选择器右端是「切换」图标，不是向下箭头（2026-11-26 用户定）：
+                    // 点它不是展开一个下拉，而是把模型/档位面板就地切出来，所以给互换箭头。
                     Image(
-                        painter = painterResource(R.drawable.ic_arrow_down),
+                        painter = painterResource(R.drawable.ic_model_switch),
                         contentDescription = "选择模型",
-                        modifier = Modifier.size(12.dp),
+                        modifier = Modifier.size(14.dp),
                         colorFilter = ColorFilter.tint(FathomColors.MutedDim),
                     )
                 }
                 // 「思考」档位：模型支持才摆，紧挨模型名右侧（2026-11-25 用户定）。
-                // 只显示当前档位一个字（默认/低/中/高），不写「思考」二字（同日用户定：
+                // 只显示当前档位（default / low / high / max，照 OpenCode 原样），不写「思考」二字（同日用户定：
                 // 更紧凑）。点它弹一列档位，与模型浮层同样的交互。
                 if (variantOptions.isNotEmpty()) {
                     Spacer(Modifier.width(FathomSpace.xxs))
@@ -1980,222 +1465,33 @@ fun ChatScreen(
             },
         )
 
-        // 模型选择浮层（2026-11-25 用户定）：贴在顶栏模型名正下方，分组只占一行字、
-        // 用量压在同一行右端靠右，模型全部平铺不折叠；点面板外任一位置收起。
-        if (modelPickerOpen) {
-            val gapPx = with(density) { FathomSpace.sm.toPx() }.toInt()
-            val edgePx = with(density) { FathomSpace.md.toPx() }.toInt()
-            val left = (pickerLeftPx - pageLeftPx).coerceAtLeast(edgePx)
-            val top = pickerBottomPx - pageTopPx + gapPx
-            val widthPx = (pageWidthPx - left - edgePx).coerceAtLeast(0)
-            val curSel = ChatModelSelection.current ?: diskModel
-            val curVariant = (if (ChatModelSelection.current != null) ChatModelSelection.variant
-            else diskVariant)?.takeIf { v ->
-                curSel != null && v in modelCatalog?.variantsOf(curSel.first, curSel.second).orEmpty()
-            }
-            ModelPickerOverlay(
-                offset = IntOffset(left, top),
-                width = with(density) { widthPx.toDp() },
-                catalog = modelCatalog,
-                selected = curSel,
-                onPick = { group, model ->
-                    // 同一个思考档位在新模型上也支持就留着，否则回到默认档
-                    val keep = curVariant?.takeIf { it in model.variants }
-                    writeSelection(context, group.id, model.id, keep)
-                    scope.launch { pushSelection(group.id, model.id, keep) }
-                    modelPickerOpen = false
-                },
-                // 余额页入口：点分组行右端的用量数字（顶栏不再挂这枚数字）
-                onOpenBalance = {
-                    modelPickerOpen = false
-                    nav.push(Route("balance", "余额"))
-                },
-                onDismiss = { modelPickerOpen = false },
-            )
-        }
-
-        // 思考强度浮层（2026-11-25 用户定）：贴着顶栏「思考·档位」那颗字正下方，
-        // 只摆当前模型支持的档位 + 默认；点外面任一位置收起。
-        if (effortPickerOpen) {
-            val sel = ChatModelSelection.current ?: diskModel
-            val options = sel?.let { (provider, model) ->
-                modelCatalog?.variantsOf(provider, model)
-            }.orEmpty()
-            val current = (if (ChatModelSelection.current != null) ChatModelSelection.variant
-            else diskVariant)?.takeIf { it in options }
-            if (sel != null && options.isNotEmpty()) {
-                val gapPx = with(density) { FathomSpace.sm.toPx() }.toInt()
-                val edgePx = with(density) { FathomSpace.md.toPx() }.toInt()
-                val left = (effortLeftPx - pageLeftPx).coerceAtLeast(edgePx)
-                val top = effortBottomPx - pageTopPx + gapPx
-                val widthPx = (pageWidthPx - left - edgePx).coerceAtLeast(0)
-                ThinkingPickerOverlay(
-                    offset = IntOffset(left, top),
-                    // 档位名最长两个字：面板只按内容宽（2026-11-25 用户定：更紧凑）
-                    width = with(density) { widthPx.toDp().coerceAtMost(88.dp) },
-                    options = options,
-                    selected = current,
-                    onPick = { variant ->
-                        writeSelection(context, sel.first, sel.second, variant)
-                        scope.launch { pushSelection(sel.first, sel.second, variant) }
-                        effortPickerOpen = false
-                    },
-                    onDismiss = { effortPickerOpen = false },
-                )
-            }
-        }
-    }
-}
-
-/**
- * 「下载到电脑」条：别的 App 点链接、在「打开方式」里选了「方寸·下载到电脑」时挂在输入区上方。
- *
- * 方寸不渲染网页，也不当浏览器：链接进来只是一件待办——点一下让守护去抓，
- * 落电脑 ~/AI/.tmp/，回执与「浏览器」App 里点下载完全同一套（同一接口、同一句提示）。
- * 抓完自动收条；失败只把原因留在页面上，条不动，方便再点一次。
- */
-@Composable
-private fun LinkDownloadBar(onNotice: (String) -> Unit) {
-    val url = LinkDownload.pending ?: return
-    var busy by remember(url) { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val host = remember(url) { Uri.parse(url).host.orEmpty().ifBlank { url } }
-
-    fun grab() {
-        if (busy) return
-        busy = true
-        scope.launch {
-            runCatching {
-                // 守护侧限公网 80/443、128MB/60s，同步等结果，读超时放到 75 秒
-                GuardApi.json(
-                    "/api/v1/browser/download",
-                    "POST",
-                    JSONObject().put("url", url).toString(),
-                    readTimeoutMs = 75_000,
-                )
-            }.onSuccess { r ->
-                val name = r.optString("name").ifBlank { "文件" }
-                val days = r.optInt("expiresDays", 0)
-                onNotice("已存到电脑 .tmp/$name" + if (days > 0) "（$days 天后自动清理）" else "")
-                LinkDownload.dismiss()
-            }.onFailure { e ->
-                onNotice("下载失败：${e.message ?: "网络错误"}")
-            }
-            busy = false
-        }
-    }
-
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = FathomSpace.pageEdge, vertical = FathomSpace.xxs)
-            .clip(RoundedCornerShape(FathomRadius.pill))
-            .background(FathomColors.Panel.copy(alpha = 0.95f))
-            .clickable(enabled = !busy) { grab() }
-            .padding(start = FathomSpace.lg, end = FathomSpace.xs, top = FathomSpace.sm, bottom = FathomSpace.sm),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            painter = painterResource(R.drawable.ic_download),
-            contentDescription = null,
-            tint = FathomColors.Accent,
-            modifier = Modifier.size(FathomSpace.xl),
-        )
-        Spacer(Modifier.width(FathomSpace.md))
-        Column(Modifier.weight(1f)) {
-            Text(
-                if (busy) "正在交给电脑下载…" else "下载到电脑",
-                style = MaterialTheme.typography.labelLarge,
-                color = FathomColors.White,
-            )
-            Text(
-                host,
-                style = MaterialTheme.typography.bodySmall,
-                color = FathomColors.Muted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        FathomIconButtonSlot(
-            contentDescription = "不下载了",
-            onClick = { LinkDownload.dismiss() },
-            edge = FathomSpace.huge,
-            background = Color.Transparent,
-            tint = FathomColors.Muted,
-        ) { tint, _ ->
-            Icon(
-                painter = painterResource(R.drawable.ic_close),
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(FathomSpace.xl),
-            )
-        }
-    }
-}
-
-/**
- * 输入框左侧的展开工具区：拍照、图片、文件三枚圆钮，浮在输入框上方。
- *
- * 画在页面级的 Box 里、不进 Column 的布局流——展开／收起只动这几枚按钮，
- * 消息区、输入行的高度都不跟着变（2026-11-18 用户定）。
- * 位置钉在加号上沿（见调用处的 offset）：输入框长高只动框自己，这列圆钮原地不动
- * （2026-11-19 用户定）。底边钉住往上长，收起时缩回加号那一侧。
- * 模式切换 2026-11-25 已挪到顶栏最右（原「新建会话」的位置）。
- *
- * 单独拆成函数还带着一个目的：这里不能再落到 Column 的 ColumnScope 重载上，
- * 否则浮层会被当成 Column 的一项，位置和命中区都会跟着列走。
- */
-@Composable
-private fun ComposerToolTray(
-    open: Boolean,
-    modifier: Modifier = Modifier,
-    onCamera: () -> Unit,
-    onImage: () -> Unit,
-    onFile: () -> Unit,
-) {
-    AnimatedVisibility(
-        visible = open,
-        modifier = modifier,
-        enter = expandVertically(
-            expandFrom = Alignment.Bottom,
-            animationSpec = Motion.spatialSizeStrict,
-        ) + fadeIn(animationSpec = Motion.fade),
-        exit = shrinkVertically(
-            shrinkTowards = Alignment.Bottom,
-            animationSpec = Motion.spatialSizeStrict,
-        ) + fadeOut(animationSpec = Motion.fade),
-    ) {
-        Column(
-            Modifier.padding(start = FathomSpace.pageEdge),
-            verticalArrangement = Arrangement.spacedBy(FathomSpace.md),
-        ) {
-            // 拍照在最上面（2026-11-18 用户定）：随手拍一张就是最常用的那一档
-            ComposerToolButton(icon = R.drawable.ic_camera, label = "拍照", onClick = onCamera)
-            ComposerToolButton(icon = R.drawable.ic_file_image, label = "图片", onClick = onImage)
-            ComposerToolButton(icon = R.drawable.ic_file_doc, label = "文件", onClick = onFile)
-        }
-    }
-}
-
-/**
- * 输入框左侧工具区里的一个圆钮：与加号同尺寸（32dp）、图标 18dp。
- *
- * 只承接「图片／文件」这类一次性动作，点完就把工具区收起；模式切换有自己的状态，不走这里。
- */
-@Composable
-private fun ComposerToolButton(icon: Int, label: String, onClick: () -> Unit) {
-    FathomIconButtonSlot(
-        contentDescription = label,
-        onClick = onClick,
-        edge = FathomSpace.huge,
-        tint = FathomColors.Accent,
-        // 浮在正文上的一列小圆钮：跟抽屉里一样走玻璃（2026-11-22 用户定）
-    ) { tint, _ ->
-        Icon(
-            painter = painterResource(icon),
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier.size(18.dp),
+        // 两个浮层（模型选择 / 思考档位）的定位与装配在 ChatPickers.kt：
+        // 坐标由顶栏量好传进去，选完这里负责落盘＋推守护，下一发聊天生效。
+        ChatPickerOverlays(
+            modelOpen = modelPickerOpen,
+            onModelOpenChange = { modelPickerOpen = it },
+            effortOpen = effortPickerOpen,
+            onEffortOpenChange = { effortPickerOpen = it },
+            catalog = modelCatalog,
+            diskModel = diskModel,
+            diskVariant = diskVariant,
+            pickerLeftPx = pickerLeftPx,
+            pickerBottomPx = pickerBottomPx,
+            effortLeftPx = effortLeftPx,
+            effortBottomPx = effortBottomPx,
+            pageLeftPx = pageLeftPx,
+            pageTopPx = pageTopPx,
+            pageWidthPx = pageWidthPx,
+            onPickModel = { provider, model, variant ->
+                writeSelection(context, provider, model, variant)
+                scope.launch { pushSelection(provider, model, variant) }
+            },
+            onPickVariant = { variant ->
+                ChatModelSelection.current?.let { (provider, model) ->
+                    writeSelection(context, provider, model, variant)
+                    scope.launch { pushSelection(provider, model, variant) }
+                }
+            },
         )
     }
 }
@@ -2208,7 +1504,7 @@ private fun ComposerToolButton(icon: Int, label: String, onClick: () -> Unit) {
  * 图标从当前形态缩着淡出、从偏移角度拧回正位，看着像同一个图标在变形。
  */
 @Composable
-private fun AgentModeButton(sessionId: String?) {
+internal fun AgentModeButton(sessionId: String?) {
     val planning = GuardSettings.agentMode == AgentMode.Plan
     FathomIconButtonSlot(
         contentDescription =
@@ -2255,41 +1551,12 @@ private fun AgentModeButton(sessionId: String?) {
     }
 }
 
-/** 发送/停止圆钮：照「暂停」那类播放钮的主题——安静圆底 + 一个着色图标，没有实底填充。
- *
- * 2026-11-14 用户二次点名：强调色实底那块亮片太扎眼，也不够简单。现在只剩一圆一图标，
- * 底色跟左侧附件钮同一档（Panel），颜色只落在图标上；忙碌时底色换成红色微底、图标换成实心方块。
- * 直径 44dp 与阅读器/朗读页的播放暂停钮同档，正好和胶囊输入框齐高。
- *
- * 2026-11-23 用户定：停止会打断整轮回复，按住 500ms（系统长按阈值）才生效，
- * 手指擦过输入行不再误停；发送是主操作，仍然单击即发。 */
-@Composable
-private fun ChatSendButton(busy: Boolean, onSend: () -> Unit, onStop: () -> Unit) {
-    FathomIconButtonSlot(
-        contentDescription = if (busy) "按住停止" else "发送",
-        // busy 时单击不做事，只有长按才停；空闲时保持单击发送。
-        onClick = { if (!busy) onSend() },
-        onLongClick = if (busy) ({ onStop() }) else null,
-        edge = 44.dp,
-        background = if (busy) FathomColors.RedSoft else FathomColors.Panel,
-        tint = if (busy) FathomColors.Red else FathomColors.Accent,
-    ) { tint, _ ->
-        Icon(
-            painter = painterResource(
-                if (busy) R.drawable.ic_stop_plain else R.drawable.ic_send_arrow,
-            ),
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier.size(if (busy) FathomSpace.xl else FathomSpace.xxl),
-        )
-    }
-}
 
 // ---- 顶栏 ----
 
 /** 抽屉开关（只在手机档出现）：全部会话都在抽屉里。 */
 @Composable
-private fun DrawerButton(onClick: () -> Unit) {
+internal fun DrawerButton(onClick: () -> Unit) {
     FathomIconButton(
         icon = painterResource(R.drawable.ic_menu),
         contentDescription = "会话",
@@ -2298,547 +1565,3 @@ private fun DrawerButton(onClick: () -> Unit) {
         shape = FathomButtonShape.Pill,
     )
 }
-
-// ---- 消息 ----
-
-/**
- * 消息流的一条渲染项：普通一行，或一段「工作过程」（连续的工具/思考行折成一块面板）。
- *
- * 旧版聊天页里过程是抽屉（头部「已使用 N 个工具」，展开逐条列），不是散在一地的工具行；
- * 这里按同样的口径把连续的 thought/tool 行收成一段，交给 [ProcessPanel] 渲染。
- */
-private sealed class ChatItem {
-    class One(val line: Line) : ChatItem()
-    class Proc(val key: String, val lines: List<Line>) : ChatItem()
-}
-
-private fun groupChatItems(lines: List<Line>): List<ChatItem> {
-    val out = ArrayList<ChatItem>(lines.size)
-    var run: MutableList<Line>? = null
-    for (line in lines) {
-        if (line.role == "thought" || line.role == "tool") {
-            if (run == null) run = ArrayList()
-            run.add(line)
-        } else {
-            run?.let { out.add(ChatItem.Proc(it.first().key, it)) }
-            run = null
-            out.add(ChatItem.One(line))
-        }
-    }
-    run?.let { out.add(ChatItem.Proc(it.first().key, it)) }
-    return out
-}
-
-/** 过程行的小图标：按引擎原名（raw）分类，原名缺失时按中文动作名兜底；未知回退扳手。 */
-private fun toolIconRes(raw: String, title: String): Int {
-    val n = raw.lowercase()
-    fun hit(vararg k: String) = k.any { n.contains(it) }
-    fun zh(vararg k: String) = k.any { title.contains(it) }
-    return when {
-        hit("bash", "shell", "execute", "terminal", "cmd", "powershell") ||
-            zh("执行命令", "终端") -> R.drawable.ic_terminal
-        hit("memory") || zh("记忆") -> R.drawable.ic_memory
-        hit("market", "stock", "quote") || zh("行情") -> R.drawable.ic_tools_stock
-        hit("bili", "video") || zh("视频") -> R.drawable.ic_play
-        hit("build", "install", "apk") || zh("装机", "构建") -> R.drawable.ic_tool_package
-        hit("android", "adb", "device", "busy", "reconnect") || zh("设备", "手机") -> R.drawable.ic_phone
-        hit("git") || zh("资产仓库", "同步资产") -> R.drawable.ic_git_branch
-        hit("secret", "key") || zh("密钥") -> R.drawable.ic_tool_key
-        hit("schedule", "cron") || zh("定时") -> R.drawable.ic_tools_schedule
-        hit("archive", "ledger") || zh("归档", "台账") -> R.drawable.ic_archive
-        hit("skill") || zh("技能") -> R.drawable.ic_tool_skill
-        hit("session") || zh("会话") -> R.drawable.ic_chat
-        hit("doc") || zh("文档") -> R.drawable.ic_tools_docs
-        hit("component") || zh("组件") -> R.drawable.ic_tools_folder
-        hit("practice", "exam") || zh("练习", "题库", "真题") -> R.drawable.ic_tools_chess
-        hit("tts", "voice", "audio", "speech") || zh("语音", "朗读") -> R.drawable.ic_tools_voice
-        hit("catalog") || zh("能力清单") -> R.drawable.ic_layout_grid
-        hit("todo") || zh("任务清单") -> R.drawable.ic_check_square
-        hit("subagent", "task", "agent") || zh("子任务") -> R.drawable.ic_tool_agent
-        hit("websearch") || zh("网页搜索", "联网") -> R.drawable.ic_globe
-        hit("webfetch", "fetch", "http") || zh("抓取", "网页") -> R.drawable.ic_tool_link
-        hit("search", "grep", "query") || zh("搜索", "检索") -> R.drawable.ic_search
-        hit("help", "guide") || zh("自述", "帮助") -> R.drawable.ic_tools_finger
-        hit("find", "glob", "list", "dir", "tree") || n == "ls" || zh("查找", "目录", "列文件") -> R.drawable.ic_file_dir
-        hit("write", "create") || zh("写入", "新建") -> R.drawable.ic_tool_write
-        hit("edit", "patch", "replace") || zh("修改", "编辑") -> R.drawable.ic_pencil
-        hit("read") || zh("读取") -> R.drawable.ic_tool_read
-        hit("codemode") || zh("调用守护工具") -> R.drawable.ic_cpu
-        else -> R.drawable.ic_wrench
-    }
-}
-
-/**
- * 「工作过程」面板：View 层 [ProcessPanelView] 已经照旧版的抽屉做完（计数头 + 展开逐条 + 呼吸），
- * 这里只负责把当前这段行喂进去，不再造第二份实现。
- *
- * 只渲染最后 5 条（面板内部有高度上限、不滚动），头部仍报总条数。
- * 展开时通过 [onExpand] 通知外层把面板底边拉进可视区（面板自己不知道列表滚到哪了）。
- */
-@Composable
-private fun ProcessPanel(
-    lines: List<Line>,
-    running: Boolean,
-    modifier: Modifier = Modifier,
-    onExpand: () -> Unit = {},
-) {
-    val context = LocalContext.current
-    val panel = remember { ProcessPanelView(context) }
-    // 行模型只跟 lines/running 有关：每帧重组都重新 new 一遍 Row 再交给视图比较，
-    // 等于白算；这里钉死，视图侧 hash 比较才能真正短路。
-    val rows = remember(lines, running) {
-        lines.takeLast(5).map { line ->
-            ProcessPanelView.Row(
-                iconRes = if (line.role == "thought") R.drawable.ic_brain else toolIconRes(line.raw, line.title),
-                name = if (line.role == "thought") "思考" else ChatDictionary.toolTitle(line.title),
-                detail = line.text,
-                running = running && line === lines.last(),
-            )
-        }
-    }
-    AndroidView(
-        factory = { panel },
-        modifier = modifier.fillMaxWidth(),
-        update = { view ->
-            view.onExpandedChange = { expanded -> if (expanded) onExpand() }
-            view.setRunning(running)
-            view.setRows(rows, totalCount = lines.size)
-        },
-    )
-}
-
-@Composable
-private fun ChatLine(line: Line) {
-    // 正文里的文件链接要能点开：落点规则见 rememberLinkOpener（文件进阅读页、站外进浏览器）
-    val openLink = rememberLinkOpener()
-    when (line.role) {
-        "user" -> UserBubble(line.text)
-        "assistant" -> MarkdownView(line.text, onLink = openLink)
-        "tool" -> if (line.title.isBlank()) {
-            // 历史里的工具行已由守护拼好（⚙ 动作：目标 · 完成/出错），直接照原文显示
-            Text(
-                line.text,
-                style = MaterialTheme.typography.bodySmall,
-                color = FathomColors.Muted,
-            )
-        } else {
-            ToolLine(
-                title = ChatDictionary.toolTitle(line.title),
-                detail = line.text,
-                state = line.state,
-            )
-        }
-        "thought" -> Text(
-            line.text,
-            style = MaterialTheme.typography.bodySmall,
-            color = FathomColors.MutedDim,
-        )
-        "error" -> Text(
-            line.text,
-            style = MaterialTheme.typography.bodySmall,
-            color = FathomColors.Red,
-        )
-        "abort" -> AbortMark()
-        "fuse" -> FuseMark(line.text)
-        "note" -> if (line.text == "—— 已打断 ——") AbortMark() else EmptyHint(line.text)
-        else -> EmptyHint(line.text)
-    }
-}
-
-/** 终态标记行：红字居中，与「已结束」同款形态（旧版 note 渲染的例外）。 */
-@Composable
-private fun AbortMark() {
-    Text(
-        "—— 已打断 ——",
-        style = MaterialTheme.typography.bodySmall,
-        color = FathomColors.Red,
-        textAlign = TextAlign.Center,
-        modifier = Modifier.fillMaxWidth(),
-    )
-}
-
-/** 熔断提示：黄字居中，下面补一句原因（老记录/没带原因时只留标记）。 */
-@Composable
-private fun FuseMark(reason: String) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(
-            "—— 熔断续跑 ——",
-            style = MaterialTheme.typography.bodySmall,
-            color = FathomColors.Amber,
-            textAlign = TextAlign.Center,
-        )
-        if (reason.isNotBlank()) {
-            Text(
-                reason,
-                style = MaterialTheme.typography.bodySmall,
-                color = FathomColors.MutedDim,
-                textAlign = TextAlign.Center,
-            )
-        }
-    }
-}
-
-/** 顶部「加载更早」：点一下往守护翻一页更早的轮次。 */
-@Composable
-private fun LoadMoreRow(text: String, onClick: () -> Unit) {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(FathomRadius.row))
-            .clickable(onClick = onClick)
-            .padding(vertical = FathomSpace.md),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text,
-            style = MaterialTheme.typography.bodySmall,
-            color = FathomColors.Accent,
-        )
-    }
-}
-
-@Composable
-private fun UserBubble(text: String) {
-    val nav = LocalGuardNav.current
-    val (body, marks) = remember(text) { ChatExtras.splitAttachTags(text) }
-    Column(
-        Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.End,
-        verticalArrangement = Arrangement.spacedBy(FathomSpace.xs),
-    ) {
-        if (body.isNotBlank()) MessageBubble(body, mine = true)
-        marks.forEach { mark ->
-            SentAttachmentChip(
-                name = mark.name,
-                image = mark.image,
-                onClick = mark.path?.let { path ->
-                    { nav.push(Route("reader:$path", mark.name.ifBlank { path.substringAfterLast('/') })) }
-                },
-            )
-        }
-    }
-}
-
-/**
- * 已发出去的附件：只展示，不带叉（发出去的不可摘）。
- *
- * 图片用「图」标并可点开阅读页预览（2026-11-18 用户定）；没有电脑侧路径的老记录只显示名字。
- */
-@Composable
-private fun SentAttachmentChip(name: String, image: Boolean, onClick: (() -> Unit)? = null) {
-    Row(
-        Modifier
-            .clip(RoundedCornerShape(FathomRadius.row))
-            .background(FathomColors.Card)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = FathomSpace.md, vertical = FathomSpace.sm),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            if (image) "图" else "文",
-            style = MaterialTheme.typography.labelSmall,
-            color = FathomColors.Accent,
-        )
-        Spacer(Modifier.width(FathomSpace.sm))
-        Text(
-            name,
-            style = MaterialTheme.typography.labelSmall,
-            color = FathomColors.Muted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.widthIn(max = 168.dp),
-        )
-    }
-}
-// ---- 附件 ----
-
-@Composable
-private fun AttachmentChip(item: ChatAttachment, onRemove: () -> Unit) {
-    val failed = item.err != null
-    val label = when {
-        item.uploading -> "${item.name} · 上传中…"
-        failed -> "${item.name} · ${item.err}"
-        else -> item.name
-    }
-    Row(
-        Modifier
-            .clip(RoundedCornerShape(FathomRadius.row))
-            .background(FathomColors.Card)
-            .padding(horizontal = FathomSpace.md, vertical = FathomSpace.sm),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            if (item.image) "图" else "文",
-            style = MaterialTheme.typography.labelSmall,
-            color = FathomColors.Accent,
-        )
-        Spacer(Modifier.width(FathomSpace.sm))
-        Text(
-            label,
-            style = MaterialTheme.typography.labelSmall,
-            color = if (failed) FathomColors.Red else FathomColors.Muted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.widthIn(max = 168.dp),
-        )
-        Spacer(Modifier.width(FathomSpace.sm))
-        Text(
-            "×",
-            style = MaterialTheme.typography.bodySmall,
-            color = FathomColors.MutedDim,
-            modifier = Modifier
-                .clickable(onClick = onRemove)
-                .padding(FathomSpace.xxs),
-        )
-    }
-}
-
-// ---- 权限确认卡 ----
-// 守护契约的 permission 事件只带 requestId/state，不带被放行的动作详情；
-// 卡片只用能确认的事实，不编造要执行的命令。终态由 permission.replied 撤卡。
-@Composable
-private fun PermissionCard(permission: ChatPermission, onError: (String) -> Unit) {
-    var submitting by remember(permission.requestId) { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-
-    fun submit(response: String) {
-        if (submitting) return
-        submitting = true
-        scope.launch {
-            runCatching {
-                ChatExtras.permissionReply(permission.sessionId, permission.requestId, response)
-            }.onFailure { error ->
-                // 应答失败把卡片放回来重试，终态仍以事件流为准
-                onError("提交失败：${error.message ?: "守护没回应"}")
-                submitting = false
-            }
-        }
-    }
-
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = FathomSpace.pageEdge, vertical = FathomSpace.xs)
-            .background(FathomColors.Card, RoundedCornerShape(FathomRadius.card))
-            .padding(FathomSpace.lg),
-        verticalArrangement = Arrangement.spacedBy(FathomSpace.sm),
-    ) {
-        Text(
-            "需要你的确认",
-            style = MaterialTheme.typography.bodyMedium,
-            color = FathomColors.White,
-        )
-        Text(
-            "引擎在等人工放行，允许后继续执行",
-            style = MaterialTheme.typography.bodySmall,
-            color = FathomColors.Muted,
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm)) {
-            FathomButton(
-                "允许一次",
-                tone = FathomButtonTone.Secondary,
-                enabled = !submitting,
-                onClick = { submit("once") },
-            )
-            FathomButton(
-                "总是允许",
-                tone = FathomButtonTone.Ghost,
-                enabled = !submitting,
-                onClick = { submit("always") },
-            )
-            FathomButton(
-                "拒绝",
-                tone = FathomButtonTone.Danger,
-                enabled = !submitting,
-                onClick = { submit("reject") },
-            )
-        }
-    }
-}
-
-// ---- 提问卡 ----
-
-/**
- * 提问卡：守护一次可能带好几题（引擎的 AskUserQuestion 一个请求最多四题）。
- *
- * 一题一屏按顺序过：点选项就算答完、立刻进下一题；多选要再点「确定」。
- * 自定义回答只有输入内容后才出现「回答」按钮（2026-11-16 用户定）。
- * 「跳过」只跳这一题，整组全空才改走拒绝，跟旧版「跳过」语义一致。
- *
- * 旧版每张卡各自提交、只带自己那一题的答案，守护按题序取，后面的题就成了空答案，
- * 看起来像"点了第一题就跳过后面的"——这是真 bug，现在攒齐全组再交，题序不会错位。
- */
-@Composable
-private fun QuestionCard(
-    requestId: String,
-    questions: List<ChatQuestion>,
-    onSubmit: (List<List<String>>) -> Unit,
-    onReject: () -> Unit,
-) {
-    var index by remember(requestId) { mutableStateOf(0) }
-    var answers by remember(requestId) {
-        mutableStateOf(List(questions.size) { emptyList<String>() })
-    }
-    var submitted by remember(requestId) { mutableStateOf(false) }
-    var selected by remember(requestId, index) { mutableStateOf<Set<String>>(emptySet()) }
-    var custom by remember(requestId, index) { mutableStateOf("") }
-    val question = questions.getOrNull(index)
-
-    /** 交掉当前这题：写进对应位置，清空本题的临时输入，再进下一题；最后一题答完整组提交。 */
-    fun commit(answer: List<String>) {
-        val next = answers.toMutableList()
-        while (next.size < questions.size) next.add(emptyList())
-        next[index] = answer
-        answers = next
-        selected = emptySet()
-        custom = ""
-        if (index + 1 < questions.size) {
-            index += 1
-        } else {
-            submitted = true
-            if (next.all { it.isEmpty() }) onReject() else onSubmit(next)
-        }
-    }
-
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = FathomSpace.pageEdge, vertical = FathomSpace.xs)
-            .background(FathomColors.Card, RoundedCornerShape(FathomRadius.card))
-            .padding(FathomSpace.lg),
-        verticalArrangement = Arrangement.spacedBy(FathomSpace.sm),
-    ) {
-        if (submitted) {
-            Text(
-                "已作答，等回复…",
-                style = MaterialTheme.typography.bodySmall,
-                color = FathomColors.Muted,
-            )
-            return@Column
-        }
-        if (question == null) return@Column
-        if (questions.size > 1) {
-            Text(
-                "第 ${index + 1} / ${questions.size} 题",
-                style = MaterialTheme.typography.labelSmall,
-                color = FathomColors.MutedDim,
-            )
-        }
-        // 引擎的 header（小标题）和正文分两行显示：只留标题会让人不知道在答什么
-        if (question.header.isNotBlank() && question.header != question.text) {
-            Text(
-                question.header,
-                style = MaterialTheme.typography.labelSmall,
-                color = FathomColors.Muted,
-            )
-        }
-        Text(
-            question.text,
-            style = MaterialTheme.typography.bodyMedium,
-            color = FathomColors.White,
-        )
-        question.options.forEach { option ->
-            val checked = option in selected
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(FathomRadius.row))
-                    .background(if (checked) FathomColors.AccentSoft else FathomColors.Panel)
-                    .clickable {
-                        if (question.multiple) {
-                            selected = if (checked) selected - option else selected + option
-                        } else {
-                            // 单选：点了就算答完，直接进下一题
-                            selected = setOf(option)
-                            commit(listOf(option))
-                        }
-                    }
-                    .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm),
-            ) {
-                // 多选给个方框勾：只有底色变化看不出"能勾好几项"
-                if (question.multiple) {
-                    Box(
-                        Modifier
-                            .size(18.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(if (checked) FathomColors.Accent else FathomColors.PanelDark),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (checked) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_check),
-                                contentDescription = null,
-                                tint = FathomColors.White,
-                                modifier = Modifier.size(12.dp),
-                            )
-                        }
-                    }
-                }
-                Text(
-                    option,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (checked) FathomColors.Accent else FathomColors.FgSoft,
-                )
-            }
-        }
-        if (question.multiple) {
-            Text(
-                if (selected.isEmpty()) "可多选，选好后点「确定」"
-                else "已选 ${selected.size} 项，点「确定」提交",
-                style = MaterialTheme.typography.labelSmall,
-                color = FathomColors.MutedDim,
-            )
-        }
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .background(FathomColors.PanelDark, RoundedCornerShape(FathomRadius.row))
-                .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md),
-        ) {
-            if (custom.isEmpty()) {
-                Text(
-                    "自定义回答…",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = FathomColors.MutedDim,
-                )
-            }
-            BasicTextField(
-                value = custom,
-                onValueChange = { custom = it },
-                textStyle = MaterialTheme.typography.bodySmall.copy(color = FathomColors.White),
-                cursorBrush = SolidColor(FathomColors.Accent),
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm)) {
-            // 多选：勾选项与自定义补充一起交（自定义只是追加一条，不顶掉已选项）
-            if (question.multiple && (selected.isNotEmpty() || custom.isNotBlank())) {
-                FathomButton(
-                    "确定",
-                    tone = FathomButtonTone.Secondary,
-                    onClick = {
-                        // 按选项原顺序交，不按点击先后：引擎按题序取值
-                        val picked = question.options.filter { it in selected }
-                        val extra = custom.trim()
-                        commit(if (extra.isEmpty()) picked else picked + extra)
-                    },
-                )
-            }
-            // 单选：回答钮只在写了自定义回答时出现；点选项本身就走，不用再按
-            if (!question.multiple && custom.isNotBlank()) {
-                FathomButton(
-                    "回答",
-                    tone = FathomButtonTone.Secondary,
-                    onClick = { commit(listOf(custom.trim())) },
-                )
-            }
-            FathomButton("跳过", tone = FathomButtonTone.Ghost, onClick = { commit(emptyList()) })
-        }
-    }
-}
-

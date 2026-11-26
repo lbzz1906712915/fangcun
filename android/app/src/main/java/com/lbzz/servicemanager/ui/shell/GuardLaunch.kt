@@ -14,8 +14,8 @@ object GuardLaunch {
     var pending by mutableStateOf<Route?>(null)
         private set
 
-    fun open(id: String, title: String = id, extra: String = "", external: Boolean = false) {
-        pending = Route(id, title, extra, external)
+    fun open(id: String, title: String = id) {
+        pending = Route(id, title)
     }
 
     /** 取走并清空：外壳处理完就不再重放（否则每次重组都会再跳一次）。 */
@@ -43,5 +43,22 @@ object LinkDownload {
 
     fun dismiss() {
         pending = null
+    }
+}
+
+/**
+ * 别的 App 分享文件、在分享面板里点了「引用到聊天」。
+ *
+ * 附件本身由 `ChatAttachments` 管（与聊天页加号同一条上传链）；这里只记一笔「该回聊天页了」——
+ * 分享常常发生在方寸停在阅读页/设置页的时候，不退回聊天，附件条在子页面底下谁也看不见。
+ * 与 [GuardLaunch] / [LinkDownload] 同一套口径：Activity 只登记，外壳自己取。
+ */
+object ShareQuote {
+    /** 收到分享的次数；外壳拿它当 LaunchedEffect 的 key，每加一次回一次聊天页。 */
+    var received by mutableStateOf(0)
+        private set
+
+    fun offer() {
+        received += 1
     }
 }

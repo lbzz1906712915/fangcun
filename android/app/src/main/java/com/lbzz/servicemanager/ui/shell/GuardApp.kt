@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import com.lbzz.guard.components.FathomBreakpoint
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomDrawerWidth
+import com.lbzz.guard.components.fathomSidebarSwipe
 import com.lbzz.servicemanager.ui.feature.chat.ChatScreen
 import kotlinx.coroutines.delay
 
@@ -88,7 +89,22 @@ fun GuardApp(modifier: Modifier = Modifier) {
                         onSettings = { nav.push(Route("settings", "设置")) },
                     )
                 }
-                Box(Modifier.weight(1f).fillMaxHeight()) {
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        // 手机上滑开/滑收会话侧栏（2026-11-26 用户定，全 App 同一口径）：
+                        // 往右划拉出左侧栏，往左划把它推回去——与 FathomDrawer 跟手拖的方向一致。
+                        // 规则收在组件库 fathomSidebarSwipe 里，方寸只说明自己哪侧开着。
+                        // 子页面在前时不生效（抽屉画在子页面下面，开了也看不见）。
+                        .fathomSidebarSwipe(
+                            startOpen = drawer,
+                            endOpen = false,
+                            onOpenStart = { drawer = true },
+                            onClose = { drawer = false },
+                            enabled = !wide && nav.stack.isEmpty(),
+                        ),
+                ) {
                     ChatScreen(
                         onOpenDrawer = { drawer = true },
                         // 开合入口统一成侧栏外沿的把手（FathomDrawerToggle.Handle），
@@ -122,6 +138,14 @@ fun GuardApp(modifier: Modifier = Modifier) {
                 while (true) {
                     GuardLaunch.consume()?.let { nav.push(it) }
                     delay(120)
+                }
+            }
+
+            // 分享面板「引用到聊天」进来：附件条在聊天页底部，停在子页面时看不见，直接退回聊天页
+            LaunchedEffect(ShareQuote.received) {
+                if (ShareQuote.received > 0) {
+                    nav.clearAll()
+                    drawer = false
                 }
             }
 

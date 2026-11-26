@@ -18,8 +18,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,13 +31,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -267,48 +262,3 @@ internal fun CopyChip(text: String, modifier: Modifier = Modifier, label: String
 /** 文档里的 `{{base}}` 换成设置页里的当前接口地址（没设置时是自动选中的那一档）。 */
 internal fun withBase(markdown: String, base: String): String =
     if (markdown.contains(DocsApi.BASE_TOKEN)) markdown.replace(DocsApi.BASE_TOKEN, base) else markdown
-
-/**
- * 搜索框：面板底色 + 细边，空的时候不显示任何提示语（用户要求），有内容时右侧给一个清除。
- * 全 App 只有首页一个搜索，别处不要再写第二个输入框。
- */
-@Composable
-internal fun DocsSearchField(
-    query: String,
-    onQuery: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(FathomRadius.pill))
-            .background(FathomColors.Panel)
-            .border(1.dp, FathomColors.Border, RoundedCornerShape(FathomRadius.pill))
-            .padding(start = FathomSpace.lg, end = FathomSpace.md, top = FathomSpace.md, bottom = FathomSpace.md),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        BasicTextField(
-            value = query,
-            onValueChange = onQuery,
-            singleLine = true,
-            textStyle = MaterialTheme.typography.bodyMedium.copy(color = FathomColors.White),
-            cursorBrush = SolidColor(FathomColors.Accent),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            modifier = Modifier.weight(1f),
-        )
-        if (query.isNotEmpty()) {
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(FathomRadius.full))
-                    .clickable(role = Role.Button) { onQuery("") }
-                    .padding(horizontal = FathomSpace.sm, vertical = FathomSpace.xxs),
-            ) {
-                Text(
-                    text = "✕",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = FathomColors.Muted,
-                )
-            }
-        }
-    }
-}

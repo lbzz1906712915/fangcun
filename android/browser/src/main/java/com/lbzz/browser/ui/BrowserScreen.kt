@@ -151,6 +151,7 @@ import com.lbzz.guard.components.FathomPopupSide
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomPullRefresh
 import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.components.fathomSidebarSwipe
 import com.lbzz.guard.components.Haptics
 import com.lbzz.guard.components.LoadingHint
 import com.lbzz.guard.components.R as GuardR
@@ -839,7 +840,20 @@ fun BrowserScreen(
         )
     }
 
-    Box(modifier.fillMaxSize()) {
+    Box(
+        modifier
+            .fillMaxSize()
+            // 侧栏滑动手势（全 App 同一口径）：往右划拉出左侧标签栏，往左划推回去。
+            // 收起也可以直接拖面板本身（FathomDrawer 跟手），两条路方向一致。
+            // 设置页、扫码页、全屏这三种子页面不认手势，与它们不挂把手同一条规矩。
+            .fathomSidebarSwipe(
+                startOpen = drawerOpen,
+                endOpen = false,
+                onOpenStart = { drawerOpen = true },
+                onClose = { drawerOpen = false },
+                enabled = !settingsOpen && !scanOpen && !immersive,
+            ),
+    ) {
         Row(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize()) {
                 when {

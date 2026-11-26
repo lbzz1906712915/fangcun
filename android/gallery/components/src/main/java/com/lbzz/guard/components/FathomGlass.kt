@@ -261,6 +261,13 @@ fun FathomGlassSurface(
     @Suppress("UNUSED_PARAMETER") backdrop: FathomBackdrop? = LocalFathomBackdrop.current,
     blurBackground: Boolean = true,
     blurRadius: Dp = FathomGlass.blurRadius,
+    /**
+     * 模糊强度 0..1，给浮层做进出场用：让糊底跟着进度从"满档磨砂"淡到"什么都不糊"。
+     *
+     * 玻璃的淡出不能只靠整层 `alpha`：糊底由系统合成器采真实背景画，不跟着层透明度走，
+     * 压到一半会先剩一块方角糊底（2026-11-26 用户报）。要淡就把半径一起收。
+     */
+    blurStrength: () -> Float = { 1f },
     shape: Shape = RoundedCornerShape(FathomRadius.card),
     mist: FathomGlassMist? = null,
     mistAlpha: Float? = null,
@@ -301,6 +308,7 @@ fun FathomGlassSurface(
             blurAllowed = blurAllowed && blurBackground,
             blurRadius = blurRadius,
             fallback = fallback,
+            blurStrength = blurStrength,
         )
         // 雾：玻璃的材质本体。黑雾压深托白字，白雾提亮托深字。
         if (mistStrength > 0f) {
@@ -399,6 +407,7 @@ private fun GlassPanelFill(
     blurAllowed: Boolean,
     blurRadius: Dp,
     fallback: Color,
+    blurStrength: () -> Float,
 ) {
     val density = LocalDensity.current
     val blurPx = with(density) { blurRadius.roundToPx() }
@@ -410,7 +419,7 @@ private fun GlassPanelFill(
     // 模糊半径按像素传。面板这类大块给到 48px 左右最像磨砂，再大就成了糊墙，
     // 所以上限收在 64px；半径小时（卡片）按原值。
     val radiusPx = blurPx.toFloat().coerceIn(1f, 64f)
-    Box(modifier.fathomBackdropBlur(radiusPx))
+    Box(modifier.fathomBackdropBlur(radiusPx, blurStrength))
 }
 
 /**

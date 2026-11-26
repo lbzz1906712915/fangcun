@@ -41,6 +41,7 @@ import com.lbzz.guard.components.FathomIconButton
 import com.lbzz.guard.components.FathomPullRefresh
 import com.lbzz.guard.components.FathomSideNav
 import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.components.fathomSidebarSwipe
 import com.lbzz.guard.components.LoadingBlock
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -64,9 +65,6 @@ fun MdDocScreen(
     base: String,
     onMenu: () -> Unit,
     modifier: Modifier = Modifier,
-    anchor: String? = null,
-    sectionOnly: Boolean = false,
-    onOpenFull: (() -> Unit)? = null,
     /** 标题下的一行元信息（记忆的类型/作用域/更新时间）；空则不占位。 */
     meta: String? = null,
     /** 换掉正文取数：记忆板块传整篇记忆；不传就取 `documents/{id}`。 */
@@ -118,27 +116,17 @@ fun MdDocScreen(
     }
 
     val full = remember(text, base) { withBase(text.orEmpty(), base) }
-    // 页头那行元信息：调用方给了就用（记忆列表），记忆详情从搜索直接进来时从 frontmatter 现取
+    // 页头那行元信息：调用方给了就用（记忆列表），没给就从 frontmatter 现取
     val metaLine = meta?.takeIf { it.isNotBlank() }
         ?: if (loader != null) memoryMetaFrom(text.orEmpty()) else null
-    // 从搜索结果点进来：只摊开命中的那一段，不把整份文件摆出来；顶栏留「全文」入口。
     // 整份文档：页头已经显示文档名，正文首个同名一级标题去掉，避免同屏两个标题紧挨着。
-    val body = remember(full, anchor, sectionOnly, title) {
-        val shown = if (sectionOnly && anchor != null) sliceSection(full, anchor) ?: full else full
-        if (sectionOnly) shown else dropPageTitle(shown, title)
-    }
-    val headings = remember(body, sectionOnly) { if (sectionOnly) emptyList() else docHeadings(body) }
+    val body = remember(full, title) { dropPageTitle(full, title) }
+    val headings = remember(body) { docHeadings(body) }
 
     fun jump(heading: String) {
         val y = offsets[heading] ?: return
         tocOpen = false
         scope.launch { scroll.animateScrollTo(y) }
-    }
-
-    // 整份文档模式：从搜索结果点进来时滚到那一段（段页模式本来只显示这一段，不用滚）
-    val anchorOffset = anchor?.takeIf { !sectionOnly }?.let { offsets[it] }
-    LaunchedEffect(id, anchor, sectionOnly, anchorOffset) {
-        scroll.scrollTo(anchorOffset ?: return@LaunchedEffect)
     }
 
     val page: @Composable () -> Unit = {
@@ -147,16 +135,6 @@ fun MdDocScreen(
                 title = title,
                 onMenu = onMenu,
                 actions = {
-                    if (sectionOnly && onOpenFull != null) {
-                        Text(
-                            text = "全文",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = FathomColors.Muted,
-                            modifier = Modifier
-                                .clickable { onOpenFull() }
-                                .padding(horizontal = FathomSpace.sm, vertical = FathomSpace.xs),
-                        )
-                    }
                     if (compact && headings.isNotEmpty()) {
                         FathomIconButton(
                             icon = painterResource(R.drawable.ic_list),
@@ -208,7 +186,16 @@ fun MdDocScreen(
                 refreshing = true
                 refreshToken++
             },
-            modifier = Modifier.fillMaxSize(),
+            // 手机档：往左划拉出右侧目录，往右划推回去（全 App 同一口径）。没有左栏：右划交给外层。
+            modifier = Modifier
+                .fillMaxSize()
+                .fathomSidebarSwipe(
+                    startOpen = false,
+                    endOpen = tocOpen && headings.isNotEmpty(),
+                    onOpenEnd = { tocOpen = true },
+                    onClose = { tocOpen = false },
+                    enabled = compact && headings.isNotEmpty(),
+                ),
         ) {
             // 平板：目录常驻右栏（组件默认在左，这页要右侧）。把整页放进正文栏里，页头与正文才同一条竖线
             if (!compact && headings.isNotEmpty()) {
@@ -307,34 +294,4 @@ private fun dropPageTitle(markdown: String, title: String): String {
     var end = at + 1
     while (end < lines.size && lines[end].isBlank()) end++
     return lines.subList(end, lines.size).joinToString("\n")
-}
-
-/**
- * 按标题名切出一段：从该标题行到下一个同级或更高级标题之前（含标题行本身）。
- * 段页只显示这一段；找不到标题（文件刚改过）返回 null，调用方退回全文。
- */
-private fun sliceSection(markdown: String, heading: String): String? {
-    val lines = markdown.lines()
-    var start = -1
-    var level = 0
-    for ((index, raw) in lines.withIndex()) {
-        val line = raw.trim()
-        val depth = line.takeWhile { it == '#' }.length
-        if (depth in 1..6 && line.drop(depth).trim() == heading) {
-            start = index
-            level = depth
-            break
-        }
-    }
-    if (start < 0) return null
-    var end = lines.size
-    for (index in start + 1 until lines.size) {
-        val line = lines[index].trim()
-        val depth = line.takeWhile { it == '#' }.length
-        if (depth in 1..level) {
-            end = index
-            break
-        }
-    }
-    return lines.subList(start, end).joinToString("\n").trimEnd()
 }

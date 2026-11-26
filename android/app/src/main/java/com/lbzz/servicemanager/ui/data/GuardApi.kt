@@ -273,117 +273,17 @@ object GuardApi {
 
 }
 
-/** /status 的解析结果：只取首页要用的字段，其余页面各自按需解析。 */
-data class GuardService(
-    val id: String,
-    val name: String,
-    val port: Int,
-    val running: Boolean,
-    val healthy: Boolean,
-    val category: String,
-    val lifecycle: String,
-    val giveUp: Boolean,
-    val giveUpReason: String?,
-    /** 守护给的现成详情（巡检节奏 + 最后一轮结果）；没有就退回 [process] · [lifecycle]。 */
-    val detail: String = "",
-    /** 行首短标：守护给了就用（如 ADB / 88FRP），没有按端口或“进程”补。 */
-    val tag: String = "",
-    /** 排班任务支撑的服务：启停落到任务开关上，服务行本身没有 start/stop。 */
-    val taskId: String = "",
-    val process: String = "",
-    /** 有没有可看的日志：false 时这行点不进日志页（守护按日志文件实测，缺字段按端口推）。 */
-    val hasLogs: Boolean = true,
-)
-
-/** Mac 指标：devices[].metrics，缺字段为 null（界面写“不可用”，不拿 0 冒充）。 */
-data class DeviceMetrics(
-    val cpu: Double? = null,
-    val temperature: Double? = null,
-    val memory: Double? = null,
-    val battery: Double? = null,
-    /** 启动盘已用占比（与 Finder 同口径）。 */
-    val disk: Double? = null,
-    /** 开机时长（秒）：界面按天/小时折算，不在这里格式化。 */
-    val uptimeSeconds: Double? = null,
-)
-
-data class GuardDevice(
-    val key: String,
-    val name: String,
-    val statusText: String,
-    val connection: String,
-    val busy: Boolean,
-    val debuggable: Boolean,
-    val self: Boolean,
-    val serial: String,
-    /** 守护还没回话时为 null：界面不拿 false 冒充“离线”。 */
-    val discovered: Boolean? = null,
-    val hint: String = "",
-    val metrics: DeviceMetrics? = null,
-)
-
-data class GuardSnapshot(
-    val version: String,
-    /** 三态：守护没报该字段时为 null，界面不拿默认 false 冒充“关”。 */
-    val autoRelaunch: Boolean?,
-    val services: List<GuardService>,
-    val devices: List<GuardDevice>,
-    /** 环境数（snapshot.units 里 kind=runtime 的条数），首页「服务 / 环境」卡用。 */
-    val runtimes: Int = 0,
-)
-
-/** 工具执行端点：清单里 `endpoint{method,path}` 原样声明，App 不猜。 */
-data class JsonEndpoint(
-    val method: String,
-    val path: String,
-)
-
-/** 下拉项：`options[]{label,value}`。 */
-data class GuardOption(
-    val label: String,
-    val value: String,
-)
-
 /**
- * 参数声明：`params[]{key,label,type,default,min,max,step,options[],required}`。
+ * /api/v1/tools 的一条清单项。
  *
- * 控件按 [type] 自动生成（select / slider / text / textarea），缺省按 text 处理——
- * 与旧外壳 `showToolForm` 的分支口径一致。
+ * 2026-11-26 审计：首页（服务卡/设备卡/工具坞）早已撤掉，原来那一整套解析
+ * （GuardSnapshot/GuardService/GuardDevice/DeviceMetrics/toService/toMetrics）
+ * 随之删除；方寸现在只用清单里的「定时任务在排班几条」这一枚数量。
  */
-data class FathomParam(
-    val key: String,
-    val label: String,
-    val type: String,
-    val required: Boolean,
-    val default: String,
-    val min: Double,
-    val max: Double,
-    val step: Double,
-    val options: List<GuardOption>,
-)
-
-/** /api/v1/tools 的一条清单项：核心坞与常用宫格都从这里取，App 不写死条目与顺序。 */
 data class GuardTool(
     val id: String,
     val name: String,
-    val description: String,
-    val client: String,
-    val core: Boolean,
-    val dockRow: Int,
-    val icon: String,
-    /** 分组页里的条目（如 stocks）：首页宫格不出现，只在分组页展示。 */
-    val group: String = "",
-    /** 模型入口固定成 Mac 指标下方的长条，不进宫格。 */
-    val homeStrip: Boolean = false,
-    /** 自己成卡的条目（行情卡这类），不占宫格位。 */
-    val homeCard: Boolean = false,
-    /** 走同形入口卡的条目（当前是浏览器），不占宫格位。 */
-    val homeEntry: Boolean = false,
-    /** 服务端工具的执行端点；App 页面入口/分组入口没有。 */
-    val endpoint: JsonEndpoint? = null,
-    /** 表单参数声明；无参数工具为空（旧外壳直接执行）。 */
-    val params: List<FathomParam> = emptyList(),
-    /** core 条目上守护现算的即时数量（文件=临时区条目数，定时任务=在排班数）；无此字段为 null。 */
+    /** core 条目上守护现算的即时数量（定时任务=在排班数）；无此字段为 null。 */
     val count: Int? = null,
 )
 
@@ -392,30 +292,10 @@ fun parseTools(root: JSONObject): List<GuardTool> {
     val out = ArrayList<GuardTool>(arr.length())
     for (i in 0 until arr.length()) {
         val t = arr.optJSONObject(i) ?: continue
-        // 扩展（h5 离线包）已整体并入浏览器 App：这类条目在方寸里不再有入口，
-        // 清单里即便还带着，也在解析这一层就丢掉，免得首页/宫格漏出一格点不开的壳。
-        if (t.optString("h5").isNotBlank()) continue
-        val ep = t.optJSONObject("endpoint")
         out.add(
             GuardTool(
                 id = t.optString("id"),
                 name = t.optString("name").ifBlank { t.optString("id") },
-                description = t.optString("description"),
-                client = t.optString("client"),
-                core = t.optBoolean("core"),
-                dockRow = t.optInt("dockRow", 1),
-                icon = t.optString("icon"),
-                group = t.optString("group"),
-                homeStrip = t.optBoolean("homeStrip"),
-                homeCard = t.optBoolean("homeCard"),
-                homeEntry = t.optBoolean("homeEntry"),
-                endpoint = ep?.let {
-                    JsonEndpoint(
-                        method = it.optString("method", "POST").uppercase(),
-                        path = it.optString("path"),
-                    )
-                },
-                params = t.optJSONArray("params").toParamList(),
                 count = if (t.has("count") && !t.isNull("count")) t.optInt("count") else null,
             ),
         )
@@ -423,129 +303,12 @@ fun parseTools(root: JSONObject): List<GuardTool> {
     return out
 }
 
-private fun JSONArray?.toParamList(): List<FathomParam> {
-    if (this == null) return emptyList()
-    val out = ArrayList<FathomParam>(length())
-    for (i in 0 until length()) {
-        val p = optJSONObject(i) ?: continue
-        // 旧外壳读 key；兼容声明里写 name 的条目
-        val key = p.optString("key").ifBlank { p.optString("name") }
-        if (key.isEmpty()) continue
-        val options = ArrayList<GuardOption>()
-        p.optJSONArray("options")?.let { arr ->
-            for (j in 0 until arr.length()) {
-                val o = arr.optJSONObject(j) ?: continue
-                options.add(GuardOption(o.optString("label"), o.optString("value")))
-            }
-        }
-        out.add(
-            FathomParam(
-                key = key,
-                label = p.optString("label").ifBlank { key },
-                type = p.optString("type").ifBlank { "text" },
-                required = p.optBoolean("required"),
-                default = p.optString("default"),
-                min = p.optDouble("min", 0.0),
-                max = p.optDouble("max", 1.0),
-                step = p.optDouble("step", 0.1),
-                options = options,
-            ),
-        )
-    }
-    return out
-}
-
-fun parseStatus(root: JSONObject): GuardSnapshot {
-    val servicesObj = root.optJSONObject("services") ?: JSONObject()
-    val order = root.optJSONArray("servicesOrder") ?: JSONArray()
-    val ordered = ArrayList<GuardService>()
-    // 顺序以 servicesOrder 为准（契约：App 不写死端口/顺序），清单外的按对象自身顺序补在后面
-    for (i in 0 until order.length()) {
-        val id = order.optString(i)
-        servicesObj.optJSONObject(id)?.let { ordered.add(it.toService()) }
-    }
-    val known = ordered.map { it.id }.toHashSet()
-    // 清单外的按对象自身顺序补在后面，但兼容别名槽位（aliasOf 指向真实服务，如
-    // practice-front → practice 同进程）不补：否则同一服务在首页占两行。
-    servicesObj.keys().forEach { key ->
-        if (key in known) return@forEach
-        val obj = servicesObj.optJSONObject(key) ?: return@forEach
-        if (obj.optString("aliasOf").isNotBlank()) return@forEach
-        ordered.add(obj.toService())
-    }
-
-    val devicesArr = root.optJSONArray("devices") ?: JSONArray()
-    val devices = ArrayList<GuardDevice>()
-    for (i in 0 until devicesArr.length()) {
-        val d = devicesArr.optJSONObject(i) ?: continue
-        devices.add(
-            GuardDevice(
-                key = d.optString("key"),
-                name = d.optString("name"),
-                statusText = d.optString("statusText"),
-                connection = d.optString("connection"),
-                busy = d.optBoolean("busy"),
-                debuggable = d.optBoolean("debuggable"),
-                self = d.optBoolean("self"),
-                serial = d.optString("deviceId").ifBlank { d.optString("serial") },
-                // 旧守护不报 discovered：按“未调试”落实，不许永远假呼吸
-                discovered = if (d.has("discovered")) d.optBoolean("discovered") else null,
-                hint = d.optString("hint"),
-                metrics = d.optJSONObject("metrics")?.toMetrics(),
-            ),
-        )
-    }
-
-    return GuardSnapshot(
-        version = root.optString("version"),
-        autoRelaunch = if (root.has("autoRelaunch") && !root.isNull("autoRelaunch")) {
-            root.optBoolean("autoRelaunch")
-        } else null,
-        services = ordered,
-        devices = devices,
-    )
-}
-
-private fun JSONObject.toMetrics(): DeviceMetrics {
-    fun number(key: String): Double? =
-        if (has(key) && !isNull(key)) optDouble(key) else null
-    return DeviceMetrics(
-        cpu = number("cpuPercent"),
-        temperature = number("temperatureC"),
-        memory = number("memoryPercent"),
-        battery = number("batteryPercent"),
-        disk = number("diskPercent"),
-        uptimeSeconds = number("uptimeSeconds"),
-    )
-}
-
-private fun JSONObject.toService(): GuardService {
-    val heal = optJSONObject("selfHeal")
-    return GuardService(
-        id = optString("id"),
-        name = optString("name"),
-        port = optInt("port"),
-        running = optBoolean("running"),
-        healthy = optBoolean("healthy"),
-        category = optString("category"),
-        lifecycle = optString("lifecycle"),
-        giveUp = heal?.optBoolean("giveUp") ?: false,
-        giveUpReason = heal?.optString("reason")?.takeIf { it.isNotBlank() && it != "null" },
-        detail = optString("detail"),
-        tag = optString("tag"),
-        taskId = optString("taskId"),
-        process = optString("process"),
-        // 旧守护没有这个字段：退回「有端口就有日志」，与旧版行为一致
-        hasLogs = optBoolean("hasLogs", optInt("port") > 0),
-    )
-}
-
 /** /api/v1/models 的一个模型（只有 enabled 的算“库里可用”）。 */
 data class GuardModel(
     val id: String,
     val name: String,
     val enabled: Boolean,
-    /** 思考强度档位（OpenCode model variant，如 low/medium/high）；没有就是空。 */
+    /** 思考强度档位（OpenCode model variant，如 low/high/max）；没有就是空。 */
     val variants: List<String> = emptyList(),
 )
 
@@ -674,49 +437,4 @@ internal fun modelPriceText(item: JSONObject): String {
     return if (input >= 0 && output >= 0) "${money(input)}-${money(output)}"
     else if (input >= 0) "${money(input)}-"
     else "-${money(output)}"
-}
-
-/**
- * 资产面快照（GET /api/v1/snapshot）→ 首页同一种 [GuardSnapshot]。
- *
- * 守护 2026-11-19 起把服务/任务/运行时收成同一张单元表：这里只挑 servicesOrder 里的
- * 服务槽位（纯排班任务不进首页服务卡），单元 detail 本身就是 /status 的整行状态，
- * 所以解析仍走 [parseStatus]，不另立一套字段口径。
- */
-fun parseSnapshot(root: JSONObject): GuardSnapshot {
-    val units = root.optJSONArray("units") ?: JSONArray()
-    val byId = HashMap<String, JSONObject>()
-    for (i in 0 until units.length()) {
-        val u = units.optJSONObject(i) ?: continue
-        val id = u.optString("id")
-        if (id.isNotBlank()) byId[id] = u
-    }
-    val services = JSONObject()
-    val order = JSONArray()
-    val rawOrder = root.optJSONArray("servicesOrder") ?: JSONArray()
-    for (i in 0 until rawOrder.length()) {
-        val id = rawOrder.optString(i)
-        val unit = byId[id] ?: continue
-        val row = unit.optJSONObject("detail")?.let { JSONObject(it.toString()) } ?: JSONObject()
-        row.put("id", id)
-        row.put("name", unit.optString("name"))
-        if (row.optInt("port") == 0) row.put("port", unit.optInt("port"))
-        row.put("running", unit.optString("status") != "stopped" &&
-            unit.optString("status") != "disabled")
-        row.put("healthy", unit.optBoolean("healthy"))
-        unit.optString("taskId").takeIf { it.isNotBlank() }?.let { row.put("taskId", it) }
-        services.put(id, row)
-        order.put(id)
-    }
-    val base = JSONObject()
-    base.put("version", root.optString("version"))
-    if (root.has("autoRelaunch")) base.put("autoRelaunch", root.optBoolean("autoRelaunch"))
-    base.put("services", services)
-    base.put("servicesOrder", order)
-    root.optJSONArray("devices")?.let { base.put("devices", it) }
-    var runtimes = 0
-    for (i in 0 until units.length()) {
-        if (units.optJSONObject(i)?.optString("kind") == "runtime") runtimes++
-    }
-    return parseStatus(base).copy(runtimes = runtimes)
 }

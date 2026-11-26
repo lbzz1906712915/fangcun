@@ -21,8 +21,8 @@
 - 首页卡片长按排序：抖动、跟手、开洞让位、跨栏、落盘、平板三栏
 
 ## 其它页面
-- 文件页：列目录/快捷入口、文本与网页预览、图片预览、SVG、zip 内预览、重命名、删除（废纸篓）、下载到手机、多选分享/引用、上传
-- 模型页：分组卡、开关、增删改、价格
+- 文件页：列目录/快捷入口、文本与网页预览、图片预览、SVG、表格（CSV/XLSX）、zip 内预览、重命名、删除（废纸篓）、下载到手机、多选分享、上传（手机→电脑）、接收系统分享、别的 App「打开方式」打开文件、浏览器链接「下载到电脑」
+- 模型选择：不再有独立「模型页」（2026-11-26 审计删，原路由已无入口）。点聊天页顶栏的模型名，就地弹出分组面板（§ 聊天），分组行右端那枚用量数字进余额页
 - 实践页（Practice）
 - 定时任务：清单、详情、启停、改时间、立即跑
 - 环境：首页「服务 / 环境」卡右半进入，运行时版本查看与检查（只读，资产面 `GET /api/v1/units?kind=runtime`、`POST …/actions/check`）；更新/回滚/通道由 AI 在后台操作，App 不再提供
@@ -33,7 +33,7 @@
 - 扩展 H5 容器：离线包、全屏开关、相机桥、倾斜桥
 - 番茄钟：开始/暂停/重置/跳过、前台服务、通知
 - 脚本音频：录制/编辑/合成/试听
-- 系统集成：分享到「AI·传到电脑」（SEND/SEND_MULTIPLE）、OPEN_FILE、APK 下载安装、相机推流（MJPEG）、本地缓存清扫
+- 系统集成：分享到「方寸·引用到聊天」（SEND/SEND_MULTIPLE，文件直接进聊天页待发送附件条，支持多选）、OPEN_FILE、APK 下载安装、相机推流（MJPEG）、本地缓存清扫
 - 通用：页面栈与返回、下拉刷新、统一加载/空态、动态词典、错误如实文案、平板三栏（每页默认适配平板，见开发文档「设计规范·排布」）、装机包不许走调试解释器（isDebuggable=false，见开发文档「工程细则·设备与装机」）
 
 ## 已完成的界面层变化
@@ -1003,3 +1003,135 @@
   颜色与链接样式在 `MdText` 渲染期按 `FathomThemeState.mode` 现取并叠上（`remember` 键带档位，
   同档同正文仍是同一实例，不丢缓存收益）。设计闸门加第 7 条：组件库里顶层 `val` 不许缓存
   `FathomColors`（要 `get() =` 或使用处现取）。版本 1.3.13 / 43、0.7.12 / 53。
+
+- 2026-11-26 AI资产移除 OCR（用户定：整块不要了）：侧栏去掉「OCR」，`DevSection.Ocr` /
+  `PICK_OCR` / `OcrScreen` 转接一并删除；`ocr/` 整套扫描流程（拍照、纸边检测、裁切增强、
+  识别、存 PDF）与 `docaligner_lcnet100.onnx` 模型删除；相机四条 `androidx.camera` 依赖、
+  `onnxruntime-android`、CAMERA 权限与相机 feature 同步撤掉。版本 0.7.13 / 54。
+
+- 2026-11-26 阅读页支持表格文件预览（用户定：CSV/TSV + XLSX，不含老式 .xls）：
+  守护新增 `guard/tables.py` 用标准库解析（csv 模块按后缀定分隔符、首行实测纠正制表符
+  存成 .csv 的常见情形，UTF-8/GB18030 兜底；xlsx 用 zipfile＋ElementTree 读
+  workbook/rels/sharedStrings 与指定工作表，数字去掉 `1.0` 尾巴），`/api/v1/files/content`
+  多一个 `sheet` 查询参数，表格文件回 `kind=table` 附 header/rows/sheets/totalRows/
+  totalCols/droppedRows/droppedCols；行列上限 300×40，超出如实置 truncated——
+  被行数/列数裁掉时总行数照样数准（底部写「共 N 行，仅显示前 300 行」），
+  只有超过 1.5 MB 的文本表按字节截断时 totalRows 才置 null（退到最后一个换行，
+  不把半行当数据，也不报假总数）；xlsx 解压后超过 12 MB 的工作表直接说太大不预览，
+  不硬扛进内存。端上新增公共组件 `SheetTable`
+  （表头冻结、整块横滑、正文 LazyColumn，格线与列宽估算沿用 Markdown 表格同一套观感），
+  `ReaderScreen` 增加 `DocState.Table`：多工作表上面给一行 chips 切换，底部一行写
+  规模与截断说明；表格态只读、不给编辑按钮（xlsx 本就不是文本，CSV 进表格也不再走编辑器）。
+  版本 1.3.14 / 44、0.7.14 / 55。
+
+- 2026-11-26 AI资产文件页补齐系统入口（用户定：方寸文件页丢掉的整合一次补回）：
+  ① **手机 → 电脑上传**：页头多一枚「上传」小钮，`ActivityResultContracts.OpenMultipleDocuments`
+  多选后逐个落 `cacheDir/upload/`，复用 `DocsApi.upload` 流式传给守护 `POST /api/v1/files/upload`
+  （落 `~/AI/.tmp/`，重名由守护加时分秒后缀），传完刷当前目录并一句汇总「已传 N 个到 .tmp/」，
+  缓存副本传完即删；② **接分享**：manifest 加 `SEND`/`SEND_MULTIPLE` 过滤器（`*/*`，
+  标签「AI资产·传到电脑」），`MainActivity.handleShare` 收文件后走同一套上传，Toast 报结果；
+  纯文本分享不接，如实说明；③ **打开方式**：`VIEW` http/https（故意不声明 `BROWSABLE`，
+  不被系统当浏览器候选）只登记成一条待办，页面挂「下载到电脑」条，点击走
+  `POST /api/v1/browser/download` 让守护代抓落 `.tmp/`，回执带清理天数；`VIEW`
+  content/file 走另一条：手机上的文件先传到电脑，再落该目录进阅读页（AI资产只认电脑上那份，
+  AI资产不当「本地文件查看器」）；自定义 action `com.lbzz.componentlibrary.action.OPEN_FILE`
+  带 `path` 时也走同一条落目录＋进阅读器（`AppIntents` 登记，外壳取一次并清掉，
+  同一路径不重复打开，转屏不重放）；④ `launchMode` 改 `singleTop` + `onNewIntent` 转发，
+  外面再分享不重建界面；站外传完文件 `AppIntents.noteUpload()` 记一次，文件页正在看
+  `~/AI/.tmp/` 时自动重读。版本 0.7.14 / 55（同上批，未再提号）。
+
+  平板实测修掉两处（2026-11-26）：① `load()` 把协程取消（`CancellationException`）当失败，
+  会写出「读取失败：The coroutine scope left the composition」并把加载态抹掉——取消就原样抛出，
+  收尾只在 `isActive` 时做；②「打开方式」的 effect 把自己会改的 `loading/rows/path` 挂在 key 上，
+  一调 `load()` 就把自己取消，文件传上去了但页面停在目录没进阅读器——改成只挂 `openPath`；
+  ③ 链接进来时先关掉页内阅读器，否则「下载到电脑」条被阅读页整页盖住看不见。
+
+- 2026-11-26 方寸分享面板改语义（用户定：方寸不再在分享文件时显示「上传到电脑」，
+  那件事归 AI资产 App；方寸这一项改成「引用」——点一下文件直接挂进聊天页的待发送附件条，
+  写完话一起发，等于把文件当引用带进对话；**要求支持多选**）：
+  manifest 两条 `SEND`/`SEND_MULTIPLE` 的 label 从「方寸·传到电脑」改为「方寸·引用到聊天」
+  （多选分享走 `SEND_MULTIPLE`，缺这条相册/文件器多选时本 App 压根不进面板）；
+  `GuardComposeActivity.handleShare` 不再自己落缓存＋逐条 `GuardApi.upload`，改为把 Uri
+  逐个交给 `ChatAttachments.enqueue`——与聊天页加号同一条上传链（占位「上传中」→ 备料 →
+  128 MB 上限 → 流式上传 → 补 `macPath`），多选顺序排队，最多 8 个；同时把原本只存在于
+  `ChatScreen.enqueueAttachment` 里的上传逻辑整段下沉到单例 `ChatAttachments.enqueue`，
+  加号与分享两处入口只调一个函数，不再各维护一份。分享常发生在方寸停在阅读页/设置页时，
+  因此新增 `ShareQuote` 登记处（与 `GuardLaunch`/`LinkDownload` 同口径：Activity 只登记、
+  外壳自己取），外壳 `LaunchedEffect` 收到就 `nav.clearAll()` 退回聊天页，
+  否则附件条挂在子页面底下谁都看不见。失败照旧留证据：上传失败的条目**留在附件条上**
+  （红字写原因、带 × 可摘），不再只靠一闪而过的 Toast；纯文本分享仍不接。
+  版本 1.3.15 / 45。
+
+  手机实测（走 `-d` 与 `EXTRA_STREAM` 同 URI，取得真实读授权）：单文件 → `.tmp/` 落
+  `quote-1-191428276.txt`、附件条出现「文 quote-1.txt ×」；多选两张图引用后附件条同时
+  挂上两条并成功发送。另记一条测试手法坑：`adb am start --eu EXTRA_STREAM <uri>` 拿不到
+  URI 读授权（报 `has no access ... forWrite = false`），不能用来验分享链路；
+  `--eu` 重复传同名 key 也只留最后一条，测多选要走真实分享面板。
+
+- 2026-11-26 文件管理长按面板改成一排小钮 + 玻璃（0.7.20 / 61，用户定）：
+  `FilesScreen.EditBar` 由原来一排挤六个图标（32dp）改成「左边只报 `N 项`，右边六个按钮紧跟」
+  的一条紧凑行，按钮缩到 30dp 边长 / 16dp 图标、间距 `FathomSpace.xs`；面板底色由 `Panel 0.95`
+  实底换成 `FathomGlassSurface`（pill 形、`panel = true`、降级底 Panel），里面的小钮 `IconChip`
+  新增 `background = null` 一档跟着切玻璃，不再铺 `CardInner` 实心方块。操作栏高度改为实测，
+  提示条按真实高度让位（原来写死 52dp），大字号下也不会压住提示。
+
+- 2026-11-26 AI资产下线全局搜索（用户定「去掉搜索模块以及页面」）：删 `docs/DocSearchScreen.kt`
+  与 `docs/DocSnippetScreen.kt`（命中段页），侧边栏「搜索」项与 `PICK_SEARCH` / `PICK_SNIPPET`
+  两个入口一并去掉；只由搜索驱动的状态整条摘净——命中锚点 `anchor`、段页模式 `sectionOnly`、
+  `DevSection.Search/Snippet/Component`、搜索命中组件跳转用的 `componentName`、接口定位用的
+  `apiModule/apiMethod/apiPath` 与 `docs/DocsParts.kt` 的 `ApiTarget`，`ApiDocsScreen` 只留总览、
+  `MdDocScreen` 去掉「全文」按钮与 `sliceSection`。`DocsChrome.DocsSearchField` 搜索框随页删除。
+  文档里「找东西回首页搜」的口径同步改成走侧边栏与各模块清单。版本：AI资产 0.7.17 / 58。
+  守护侧 `/api/v1/search/all` 不动（AI 侧检索仍在用），只是 App 不再有这一页。
+
+- 2026-11-26 侧栏滑动开合统一成组件库能力（用户定：**右划展开左侧侧边栏、左划展开右侧侧边栏**，
+  同步到组件库与所有 App）：新增 `Modifier.fathomSidebarSwipe(startOpen, endOpen, onOpenStart,
+  onOpenEnd, onClose, enabled)`，把「往哪边划拉出哪边、朝开着那侧反方向划就收」写成一处规则，
+  页面只报哪侧此刻开着。没有的那一侧回调传空，这一下不消费、交给外层容器（文档页右侧目录
+  挂在内层、外层还有主侧栏，右划才能落到外层拉出左栏）。原 `fathomHorizontalSwipe` 保留为
+  底层方向回调（只留自定义左右动作），方向没人接时同样不消费，留给外层。
+  接线：**方寸**手机档会话抽屉（`GuardApp`，右划开、左划收）；**AI资产**主侧栏（`DevDocsApp`）
+  以及三个手机档右侧栏——接口模块树（`DocsScreen`）、文档目录（`MdDocScreen`）、记忆分类
+  （`MemoryScreen`）都改成左划展开、右划收起；**浏览器**标签栏（`BrowserScreen`）右划开、左划收。
+  平板常驻栏、子页面、设置/扫码/全屏这些场景一律不挂手势，与「子页面不给把手」同一条规矩。
+  **实践页**（Web）同步：`nav.js` 补同一口径的侧栏手势（右划展开、左划收起；<600px 走底部
+  标签不接），判据与组件库同档（起判 20px、64px 或 600px/s），全部 passive 观察、不拦滚动；
+  宽表/公式这类自己可横滚的块不抢，开合那一下会吃掉紧随的 click，免得滑完又跳页。
+  设计规范前言同步改写该条。版本：方寸 1.3.18 / 48、AI资产 0.7.16 / 57、浏览器 1.0.2 / 3。
+
+- 2026-11-26 方寸手机侧栏滑动方向改回与手势一致（用户报：滑动方向搞反了，应向右滑开展示左边侧栏、
+  向左滑隐藏侧栏）：`GuardApp` 里挂的一次性横向滑动把开合绑反了——`onSwipeLeft` 打开、
+  `onSwipeRight` 关闭，于是「往左划」反而把左侧栏拉出来，和 `FathomDrawer` 自己跟手拖的
+  方向（面板跟着手指走：往右拉出、往左推回）正好相反。改为 `onSwipeRight = 打开`、
+  `onSwipeLeft = 关闭`，两条手势路径口径一致；组件库 `fathomHorizontalSwipe` 本体没动
+  （它只按位移正负回调，方向由调用方给）。版本 1.3.16 / 46。
+
+- 2026-11-26 方寸整体审计第一轮（用户定：① 按功能点清死代码；② 按功能点重划代码结构；
+  ③ 优化流畅度）。删：`FrameEncoder`、`PomodoroService`（零引用，后者连同 manifest 里的
+  service 声明、`VIBRATE`/`FOREGROUND_SERVICE_SPECIAL_USE` 权限一起走）、
+  `feature/quota/ModelsScreen.kt`（`quota`/`models` 两条路由无人 push，页面不可达，
+  路由与抽屉入口一并删）；`GuardApi.kt` 里首页整条数据链（`parseSnapshot`/`parseStatus`/
+  `GuardSnapshot`/`GuardService`/`GuardDevice`/`DeviceMetrics` 等，-289 行，首页早已改读
+  `/api/v1/tools` 与 `/status`，这条链没有入口）；`SubPageStrip` 与 `Route.extra`/`external`
+  （浏览页搬走后遗留）；manifest 里两条相机 `uses-feature` 与 `CAMERA` 权限（相机改走
+  系统相机 App，本 App 不再自己开）。
+
+  结构：`ChatScreen.kt` 从 2810 行按功能点拆成同包 5 个文件——`ChatStream.kt`（行模型
+  `Line`、会话状态 `ChatSession`、SSE 事件归并、正文合批）、`ChatMessage.kt`（气泡、
+  工作过程面板、终态标记、已发附件 chip）、`ChatCards.kt`（权限确认卡、提问卡）、
+  `ChatComposer.kt`（下载条、工具托盘、发送/停止钮）、`ChatPickers.kt`（模型与思考档位
+  浮层的定位装配，只管贴哪、选完报给页面落盘），`ChatScreen.kt` 自己是页面骨架与用户动作
+  （1569 行）。原 `ModelsScreen` 里的模型选择状态单独落在 `ChatModelState.kt`，
+  额度侧只借清单取显示名的部分落在 `quota/QuotaModelNames.kt`。
+
+  流畅度（改的都是实测确认的浪费，**不是**猜的）：
+  ① 流式正文合批从 `while(true) + delay(90)` 死循环改成合并信道驱动——没有增量时协程整段
+  睡眠，来一条 delta 才起一次 90ms 定时，滚动让位仍保留（拖动/惯性期间不落正文）；
+  ② 会话清单失败重试同理，原来成功之后也每 8 秒空跳一辈子，改成跟着 `sessionsError` 起停；
+  ③ 模型库原来挂在 `nav.stack.size` 上，进出任何子页面都重拉、重解析整包模型 JSON
+  （启动期最大的一包），改成起壳取一次、打开模型/档位浮层时再取一次新鲜的；
+  ④ 删掉拆分后遗留的多余 import。
+  同期核实两条**不成立**的怀疑并如实撤回：消息行 key 里的 `System.nanoTime()` 只用于
+  用户发言/错误/终态这类一次性事件（行增删时才生成，不随每帧重算），`SidebarDock` 也早已
+  由 `LaunchedEffect` 驱动、没有轮询空转。版本 1.3.16 / 46（未再提号）。
+

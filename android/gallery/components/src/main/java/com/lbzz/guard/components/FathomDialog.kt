@@ -136,16 +136,18 @@ fun FathomDialog(
                         .fillMaxWidth()
                         .padding(FathomSpace.xxl),
                 ) {
-                    Text(
-                        text = title,
-                        style = if (titleMono) {
-                            MaterialTheme.typography.bodyMedium
-                                .copy(fontFamily = FathomFonts.Mono)
-                        } else {
-                            MaterialTheme.typography.titleLarge
-                        },
-                        color = FathomColors.White,
-                    )
+                    if (title.isNotBlank()) {
+                        Text(
+                            text = title,
+                            style = if (titleMono) {
+                                MaterialTheme.typography.bodyMedium
+                                    .copy(fontFamily = FathomFonts.Mono)
+                            } else {
+                                MaterialTheme.typography.titleLarge
+                            },
+                            color = FathomColors.White,
+                        )
+                    }
                     if (message != null) {
                         Spacer(Modifier.height(FathomSpace.sm))
                         Text(
