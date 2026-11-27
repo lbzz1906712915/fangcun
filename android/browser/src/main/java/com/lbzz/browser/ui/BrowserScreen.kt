@@ -151,7 +151,7 @@ import com.lbzz.guard.components.FathomPopupSide
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomPullRefresh
 import com.lbzz.guard.components.FathomSpace
-import com.lbzz.guard.components.fathomSidebarSwipe
+import com.lbzz.guard.components.fathomHorizontalSwipe
 import com.lbzz.guard.components.Haptics
 import com.lbzz.guard.components.LoadingHint
 import com.lbzz.guard.components.R as GuardR
@@ -843,15 +843,13 @@ fun BrowserScreen(
     Box(
         modifier
             .fillMaxSize()
-            // 侧栏滑动手势（全 App 同一口径）：往右划拉出左侧标签栏，往左划推回去。
-            // 收起也可以直接拖面板本身（FathomDrawer 跟手），两条路方向一致。
-            // 设置页、扫码页、全屏这三种子页面不认手势，与它们不挂把手同一条规矩。
-            .fathomSidebarSwipe(
-                startOpen = drawerOpen,
-                endOpen = false,
-                onOpenStart = { drawerOpen = true },
-                onClose = { drawerOpen = false },
-                enabled = !settingsOpen && !scanOpen && !immersive,
+            // 网页左右滑动＝前进/后退（2026-11-27 用户定）：往右划退一页，往左划前进一页，
+            // 与系统/Chrome 的手势口径一致。侧边栏不再挂滑动手势——开合只走外沿把手与跟手拖动。
+            // 首页、设置页、扫码页、全屏不认这个手势；侧栏开着时也不认，避免在面板上划动就跳页。
+            .fathomHorizontalSwipe(
+                onSwipeRight = { session.goBack() },
+                onSwipeLeft = { session.goForward() },
+                enabled = showingWeb && !drawerOpen && !settingsOpen && !scanOpen && !immersive,
             ),
     ) {
         Row(Modifier.fillMaxSize()) {
@@ -3261,6 +3259,10 @@ private class BrowserSession(
     fun canGoBack(): Boolean =
         tabs.firstOrNull { it.id == activeId }?.web?.canGoBack() == true
 
+    /** 当前页还有下一级吗（后退之后能再前进）：手势往左划靠它判断。 */
+    fun canGoForward(): Boolean =
+        tabs.firstOrNull { it.id == activeId }?.web?.canGoForward() == true
+
     /**
      * 网页内的上一级：退一步历史。
      *
@@ -3271,6 +3273,14 @@ private class BrowserSession(
         if (!tab.web.canGoBack()) return
         navTicket++
         tab.web.goBack()
+    }
+
+    /** 网页内的下一级：前进一格历史（后退之后才有）。 */
+    fun goForward() {
+        val tab = tabs.firstOrNull { it.id == activeId } ?: return
+        if (!tab.web.canGoForward()) return
+        navTicket++
+        tab.web.goForward()
     }
 
     /**

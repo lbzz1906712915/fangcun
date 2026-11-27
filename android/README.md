@@ -60,7 +60,8 @@ JAVA_HOME=/path/to/jdk ANDROID_HOME=/path/to/sdk ADB=/path/to/adb ./build-instal
 
 - 调用频率档位（冰点/过冷/微冷/微热/过热/沸点）跟标题走，放标题行右侧，正文里不再重复报一次。
 - 调用地址只放路径与行尾一个小号「复制」，不要在地址下面再摆大色块按钮——那个位置归入参。
-- 入参/出参/示例的字段契约全部来自两份 `openapi.yaml`（`openapi.yaml` 与 `toolplane/openapi.yaml`）：守护 `guard/api_doc_md.py` 把每条接口渲染成静态 Markdown（`~/AI/assets/Document/api-docs/<模块>.md`），「开发文档」APP（`Project/fangcun/android/gallery`，包名 `com.lbzz.componentlibrary`）用通用文档组件 `DocArticle` 渲染，端上不解析、不另抄字段表；改字段说明只改规格或那份 md，**不用重装 App**。规格没登记的如实写"未登记，以实际返回为准"，不许编字段。
+- 入参/出参/示例的字段契约全部来自两份 `openapi.yaml`（`openapi.yaml` 与 `toolplane/openapi.yaml`）：守护 `guard/api_doc_md.py` 把每条接口渲染成静态 Markdown（`~/AI/assets/api-docs/<模块>.md`），「开发文档」APP（`Project/fangcun/android/gallery`，包名 `com.lbzz.componentlibrary`）用通用文档组件 `DocArticle` 渲染，端上不解析、不另抄字段表；改字段说明只改规格或那份 md，**不用重装 App**。规格没登记的如实写"未登记，以实际返回为准"，不许编字段。
+- 每条接口的「说明」段是规格原文照搬，所以 md 全是生成物：要改语义改 `openapi.yaml`，别手改 md（手改下次 sync 就没了）。
 - 静态文件只放前五段；第六段「调用情况」（累计次数、近 7 天、最近一次、调用记录）会随调用变化，由 App 取 `GET /api/v1/api-docs` 在文末拼数据块，写进文件等于每次调用都要改磁盘。
 - 取正文的接口是 `GET /api/v1/api-docs/md`：不带参数回模块清单，`module=` 回整篇，`method=`+`path=` 回单条。
 

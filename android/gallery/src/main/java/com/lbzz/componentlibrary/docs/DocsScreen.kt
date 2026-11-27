@@ -86,6 +86,8 @@ internal fun ApiDocsScreen(
     base: String,
     onMenu: () -> Unit,
     modifier: Modifier = Modifier,
+    /** 进页直接选中什么（资产图点节点跳过来时用）：`METHOD /path` 选那条接口，给模块名就选那个模块；空＝总览。 */
+    initialPick: String = "",
 ) {
     val compact = LocalConfiguration.current.screenWidthDp.dp < FathomBreakpoint.tablet
 
@@ -103,6 +105,9 @@ internal fun ApiDocsScreen(
     val routeDocs = remember { mutableStateMapOf<String, String>() }
     val routeDocErrors = remember { mutableStateMapOf<String, String>() }
 
+    // 清单到手后才解析得出来：只认第一份清单，之后用户自己点就不该被它拽回去
+    var initialDone by remember { mutableStateOf(false) }
+
     suspend fun loadApi() {
         runCatching { parseApiDocs(DocsApi.json("/api/v1/api-docs")) }
             .onSuccess { modules = it; error = null }
@@ -119,6 +124,22 @@ internal fun ApiDocsScreen(
     // 选接口时回到正文顶部，别停在上一条的滚动位置
     LaunchedEffect(pick) {
         articleScroll.scrollTo(0)
+    }
+
+    // 资产图点节点跳过来：清单到手后按 `METHOD /path` 定位到那条接口，选完就不再插手
+    LaunchedEffect(modules, initialPick) {
+        if (initialDone || initialPick.isBlank()) return@LaunchedEffect
+        val list = modules ?: return@LaunchedEffect
+        initialDone = true
+        val hit = list.firstOrNull { m ->
+            m.routes.any { "${it.method} ${it.path}" == initialPick }
+        }
+        val module = hit ?: list.firstOrNull { it.name == initialPick }
+        if (module != null) {
+            openModules = openModules + module.name
+            val route = module.routes.firstOrNull { "${it.method} ${it.path}" == initialPick }
+            pick = if (route != null) ApiPick.Route(module.name, route) else ApiPick.Module(module.name)
+        }
     }
 
     val detailRoute = (pick as? ApiPick.Route)?.route

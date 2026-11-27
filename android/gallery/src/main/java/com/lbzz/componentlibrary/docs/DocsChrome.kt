@@ -103,10 +103,14 @@ internal object DocsLayout {
  *
  * 系统栏由这一层让开：外壳整棵不再让位（否则侧栏、页面层都缩在状态栏下面），
  * 页面正文自己让开状态栏与手势条，侧栏这类浮层照旧通到屏幕边（2026-11-22 用户定）。
+ *
+ * [edge] 是正文左右边距，默认 `pageEdge`；文件阅读页这类「正文卡片直接铺满两边」的页传 0，
+ * 页头自己补回 `pageEdge`，免得返回键贴到屏幕边（2026-11-27 用户定：文档查看左右太空）。
  */
 @Composable
 internal fun DocsPageColumn(
     modifier: Modifier = Modifier,
+    edge: Dp = FathomSpace.pageEdge,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Box(
@@ -118,9 +122,9 @@ internal fun DocsPageColumn(
     ) {
         Column(
             Modifier
-                .widthIn(max = DocsTextMax + FathomSpace.pageEdge * 2)
+                .widthIn(max = DocsTextMax + edge * 2)
                 .fillMaxSize()
-                .padding(start = FathomSpace.pageEdge, end = FathomSpace.pageEdge),
+                .padding(start = edge, end = edge),
             content = content,
         )
     }

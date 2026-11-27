@@ -38,8 +38,12 @@ fun ComponentLibraryApp(
     onMenu: () -> Unit,
     modifier: Modifier = Modifier,
     onDetail: (Boolean) -> Unit = {},
+    /** 进页直接打开哪个组件（资产图点组件节点跳过来时用）：按登记表里的英文名查，查不到就留在清单页。 */
+    initialPick: String = "",
 ) {
-    var pickedName by rememberSaveable { mutableStateOf<String?>(null) }
+    var pickedName by rememberSaveable {
+        mutableStateOf(initialPick.takeIf { name -> FathomCatalog.entries.any { it.name == name } })
+    }
     val picked = pickedName?.let { name -> FathomCatalog.entries.firstOrNull { it.name == name } }
 
     // 用 SideEffect 而不是 LaunchedEffect：进详情的那一帧就把状态报上去，

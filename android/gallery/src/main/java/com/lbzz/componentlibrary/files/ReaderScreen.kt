@@ -162,8 +162,10 @@ fun ReaderScreen(
         onDispose { pdfCache?.let { runCatching { it.delete() } } }
     }
 
-    DocsPageColumn(modifier.fillMaxSize()) {
-        DevHeaderRow {
+    // 正文卡片铺满左右两边（2026-11-27 用户定：文档查看左右太宽），
+    // 页头自己补回 pageEdge，返回键不贴屏幕边
+    DocsPageColumn(modifier.fillMaxSize(), edge = 0.dp) {
+        DevHeaderRow(Modifier.padding(horizontal = FathomSpace.pageEdge)) {
             FathomIconButton(
                 icon = painterResource(R.drawable.ic_back),
                 contentDescription = "返回",
