@@ -143,6 +143,7 @@ import com.lbzz.guard.components.FathomDrawerHandleWidth
 import com.lbzz.guard.components.FathomDrawerSide
 import com.lbzz.guard.components.FathomDrawerToggle
 import com.lbzz.guard.components.FathomDrawerWidth
+import com.lbzz.guard.components.FathomNoticeHost
 import com.lbzz.guard.components.fathomOverflowFade
 import com.lbzz.guard.components.FathomPageLayer
 import com.lbzz.guard.components.FathomPopupAction
@@ -252,7 +253,8 @@ fun BrowserScreen(
     // 点下去先亮的那条线：还没确认是跳转，猜错就撤（与 loading 分开，撤的时候不等最短可见时间）
     var tapLoading by remember { mutableStateOf(false) }
 
-    // 一次性提示（旧版是 Toast）
+    // 一次性提示：走全 App 统一的屏幕下侧提示条（FathomNoticeHost），
+    // 地址栏下方不再留占版面的提示块（2026-11-28 用户定）。
     var notice by remember { mutableStateOf<String?>(null) }
 
     // 弹层：书签编辑/删除、表单密码确认
@@ -714,10 +716,10 @@ fun BrowserScreen(
         historyItems = BrowserHistory.load(context)
     }
 
-    // 下载服务下完/失败都发一条：提示条如实说，台账随即重读
+    // 下载服务下完/失败不发界面提示（2026-11-28 用户定：下载的进度与结果只在通知栏说），
+    // 这里只顺手重读台账
     LaunchedEffect(Unit) {
-        PhoneDownloads.events.collect { text ->
-            notice = text
+        PhoneDownloads.events.collect {
             phoneDownloads = PhoneDownloads.load(context)
         }
     }
@@ -756,13 +758,6 @@ fun BrowserScreen(
     // 直接让这个 WebView 载新地址，不重建页面。
     LaunchedEffect(startUrl) {
         startUrl?.takeIf { it.isNotBlank() }?.let { openExact(it) }
-    }
-
-    LaunchedEffect(notice) {
-        if (notice != null) {
-            delay(2600)
-            notice = null
-        }
     }
 
     // 进度条最短可见时间：刷新多半直接命中缓存，一帧就结束，3dp 的线等于没出现过
@@ -901,7 +896,6 @@ fun BrowserScreen(
                                     // 扫一扫只挂在书签首页那一排（网页页这一格留给地址栏，不再放新建标签）
                                     onScan = null,
                                     compactActions = !wide,
-                                    notice = notice,
                                     suggestions = suggestions,
                                     onPickSuggestion = { go(it) },
                                     focusRequester = addressRequester,
@@ -992,7 +986,6 @@ fun BrowserScreen(
                                     scanOpen = true
                                 },
                                 compactActions = !wide,
-                                notice = notice,
                                 suggestions = suggestions,
                                 onPickSuggestion = { go(it) },
                                 focusRequester = addressRequester,
@@ -1118,6 +1111,14 @@ fun BrowserScreen(
                 handleContent = { DrawerTabCount(tabsInfo.size) },
             )
         }
+
+        // 一句话提示走屏幕下侧的统一出口（2026-11-28 用户定）：
+        // 这里只弹临时结果，不占地址条高度；下载的进度与结果只在通知栏说。
+        FathomNoticeHost(
+            text = notice,
+            onDismiss = { notice = null },
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
     }
 
     val editingBookmark = editing
@@ -1386,7 +1387,6 @@ private fun AddressStrip(
      * 平板一排够宽，照旧平铺（2026-11-18 用户定）。
      */
     compactActions: Boolean,
-    notice: String?,
     /** 输入框展开时的候选：最近输入的记录（空输入时全给，敲了字就按输入过滤）；空列表不展开。 */
     suggestions: List<String>,
     onPickSuggestion: (String) -> Unit,
@@ -1585,18 +1585,8 @@ private fun AddressStrip(
                 }
             }
         }
-        if (notice != null) {
-            Text(
-                text = notice,
-                style = MaterialTheme.typography.labelMedium,
-                color = FathomColors.Accent,
-                modifier = Modifier.padding(
-                    start = FathomSpace.xxl,
-                    end = FathomSpace.xxl,
-                    bottom = FathomSpace.xs,
-                ),
-            )
-        }
+        // 地址栏下方不再挂提示块（2026-11-28 用户定）：一句话提示走屏幕下侧的
+        // FathomNoticeHost，不占地址条的高度、也不推动页面。
     }
 }
 
@@ -3208,7 +3198,7 @@ private class BrowserSession(
             }
             // 站点登录态要把 cookie 一起带过去，否则多半下到一张登录页
             val cookie = runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
-            onNotice("开始下载…")
+            // 不在页面里报进度（2026-11-28 用户定）：进度条与结果只由通知栏那条常驻通知负责
             DownloadService.start(
                 context = context,
                 url = url,

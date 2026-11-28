@@ -213,7 +213,10 @@ internal fun ComposerToolButton(icon: Int, label: String, onClick: () -> Unit) {
  * 直径 44dp 与阅读器/朗读页的播放暂停钮同档，正好和胶囊输入框齐高。
  *
  * 2026-11-23 用户定：停止会打断整轮回复，按住 500ms（系统长按阈值）才生效，
- * 手指擦过输入行不再误停；发送是主操作，仍然单击即发。 */
+ * 手指擦过输入行不再误停；发送是主操作，仍然单击即发。
+ *
+ * 2026-11-28 用户定：停止的触觉跟着「生效」那一刻走——按下/松手都不震，
+ * 500ms 判定成长按、打断真的发出时震一下，才对得上手里的动作。 */
 @Composable
 internal fun ChatSendButton(busy: Boolean, onSend: () -> Unit, onStop: () -> Unit) {
     FathomIconButtonSlot(
@@ -221,6 +224,8 @@ internal fun ChatSendButton(busy: Boolean, onSend: () -> Unit, onStop: () -> Uni
         // busy 时单击不做事，只有长按才停；空闲时保持单击发送。
         onClick = { if (!busy) onSend() },
         onLongClick = if (busy) ({ onStop() }) else null,
+        // busy 时长按要等 0.5 秒才生效：单击那一下不震，触觉由壳在长按判定那一刻出
+        tapHaptic = !busy,
         edge = 44.dp,
         background = if (busy) FathomColors.RedSoft else FathomColors.Panel,
         tint = if (busy) FathomColors.Red else FathomColors.Accent,

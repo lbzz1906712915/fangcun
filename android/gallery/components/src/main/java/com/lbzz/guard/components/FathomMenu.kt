@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
@@ -112,6 +113,11 @@ fun FathomMenu(
     minWidth: Dp = MenuMinWidth,
     /** 宽度的上限：最长那条文字超过它就省略号，不把浮层顶出屏幕。 */
     maxWidth: Dp = MenuMaxWidth,
+    /**
+     * 展开那一下要不要震。默认震：菜单是被长按/点按拽出来的，手里得有一点"开了"的回执
+     * （2026-11-28 用户定）。纯程序化打开时传 false。
+     */
+    openHaptic: Boolean = true,
     /** 锚点：触发菜单的那一行/那个按钮，尺寸随意。 */
     anchor: @Composable BoxScope.() -> Unit,
 ) {
@@ -120,6 +126,9 @@ fun FathomMenu(
     var mounted by remember { mutableStateOf(open) }
     val reveal = remember { Animatable(0f) }
     val gapPx = with(LocalDensity.current) { gap.roundToPx() }
+    val view = LocalView.current
+    // 只在"由收起到展开"这一下震；首次组合就是开的（常驻菜单）不震
+    var announced by remember { mutableStateOf(open) }
 
     // 宽度由内容决定：按同一套 12sp 样式量每一条文字，取最宽的一条加两侧留白，
     // 再夹进 [minWidth, maxWidth]。不写死整块宽度，也不跟随锚点宽度（锚点常常是整行）。
@@ -136,9 +145,12 @@ fun FathomMenu(
 
     LaunchedEffect(open) {
         if (open) {
+            if (openHaptic && !announced) Haptics.tap(view)
+            announced = true
             mounted = true
             reveal.animateTo(1f, Motion.spatial)
         } else if (mounted) {
+            announced = false
             // 收起和展开同一组弹簧：沿原路缩回，不改成淡出
             reveal.animateTo(0f, Motion.spatial)
             mounted = false

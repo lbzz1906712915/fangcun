@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 聊天模式·思考的灯丝层（只画丝，不含玻璃）：与 ic_mode_plan_lit 同一套坐标叠上去。
+     单独一份是为了能只给丝叠暖色 + 单独改透明度——整图染色会把玻璃一起染黄。
+     几何：折丝挂在玻璃圆心 y=8 的中线上，横跨 8.8~15.2；两条引线沿玻璃收口斜向内收，
+     落点 y=12.8 处内壁可用 x 是 [9.6, 14.4]，丝宽 1.4 所以留了余量，不会穿出玻璃。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M8.8 8 10.4 6.6 12 8 13.6 6.6 15.2 8"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M8.8 8 10.6 12.8"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M15.2 8 13.4 12.8"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

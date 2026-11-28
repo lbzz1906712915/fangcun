@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
@@ -79,6 +80,11 @@ fun FathomPopupActions(
     modifier: Modifier = Modifier,
     side: FathomPopupSide = FathomPopupSide.Below,
     gap: Dp = FathomSpace.xs,
+    /**
+     * 展开那一下要不要震。默认震：浮层是被点开出来的，手里得有一点"开了"的回执
+     * （2026-11-28 用户定）。纯程序化打开时传 false。
+     */
+    openHaptic: Boolean = true,
     /** 锚点：触发这一列按钮的按钮本身，尺寸随意。 */
     anchor: @Composable BoxScope.() -> Unit,
 ) {
@@ -87,12 +93,18 @@ fun FathomPopupActions(
     var mounted by remember { mutableStateOf(open) }
     val reveal = remember { Animatable(0f) }
     val gapPx = with(LocalDensity.current) { gap.roundToPx() }
+    val view = LocalView.current
+    // 只在"由收起到展开"这一下震；首次组合就是开的（常驻浮层）不震
+    var announced by remember { mutableStateOf(open) }
 
     LaunchedEffect(open) {
         if (open) {
+            if (openHaptic && !announced) Haptics.tap(view)
+            announced = true
             mounted = true
             reveal.animateTo(1f, Motion.spatial)
         } else if (mounted) {
+            announced = false
             // 收起和展开同一组弹簧：沿原路缩回，不改成淡出
             reveal.animateTo(0f, Motion.spatial)
             mounted = false

@@ -311,7 +311,13 @@ private fun SessionDrawerRow(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(FathomRadius.row))
                     .background(if (active) FathomColors.AccentSoft else Color.Transparent)
-                    .combinedClickable(onClick = onOpen, onLongClick = { menu = true })
+                    // 长按的触觉由 FathomMenu 展开那一下发（openHaptic），这里关掉
+                    // combinedClickable 自带的那次，否则长按会连震两下（2026-11-28）
+                    .combinedClickable(
+                        hapticFeedbackEnabled = false,
+                        onClick = onOpen,
+                        onLongClick = { menu = true },
+                    )
                     .padding(horizontal = FathomSpace.sm, vertical = FathomSpace.sm),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

@@ -396,6 +396,8 @@ private fun IconButtonShell(
     tint: Color? = null,
     glass: Boolean = true,
     onLongClick: (() -> Unit)? = null,
+    /** 单击那一下要不要震。带长按的按钮可关掉：动作 0.5 秒后才生效时，按下即震等于报了假信号。 */
+    tapHaptic: Boolean = true,
     content: @Composable (tint: Color, iconEdge: Dp) -> Unit,
 ) {
     val side = edge ?: when (size) {
@@ -418,6 +420,8 @@ private fun IconButtonShell(
     val useGlass = glass && (background == null || background == FathomColors.Panel)
     // 带 onLongClick 的按钮走 combinedClickable：长按阈值固定用系统那档（500ms），
     // 拖动超过触摸容差会自动取消，等于自带一份「按住才触发」的防误触。
+    // combinedClickable 自己会在判定成长按那一刻震一下；这里关掉它，统一由下面手写的
+    // Haptics.longPress 出，否则同一秒内震两下（2026-11-28）。
     val tap = Modifier
         .then(
             if (onLongClick != null) {
@@ -428,12 +432,13 @@ private fun IconButtonShell(
                     role = Role.Button,
                     onClickLabel = contentDescription,
                     onLongClickLabel = contentDescription,
+                    hapticFeedbackEnabled = false,
                     onLongClick = {
                         Haptics.longPress(view)
                         onLongClick()
                     },
                     onClick = {
-                        Haptics.tap(view)
+                        if (tapHaptic) Haptics.tap(view)
                         onClick()
                     },
                 )
@@ -445,7 +450,7 @@ private fun IconButtonShell(
                     role = Role.Button,
                     onClickLabel = contentDescription,
                 ) {
-                    Haptics.tap(view)
+                    if (tapHaptic) Haptics.tap(view)
                     onClick()
                 }
             },
@@ -513,6 +518,11 @@ fun FathomIconButtonSlot(
     glass: Boolean = true,
     /** 传了就走长按：按住系统阈值（500ms）才回调，单击回到 [onClick]。防擦边误触用。 */
     onLongClick: (() -> Unit)? = null,
+    /**
+     * 单击那一下要不要震。带长按、且动作要等长按判定的按钮传 false：
+     * 否则手指按下/轻抬就先震一下，0.5 秒后真正生效时再震一下，等于报了两次假信号（2026-11-28）。
+     */
+    tapHaptic: Boolean = true,
     content: @Composable (tint: Color, iconEdge: Dp) -> Unit,
 ) {
     IconButtonShell(
@@ -528,6 +538,7 @@ fun FathomIconButtonSlot(
         tint = tint,
         glass = glass,
         onLongClick = onLongClick,
+        tapHaptic = tapHaptic,
         content = content,
     )
 }
@@ -741,6 +752,7 @@ fun FathomSlider(
     modifier: Modifier = Modifier,
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
     steps: Int = 0,
+    enabled: Boolean = true,
     onValueChangeFinished: (() -> Unit)? = null,
 ) {
     Slider(
@@ -749,6 +761,7 @@ fun FathomSlider(
         modifier = modifier.fillMaxWidth(),
         valueRange = valueRange,
         steps = steps,
+        enabled = enabled,
         onValueChangeFinished = onValueChangeFinished,
         colors = SliderDefaults.colors(
             thumbColor = FathomColors.AccentHi,

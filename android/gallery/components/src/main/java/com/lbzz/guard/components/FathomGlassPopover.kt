@@ -17,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.coroutineScope
@@ -51,6 +52,11 @@ fun FathomGlassPopover(
     offset: IntOffset,
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(FathomRadius.card),
+    /**
+     * 展开那一下要不要震。默认震：面板是被点开出来的，手里得有一点"开了"的回执
+     * （2026-11-28 用户定）。对象是纯程序化弹出（首屏自动展开一类）时传 false。
+     */
+    openHaptic: Boolean = true,
     content: @Composable BoxScope.() -> Unit,
 ) {
     // 收起要先把动画跑完再摘浮层，不能一关就消失
@@ -58,9 +64,15 @@ fun FathomGlassPopover(
     // 两个进度分开：透明度只走短 tween，位移走弹簧；合成一个弹簧会让透明度带一点回弹
     val fade = remember { Animatable(if (open) 1f else 0f) }
     val slide = remember { Animatable(if (open) 0f else 1f) }
+    val view = LocalView.current
+    // 触觉只在"由收起到展开"这一下出：首次组合就是开的（首屏自动展开）不震，
+    // 也不重复震——宿主导了别的触觉时由它传 openHaptic = false
+    var announced by remember { mutableStateOf(open) }
 
     LaunchedEffect(open) {
         if (open) {
+            if (openHaptic && !announced) Haptics.tap(view)
+            announced = true
             mounted = true
             // 两段并行跑：透明度和位移各自独立，串起来会变成"先亮完再滑"，多等一倍时长
             coroutineScope {
@@ -68,6 +80,7 @@ fun FathomGlassPopover(
                 launch { slide.animateTo(0f, Motion.spatial) }
             }
         } else if (mounted) {
+            announced = false
             coroutineScope {
                 launch { fade.animateTo(0f, Motion.fade) }
                 launch { slide.animateTo(1f, Motion.spatial) }

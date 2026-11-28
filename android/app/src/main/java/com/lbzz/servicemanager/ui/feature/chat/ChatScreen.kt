@@ -9,7 +9,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -56,8 +61,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -70,7 +77,11 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -92,6 +103,7 @@ import com.lbzz.guard.components.FathomButtonShape
 import com.lbzz.guard.components.FathomButtonSize
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomDrawerHandleWidth
+import com.lbzz.guard.components.FathomDuration
 import com.lbzz.guard.components.FathomFonts
 import com.lbzz.guard.components.FathomIconButton
 import com.lbzz.guard.components.FathomIconButtonSlot
@@ -194,6 +206,24 @@ fun ChatScreen(
     // 分组只在行增删（结构变化）时重算：读的是 role 与行数，不读正文，
     // 流式 delta 落盘不会带着整张列表重建。
     val chatItems by remember { derivedStateOf { groupChatItems(chat.lines) } }
+
+    // 逐字流式时正文每帧都在变长：只靠 90ms 一次的整段位移，末尾会一直挂在视口外，
+    // 逐字就白做了。跟随状态下每帧补一点，只补超出视口的那一截（不打断手势）。
+    // 只在「最后一条是助手正文」时起帧循环：跑工具/思考时不空转，省掉整轮无谓唤醒。
+    val streamTail by remember {
+        derivedStateOf { chat.busy && chat.lines.lastOrNull()?.role == "assistant" }
+    }
+    LaunchedEffect(streamTail) {
+        if (!streamTail) return@LaunchedEffect
+        while (true) {
+            withFrameNanos { }
+            if (!follow || listState.isScrollInProgress) continue
+            val info = listState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull() ?: continue
+            val overflow = last.offset + last.size - info.viewportEndOffset
+            if (overflow > 0) listState.scrollBy(overflow.toFloat())
+        }
+    }
 
     val input = rememberTextFieldState("")
     val drafts = remember { mutableStateMapOf<String, String>() }
@@ -1117,6 +1147,7 @@ fun ChatScreen(
                         .weight(1f)
                         .clip(RoundedCornerShape(FathomRadius.row))
                         .clickable {
+                            // 展开面板那一下的触觉由 FathomGlassPopover 自己出，这里不再手写
                             modelPickerOpen = true
                             effortPickerOpen = false
                             // 打开时顺手刷新一次各家用量（有缓存密钥，不回包也不挡面板）
@@ -1157,6 +1188,7 @@ fun ChatScreen(
                         Modifier
                             .clip(RoundedCornerShape(FathomRadius.row))
                             .clickable {
+                                // 同模型选择器：展开触觉由浮层自己出
                                 effortPickerOpen = true
                                 modelPickerOpen = false
                             }
@@ -1184,7 +1216,7 @@ fun ChatScreen(
                 Spacer(Modifier.width(FathomSpace.xs))
                 // 「思考构建」切换（执行／规划）：原在输入框左侧工具区，2026-11-25 用户定挪到
                 // 原「新建会话」的位置（顶栏最右）；新建会话改到侧栏独占一整排。
-                AgentModeButton(sessionId = chat.sessionId)
+                AgentModeButton(sessionId = chat.sessionId, running = chat.busy)
             }
 
             // 顶栏状态行：只在「加载中 / 正在重连」时占位，回到常态就把这一行的高度收掉。
@@ -1275,7 +1307,13 @@ fun ChatScreen(
                                 is ChatItem.One -> if (item.line.role == "loadmore") {
                                     LoadMoreRow(item.line.text) { loadOlder() }
                                 } else {
-                                    ChatLine(item.line)
+                                    // 只有最后一条助手正文且本轮在跑时才逐字：其余整段直接给
+                                    ChatLine(
+                                        line = item.line,
+                                        live = chat.busy &&
+                                            item === chatItems.lastOrNull() &&
+                                            item.line.role == "assistant",
+                                    )
                                 }
                                 is ChatItem.Proc -> {
                                     // 展开动画 260ms，高度是逐帧长的：把「底边进可视区」分几次跟着做，
@@ -1502,9 +1540,14 @@ fun ChatScreen(
  * 单击即在两种模式间切——不收起任何东西，好让人看着图标变完。
  *
  * 图标从当前形态缩着淡出、从偏移角度拧回正位，看着像同一个图标在变形。
+ *
+ * 任务跑起来时图标自己动（2026-11-28 用户定）：
+ * - 执行侧齿轮匀速慢转一圈 8 秒，停下**冻在当前角度**，不倒转回 0（回 0 像被复位，很假）；
+ * - 思考侧灯泡里的折丝持续闪烁，玻璃轮廓始终不动，外面一层暖光跟着同一个节奏明灭。
+ * 跑完立刻停，不留残余动作：齿轮停在原角度，灯丝落到暗色、外光归零。
  */
 @Composable
-internal fun AgentModeButton(sessionId: String?) {
+internal fun AgentModeButton(sessionId: String?, running: Boolean) {
     val planning = GuardSettings.agentMode == AgentMode.Plan
     FathomIconButtonSlot(
         contentDescription =
@@ -1537,18 +1580,141 @@ internal fun AgentModeButton(sessionId: String?) {
         ) { plan ->
             val spin = remember(plan) { Animatable(if (plan) -90f else 90f) }
             LaunchedEffect(spin) { spin.animateTo(0f, Motion.spatial) }
-            Icon(
-                painter = painterResource(
-                    if (plan) R.drawable.ic_mode_plan else R.drawable.ic_wrench,
-                ),
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier
-                    .size(20.dp)
-                    .graphicsLayer { rotationZ = spin.value },
-            )
+            Box(
+                modifier = Modifier.graphicsLayer { rotationZ = spin.value },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (plan) {
+                    // 灯泡：外光在最底下，玻璃与灯丝压在上面，丝亮时像把玻璃照亮。
+                    // 灯丝单独一层、单独染色：玻璃走前景色，只有丝是暖的（整图染会把玻璃一起染黄）。
+                    val lit = rememberFilamentFlicker(running)
+                    val wireAlpha = if (running) filamentAlphaAt(lit.value) else FILAMENT_IDLE
+                    if (running) FilamentHalo(filamentHaloAt(lit.value))
+                    Icon(
+                        painter = painterResource(R.drawable.ic_mode_plan),
+                        contentDescription = null,
+                        tint = tint,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Icon(
+                        painter = painterResource(R.drawable.ic_mode_filament),
+                        contentDescription = null,
+                        tint = FathomColors.Amber,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .graphicsLayer { alpha = wireAlpha },
+                    )
+                } else {
+                    // 齿轮：角度由自己累计，停下的那一刻留在当前角度（animateTo 会跳回 0，像被复位）
+                    val angle = remember { mutableFloatStateOf(0f) }
+                    LaunchedEffect(running) {
+                        if (!running) return@LaunchedEffect
+                        var last = withFrameNanos { it }
+                        while (true) {
+                            withFrameNanos { now ->
+                                val dt = (now - last) / 1_000_000_000f
+                                last = now
+                                angle.floatValue = (angle.floatValue + dt * 360f / GEAR_TURN_SECONDS) % 360f
+                            }
+                        }
+                    }
+                    Icon(
+                        painter = painterResource(R.drawable.ic_mode_build),
+                        contentDescription = null,
+                        tint = tint,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .graphicsLayer { rotationZ = angle.floatValue },
+                    )
+                }
+            }
         }
     }
+}
+
+/** 齿轮一圈的时长（秒）：慢到不抢注意力，又能看出在转。 */
+private const val GEAR_TURN_SECONDS = 8f
+
+/** 静止时灯丝的亮度：暗下去，但看得出丝还在（不是缺一笔）。 */
+private const val FILAMENT_IDLE = 0.34f
+
+/**
+ * 关键帧（灯丝亮度）。首帧给满：系统关掉动画时进度冻在起点，
+ * 这时停在满亮那一格，退化成"稳定暖光"，不会卡在半灭。
+ * 最低 0.76 —— 灯丝永不低于七成亮，不然读成"灭了又亮"（2026-11-28 用户定）。
+ */
+private val FilamentKeys = floatArrayOf(
+    1f, 0.90f, 1f, 0.76f, 0.97f, 0.80f, 1f, 0.86f, 0.99f, 0.78f, 1f, 0.88f,
+)
+
+/** 按进度取灯丝亮度（帧间线性插值）。 */
+private fun filamentAlphaAt(progress: Float): Float {
+    val n = FilamentKeys.size
+    val pos = progress.coerceIn(0f, 1f) * (n - 1)
+    val i = pos.toInt().coerceIn(0, n - 2)
+    return FilamentKeys[i] + (FilamentKeys[i + 1] - FilamentKeys[i]) * (pos - i)
+}
+
+/** 外光区间：丝满亮时光最足，丝落到最暗时光最弱。 */
+private const val HALO_LOW = 0.16f
+private const val HALO_HIGH = 0.40f
+
+/** 灯丝关键帧里的最低亮度，外光按它归一化（丝最暗 → 光最弱）。 */
+private const val FILAMENT_MIN = 0.76f
+
+/** 按进度取外光亮度：跟着丝走，但比自己弱一档，光才像是从丝里透出来的。 */
+private fun filamentHaloAt(progress: Float): Float {
+    val lit = ((filamentAlphaAt(progress) - FILAMENT_MIN) / (1f - FILAMENT_MIN)).coerceIn(0f, 1f)
+    return HALO_LOW + (HALO_HIGH - HALO_LOW) * lit
+}
+
+/**
+ * 循环闪烁进度（0~1）：只在 [running] 时建动画，任务一结束就撤，连一帧都不再多跑。
+ *
+ * 系统关掉动画时进度停在上值；[FilamentKeys] 首帧满亮，所以退化成稳定暖光，不闪不熄。
+ */
+@Composable
+private fun rememberFilamentFlicker(running: Boolean): State<Float> {
+    if (!running) return remember { mutableStateOf(0f) }
+    val transition = rememberInfiniteTransition(label = "filamentFlicker")
+    return transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(FathomDuration.flicker, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "filamentProgress",
+    )
+}
+
+/**
+ * 灯泡外面的暖色光晕：一层径向渐变，只由透明度驱动，丝亮它才亮。
+ * 铺满整个按钮、半径就是按钮短边，光会漫出边缘一点——那正是"亮着"的观感。
+ */
+@Composable
+private fun FilamentHalo(alpha: Float) {
+    if (alpha <= 0f) return
+    Box(
+        Modifier
+            .size(38.dp)
+            .graphicsLayer { this.alpha = alpha.coerceIn(0f, 1f) }
+            .drawBehind {
+                val center = Offset(size.width / 2f, size.height * 0.42f)
+                val radius = size.minDimension * 0.78f
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        0f to FathomColors.Amber,
+                        0.45f to FathomColors.Amber.copy(alpha = 0.34f),
+                        1f to Color.Transparent,
+                        center = center,
+                        radius = radius,
+                    ),
+                    radius = radius,
+                    center = center,
+                )
+            },
+    )
 }
 
 

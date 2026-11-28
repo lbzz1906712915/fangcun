@@ -70,6 +70,7 @@ import com.lbzz.guard.components.FathomNoticeHost
 import com.lbzz.guard.components.FathomPullRefresh
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomReorderGrid
+import com.lbzz.guard.components.FathomSlider
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.FathomToggleSwitch
 import com.lbzz.guard.components.FathomWarnAt
@@ -84,6 +85,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.roundToInt
 
 /**
  * AI资产首页 = 仪表盘（2026-11-25 用户定）：把方寸 App 的三张东西搬过来——
@@ -299,6 +301,17 @@ internal data class DashProc(
     val memory: Double,
 )
 
+/** 系统输出音量：`GET /api/v1/mac/volume` 的读数，与菜单栏音量滑块同一个数。 */
+internal data class DashVolume(
+    val volume: Int,
+    val muted: Boolean,
+)
+
+private fun parseVolume(root: JSONObject): DashVolume = DashVolume(
+    volume = root.optInt("volume", 0).coerceIn(0, 100),
+    muted = root.optBoolean("muted", false),
+)
+
 /** `GET /api/v1/mac/processes`：closable=false 的系统/守护进程不列，不到 1% 的不列，按合计降序。 */
 private fun parseProcesses(root: JSONObject): List<DashProc> {
     val arr = root.optJSONArray("processes") ?: return emptyList()
@@ -353,6 +366,10 @@ internal fun DashboardScreen(
     var procsError by remember { mutableStateOf<String?>(null) }
     var procsLoading by remember { mutableStateOf(false) }
     var closingProc by remember { mutableStateOf<DashProc?>(null) }
+    // 系统音量：点进 Mac 卡后抽屉顶部的滑条，拖动只改显示、松手才提交（与字号滑条同一条口径）。
+    var volume by remember { mutableStateOf<DashVolume?>(null) }
+    var volumeDraft by remember { mutableStateOf<Float?>(null) }
+    var volumeBusy by remember { mutableStateOf(false) }
     // 当前打开的抽屉：null 收着，"mac" / "services" / "env" 各一个。
     var sheet by rememberSaveable { mutableStateOf<String?>(null) }
     // 退场动画里 sheet 已经是 null，内容还得再画一帧，所以另记一份最后打开的。
@@ -395,11 +412,36 @@ internal fun DashboardScreen(
         procsLoading = false
     }
 
-    LaunchedEffect(Unit) { load() }
+    suspend fun loadVolume() {
+        runCatching { parseVolume(DocsApi.json("/api/v1/mac/volume")) }
+            .onSuccess { volume = it; volumeDraft = null }
+    }
+
+    fun commitVolume(level: Float) {
+        if (volumeBusy) return
+        volumeBusy = true
+        scope.launch {
+            val want = level.roundToInt().coerceIn(0, 100)
+            // 拖一下就是想听到声音（与系统音量滑块同一手感）：静音状态下顺手解静音
+            val body = JSONObject().put("volume", want)
+            if (volume?.muted == true) body.put("muted", false)
+            val ok = runCatching {
+                parseVolume(DocsApi.post("/api/v1/mac/volume", body))
+            }.onSuccess { volume = it }.isSuccess
+            volumeBusy = false
+            volumeDraft = null
+            if (!ok) notice.show("音量设置失败：守护没确认", isError = true)
+        }
+    }
+
+    LaunchedEffect(Unit) { load(); loadVolume() }
     LaunchedEffect(sheet) {
         sheet?.let { keptSheet = it }
-        // 每次拉开 Mac 抽屉都取一份新读数：进程占用是即时量，不该拿上次的
-        if (sheet == "mac") loadProcs()
+        // 每次拉开 Mac 抽屉都取一份新读数：进程占用与音量都是即时量，不该拿上次的
+        if (sheet == "mac") {
+            loadProcs()
+            loadVolume()
+        }
     }
 
     // 抽屉开着时返回键先收抽屉（与方寸同口径），不直接退出页面。
@@ -611,8 +653,13 @@ internal fun DashboardScreen(
                     procs = procs,
                     error = procsError,
                     loading = procsLoading,
-                    onRefresh = { scope.launch { loadProcs() } },
+                    onRefresh = { scope.launch { loadProcs(); loadVolume() } },
                     onClose = { closingProc = it },
+                    volume = volume,
+                    volumeDraft = volumeDraft,
+                    volumeBusy = volumeBusy,
+                    onVolumeChange = { volumeDraft = it },
+                    onVolumeCommit = ::commitVolume,
                 )
                 "services" -> ServicesSheet(
                     snapshot = snapshot,
@@ -963,6 +1010,11 @@ private fun MacSheet(
     loading: Boolean,
     onRefresh: () -> Unit,
     onClose: (DashProc) -> Unit,
+    volume: DashVolume?,
+    volumeDraft: Float?,
+    volumeBusy: Boolean,
+    onVolumeChange: (Float) -> Unit,
+    onVolumeCommit: (Float) -> Unit,
 ) {
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -974,6 +1026,16 @@ private fun MacSheet(
         ),
         verticalArrangement = Arrangement.spacedBy(FathomSpace.xs),
     ) {
+        // 音量在抽屉第一项（2026-11-28 用户定）：点进 Mac 卡就能调，卡面只报指标
+        item(key = "volume") {
+            VolumeRow(
+                volume = volume,
+                draft = volumeDraft,
+                busy = volumeBusy,
+                onChange = onVolumeChange,
+                onCommit = onVolumeCommit,
+            )
+        }
         item(key = "caption") {
             Row(
                 Modifier.fillMaxWidth().padding(vertical = FathomSpace.xxs),
@@ -1041,13 +1103,79 @@ private fun MacSheet(
 }
 
 /**
- * Mac 指标卡：CPU / 内存 / 磁盘 / 电量四格铺满（与方寸首页同一排布、同一分档线）。
+ * 音量一行（Mac 指标卡的第一行）：标题 + 当前百分比 + 一条滑条，控制的是 Mac 当前输出音量。
+ *
+ * 拖的时候只动预览（百分比与轨道跟着走），松手才提交（2026-11-28 用户定：卡片最上方）。
+ * 读不到读数时滑条置灰、写「--」，不拿 0 冒充（Windows 守护同理）。
+ */
+@Composable
+private fun VolumeRow(
+    volume: DashVolume?,
+    draft: Float?,
+    busy: Boolean,
+    onChange: (Float) -> Unit,
+    onCommit: (Float) -> Unit,
+) {
+    val actual = (volume?.volume ?: 0).toFloat()
+    val shown = draft ?: actual
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(FathomRadius.row))
+            .background(FathomColors.CardInner)
+            .padding(horizontal = FathomSpace.sm, vertical = FathomSpace.sm),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Image(
+                painter = painterResource(R.drawable.ic_volume),
+                contentDescription = null,
+                modifier = Modifier.size(14.dp),
+                colorFilter = ColorFilter.tint(FathomColors.MutedDim),
+            )
+            Text(
+                text = "音量",
+                style = MaterialTheme.typography.labelSmall,
+                color = FathomColors.MutedDim,
+                modifier = Modifier.padding(start = 5.dp),
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = when {
+                    volume == null -> "--"
+                    busy -> "${shown.roundToInt()}% · 设置中"
+                    volume.muted -> "${shown.roundToInt()}% · 静音"
+                    else -> "${shown.roundToInt()}%"
+                },
+                style = MaterialTheme.typography.titleSmall,
+                color = if (volume?.muted == true) FathomColors.Muted else FathomColors.White,
+                maxLines = 1,
+            )
+        }
+        Spacer(Modifier.height(FathomSpace.xs))
+        FathomSlider(
+            value = shown,
+            onValueChange = onChange,
+            valueRange = 0f..100f,
+            steps = 0,
+            onValueChangeFinished = { onCommit(shown) },
+            enabled = volume != null && !busy,
+        )
+    }
+}
+
+
+/**
+ * Mac 指标卡：CPU / 内存 / 磁盘 / 电量四格铺满（与方寸首页同一排布、同一分档线），最上方是音量。
  *
  * 电量是剩余量、越低越糟，阈值要反过来；其余三项越高越警告。
  * 整卡可点：从底部抽屉看进程（2026-11-25 用户定），卡面本身只报指标。
  */
 @Composable
-private fun MacCard(snapshot: DashSnapshot?, error: String?, onOpen: () -> Unit) {
+private fun MacCard(
+    snapshot: DashSnapshot?,
+    error: String?,
+    onOpen: () -> Unit,
+) {
     val mac = snapshot?.mac
     val uptime = uptimeText(mac?.uptimeSeconds)
     FathomCard(onClick = onOpen) {

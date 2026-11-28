@@ -16,7 +16,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -153,12 +158,12 @@ internal fun ProcessPanel(
 }
 
 @Composable
-internal fun ChatLine(line: Line) {
+internal fun ChatLine(line: Line, live: Boolean = false) {
     // 正文里的文件链接要能点开：落点规则见 rememberLinkOpener（文件进阅读页、站外进浏览器）
     val openLink = rememberLinkOpener()
     when (line.role) {
         "user" -> UserBubble(line.text)
-        "assistant" -> MarkdownView(line.text, onLink = openLink)
+        "assistant" -> StreamingBody(line.text, live = live, onLink = openLink)
         "tool" -> if (line.title.isBlank()) {
             // 历史里的工具行已由守护拼好（⚙ 动作：目标 · 完成/出错），直接照原文显示
             Text(
@@ -189,6 +194,65 @@ internal fun ChatLine(line: Line) {
         else -> EmptyHint(line.text)
     }
 }
+
+/**
+ * 助手正文：正在流式的那一条「逐字长出来」，其余（历史、已完成的回答）整段直接显示。
+ *
+ * 问题出在数据节奏上：增量按 90ms 合批落盘，每次都是整段字符串替换，
+ * 屏幕上是每 90ms 砸一块上去，不是逐字。这里把「已收到」和「已画出」拆成两个量——
+ * 收到的照旧按批跳，画出的按 60 字/秒往目标追，落后就加速，于是中间没有块状空档。
+ *
+ * 只截断字符串，不碰 MarkdownView：同一段正文前缀在它内部命中解析缓存，
+ * 多出来的代价只是一次前缀比较。[live] 为 false 时不建任何动画，直接给全文。
+ */
+@Composable
+private fun StreamingBody(text: String, live: Boolean, onLink: (String) -> Unit) {
+    // 只有「第一次见到它时就在流」的正文才走逐字；历史消息、已完成的回答整段直接给。
+    // 用 remember 记首次值：本轮结束时 live 变 false，但这里仍是 true，
+    // 于是收尾那几个字会继续追平，而不是一下跳到全文。
+    val animate = remember { live }
+    if (!animate) {
+        MarkdownView(text, onLink = onLink)
+        return
+    }
+    // 已画到第几个字。用普通 remember：滚出屏幕被回收时状态丢掉是好事——
+    // 回来重进这一条时 [animate] 仍是 true，但首帧就有一大段，走下面的续传分支只补尾巴。
+    var shown by remember { mutableFloatStateOf(0f) }
+    val goal = text.length
+
+    LaunchedEffect(goal) {
+        // 首帧就已经有一大段：这条不是从头长起来的（重连回填/续传），
+        // 只补最后几十个字，别把整段重播一遍。
+        if (shown == 0f && goal > STREAM_RESUME_CHARS) shown = (goal - STREAM_RESUME_TAIL).toFloat()
+        // 追平就退出，不常驻空转；下一条增量改了 goal 会重新进这里
+        var last = withFrameNanos { it }
+        while (shown < goal) {
+            withFrameNanos { now ->
+                // 真实帧间隔：120Hz 屏不会跑成两倍速；掉帧时封顶 50ms，避免一帧跳一大截
+                val dt = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                last = now
+                val behind = goal - shown
+                // 落后越多追得越快，封顶 400 字/秒；正常节奏下就是 60 字/秒匀速
+                val cps = (STREAM_BASE_CPS * (1f + behind / 40f)).coerceAtMost(STREAM_MAX_CPS)
+                shown = (shown + cps * dt).coerceAtMost(goal.toFloat())
+            }
+        }
+    }
+    // 取整后截断：不显示半个字（半个字宽度为 0，白触发一次重排）
+    MarkdownView(text.take(shown.toInt().coerceIn(0, goal)), onLink = onLink)
+}
+
+/** 逐字显现的基础速度（字/秒）：60 是"跟手"档，仍看得出是逐字（2026-11-28 用户定）。 */
+private const val STREAM_BASE_CPS = 60f
+
+/** 追赶速度上限（字/秒）：模型猛吐时别让屏幕永远落后。 */
+private const val STREAM_MAX_CPS = 400f
+
+/** 首次进场就超过这么多字，判为"不是从头长起来的"（续传/重连回填），不做整段重播。 */
+private const val STREAM_RESUME_CHARS = 120
+
+/** 判为续传时，从末尾往回只补这么多个字。 */
+private const val STREAM_RESUME_TAIL = 40
 
 /** 终态标记行：红字居中，与「已结束」同款形态（旧版 note 渲染的例外）。 */
 @Composable

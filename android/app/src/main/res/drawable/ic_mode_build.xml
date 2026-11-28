@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 聊天模式·执行：Lucide cog（ISC 开源），齿轮形——外圈 8 枚齿，中心轴孔。
+     2026-11-28 用户定：执行侧用齿轮，运行时匀速慢转，停下冻在当前角度。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M11 10.27L7 3.34M11 13.73L7 20.66M12 22V20M12 2V4M14 12H22M17 20.66L16 18.93M17 3.34L16 5.07M2 12H4M20.66 17L18.93 16M20.66 7L18.93 8M3.34 17L5.07 16M3.34 7L5.07 8"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M12 10a2 2 0 1 0 0 4a2 2 0 1 0 0 -4"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0 -16"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>
