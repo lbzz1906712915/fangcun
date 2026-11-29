@@ -34,9 +34,11 @@ dependencies {
     api(platform("androidx.compose:compose-bom:2026.03.01"))
     api("androidx.compose.ui:ui")
     api("androidx.compose.ui:ui-graphics")
-    api("androidx.compose.ui:ui-tooling-preview")
     api("androidx.compose.foundation:foundation")
     api("androidx.compose.animation:animation")
     api("androidx.compose.material3:material3")
-    debugImplementation("androidx.compose.ui:ui-tooling")
+    // 这里原来还挂着 ui-tooling-preview 与 debugImplementation("ui-tooling")。装机的包是 debug 档，
+    // 于是 IDE 预览那套被一起打了进去：dex 里 164 个 androidx.compose.ui.tooling 类，还顺着
+    // ui-tooling 拖进整套 Compose M2（androidx.compose.material，999 个类）。而四个模块里没有一个
+    // @Preview（2026-11-29 全模块核对）——没有任何东西在用，已删除。要写预览时按需临时加回。
 }

@@ -11,8 +11,10 @@ android {
         applicationId = "com.lbzz.servicemanager"
         minSdk = 26
         targetSdk = 34
-        versionCode = 48
-        versionName = "1.3.18"
+        // 小改动不迭代版本号：versionName 保持 1.3.18，只在后面接一串构建时间数字区分（2026-11-29 用户定）。
+        // versionCode 仍要自增，更新中心只比它，不涨就收不到更新。
+        versionCode = 59
+        versionName = "1.3.18.202611291842"
     }
     buildTypes {
         debug {
@@ -43,25 +45,19 @@ dependencies {
     // 方寸只是消费者；页面只允许引用这里的东西，不许自己写色值和字重
     implementation(project(":gallery:components"))
     implementation("androidx.core:core-ktx:1.13.1")
-    implementation("androidx.viewpager2:viewpager2:1.1.0")
-    implementation("androidx.activity:activity-ktx:1.9.3")
-    // CameraX 1.4.2 起预编译 .so 按 16 KB 页对齐（1.3.4 的 libimage_processing_util_jni.so 是 4 KB 对齐，Android 15+ 会弹兼容性警告）
-    implementation("androidx.camera:camera-core:1.4.2")
-    implementation("androidx.camera:camera-camera2:1.4.2")
-    implementation("androidx.camera:camera-lifecycle:1.4.2")
-    implementation("io.noties.markwon:core:4.6.2")
-    // GFM 表格：core 不含表格解析，缺它时 `|` 行原样显示（2026-11-09 用户报"表格里一堆竖线"）
-    implementation("io.noties.markwon:ext-tables:4.6.2")
-    implementation("androidx.media3:media3-exoplayer:1.3.1")
-    // 图片预览缩放/平移/分块解码用成熟件（2026-11-09 用户点名别自己造轮子）：Maven Central 直取
-    implementation("com.davemorrissey.labs:subsampling-scale-image-view-androidx:3.10.0")
+    // activity-ktx 已去掉：App 只用 ComponentActivity 和 registerForActivityResult（activity-compose 里都有），
+    // by viewModels 之类的 ktx 扩展一个没用（2026-11-29 核对）。
+
+    // 这里曾经挂着 CameraX、Markwon、media3-ExoPlayer、subsampling-scale-image-view 四项依赖，
+    // 但 App 源码对它们零引用（2026-11-29 核对：拍照走系统相机 Intent，Markdown 用组件库自带的
+    // MarkdownView，音频用 android.media.MediaPlayer，PDF/大图用自家 PdfPageView）——
+    // 白白往包里塞了约 6MB 的类。要用时再按需加回，别整包挂进来。
 
     // Compose：新界面统一走这套。BOM 2026.03.01 = Compose 1.10.6，是 compileSdk 36 能用到的最后一档稳定版
     // （BOM 2026.05 起要求 compileSdk 37 / AGP 9.1，本项目暂不升到 37）
     implementation(platform("androidx.compose:compose-bom:2026.03.01"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
-    implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.animation:animation")
     implementation("androidx.compose.material3:material3")

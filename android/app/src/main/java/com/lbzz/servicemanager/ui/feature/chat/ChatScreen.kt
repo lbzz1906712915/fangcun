@@ -23,6 +23,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -80,9 +81,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -140,6 +141,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.PI
+import kotlin.math.sin
 
 /**
  * 聊天页骨架：顶栏、消息流、提问卡、附件条、输入行的装配，以及发送/停止/答题这些用户动作。
@@ -1585,24 +1588,10 @@ internal fun AgentModeButton(sessionId: String?, running: Boolean) {
                 contentAlignment = Alignment.Center,
             ) {
                 if (plan) {
-                    // 灯泡：外光在最底下，玻璃与灯丝压在上面，丝亮时像把玻璃照亮。
-                    // 灯丝单独一层、单独染色：玻璃走前景色，只有丝是暖的（整图染会把玻璃一起染黄）。
-                    val lit = rememberFilamentFlicker(running)
-                    val wireAlpha = if (running) filamentAlphaAt(lit.value) else FILAMENT_IDLE
-                    if (running) FilamentHalo(filamentHaloAt(lit.value))
-                    Icon(
-                        painter = painterResource(R.drawable.ic_mode_plan),
-                        contentDescription = null,
+                    ThinkScaleIcon(
                         tint = tint,
+                        running = running,
                         modifier = Modifier.size(20.dp),
-                    )
-                    Icon(
-                        painter = painterResource(R.drawable.ic_mode_filament),
-                        contentDescription = null,
-                        tint = FathomColors.Amber,
-                        modifier = Modifier
-                            .size(20.dp)
-                            .graphicsLayer { alpha = wireAlpha },
                     )
                 } else {
                     // 齿轮：角度由自己累计，停下的那一刻留在当前角度（animateTo 会跳回 0，像被复位）
@@ -1635,85 +1624,139 @@ internal fun AgentModeButton(sessionId: String?, running: Boolean) {
 /** 齿轮一圈的时长（秒）：慢到不抢注意力，又能看出在转。 */
 private const val GEAR_TURN_SECONDS = 8f
 
-/** 静止时灯丝的亮度：暗下去，但看得出丝还在（不是缺一笔）。 */
-private const val FILAMENT_IDLE = 0.34f
+/** 天平一个来回的时长（秒）：一次"称重—倒向另一边"的完整往复。 */
+private const val SCALE_CYCLE_SECONDS = 3.6f
+
+/** 横梁端点升降幅度（24 画布单位）：1.0 时墨迹正好 51px 宽，与齿轮同宽且不出框。 */
+private const val SCALE_TILT_UNIT = 1.0f
 
 /**
- * 关键帧（灯丝亮度）。首帧给满：系统关掉动画时进度冻在起点，
- * 这时停在满亮那一格，退化成"稳定暖光"，不会卡在半灭。
- * 最低 0.76 —— 灯丝永不低于七成亮，不然读成"灭了又亮"（2026-11-28 用户定）。
- */
-private val FilamentKeys = floatArrayOf(
-    1f, 0.90f, 1f, 0.76f, 0.97f, 0.80f, 1f, 0.86f, 0.99f, 0.78f, 1f, 0.88f,
-)
-
-/** 按进度取灯丝亮度（帧间线性插值）。 */
-private fun filamentAlphaAt(progress: Float): Float {
-    val n = FilamentKeys.size
-    val pos = progress.coerceIn(0f, 1f) * (n - 1)
-    val i = pos.toInt().coerceIn(0, n - 2)
-    return FilamentKeys[i] + (FilamentKeys[i + 1] - FilamentKeys[i]) * (pos - i)
-}
-
-/** 外光区间：丝满亮时光最足，丝落到最暗时光最弱。 */
-private const val HALO_LOW = 0.16f
-private const val HALO_HIGH = 0.40f
-
-/** 灯丝关键帧里的最低亮度，外光按它归一化（丝最暗 → 光最弱）。 */
-private const val FILAMENT_MIN = 0.76f
-
-/** 按进度取外光亮度：跟着丝走，但比自己弱一档，光才像是从丝里透出来的。 */
-private fun filamentHaloAt(progress: Float): Float {
-    val lit = ((filamentAlphaAt(progress) - FILAMENT_MIN) / (1f - FILAMENT_MIN)).coerceIn(0f, 1f)
-    return HALO_LOW + (HALO_HIGH - HALO_LOW) * lit
-}
-
-/**
- * 循环闪烁进度（0~1）：只在 [running] 时建动画，任务一结束就撤，连一帧都不再多跑。
+ * 思考（规划）图标：天平（倒 T 支点 + 横梁 + 两个横杆托盘）。
  *
- * 系统关掉动画时进度停在上值；[FilamentKeys] 首帧满亮，所以退化成稳定暖光，不闪不熄。
+ * 支点是**竖立柱 + 底横线**（倒 T），不是三角形——这个写法抄自 Lucide 官方 `scale`
+ * 的底座（`M12 3v18` + `M7 21h10`），也是真实天平的样子（2026-11-29 用户要求换掉三角）。
+ *
+ * 动效刻意与执行侧齿轮错开：齿轮是**匀速旋转**（持续位移），这里是**横梁往复摆动**
+ * （正弦，两端自然停顿），并排看一个是机械在转，一个是拿不准该往哪边偏。
+ * 偏低的一侧转暖—"较重的那头"就是此刻倾向的方案。
+ *
+ * **颜色与尺寸必须与齿轮完全一致**（2026-11-29 用户要求）。齿轮走 `Icon(tint = tint)`，
+ * 用的就是按钮给的 `FgSoft` 全不透明色、笔画 2.0、墨迹 51×51 占满画框；
+ * 所以这里不做任何减光或半透明，笔画同样 2.0，横梁半长 7.0 + 托盘半长 3.0
+ * 让墨迹也正好 51px 宽。托盘半长 3.0 而不是 2.2，是因为 20dp 下 10px 的横杆
+ * 与吊绳差不多粗、读不成"盘"；加宽到 14px 后才看得出这是托盘。
+ * 早前那版用 55% 半透明再造暗态，等于把整个图标压暗一档，与齿轮并排明显偏灰；
+ * 且各条线分别半透明时，交叉处 1-(1-0.55)² ≈ 0.80，会比别处深一档出现割裂感。
+ * 现在所有笔画都是同一个不透明色，交叉处叠多少次颜色都一样。
+ *
+ * 高度上它天生比齿轮矮（44px 对 51px）：真实天平就是扁的，Lucide 官方 scale
+ * 在 24 画布里也只占 22×18。所以不靠加细节去凑方形，那只会让 20dp 糊成一块。
  */
 @Composable
-private fun rememberFilamentFlicker(running: Boolean): State<Float> {
-    if (!running) return remember { mutableStateOf(0f) }
-    val transition = rememberInfiniteTransition(label = "filamentFlicker")
-    return transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(FathomDuration.flicker, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "filamentProgress",
+private fun ThinkScaleIcon(tint: Color, running: Boolean, modifier: Modifier = Modifier) {
+    val phase = rememberScalePhase(running)
+
+    Canvas(modifier) {
+        // 画布按 24×24 设计，与齿轮同一套口径；u = 每单位像素
+        val u = size.minDimension / 24f
+
+        val tilt = if (running) {
+            SCALE_TILT_UNIT * sin(phase.value * 2f * PI.toFloat())
+        } else {
+            0f
+        }
+        // 偏低（较重）的那一侧更暖
+        val swing = tilt / SCALE_TILT_UNIT
+        val litLeft = if (running) (0.5f + swing * 0.85f).coerceIn(0f, 1f) else 0f
+        val litRight = if (running) (0.5f - swing * 0.85f).coerceIn(0f, 1f) else 0f
+
+        val leftY = SCALE_PIVOT_Y + tilt
+        val rightY = SCALE_PIVOT_Y - tilt
+        val strokeW = SCALE_STROKE * u
+
+        // 所有笔画同一个不透明色：只有托盘会转暖，其余恒等于齿轮的前景色。
+        fun line(x1: Float, y1: Float, x2: Float, y2: Float, lit: Float = 0f) {
+            drawLine(
+                color = if (lit > 0f) tint.blend(FathomColors.Amber, lit) else tint,
+                start = Offset(x1 * u, y1 * u),
+                end = Offset(x2 * u, y2 * u),
+                strokeWidth = strokeW,
+                cap = StrokeCap.Round,
+            )
+        }
+
+        // 倒 T 支点：竖立柱 + 底横线（Lucide scale 的底座写法），不是三角
+        line(SCALE_PIVOT_X, SCALE_PIVOT_Y, SCALE_PIVOT_X, SCALE_BASE_Y)
+        line(SCALE_PIVOT_X - SCALE_FOOT, SCALE_BASE_Y, SCALE_PIVOT_X + SCALE_FOOT, SCALE_BASE_Y)
+
+        // 横梁：与支点同色，靠形状而不是靠明暗区分层次
+        line(SCALE_PIVOT_X - SCALE_HALF, leftY, SCALE_PIVOT_X + SCALE_HALF, rightY)
+
+        // 吊绳 + 横杆托盘：偏低的一侧亮起。托盘比吊绳宽得多，否则 20dp 下会读成绳头。
+        line(SCALE_PIVOT_X - SCALE_HALF, leftY, SCALE_PIVOT_X - SCALE_HALF, leftY + SCALE_ROPE)
+        line(
+            SCALE_PIVOT_X - SCALE_HALF - SCALE_PAN_HALF, leftY + SCALE_ROPE,
+            SCALE_PIVOT_X - SCALE_HALF + SCALE_PAN_HALF, leftY + SCALE_ROPE, litLeft,
+        )
+        line(SCALE_PIVOT_X + SCALE_HALF, rightY, SCALE_PIVOT_X + SCALE_HALF, rightY + SCALE_ROPE)
+        line(
+            SCALE_PIVOT_X + SCALE_HALF - SCALE_PAN_HALF, rightY + SCALE_ROPE,
+            SCALE_PIVOT_X + SCALE_HALF + SCALE_PAN_HALF, rightY + SCALE_ROPE, litRight,
+        )
+    }
+}
+
+// 天平设计坐标（24 画布单位）。托盘半长 + 横梁半长 = 10，外缘落在 x=2/x=22，
+// 笔迹外缘正好 x=1/x=23，墨迹 51px 宽，与齿轮同宽
+private const val SCALE_PIVOT_X = 12.0f
+private const val SCALE_PIVOT_Y = 4.4f
+private const val SCALE_BASE_Y = 21.2f
+
+/** 倒 T 的底横线半长。Lucide scale 的底座是 10 宽（M7 21h10）。 */
+private const val SCALE_FOOT = 4.8f
+
+/** 横梁半长。与 [SCALE_PAN_HALF] 合计 10，才能让墨迹守住 51px。 */
+private const val SCALE_HALF = 7.0f
+
+/** 吊绳长度。必须大于笔画宽 2.0，否则静止态托盘会和横梁压在一起；
+ *  3.0 时净间隙约 2.3px，55px 下能看出托盘是挂在横梁下面的一块。 */
+private const val SCALE_ROPE = 3.0f
+
+/** 横杆托盘半长：3.0 时托盘实际 14px 宽，是吊绳的 3 倍，20dp 下能读成"盘"。 */
+private const val SCALE_PAN_HALF = 3.0f
+
+/** 与齿轮同一个笔画粗细（ic_mode_build.xml 是 strokeWidth=2）。 */
+private const val SCALE_STROKE = 2.0f
+
+/** 在齿轮那个前景色与 [to] 之间按 [k] 取色，结果恒为不透明。 */
+private fun Color.blend(to: Color, k: Float): Color {
+    val t = k.coerceIn(0f, 1f)
+    return Color(
+        red = red + (to.red - red) * t,
+        green = green + (to.green - green) * t,
+        blue = blue + (to.blue - blue) * t,
+        alpha = 1f,
     )
 }
 
 /**
- * 灯泡外面的暖色光晕：一层径向渐变，只由透明度驱动，丝亮它才亮。
- * 铺满整个按钮、半径就是按钮短边，光会漫出边缘一点——那正是"亮着"的观感。
+ * 天平进度（0~1 循环）：只在 [running] 时建动画，任务一结束就撤。
+ *
+ * 系统关掉动画时进度停在 0，横梁停在水平位、两侧都是暗色——退化成静态天平，
+ * 不会卡在"歪着"。
  */
 @Composable
-private fun FilamentHalo(alpha: Float) {
-    if (alpha <= 0f) return
-    Box(
-        Modifier
-            .size(38.dp)
-            .graphicsLayer { this.alpha = alpha.coerceIn(0f, 1f) }
-            .drawBehind {
-                val center = Offset(size.width / 2f, size.height * 0.42f)
-                val radius = size.minDimension * 0.78f
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        0f to FathomColors.Amber,
-                        0.45f to FathomColors.Amber.copy(alpha = 0.34f),
-                        1f to Color.Transparent,
-                        center = center,
-                        radius = radius,
-                    ),
-                    radius = radius,
-                    center = center,
-                )
-            },
+private fun rememberScalePhase(running: Boolean): State<Float> {
+    if (!running) return remember { mutableStateOf(0f) }
+    val transition = rememberInfiniteTransition(label = "scaleSwing")
+    return transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween((SCALE_CYCLE_SECONDS * 1000).toInt(), easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "scalePhase",
     )
 }
 
