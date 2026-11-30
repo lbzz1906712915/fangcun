@@ -46,6 +46,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -246,8 +247,23 @@ fun ChatScreen(
     var compacting by remember { mutableStateOf<Set<String>>(emptySet()) }
     var forking by remember { mutableStateOf<Set<String>>(emptySet()) }
     var deleting by remember { mutableStateOf<Set<String>>(emptySet()) }
+    // 正在上锁/解锁的会话：连点不重复发请求
+    var locking by remember { mutableStateOf<Set<String>>(emptySet()) }
+    // 用户锁住的会话：来自会话清单回包的 lockedSessions（深夜提炼保留原文）
+    var locks by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     var notice by remember { mutableStateOf<String?>(null) }
+    // 排队收件箱（2026-11-30）：任务在跑时再发的一条消息排在 serve 侧，轮次跑完才投递。
+    // 这是引擎侧真相的镜像：箱里有就列出来、允许撤销，投出去就没了，所以每次事件落定后重读一次。
+    var queued by remember { mutableStateOf<List<QueuedMessage>>(emptyList()) }
+    // 正在撤销的排队 id：箱里那条消失可能是我自己撤的，不能当成「已投递」补气泡
+    var cancellingQueued by remember { mutableStateOf<Set<String>>(emptySet()) }
+    // 有过排队消息被投递：轮次收尾时要拿历史对齐一次（本地补的气泡换成引擎原文）
+    var queuedDelivered by remember { mutableStateOf(false) }
+    // 上一轮收尾那一刻的行数：投递的排队气泡要插在这里（之后长出来的行属于下一轮）
+    var queuedAt by remember { mutableStateOf(0) }
+    // 已经补过用户气泡的排队 id：busy/idle 各触发一次重读，别补两遍
+    var queuedShown by remember { mutableStateOf<Set<String>>(emptySet()) }
     var reconnecting by remember { mutableStateOf(false) }
     // 首屏加载：快照 + 会话清单 + 最近一页正文取齐之前不画消息区。
     // 这样打开时不会先空一帧、再随着回包逐块跳出来，只留顶栏一行「加载中…」。
@@ -293,7 +309,133 @@ fun ChatScreen(
         chat.clear(null)
         histPages = 0
         loadingOlder = false
+        queued = emptyList()
+        queuedAt = 0
+        queuedShown = emptySet()
         input.setTextAndPlaceCursorAtEnd(drafts[""].orEmpty())
+    }
+
+    /**
+     * 读一次排队收件箱（引擎侧真相，本地那份只是镜像）。
+     * 不看本地忙闲：箱里有东西就该列出来让人能撤；投出去 serve 就把它删了，这里自然空。
+     * 读失败不动已有列表（多半是抖动，别让待发条忽然消失）。
+     */
+    suspend fun refreshQueued() {
+        val sid = chat.sessionId
+        if (sid == null) {
+            queued = emptyList()
+            return
+        }
+        val rows = runCatching { ChatExtras.inbox(sid) }.getOrNull() ?: return
+        if (chat.sessionId != sid) return
+        // 上一条排队的从箱里没了：要么被投递（轮次跑完自动取走），要么是我刚撤销。
+        // 投递要在正文里补一行用户气泡，否则下一轮回复前面空着、看不出是谁在说话。
+        // 两次刷新可能同时看到同一批消失（busy 与 idle 各触发一次），补过的 id 记下来去重。
+        val gone = queued.filter { old ->
+            old.id.isNotBlank() && rows.none { it.id == old.id } &&
+                old.id !in cancellingQueued && old.id !in queuedShown
+        }
+        if (gone.isNotEmpty()) {
+            // 投递的行按原顺序补进正文：同一轮可能排了好几条，顺序不能乱。
+            // 插位：投递发生在上一轮收尾那一刻，之后新长出来的行属于下一轮，
+            // 气泡得插在新一轮回复前面，顺序才是「问 → 答」。
+            // 基准是上一轮收尾时的行数（[queuedAt]），不按 key 猜；没记过（中途打开会话）就落底
+            val at0 = if (queuedAt <= 0) chat.lines.size else queuedAt.coerceAtMost(chat.lines.size)
+            // 分界处那条「—— 已结束 ——」属于刚结束的那一轮：新消息来了它就退场，
+            // 否则「已结束」会压在提问上面（与手动发消息同一条规矩）
+            val at = if (at0 > 0) {
+                val prev = chat.lines[at0 - 1]
+                if (prev.role == "note" && prev.text == "—— 已结束 ——") {
+                    chat.lines.removeAt(at0 - 1)
+                    at0 - 1
+                } else {
+                    at0
+                }
+            } else {
+                at0
+            }
+            val added = ArrayList<Line>()
+            gone.forEach { item ->
+                val tags = item.files.joinToString("\n") { (name, path) ->
+                    ChatExtras.attachTag(name, image = ChatExtras.isImageName(name), path = path)
+                }
+                val body = when {
+                    item.files.isEmpty() -> item.text
+                    item.text.isBlank() -> tags
+                    else -> "${item.text}\n$tags"
+                }
+                if (body.isBlank()) return@forEach
+                added.add(Line("queued:${item.id}", "user", body))
+            }
+            if (added.isNotEmpty()) {
+                chat.lines.addAll(at, added)
+                queuedShown = queuedShown + added.map { it.key.removePrefix("queued:") }.toSet()
+            }
+            // 投递后引擎用的是它自己的原文（可能带附件标记），收尾时按历史对齐一次
+            queuedDelivered = true
+            scope.launch { scrollToBottom() }
+        }
+        queued = rows
+    }
+
+    /**
+     * 任务在跑时再发一条：排进 serve 的收件箱（delivery=queue），当前轮跑完自动投递。
+     *
+     * 为什么不在本地攒着：收件箱是引擎侧真相，轮次一结束就按序投递，
+     * 端上杀掉重开也还在；本地列表只是它的镜像（[refreshQueued]）。
+     * 这条不进正文气泡——它还没说出去，先挂在输入框上方「待发」那一行；
+     * 投递后正文由事件流与收尾时的历史回填接上。
+     */
+    fun queueSend(text: String, ready: List<ChatAttachment>) {
+        val sid = chat.sessionId
+        if (sid == null) {
+            // 新会话还在等 id：那条走的是正常发送链，这里不会发生
+            notice = "会话还没建好，稍后再发"
+            return
+        }
+        input.clearText()
+        drafts.remove(sid)
+        toolsOpen = false
+        scope.launch {
+            runCatching {
+                ChatExtras.prompt(
+                    text = text,
+                    sessionId = sid,
+                    files = ready,
+                    provider = null,
+                    model = null,
+                    delivery = "queue",
+                )
+            }.onSuccess {
+                if (ready.isNotEmpty()) ChatAttachments.removeAll(ready)
+                refreshQueued()
+            }.onFailure { error ->
+                // 排不进去就把话还回输入框，别让人以为已经发出去了
+                val tags = ready.joinToString("\n") {
+                    ChatExtras.attachTag(it.name, image = it.image, path = it.macPath)
+                }
+                val back = when {
+                    ready.isEmpty() -> text
+                    text.isEmpty() -> tags
+                    else -> "$text\n$tags"
+                }
+                input.setTextAndPlaceCursorAtEnd(back)
+                notice = "排队失败：${error.message ?: "守护没回应"}"
+            }
+        }
+    }
+
+    /** 撤销一条还没投递的排队消息。 */
+    fun cancelQueued(item: QueuedMessage) {
+        val sid = chat.sessionId ?: return
+        // 先记下「这是我撤的」：否则下一次刷新看到它不见了，会当成已投递补一行气泡
+        cancellingQueued = cancellingQueued + item.id
+        scope.launch {
+            runCatching { ChatExtras.cancelQueued(sid, item.id) }
+                .onSuccess { refreshQueued() }
+                .onFailure { notice = "撤销失败：${it.message ?: "守护没回应"}" }
+            cancellingQueued = cancellingQueued - item.id
+        }
     }
 
     /** 顶栏右上角「新对话」：与抽屉里点新建同一条路，先存草稿再清当前会话。 */
@@ -310,6 +452,11 @@ fun ChatScreen(
         if (chat.sessionId == meta.id && chat.lines.isNotEmpty()) return
         saveDraft()
         chat.clear(meta.id)
+        // 换会话先把上一条会话的待发条清掉：否则它"从箱里消失"会被当成已投递，
+        // 把别人会话的话补进当前正文
+        queued = emptyList()
+        queuedAt = 0
+        queuedShown = emptySet()
         chat.title = meta.title
         // 模式按钮跟着会话走：每个会话的 agent 是它自己的（守护 sessions 回包带 agent）
         GuardSettings.syncAgentMode(meta.id, meta.agent)
@@ -338,6 +485,7 @@ fun ChatScreen(
                 if (page.title.isNotBlank()) chat.title = page.title
                 chat.busy = running.contains(meta.id)
                 chat.inTurn = chat.busy
+                scope.launch { refreshQueued() }
                 waiting = if (page.pending.isEmpty()) {
                     waiting - meta.id
                 } else {
@@ -459,6 +607,7 @@ fun ChatScreen(
         runCatching { ChatExtras.sessions() }
             .onSuccess { data ->
                 sessions = data.list
+                locks = data.list.filter { it.locked }.map { it.id }.toSet()
                 sessionsError = null
                 sessionsLoaded = true
                 val current = chat.sessionId
@@ -546,8 +695,9 @@ fun ChatScreen(
             waiting = waiting + (sid to next)
         }
         if (event.type == "session" && event.action == "deleted" && sid == chat.sessionId) {
+            // 删掉当前会话就静默切到新对话：删除是我们自己做的，不用再弹一条说一遍
+            // （2026-11-30 用户定：删除成功后不触发提示）
             resetToNew()
-            notice = "该会话已被删除，已切到新对话"
             scope.launch { loadSessions() }
             return
         }
@@ -557,6 +707,18 @@ fun ChatScreen(
             return
         }
         chat.apply(event)
+        // 排队消息是引擎侧状态：只在轮次起止这两个点上重读（每来一条正文就去读一次太费）。
+        // 收尾这一刻记下插位点：之后长出来的行属于下一轮。
+        if (event.type == "status" && sid == chat.sessionId) {
+            if (event.status == "idle" && queued.isNotEmpty()) {
+                // 收尾那道「已结束」不算正文（新消息一来它就退场），基准要把它排除
+                val last = chat.lines.lastOrNull()
+                val tailNote = last != null && last.role == "note" &&
+                    last.text == "—— 已结束 ——"
+                queuedAt = chat.lines.size - if (tailNote) 1 else 0
+            }
+            scope.launch { refreshQueued() }
+        }
         if (event.type == "status" && event.status == "idle" && sid == chat.sessionId) {
             if (sessionGonePending) {
                 sessionGonePending = false
@@ -565,6 +727,18 @@ fun ChatScreen(
                 missingCount = 0
             }
             scope.launch { loadSessions() }
+            // 排队消息投递过：本地补的那几行用户气泡换成引擎原文（顺序、附件标记都以 serve 为准）
+            if (queuedDelivered && !chat.busy) {
+                scope.launch {
+                    refreshHistoryQuiet()
+                    if (!chat.busy) queuedDelivered = false
+                }
+            }
+            // 收件箱也再对一次：轮次一停 serve 就开始投递，箱里那条这时才真的少掉
+            scope.launch {
+                delay(1200)
+                refreshQueued()
+            }
             // 标题由 serve 的标题代理在首轮结束后才写（实测 2–6 秒），紧跟着的这一次
             // 清单里还是「首句兜底」。隔几秒再拉一次，抽屉里的名字才会换成生成的短标题
             //（扛不住就等下一次 idle / 回前台刷新，不会丢）。
@@ -576,7 +750,6 @@ fun ChatScreen(
     }
 
     fun send() {
-        if (chat.busy) return
         if (ChatAttachments.busyUploading) {
             notice = "附件还在上传，稍候"
             return
@@ -584,6 +757,10 @@ fun ChatScreen(
         val text = input.text.trim().toString()
         val ready = ChatAttachments.readyItems
         if (text.isEmpty() && ready.isEmpty()) return
+        if (chat.busy) {
+            queueSend(text, ready)
+            return
+        }
         chat.dropTrailingEndNote()
         val tags = ready.joinToString("\n") {
             ChatExtras.attachTag(it.name, image = it.image, path = it.macPath)
@@ -677,7 +854,14 @@ fun ChatScreen(
             notice = "这一轮还没拿到会话 id，稍后再按停止"
             return
         }
+        // 停止＝这一轮到此为止：排队的后续消息也要一起撤掉，否则轮次一停 serve
+        // 会立刻把箱里那条投递出去，用户按的「停止」等于没停
+        val pendingQueue = queued
+        queued = emptyList()
+        cancellingQueued = cancellingQueued + pendingQueue.map { it.id }.toSet()
         scope.launch {
+            pendingQueue.forEach { runCatching { ChatExtras.cancelQueued(sid, it.id) } }
+            cancellingQueued = cancellingQueued - pendingQueue.map { it.id }.toSet()
             // 先打打断标记：服务端 idle 常比 abort 回包先到，先落「已结束」就会两条并排
             chat.markAborted()
             runCatching { ChatApi.abort(sid) }
@@ -713,6 +897,23 @@ fun ChatScreen(
                 }
                 .onFailure { error -> notice = "删除失败：${error.message ?: "守护没回应"}" }
             deleting = deleting - meta.id
+        }
+    }
+
+    /** 锁上/解锁一个会话：锁住的会话深夜记忆提炼后原文保留，行首挂锁标。 */
+    fun lockSession(meta: ChatSessionMeta, locked: Boolean) {
+        if (meta.id in locking) return
+        locking = locking + meta.id
+        scope.launch {
+            runCatching { ChatExtras.lockSession(meta.id, locked) }
+                .onSuccess { all ->
+                    // 回包给的是「当前全部锁住的 id」：直接覆盖，端上不用自己算增删
+                    locks = all
+                    sessions = sessions.map { if (it.id in all) it.copy(locked = true) else it.copy(locked = false) }
+                    // 不弹提示（2026-11-30 用户定）：行首锁标就是结果，不用再说一遍
+                }
+                .onFailure { error -> notice = "锁定失败：${error.message ?: "守护没回应"}" }
+            locking = locking - meta.id
         }
     }
 
@@ -1050,10 +1251,12 @@ fun ChatScreen(
         ChatAgenda.running = running
         ChatAgenda.waiting = waiting
         ChatAgenda.compacting = compacting
+        ChatAgenda.locks = locks
         ChatAgenda.error = sessionsError
         ChatAgenda.compact = ::compactSession
         ChatAgenda.fork = ::forkSession
         ChatAgenda.remove = ::deleteSession
+        ChatAgenda.lock = ::lockSession
     }
 
     // 抽屉点条目："" 是新建会话，其余按 id 打开
@@ -1147,7 +1350,9 @@ fun ChatScreen(
                 val shownVariant = savedVariant?.takeIf { it in variantOptions }
                 Row(
                     Modifier
-                        .weight(1f)
+                        // 触发区只占模型名本身的宽度，不占满整排（2026-11-30 用户定）：
+                        // 去掉 weight，右边留 spacer 把这行推开；长模型名限个上限，防撑破顶栏。
+                        .widthIn(max = ModelLabelMaxWidth)
                         .clip(RoundedCornerShape(FathomRadius.row))
                         .clickable {
                             // 展开面板那一下的触觉由 FathomGlassPopover 自己出，这里不再手写
@@ -1216,6 +1421,9 @@ fun ChatScreen(
                 }
                 // 额度不再摆在选择器右侧（2026-11-25 用户定）：各家用量挪进模型浮层的
                 // 分组行右端，点那枚数字才进余额页看三家明细。
+                // 模型名与思考档位都靠左自然排，空出来的地方由这条 spacer 吃掉，
+                // 右端的执行/规划按钮仍然贴右边（2026-11-30 用户定）。
+                Spacer(Modifier.weight(1f))
                 Spacer(Modifier.width(FathomSpace.xs))
                 // 「思考构建」切换（执行／规划）：原在输入框左侧工具区，2026-11-25 用户定挪到
                 // 原「新建会话」的位置（顶栏最右）；新建会话改到侧栏独占一整排。
@@ -1412,6 +1620,20 @@ fun ChatScreen(
                 }
             }
 
+            // ---- 待发排队条（2026-11-30）：任务在跑时发的话排在引擎收件箱里，
+            // 这里逐条列出、可单条撤销；轮次跑完自动投递，投出去这条自己就消失了 ----
+            if (queued.isNotEmpty()) {
+                LazyRow(
+                    Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = FathomSpace.pageEdge),
+                    horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm),
+                ) {
+                    items(queued, key = { it.id }) { item ->
+                        QueuedChip(item = item, onCancel = { cancelQueued(item) })
+                    }
+                }
+            }
+
             // ---- 输入行：加号（工具区开关）+ 胶囊输入 + 发送/停止 ----
             // 底对齐：输入框长到两行时只有框自己变高，左右两个圆钮停在原处，不跟着往上飘（2026-11-18 用户定）
             Row(
@@ -1458,7 +1680,15 @@ fun ChatScreen(
                     modifier = Modifier.weight(1f),
                 )
                 Spacer(Modifier.width(FathomSpace.md))
-                ChatSendButton(busy = chat.busy, onSend = { send() }, onStop = { abortTurn() })
+                ChatSendButton(
+                    busy = chat.busy,
+                    // 在跑 + 输入框有内容（或挂着待发附件）＝这颗钮回到发送，单击排进收件箱
+                    queuing = chat.busy && (
+                        input.text.isNotBlank() || ChatAttachments.readyItems.isNotEmpty()
+                        ),
+                    onSend = { send() },
+                    onStop = { abortTurn() },
+                )
             }
         }
 
@@ -1623,6 +1853,9 @@ internal fun AgentModeButton(sessionId: String?, running: Boolean) {
 
 /** 齿轮一圈的时长（秒）：慢到不抢注意力，又能看出在转。 */
 private const val GEAR_TURN_SECONDS = 8f
+
+/** 顶栏模型触发区的宽度上限：长模型名不把右端按钮挤走，到上限就省略。 */
+private val ModelLabelMaxWidth = 200.dp
 
 /** 天平一个来回的时长（秒）：一次"称重—倒向另一边"的完整往复。 */
 private const val SCALE_CYCLE_SECONDS = 3.6f

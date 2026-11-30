@@ -362,6 +362,49 @@ internal fun SentAttachmentChip(name: String, image: Boolean, onClick: (() -> Un
         )
     }
 }
+// ---- 排队待发（任务在跑时发出的后续消息） ----
+
+/**
+ * 一条还没投递的排队消息：挂在输入框上方，点 × 撤销。
+ * 与附件条同一套尺寸口径，但左边那颗字是「排」，一眼分得清是排队不是附件。
+ */
+@Composable
+internal fun QueuedChip(item: QueuedMessage, onCancel: () -> Unit) {
+    val preview = item.text.lineSequence().firstOrNull()?.trim().orEmpty().ifBlank {
+        if (item.files.isNotEmpty()) "附件 ×${item.files.size}" else "（空消息）"
+    }
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(FathomRadius.row))
+            .background(FathomColors.Card)
+            .padding(horizontal = FathomSpace.md, vertical = FathomSpace.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "排",
+            style = MaterialTheme.typography.labelSmall,
+            color = FathomColors.Accent,
+        )
+        Spacer(Modifier.width(FathomSpace.sm))
+        Text(
+            preview,
+            style = MaterialTheme.typography.labelSmall,
+            color = FathomColors.Muted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 168.dp),
+        )
+        Spacer(Modifier.width(FathomSpace.sm))
+        Text(
+            "×",
+            style = MaterialTheme.typography.bodySmall,
+            color = FathomColors.MutedDim,
+            modifier = Modifier
+                .clickable(onClick = onCancel)
+                .padding(FathomSpace.xxs),
+        )
+    }
+}
 // ---- 附件 ----
 
 @Composable

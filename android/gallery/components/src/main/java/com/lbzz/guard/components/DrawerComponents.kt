@@ -42,8 +42,11 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,12 +71,15 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.zIndex
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import androidx.compose.ui.unit.dp
 
@@ -257,13 +263,40 @@ fun FathomDrawer(
             // 之前这块面板自己不吃横向手势，在它上面往右拖，动的是底下的翻页（侧栏原地不动，
             // 玻璃的模糊也跟着没了）；现在整块（面板＋把手）自己吃横向拖、自己换算成位移，
             // 松手按走过一半与否落到对面。
+            //
+            // 跟手与程序动画必须分开（2026-11-30 报「按住滑动不放严重抖动」）：
+            // 原先是每帧 `scope.launch { shift.snapTo() }`，Animatable 的 mutex 被每帧新起的
+            // 协程来回抢，stop/snap 交替生效，位置就在相邻帧之间跳。拖动期间走普通状态直接赋值，
+            // 松手才把位置交接给 Animatable 跑那一下 tween。
             val shift = remember { Animatable(if (visible) 0f else closed) }
+            var dragX by remember { mutableFloatStateOf(if (visible) 0f else closed) }
+            var dragging by remember { mutableStateOf(false) }
+            // 面板在根窗口里的左边位置：手指位移要用它换成根坐标来算。
+            // 面板自己在动的时候，pointerInput 给的 change.position 是**面板内部**坐标，
+            // 面板往左走一格，手指的局部坐标就自己往右涨一格；照着这个算位移，等于把
+            // 面板自己的移动当成手指移动再推回去，落到屏幕上就是"按住拖动时来回抖"
+            // （2026-11-30 用户又报了一次：收起半途按住把速度压慢，抖得很明显）。
+            // 用数组装着存，是故意的：它不是快照状态，这里是每帧布局回调写、手势协程读，
+            // 走 State 会在布局里反复触发重组。
+            val panelLeft = remember { floatArrayOf(0f) }
+            // 位移一律在布局/绘制阶段读（lambda 里），不在组合期读：
+            // 拖动时每帧都在变，组合期读会让抽屉里整棵列表跟着每帧重组。
+            val offsetAt: () -> Float = if (dragging) ({ dragX }) else ({ shift.value })
             val scope = rememberCoroutineScope()
+            // 程序动画（开合那一下）的句柄：手指一按上来就要把它掐掉，
+            // 否则它的动画还在往旧目标跑，松手时 snapTo 还得等它交出 mutex，位置先卡一下。
+            var animJob by remember { mutableStateOf<Job?>(null) }
             LaunchedEffect(visible) {
-                shift.animateTo(
-                    targetValue = if (visible) 0f else closed,
-                    animationSpec = tween(if (visible) 220 else 180),
-                )
+                // 手指正按着就不让程序动画插进来抢位移：那时由拖动独占
+                if (dragging) return@LaunchedEffect
+                val job = launch {
+                    shift.animateTo(
+                        targetValue = if (visible) 0f else closed,
+                        animationSpec = tween(if (visible) 220 else 180),
+                    )
+                }
+                animJob = job
+                job.join()
             }
             // 横向拖只挂在面板本体上，不能挂在整条 Row 上：
             // Row 是 fillMaxHeight 的，收起后左移一个面板宽，左边还留着把手那一列 40dp
@@ -279,39 +312,64 @@ fun FathomDrawer(
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         var acc = shift.value
-                        var lastX = down.position.x
                         var totalX = 0f
                         var totalY = 0f
                         var claimed = false
+                        // 认成拖动那一下：手指在**根窗口**里的位置，以及面板当时的位移。
+                        // 之后全程用"手指根坐标 - 起始根坐标 + 起始位移"算位移，不再看
+                        // change.position 的增量——那是面板内部坐标，面板自己一动它就变，
+                        // 拿来做反馈等于自己推自己（2026-11-30 报的抖动就是这个：
+                        // 收起动画往左走，局部坐标就被"看成"手指往右拖，于是拖动去抢收起）。
+                        var fingerX = down.position.x + panelLeft[0]
+                        val originFingerX = fingerX
+                        var originShift = 0f
                         while (true) {
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == down.id }
                             if (change == null || !change.pressed) break
-                            totalX += change.position.x - change.previousPosition.x
-                            totalY += change.position.y - change.previousPosition.y
-                            // 横向为主才当归侧栏的拖动：竖直滚列表不该被这层拦下来
+                            // 子层已经接手这次拖动（会话行的右滑锁定就是），别再推整块面板：
+                            // 那时面板和行会一起动，看着像侧栏自己滑走了（2026-11-30）
+                            if (change.isConsumed) break
+                            val nextFingerX = change.position.x + panelLeft[0]
                             if (!claimed) {
+                                // 起步判据也走根坐标：动画里的面板位移不该冒充手指位移
+                                totalX += nextFingerX - fingerX
+                                totalY += change.position.y - change.previousPosition.y
+                                fingerX = nextFingerX
                                 if (abs(totalX) < 6f) continue
                                 if (abs(totalX) <= abs(totalY)) break
                                 claimed = true
-                                scope.launch { shift.stop() }
+                                // 接管这一下：程序动画停下，位置从当前位置接着跟手
+                                animJob?.cancel()
+                                originShift = shift.value
+                                dragX = originShift
+                                dragging = true
+                                acc = originShift
+                                change.consume()
+                                continue
                             }
-                            val dx = change.position.x - lastX
-                            lastX = change.position.x
-                            acc = (acc + dx).coerceIn(lo, hi)
+                            fingerX = nextFingerX
+                            acc = (originShift + (fingerX - originFingerX)).coerceIn(lo, hi)
                             change.consume()
-                            scope.launch { shift.snapTo(acc) }
+                            // 拖动期间直接写状态：每帧起协程抢 Animatable 是另一处抖动来源
+                            dragX = acc
                         }
                         if (claimed) {
+                            // 手指抬起：先把位置交接给 Animatable，再由它跑收尾动画
                             // 0 是展开位、closed 是收起位：走过一半就落到对面，
                             // 由 [onToggle] 翻转 visible、再由上面的动画收尾
-                            val toOpen = (shift.value - closed) / (0f - closed)
-                            if (toOpen >= 0.5f) {
-                                if (visible) scope.launch { shift.animateTo(0f, tween(160)) }
-                                else onToggle?.invoke()
-                            } else {
-                                if (!visible) scope.launch { shift.animateTo(closed, tween(160)) }
-                                else if (onToggle != null) onToggle() else onDismiss()
+                            val from = dragX
+                            val toOpen = (from - closed) / (0f - closed)
+                            scope.launch {
+                                shift.snapTo(from)
+                                dragging = false
+                                if (toOpen >= 0.5f) {
+                                    if (visible) shift.animateTo(0f, tween(160))
+                                    else onToggle?.invoke()
+                                } else {
+                                    if (!visible) shift.animateTo(closed, tween(160))
+                                    else if (onToggle != null) onToggle() else onDismiss()
+                                }
                             }
                         }
                     }
@@ -330,7 +388,7 @@ fun FathomDrawer(
                 Modifier
                     .fillMaxSize()
                     .drawBehind {
-                        val open = (1f - abs(shift.value) / abs(closed)).coerceIn(0f, 1f)
+                        val open = (1f - abs(offsetAt()) / abs(closed)).coerceIn(0f, 1f)
                         if (open <= 0.01f) return@drawBehind
                         // 展开时面板外沿的位置；另一端就是屏幕边。把手不算在内。
                         // 起点跟着面板宽（[width]）走，面板加宽/收窄时这条边自动跟着移——
@@ -364,7 +422,7 @@ fun FathomDrawer(
                 Modifier
                     .fillMaxHeight()
                     .align(if (fromStart) Alignment.TopStart else Alignment.TopEnd)
-                    .offset { IntOffset(shift.value.roundToInt(), 0) },
+                    .offset { IntOffset(offsetAt().roundToInt(), 0) },
                 verticalAlignment = Alignment.Top,
             ) {
                 if (!fromStart) {
@@ -376,7 +434,13 @@ fun FathomDrawer(
                         content = handleContent,
                     )
                 }
-                Box(panelDrag) {
+                Box(
+                    panelDrag.onGloballyPositioned { coords ->
+                        // 面板本体在根窗口里的左边位置：手势用它把手势局部坐标换成根坐标。
+                        // 拖动时它每帧都在变，跟着记最新值即可；只在数组里存，不触发重组。
+                        panelLeft[0] = coords.positionInWindow().x
+                    }
+                ) {
                     DrawerBody(
                         width = width,
                         side = side,

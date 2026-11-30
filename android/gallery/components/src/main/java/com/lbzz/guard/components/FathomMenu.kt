@@ -27,10 +27,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
@@ -47,6 +47,8 @@ import androidx.compose.ui.unit.roundToIntRect
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 
 /** 菜单往锚点的哪一侧长：下方贴锚点下沿，或上方贴锚点上沿。 */
 enum class FathomMenuSide { Below, Above }
@@ -67,6 +69,9 @@ private val MenuGap = 6.dp
 
 /** 菜单最长高度：超了就框内滚动，不把浮层顶出屏幕。 */
 private val MenuMaxHeight = 280.dp
+
+/** 进出场那一下的位移：8dp，多了就成了"飞进来"（与 FathomGlassPopover 同一档）。 */
+private val MenuSlide = 8.dp
 
 /** 自然宽度的上下限：太窄不好点，太宽长标签会顶到屏幕边。 */
 private val MenuMinWidth = 72.dp
@@ -97,7 +102,11 @@ data class FathomMenuItem(
  * 也不套 Material `DropdownMenu`（那是 48dp 行高 + 最小 112dp 宽，弹出来一大坨）。
  *
  * 位置按锚点真实窗口坐标算，放在列表行、滚动区里都对；越界自动夹回屏幕内。
- * 进场和收起都用 [Motion.spatial]：从锚点那一角长出来，收起沿原路缩回去，动画跑完才摘浮层。
+ * 面板是**真玻璃**：菜单在独立窗口里，同一窗口的原生 backdrop 采不到宿主页面，
+ * 所以走 Android 12+ 的窗口级「模糊身后」把菜单后面的画面糊掉（[FathomPopupWindowBlur]），
+ * 雾与边光照组件库口径跟主题走；这台机器不支持窗口模糊时退回不透明的 Sheet 面。
+ * 进出场是**淡入淡出＋8dp 位移**：透明度走 [Motion.fade]、位移走 [Motion.spatial]，
+ * 模糊半径跟着淡入进度一起收——不缩放、不弹簧改高度（2026-11-27 用户定）。
  * 条目超长时限高 280dp、框内滚动。
  */
 @Composable
@@ -124,8 +133,14 @@ fun FathomMenu(
     var anchorBounds by remember { mutableStateOf(IntRect.Zero) }
     // 收起要先把动画跑完再摘 Popup，不能瞬间消失
     var mounted by remember { mutableStateOf(open) }
-    val reveal = remember { Animatable(0f) }
+    // 两个进度分开：透明度走短 tween，位移走弹簧（合成一个弹簧会让透明度带回弹）
+    val fade = remember { Animatable(if (open) 1f else 0f) }
+    val slide = remember { Animatable(if (open) 0f else 1f) }
     val gapPx = with(LocalDensity.current) { gap.roundToPx() }
+    // 这台机器给不给窗口级模糊：给就把窗口后面的真实画面糊掉，玻璃只负责雾与边光；
+    // 不给（Android 12 以下、厂商关了跨窗口模糊）就退回原来那块不透明 Sheet 面。
+    val context = LocalContext.current
+    val windowBlur = remember(context) { FathomWindowBlur.canBlur(context) }
     val view = LocalView.current
     // 只在"由收起到展开"这一下震；首次组合就是开的（常驻菜单）不震
     var announced by remember { mutableStateOf(open) }
@@ -148,11 +163,17 @@ fun FathomMenu(
             if (openHaptic && !announced) Haptics.tap(view)
             announced = true
             mounted = true
-            reveal.animateTo(1f, Motion.spatial)
+            // 两段并行：透明度和位移各自独立，串起来会变成「先亮完再滑」
+            coroutineScope {
+                launch { fade.animateTo(1f, Motion.fade) }
+                launch { slide.animateTo(0f, Motion.spatial) }
+            }
         } else if (mounted) {
             announced = false
-            // 收起和展开同一组弹簧：沿原路缩回，不改成淡出
-            reveal.animateTo(0f, Motion.spatial)
+            coroutineScope {
+                launch { fade.animateTo(0f, Motion.fade) }
+                launch { slide.animateTo(1f, Motion.spatial) }
+            }
             mounted = false
         }
     }
@@ -167,33 +188,32 @@ fun FathomMenu(
                 onDismissRequest = onDismiss,
                 properties = PopupProperties(focusable = true),
             ) {
-                // 菜单自己是一个窗口：原生 backdrop 只能在同一个窗口内取到下层画面，
-                // Popup 里通常取不到宿主页面，所以这里保留 Sheet 面做底色，玻璃只负责叠一层模糊。
+                // 菜单自己是一个窗口：先让系统把这整块窗口后面的画面糊掉（窗口级模糊），
+                // 玻璃只负责雾、边光与投影——这才是真玻璃。返回值是「真糊上了没有」：
+                // 这台机器不给窗口模糊（厂商关了、系统太旧、视图还没挂上）就铺回实色面。
+                val blurred = if (windowBlur) {
+                    FathomPopupWindowBlur(FathomGlass.sheetBlurRadius) { fade.value }
+                } else {
+                    false
+                }
                 FathomGlassSurface(
                     modifier = Modifier
                         .graphicsLayer {
-                            alpha = reveal.value
-                            val grow = 0.94f + 0.06f * reveal.value
-                            scaleX = grow
-                            scaleY = grow
-                            translationY = (1f - reveal.value) * when (side) {
-                                FathomMenuSide.Below -> -6.dp.toPx()
-                                FathomMenuSide.Above -> 6.dp.toPx()
-                            }
-                            transformOrigin = TransformOrigin(
-                                if (align == FathomMenuAlign.Start) 0f else 1f,
-                                if (side == FathomMenuSide.Below) 0f else 1f,
-                            )
+                            alpha = fade.value
+                            translationY = MenuSlide.toPx() * slide.value *
+                                if (side == FathomMenuSide.Below) -1f else 1f
                         }
                         .shadow(MenuShadow, RoundedCornerShape(MenuCorner))
                         .width(menuWidth)
                         .heightIn(max = MenuMaxHeight),
                     shape = RoundedCornerShape(MenuCorner),
                     blurRadius = FathomGlass.sheetBlurRadius,
-                    // 独立窗口里已经有近不透明的 Sheet 底，再叠雾只会更黑，所以把雾关掉
-                    mistAlpha = 0f,
+                    // 雾跟主题：深色黑雾、浅色白雾，浓度按大面板那档
+                    mistAlpha = if (blurred) FathomGlass.panelMistAlpha() else 0f,
+                    // 糊底由窗口级模糊负责；它没糊上时同窗 backdrop 也采不到宿主，只能靠实底托字
+                    blurBackground = !blurred,
                     tint = FathomColors.Sheet,
-                    tintAlpha = 0.72f,
+                    tintAlpha = if (blurred) 0f else 0.72f,
                     fallback = FathomColors.Sheet,
                 ) {
                     Column(Modifier.verticalScroll(rememberScrollState())) {

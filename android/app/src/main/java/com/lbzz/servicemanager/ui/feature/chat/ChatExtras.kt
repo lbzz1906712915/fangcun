@@ -38,6 +38,8 @@ data class ChatSessionMeta(
     /** 上下文用量百分比；守护没登记模型窗口时没有这个字段。 */
     val contextPct: Int?,
     val sub: Boolean,
+    /** 用户锁住的会话：深夜记忆提炼后原文保留，侧栏行首显示锁标。 */
+    val locked: Boolean = false,
 )
 
 data class ChatSessions(
@@ -64,6 +66,14 @@ data class PreparedAttachment(
     val looksImage: Boolean,
 )
 
+/** 收件箱里一条排队消息：任务在跑时发的后续消息，轮次跑完才投递。 */
+data class QueuedMessage(
+    val id: String,
+    val text: String,
+    /** 附件（名字 + 电脑侧绝对路径）：投递后正文里也要按同一格式带出来。 */
+    val files: List<Pair<String, String>>,
+)
+
 object ChatExtras {
     private const val MAX_UPLOAD_BYTES = 128L * 1024 * 1024
 
@@ -84,6 +94,7 @@ object ChatExtras {
                         messageCount = s.optInt("messageCount"),
                         contextPct = if (s.has("contextPct")) s.optInt("contextPct") else null,
                         sub = s.optBoolean("sub"),
+                        locked = s.optBoolean("locked"),
                     ),
                 )
             }
@@ -137,8 +148,11 @@ object ChatExtras {
         model: String?,
         agent: String? = null,
         variant: String? = null,
+        delivery: String? = null,
     ): String {
         val body = JSONObject().put("text", text)
+        // 投递时机：省略=steer（本轮中途插入），"queue"=排到本轮之后（任务在跑时再发一条）
+        if (!delivery.isNullOrBlank()) body.put("delivery", delivery)
         if (!sessionId.isNullOrBlank()) body.put("sessionId", sessionId)
         if (files.isNotEmpty()) {
             val arr = JSONArray()
@@ -160,6 +174,44 @@ object ChatExtras {
         return data.optString("sessionId")
     }
 
+    /**
+     * 排队收件箱：任务在跑时又发的一条消息（`delivery=queue`）停在这里，轮次跑完才投递。
+     * 只在「有轮次在跑」时非空——投出去即从箱里消失，端上要容得下它突然变空。
+     */
+    suspend fun inbox(sessionId: String): List<QueuedMessage> = withContext(Dispatchers.IO) {
+        val id = java.net.URLEncoder.encode(sessionId, "UTF-8")
+        val data = GuardApi.json("/api/v1/bridge/inbox?id=$id", readTimeoutMs = 8000).body()
+        val arr = data.optJSONArray("items") ?: return@withContext emptyList()
+        val out = ArrayList<QueuedMessage>()
+        for (i in 0 until arr.length()) {
+            val row = arr.optJSONObject(i) ?: continue
+            val payload = row.optJSONObject("payload") ?: continue
+            val text = payload.optString("text")
+            val files = ArrayList<Pair<String, String>>()
+            payload.optJSONArray("files")?.let { arr2 ->
+                for (j in 0 until arr2.length()) {
+                    val f = arr2.optJSONObject(j) ?: continue
+                    val uri = f.optString("uri")
+                    val path = f.optString("path")
+                        .ifBlank { uri.removePrefix("file://") }
+                    val name = f.optString("name").ifBlank { path.substringAfterLast('/') }
+                    if (path.isNotBlank()) files.add(name to path)
+                }
+            }
+            if (text.isBlank() && files.isEmpty()) continue
+            out.add(QueuedMessage(id = row.optString("id"), text = text, files = files))
+        }
+        out
+    }
+
+    /** 撤销一条还没投递的排队消息：只动收件箱，已经在跑的撤不回来。 */
+    suspend fun cancelQueued(sessionId: String, itemId: String) {
+        GuardApi.json(
+            "/api/v1/bridge/inbox/remove", "POST",
+            JSONObject().put("sessionId", sessionId).put("id", itemId).toString(), 12000,
+        )
+    }
+
     suspend fun deleteSession(id: String) {
         GuardApi.json(
             "/api/v1/bridge/session/delete", "POST",
@@ -167,8 +219,27 @@ object ChatExtras {
         )
     }
 
-    /** 分支：serve 原生分身，回新会话 id。 */
-    suspend fun forkSession(id: String): String {
+    /**
+     * 锁定/解锁会话：锁住的会话深夜记忆提炼后原文保留。
+     *
+     * 回包带当前全部锁住的 id（lockedSessions），端上直接拿它刷新锁标，
+     * 不用另发一次会话清单。
+     */
+    suspend fun lockSession(id: String, locked: Boolean): Set<String> {
+        val data = GuardApi.json(
+            "/api/v1/bridge/session/lock", "POST",
+            JSONObject().put("id", id).put("locked", locked).toString(), 15000,
+        ).body()
+        val out = LinkedHashSet<String>()
+        data.optJSONArray("lockedSessions")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                arr.optString(i).takeIf { it.isNotBlank() }?.let { out.add(it) }
+            }
+        }
+        return out
+    }
+
+    /** 分支：serve 原生分身，回新会话 id。 */    suspend fun forkSession(id: String): String {
         val data = GuardApi.json(
             "/api/v1/bridge/session/fork", "POST",
             JSONObject().put("id", id).toString(), 20000,
@@ -256,6 +327,12 @@ object ChatExtras {
             .takeIf { it.isNotBlank() }?.let { ".$it" }.orEmpty()
         val stamp = SimpleDateFormat("HHmmssSSS", Locale.US).format(Date())
         return "$stem-$stamp$dot"
+    }
+
+    /** 按扩展名猜是不是图：收件箱回的最少字段只有路径，图片标记要自己判。 */
+    fun isImageName(name: String): Boolean {
+        val ext = name.substringAfterLast('.', "").lowercase()
+        return ext in setOf("jpg", "jpeg", "png", "gif", "webp", "heic", "bmp")
     }
 
     /** 历史气泡与发送气泡同款附件标记：一行一个 `[图片 名字](绝对路径)` / `[附件 名字]`。 */

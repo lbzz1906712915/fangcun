@@ -50,10 +50,11 @@ import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
 
 /**
- * 设置首页：只摆三件事——接口地址（点进去改）、主题、字体大小。
+ * 设置首页：接口地址（点进去改）、主题、字体大小。
  *
  * 接口地址单独一页（[DocsAddressScreen]），因为那里要输入、校验、试连；
  * 主题与字号就地选，选完立刻见效（字号由根页面缩放 `LocalDensity.fontScale`）。
+ * 隧道开关不在这里：逐条接口在「中枢」列表里各自开关（2026-11-30 用户定）。
  */
 @Composable
 fun DocsSettingsScreen(
@@ -132,7 +133,7 @@ fun DocsAddressScreen(
     SettingsScaffold(title = "接口地址", onBack = onBack, modifier = modifier) {
         Text(
             text = "接口文档里的调用地址、以及文档数据本身都走这个基址。以后守护换了域名或端口，" +
-                "在这里改就行，不用重装 App；留空则恢复自动（先局域网、失败退隧道）。",
+                "在这里改就行，不用重装 App；留空则恢复自动（先局域网，失败时按「中枢」里那条接口的隧道开关决定退不退隧道）。",
             style = MaterialTheme.typography.bodyMedium,
             color = FathomColors.FgSoft,
         )
@@ -209,7 +210,7 @@ fun DocsAddressScreen(
         }
         Text(
             text = "改了地址后如果文档一直读不出来，先确认这台设备和守护在同一网段，" +
-                "或者隧道还通；这里的地址只影响本 App。",
+                "以及「中枢」里那条接口的隧道开关还开着；这里的地址只影响本 App。",
             style = MaterialTheme.typography.bodySmall,
             color = FathomColors.MutedDim,
         )

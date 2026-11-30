@@ -216,27 +216,42 @@ internal fun ComposerToolButton(icon: Int, label: String, onClick: () -> Unit) {
  * 手指擦过输入行不再误停；发送是主操作，仍然单击即发。
  *
  * 2026-11-28 用户定：停止的触觉跟着「生效」那一刻走——按下/松手都不震，
- * 500ms 判定成长按、打断真的发出时震一下，才对得上手里的动作。 */
+ * 500ms 判定成长按、打断真的发出时震一下，才对得上手里的动作。
+ *
+ * 2026-11-30 用户定：轮次在跑、输入框又有内容时，这颗钮回到「发送」——
+ * 单击把这条排进收件箱（当前轮跑完再投递），按住照旧是停止。
+ * 只有「在跑且没写东西」才是纯停止钮：那时单击无事可做，不震。 */
 @Composable
-internal fun ChatSendButton(busy: Boolean, onSend: () -> Unit, onStop: () -> Unit) {
+internal fun ChatSendButton(
+    busy: Boolean,
+    queuing: Boolean,
+    onSend: () -> Unit,
+    onStop: () -> Unit,
+) {
+    // 在跑但没写东西＝纯停止钮；写了东西＝发送（排进收件箱）
+    val stopOnly = busy && !queuing
+    val send = !busy || queuing
     FathomIconButtonSlot(
-        contentDescription = if (busy) "按住停止" else "发送",
-        // busy 时单击不做事，只有长按才停；空闲时保持单击发送。
-        onClick = { if (!busy) onSend() },
+        contentDescription = when {
+            queuing -> "排队发送"
+            stopOnly -> "按住停止"
+            else -> "发送"
+        },
+        onClick = { if (send) onSend() },
         onLongClick = if (busy) ({ onStop() }) else null,
-        // busy 时长按要等 0.5 秒才生效：单击那一下不震，触觉由壳在长按判定那一刻出
-        tapHaptic = !busy,
+        // 纯停止钮要等 0.5 秒才生效，单击那一下不震；能发送时单击立即生效，照常震
+        tapHaptic = send,
         edge = 44.dp,
-        background = if (busy) FathomColors.RedSoft else FathomColors.Panel,
-        tint = if (busy) FathomColors.Red else FathomColors.Accent,
+        background = if (stopOnly) FathomColors.RedSoft else FathomColors.Panel,
+        tint = if (stopOnly) FathomColors.Red else FathomColors.Accent,
     ) { tint, _ ->
         Icon(
             painter = painterResource(
-                if (busy) R.drawable.ic_stop_plain else R.drawable.ic_send_arrow,
+                if (stopOnly) R.drawable.ic_stop_plain else R.drawable.ic_send_arrow,
             ),
             contentDescription = null,
             tint = tint,
-            modifier = Modifier.size(if (busy) FathomSpace.xl else FathomSpace.xxl),
+            modifier = Modifier.size(if (stopOnly) FathomSpace.xl else FathomSpace.xxl),
         )
     }
 }

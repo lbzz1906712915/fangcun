@@ -202,17 +202,30 @@ internal fun DevHeaderRow(
  * 让标题左沿落在把手右沿之外；正文不跟着让位。子页面不挂把手，根页面把 startInset 给 0，
  * 标题就从 pageEdge 起（2026-11-22 用户定）。
  * 行高由 [DevHeaderRow] 撑开，标题中线与把手中线重合（方寸同款，2026-11-18 用户定）。
+ *
+ * [onBack] 非空＝页内压下去的一层（同一页里点进去的层级），左上角摆返回键而不是菜单键；
+ * 点它回到上一层级，与系统返回键同一个动作（2026-11-30 用户定）。
  */
 @Composable
 internal fun DevTopBar(
     title: String,
     onMenu: () -> Unit,
     modifier: Modifier = Modifier,
+    onBack: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val chrome = LocalDocsChrome.current
     DevHeaderRow(modifier) {
-        if (chrome.showMenu) {
+        if (onBack != null) {
+            FathomIconButton(
+                icon = painterResource(R.drawable.ic_back),
+                contentDescription = "返回上一层级",
+                onClick = onBack,
+                size = FathomButtonSize.Small,
+                shape = FathomButtonShape.Square,
+            )
+            Spacer(Modifier.width(FathomSpace.sm))
+        } else if (chrome.showMenu) {
             FathomIconButton(
                 icon = painterResource(R.drawable.ic_menu),
                 contentDescription = "打开侧边栏",

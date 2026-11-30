@@ -21,6 +21,12 @@ object DynamicTunnel {
     private const val KEY_BASE = "tunnelBase"
     private const val FALLBACK = "http://39.104.66.49:16178"
 
+    /** 拉 discovery 的频率：节点换得很慢，10 分钟一次足够。 */
+    private const val REFRESH_INTERVAL_MS = 10 * 60 * 1000L
+
+    /** 拉失败（离线、白名单拒绝）时 1 分钟后再试：不留 10 分钟的空窗。 */
+    private const val RETRY_INTERVAL_MS = 60 * 1000L
+
     @Volatile
     private var cached: String? = null
 
@@ -40,17 +46,33 @@ object DynamicTunnel {
 
     fun isLan(base: String): Boolean = lanCandidates().any { base.startsWith(it) }
 
-    /** 后台刷新：局域网刚探通时调用；失败静默，下次再试，绝不阻塞调用方。 */
+    /**
+     * 后台刷新：局域网刚探通时调用；失败静默，下次再试，绝不阻塞调用方。
+     *
+     * 必须限频：这个函数在每次局域网请求成功时都会被调用，不限的话就是每个接口
+     * 各拉一次 discovery（2026-11-30 实测 16~18 次/分钟）。节点换得很慢，10 分钟一次够。
+     */
+    @Volatile
+    private var lastFetchAt = 0L
+
     fun refreshAsync(context: Context, lanBase: String) {
+        val now = System.currentTimeMillis()
+        if (now - lastFetchAt < REFRESH_INTERVAL_MS) return
+        synchronized(this) {
+            if (now - lastFetchAt < REFRESH_INTERVAL_MS) return
+            lastFetchAt = now
+        }
         val app = context.applicationContext
         val t = Thread {
-            try { fetch(app, lanBase) } catch (_: Exception) { }
+            val ok = try { fetch(app, lanBase) } catch (_: Exception) { false }
+            // 没读到时 1 分钟后再试：不留 10 分钟空窗（离线、白名单拒绝都会走到这里）。
+            if (!ok) lastFetchAt = System.currentTimeMillis() - REFRESH_INTERVAL_MS + RETRY_INTERVAL_MS
         }
         t.isDaemon = true
         t.start()
     }
 
-    /** 同步拉一次 discovery 并落盘；返回是否拿到了不同的隧道地址。 */
+    /** 同步拉一次 discovery 并落盘；返回是否读到了有效的隧道地址（读到但没变也算成功）。 */
     fun fetch(context: Context, lanBase: String): Boolean {
         val conn = URL("$lanBase/api/v1/discovery").openConnection() as HttpURLConnection
         try {
@@ -62,7 +84,7 @@ object DynamicTunnel {
             val text = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             val frp = parseFrpBase(JSONObject(text)) ?: return false
             val old = current(context)
-            if (frp == old) return false
+            if (frp == old) return true
             cached = frp
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit().putString(KEY_BASE, frp).apply()

@@ -18,6 +18,8 @@ object ChatAgenda {
     var running by mutableStateOf<Set<String>>(emptySet())
     var waiting by mutableStateOf<Map<String, Set<String>>>(emptyMap())
     var compacting by mutableStateOf<Set<String>>(emptySet())
+    /** 用户锁住的会话：行首挂锁标，深夜记忆提炼后原文保留。 */
+    var locks by mutableStateOf<Set<String>>(emptySet())
     var error by mutableStateOf<String?>(null)
 
     /** 抽屉点了条目："" 表示新建会话，其余是会话 id；聊天页消费后清空。 */
@@ -27,4 +29,5 @@ object ChatAgenda {
     var compact: (ChatSessionMeta) -> Unit = {}
     var fork: (ChatSessionMeta) -> Unit = {}
     var remove: (ChatSessionMeta) -> Unit = {}
+    var lock: (ChatSessionMeta, Boolean) -> Unit = { _, _ -> }
 }

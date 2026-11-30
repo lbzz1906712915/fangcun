@@ -1,6 +1,7 @@
 package com.lbzz.componentlibrary.docs
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,7 +25,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +52,7 @@ import com.lbzz.guard.components.FathomDrawerSide
 import com.lbzz.guard.components.FathomFonts
 import com.lbzz.guard.components.FathomIconButton
 import com.lbzz.guard.components.FathomPullRefresh
+import com.lbzz.guard.components.FathomToggleSwitch
 import com.lbzz.guard.components.FathomSideNav
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
@@ -90,6 +94,7 @@ internal fun ApiDocsScreen(
     initialPick: String = "",
 ) {
     val compact = LocalConfiguration.current.screenWidthDp.dp < FathomBreakpoint.tablet
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     var modules by remember { mutableStateOf<List<ApiModule>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -99,6 +104,35 @@ internal fun ApiDocsScreen(
     var refreshing by remember { mutableStateOf(false) }
     var refreshToken by remember { mutableStateOf(0) }
     var phoneNav by remember { mutableStateOf(false) }
+    // 逐接口的隧道开关：默认只有 App 自己会用的那批开着，其余关着；用户改过的才落盘。
+    // 页面只持「手动开/手动关」两份覆盖集合做 Compose 状态，默认值问 DocsApi（常量）。
+    val tunnelOn = remember {
+        androidx.compose.runtime.mutableStateListOf<String>().apply {
+            addAll(DocsApi.tunnelOverrides().first)
+        }
+    }
+    val tunnelOff = remember {
+        androidx.compose.runtime.mutableStateListOf<String>().apply {
+            addAll(DocsApi.tunnelOverrides().second)
+        }
+    }
+    val tunnelAllowed: (String) -> Boolean = { key ->
+        when {
+            key in tunnelOn -> true
+            key in tunnelOff -> false
+            else -> DocsApi.tunnelDefaultAllowed(key)
+        }
+    }
+    val onTunnel: (ApiRoute, Boolean) -> Unit = { route, on ->
+        DocsApi.setTunnelAllowed(context, route.key, on)
+        if (on) {
+            if (route.key !in tunnelOn) tunnelOn.add(route.key)
+            tunnelOff.remove(route.key)
+        } else {
+            if (route.key !in tunnelOff) tunnelOff.add(route.key)
+            tunnelOn.remove(route.key)
+        }
+    }
     val articleScroll = rememberScrollState()
 
     // 接口正文缓存：正文是守护生成的静态 md，按 `METHOD path` 缓存
@@ -158,11 +192,39 @@ internal fun ApiDocsScreen(
             .onFailure { routeDocErrors[route.key] = it.message ?: "读取失败" }
     }
 
+    // 中枢内部是「总览 → 模块 → 接口」三层：返回一律只退一层，不一步跳出去（2026-11-30 用户定）。
+    // 接口那层退到它所属模块，模块那层退到总览；总览再按才交给外层回首页。
+    val goBack: () -> Unit = {
+        pick = when (val now = pick) {
+            is ApiPick.Route -> modules?.firstOrNull { m -> m.routes.any { it.key == now.route.key } }
+                ?.let { ApiPick.Module(it.name) }
+            is ApiPick.Module, null -> null
+        }
+    }
+    // 页头左上角换成返回键的那一层：模块与接口都是点进去的一层，总览不显示
+    val depth = when (pick) {
+        null -> 0
+        is ApiPick.Module -> 1
+        is ApiPick.Route -> 2
+    }
+
+    // 系统返回键与页头的返回键同一动作：先收手机档的模块目录浮层，再退层级
+    BackHandler(enabled = phoneNav || depth > 0) {
+        if (phoneNav) phoneNav = false else goBack()
+    }
+
+    // 进到模块/接口这一层就按子页面处理：收起侧栏与把手，首行是返回键（2026-11-25 用户定）。
+    // 离开这页时把回报位交回去，否则退回侧栏顶层也还是一直没有把手
+    val chrome = LocalDocsChrome.current
+    SideEffect { chrome.onSubPage(depth > 0) }
+    DisposableEffect(Unit) { onDispose { chrome.onSubPage(false) } }
+
     val page: @Composable () -> Unit = {
         DocsPageColumn(Modifier.fillMaxSize()) {
             DevTopBar(
                 title = "中枢",
                 onMenu = onMenu,
+                onBack = if (depth > 0) goBack else null,
                 actions = {
                     if (compact) {
                         FathomIconButton(
@@ -188,6 +250,8 @@ internal fun ApiDocsScreen(
                     onPickModule = { pick = ApiPick.Module(it) },
                     onPickRoute = { module, route -> pick = ApiPick.Route(module, route) },
                     onOpenCalls = { calls = it },
+                    tunnelAllowed = tunnelAllowed,
+                    onTunnel = onTunnel,
                 )
             }
         }
@@ -225,6 +289,7 @@ internal fun ApiDocsScreen(
                             error = error,
                             pick = pick,
                             openModules = openModules,
+                            tunnelAllowed = tunnelAllowed,
                             onModule = { name ->
                                 pick = ApiPick.Module(name)
                                 openModules = if (name in openModules) openModules - name else openModules + name
@@ -233,6 +298,7 @@ internal fun ApiDocsScreen(
                                 pick = ApiPick.Route(module, route)
                                 openModules = openModules + module
                             },
+                            onTunnel = onTunnel,
                         )
                     },
                     content = page,
@@ -253,6 +319,7 @@ internal fun ApiDocsScreen(
                         error = error,
                         pick = pick,
                         openModules = openModules,
+                        tunnelAllowed = tunnelAllowed,
                         onModule = { name ->
                             pick = ApiPick.Module(name)
                             openModules = if (name in openModules) openModules - name else openModules + name
@@ -262,6 +329,7 @@ internal fun ApiDocsScreen(
                             openModules = openModules + module
                             phoneNav = false
                         },
+                        onTunnel = onTunnel,
                     )
                 },
             )
@@ -279,8 +347,10 @@ private fun ApiNavPane(
     error: String?,
     pick: ApiPick?,
     openModules: Set<String>,
+    tunnelAllowed: (String) -> Boolean,
     onModule: (String) -> Unit,
     onRoute: (String, ApiRoute) -> Unit,
+    onTunnel: (ApiRoute, Boolean) -> Unit,
 ) {
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -307,6 +377,8 @@ private fun ApiNavPane(
                             selected = (pick as? ApiPick.Route)?.route?.key == route.key,
                             depth = 1,
                             mono = true,
+                            tunnel = tunnelAllowed(route.key),
+                            onTunnel = { on -> onTunnel(route, on) },
                             onClick = { onRoute(module.name, route) },
                         )
                     }
@@ -335,6 +407,9 @@ private fun NavRow(
     mono: Boolean = false,
     trailingCount: Int? = null,
     opened: Boolean? = null,
+    /** 非 null 就是接口行：右侧摆一个隧道开关（点它不选中这一行，只切这条接口）。 */
+    tunnel: Boolean? = null,
+    onTunnel: ((Boolean) -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     Row(
@@ -380,6 +455,11 @@ private fun NavRow(
                 color = FathomColors.Muted,
             )
         }
+        if (tunnel != null) {
+            Spacer(Modifier.width(FathomSpace.xs))
+            // 开关自己也标 Switch 语义：关掉＝这条接口不许退到隧道（只能局域网）
+            FathomToggleSwitch(checked = tunnel, onCheckedChange = onTunnel)
+        }
     }
 }
 
@@ -398,6 +478,8 @@ private fun ApiArticle(
     onPickModule: (String) -> Unit,
     onPickRoute: (String, ApiRoute) -> Unit,
     onOpenCalls: (ApiRoute) -> Unit,
+    tunnelAllowed: (String) -> Boolean,
+    onTunnel: (ApiRoute, Boolean) -> Unit,
 ) {
     when {
         modules == null && error == null -> LoadingBlock("正在读取接口清单…")
@@ -422,7 +504,7 @@ private fun ApiArticle(
                 is ApiPick.Module -> {
                     val module = modules.firstOrNull { it.name == pick.name }
                     if (module == null) ApiOverview(modules, onPickModule, onPickRoute)
-                    else ApiModuleDetail(module, onPickRoute)
+                    else ApiModuleDetail(module, tunnelAllowed, onPickRoute, onTunnel)
                 }
                 is ApiPick.Route -> ApiRouteArticle(
                     route = pick.route,
@@ -525,7 +607,12 @@ private fun ModuleStatRow(
 }
 
 @Composable
-private fun ApiModuleDetail(module: ApiModule, onPickRoute: (String, ApiRoute) -> Unit) {
+private fun ApiModuleDetail(
+    module: ApiModule,
+    tunnelAllowed: (String) -> Boolean,
+    onPickRoute: (String, ApiRoute) -> Unit,
+    onTunnel: (ApiRoute, Boolean) -> Unit,
+) {
     val recent = module.routes.sumOf { it.recent7 }
     val total = module.routes.sumOf { it.total }
     Text(module.name, style = MaterialTheme.typography.titleMedium, color = FathomColors.White)
@@ -536,7 +623,12 @@ private fun ApiModuleDetail(module: ApiModule, onPickRoute: (String, ApiRoute) -
     )
     SectionLabel("这个模块的接口")
     module.routes.forEach { route ->
-        RouteRow(route) { onPickRoute(module.name, route) }
+        RouteRow(
+            route = route,
+            tunnel = tunnelAllowed(route.key),
+            onTunnel = { on -> onTunnel(route, on) },
+            onClick = { onPickRoute(module.name, route) },
+        )
     }
 }
 
@@ -756,7 +848,12 @@ private fun splitApiSections(markdown: String): List<ApiSection> {
 }
 
 @Composable
-private fun RouteRow(route: ApiRoute, onClick: () -> Unit) {
+private fun RouteRow(
+    route: ApiRoute,
+    tunnel: Boolean,
+    onTunnel: (Boolean) -> Unit,
+    onClick: () -> Unit,
+) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -776,6 +873,8 @@ private fun RouteRow(route: ApiRoute, onClick: () -> Unit) {
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
+        Spacer(Modifier.width(FathomSpace.xs))
+        FathomToggleSwitch(checked = tunnel, onCheckedChange = onTunnel)
     }
 }
 
