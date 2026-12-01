@@ -286,6 +286,21 @@ fun ChatScreen(
     var voiceArm by remember { mutableIntStateOf(0) }
     // 开录那一刻输入框里的原文：流式结果每来一版就「原文 + 已识别」重刷，不叠字
     var voiceBase by remember { mutableStateOf("") }
+    // 输入模式（2026-12-02 用户定）：默认「按住说话」——按住那条就说，松手直接发。
+    // 点右侧键盘钮切到打字模式；选了打字就记住，下次回来还是打字。
+    // 存的是「打字态」，因为默认值是说话——没存过就等于说话模式。
+    var talkMode by remember { mutableStateOf(!ChatExtras.readTypeMode(context)) }
+    // 这一次录音是按住说话触发的：松手后要自动发出去，而不是把字留在框里
+    var sendAfterVoice by remember { mutableStateOf(false) }
+    // 手指是否还按在那条上：按下置真、抬起置假。
+    // 录音真正开起来之前（等权限、开麦克风）就抬手的话，靠它把这次录音直接作废。
+    var holding by remember { mutableStateOf(false) }
+    // 这一轮是不是「按住说话」起的：只有按住这条路径才在抬手时作废，
+    // 打字模式下点话筒是正常的点开始/点结束，不能跟着一起作废。
+    var holdRequested by remember { mutableStateOf(false) }
+    // 按下的时刻：按得太短（误触）就整轮作废，把输入框恢复成按住前的样子
+    var holdStartAt by remember { mutableLongStateOf(0L) }
+    var discardVoice by remember { mutableStateOf(false) }
     var micGranted by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
@@ -304,6 +319,10 @@ fun ChatScreen(
         mic?.stopped = true
     }
 
+    // 按住说话松手后要立刻发出去，但 send() 定义在下面：
+    // 本地函数必须先声明后使用，这里留一个引用，等 send 定义处回填。
+    // LaunchedEffect/事件回调都在组合结束后才跑，那时引用已经填好了。
+    var sendNow: () -> Unit = {}
     // 点了麦克风就走一遍：权限 → 边录边识别 → 逐字回填。整段在 LaunchedEffect 里，
     // 离开页面它被取消，listen 的 finally 会 stop + release，不会留着 AudioRecord 占住麦克风。
     LaunchedEffect(voiceArm, micGranted) {
@@ -322,6 +341,12 @@ fun ChatScreen(
             return@LaunchedEffect
         }
         mic = opened
+        // 等待期间手指已经抬起来了（点一下就走）：这一轮直接作废，别白占麦克风。
+        // 只对按住说话这条路生效——点话筒起的那一轮本来就该等用户再点一次结束。
+        if (holdRequested && !holding) {
+            opened.stopped = true
+            sendAfterVoice = false
+        }
         voiceMs = 0
         voiceBase = input.text.toString()
         voiceOn = true
@@ -340,9 +365,18 @@ fun ChatScreen(
                 input.setTextAndPlaceCursorAtEnd(prefix + text)
             }
             ticker.cancel()
+            // 按住说话松手了：文本已经在框里，直接发出去，不用再点发送。
+            // 标志位在录音启动前就该定好，所以这里只认这一个入口。
+            if (sendAfterVoice) {
+                sendAfterVoice = false
+                val finalText = input.text.toString().trim()
+                if (finalText.isNotBlank()) sendNow()
+            }
         } finally {
             mic = null
             voiceOn = false
+            sendAfterVoice = false
+            holdRequested = false
         }
     }
     // 顶栏模型浮层（2026-11-25 用户定）：点顶栏模型名就地弹面板，不进「模型」页；
@@ -901,6 +935,8 @@ fun ChatScreen(
             }
         }
     }
+    // send 定义完了，把引用接上：按住说话的松手自动发送走这里
+    sendNow = { send() }
 
     /**
      * 兜底收尾：事件流没把终态送到时（守护重启后序号错位、连接静默但心跳还在），
@@ -1717,6 +1753,7 @@ fun ChatScreen(
                     voiceOn -> "正在听…"
                     else -> "发消息…"
                 },
+                talkMode = talkMode,
                 voiceOn = voiceOn,
                 voiceSeconds = voiceMs / 1000,
                 busy = chat.busy,
@@ -1725,7 +1762,35 @@ fun ChatScreen(
                     ),
                 toolsOpen = toolsOpen,
                 onToggleTools = { toolsOpen = !toolsOpen },
-                onMic = { if (voiceOn) stopVoice() else voiceArm++ },
+                onToggleMode = {
+                    talkMode = !talkMode
+                    ChatExtras.writeTypeMode(context, !talkMode)
+                },
+                onHoldStart = {
+                    // 按住就开始录：松手后由 onHoldEnd 收尾并直接发出去
+                    holding = true
+                    holdRequested = true
+                    if (!voiceOn) {
+                        sendAfterVoice = true
+                        voiceArm++
+                    }
+                },
+                onHoldEnd = {
+                    holding = false
+                    // 抬手就收：voiceOn 还没起来也照样设 stopped，
+                    // listen 一开始就会看到 stopped 立刻收尾，不会白占一次麦克风。
+                    stopVoice()
+                },
+                onMic = {
+                    if (voiceOn) {
+                        stopVoice()
+                    } else {
+                        // 点话筒起的一轮：抬手不作废，等再点一次结束
+                        holdRequested = false
+                        sendAfterVoice = false
+                        voiceArm++
+                    }
+                },
                 onSend = { send() },
                 onStop = { abortTurn() },
                 onTopPositioned = { plusTopPx = it },

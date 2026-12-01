@@ -763,6 +763,7 @@ object FathomCatalog {
                 FathomParam("fade", "Boolean", "true", "上下边缘渐隐开关；关掉照样能滚，只是不淡出"),
                 FathomParam("glass", "Boolean", "true", "true 走液态玻璃面；方寸聊天输入框传 false，退回 Card 实底（那上面玻璃只剩一层白雾）"),
                 FathomParam("fill", "Color?", "null", "不玻璃时铺的底色，null 用 FathomColors.Card；要透出下层就传淡色（如 White.copy(alpha = 0.07f)）"),
+                FathomParam("verticalPadding", "Dp", "FathomSpace.lg", "上下内边距；装进外框卡片、上下要收紧时传 FathomSpace.sm"),
                 FathomParam("onImeSend", "(() -> Unit)?", "null", "输入法发送键回调；给了才把 IME 动作设成「发送」"),
                 FathomParam("modifier", "Modifier", "Modifier", "外部布局，通常传 weight 或 fillMaxWidth"),
             ),

@@ -277,6 +277,21 @@ object ChatExtras {
         return provider to model
     }
 
+    /**
+     * 输入框是不是「打字态」。
+     *
+     * 默认是按住说话（false）——2026-12-02 用户定：进聊天页就能按住说话、松手即发。
+     * 只有用户主动点过键盘钮才把这一项存成 true，之后回来还是打字。
+     */
+    fun readTypeMode(context: Context): Boolean =
+        context.getSharedPreferences("chat_input", Context.MODE_PRIVATE)
+            .getBoolean("typeMode", false)
+
+    fun writeTypeMode(context: Context, typeMode: Boolean) {
+        context.getSharedPreferences("chat_input", Context.MODE_PRIVATE)
+            .edit().putBoolean("typeMode", typeMode).apply()
+    }
+
     /** 内容选择器回的 Uri 先落本机缓存；引擎不收的图（HEIC/AVIF）重编码成 JPEG 92。 */
     suspend fun prepare(context: Context, uri: Uri, wantImage: Boolean): PreparedAttachment =
         withContext(Dispatchers.IO) {

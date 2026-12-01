@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /** 输入框默认最多显示行数：再多就在框内自己滚，上下边缘渐隐提示那边还有内容。 */
@@ -63,6 +64,8 @@ fun FathomInput(
     fade: Boolean = true,
     glass: Boolean = true,
     fill: Color? = null,
+    /** 上下内边距。默认 12dp（单行输入框的高度参考）；装进外框卡片、上下需要收紧时传小一档。 */
+    verticalPadding: Dp = FathomSpace.lg,
     onImeSend: (() -> Unit)? = null,
 ) {
     val scroll = rememberScrollState()
@@ -81,7 +84,7 @@ fun FathomInput(
     val body: @Composable () -> Unit = {
         Box(
             Modifier
-                .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.lg),
+                .padding(horizontal = FathomSpace.lg, vertical = verticalPadding),
         ) {
             Box(
                 Modifier.fathomOverflowFade(

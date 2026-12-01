@@ -20,6 +20,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,11 +50,14 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomDuration
@@ -61,6 +65,7 @@ import com.lbzz.guard.components.FathomIconButtonSlot
 import com.lbzz.guard.components.FathomInput
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.components.Haptics
 import com.lbzz.guard.components.Motion
 import com.lbzz.guard.components.fathomResize
 import com.lbzz.servicemanager.R
@@ -181,12 +186,16 @@ internal fun LinkDownloadBar(onNotice: (String) -> Unit) {
 internal fun ChatComposerCard(
     state: TextFieldState,
     placeholder: String,
+    talkMode: Boolean,
     voiceOn: Boolean,
     voiceSeconds: Int,
     busy: Boolean,
     queuing: Boolean,
     toolsOpen: Boolean,
     onToggleTools: () -> Unit,
+    onToggleMode: () -> Unit,
+    onHoldStart: () -> Unit,
+    onHoldEnd: () -> Unit,
     onMic: () -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
@@ -220,23 +229,34 @@ internal fun ChatComposerCard(
             // 内边距只留按钮那一圈：文字区自己的内边距由 FathomInput 负责
             .padding(start = FathomSpace.xs, end = FathomSpace.xs, bottom = FathomSpace.xs),
     ) {
-        FathomInput(
-            state = state,
-            placeholder = placeholder,
-            // 卡片已经是底色了，输入框自己再铺一层实底就成了「卡中卡」
-            glass = false,
-            fill = Color.Transparent,
-            onImeSend = onSend,
-            modifier = Modifier.fillMaxWidth(),
-        )
+        if (talkMode) {
+            HoldToTalkBar(
+                text = state.text.toString(),
+                listening = voiceOn,
+                onHoldStart = onHoldStart,
+                onHoldEnd = onHoldEnd,
+            )
+        } else {
+            FathomInput(
+                state = state,
+                placeholder = placeholder,
+                // 卡片已经是底色了，输入框自己再铺一层实底就成了「卡中卡」
+                glass = false,
+                fill = Color.Transparent,
+                // 卡片顶边到按钮条之间不再留 12dp：单行时整块高出一截，看着像空了一块
+                verticalPadding = FathomSpace.sm,
+                onImeSend = onSend,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
         Row(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = FathomSpace.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // 左槽固定一颗钮的宽度：平时是加号，在听时换成音量条，两种内容不改变布局宽度
-            Box(Modifier.size(FathomSpace.huge), contentAlignment = Alignment.Center) {
+            // 左槽固定一颗钮：平时是加号，在听时换成音量条，两种内容不改变布局宽度
+            Box(Modifier.size(BUTTON_EDGE), contentAlignment = Alignment.Center) {
                 AnimatedContent(
                     targetState = voiceOn,
                     transitionSpec = {
@@ -250,7 +270,7 @@ internal fun ChatComposerCard(
                         FathomIconButtonSlot(
                             contentDescription = if (toolsOpen) "收起工具" else "展开工具",
                             onClick = onToggleTools,
-                            edge = FathomSpace.huge,
+                            edge = BUTTON_EDGE,
                             tint = FathomColors.Accent,
                         ) { tint, _ ->
                             Icon(
@@ -258,7 +278,7 @@ internal fun ChatComposerCard(
                                 contentDescription = null,
                                 tint = tint,
                                 modifier = Modifier
-                                    .size(FathomSpace.xl)
+                                    .size(BUTTON_ICON)
                                     .rotate(plusAngle),
                             )
                         }
@@ -269,34 +289,105 @@ internal fun ChatComposerCard(
             // 中间一行小字：只在在听时出现，平时是空的（按钮自然靠右）
             if (voiceOn) {
                 Text(
-                    text = "在听 · ${voiceSeconds} 秒",
+                    text = if (talkMode) "松开即发送 · ${voiceSeconds} 秒" else "在听 · ${voiceSeconds} 秒",
                     style = MaterialTheme.typography.bodySmall,
                     color = FathomColors.Red,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             Spacer(Modifier.weight(1f))
+            // 右侧第一颗钮是模式开关：说话模式显示键盘（点了去打字），打字模式显示话筒（点了回到按住说话）。
+            // 正在听时这一颗只当「结束」用，不再切模式。
             FathomIconButtonSlot(
-                contentDescription = if (voiceOn) "结束录音" else "语音输入",
-                onClick = onMic,
+                contentDescription = when {
+                    voiceOn -> "结束录音"
+                    talkMode -> "切换到键盘输入"
+                    else -> "切换到按住说话"
+                },
+                onClick = { if (voiceOn) onMic() else onToggleMode() },
                 active = voiceOn,
-                edge = 40.dp,
+                edge = BUTTON_EDGE,
                 background = if (voiceOn) FathomColors.RedSoft else FathomColors.Panel,
                 tint = if (voiceOn) FathomColors.Red else FathomColors.Accent,
             ) { tint, _ ->
                 Icon(
-                    painter = painterResource(R.drawable.ic_mic),
+                    painter = painterResource(if (talkMode) R.drawable.ic_keyboard else R.drawable.ic_mic),
                     contentDescription = null,
                     tint = tint,
-                    modifier = Modifier.size(FathomSpace.xxl),
+                    modifier = Modifier.size(BUTTON_ICON),
                 )
             }
             Spacer(Modifier.width(FathomSpace.xs))
             ChatSendButton(
                 busy = busy,
                 queuing = queuing,
+                edge = BUTTON_EDGE,
                 onSend = onSend,
                 onStop = onStop,
+            )
+        }
+    }
+}
+
+/** 底栏三颗钮共用一档尺寸：一样大、一样高，看着才是排在一起的。 */
+private val BUTTON_EDGE = 40.dp
+
+private val BUTTON_ICON = 20.dp
+
+/**
+ * 按住说话条（2026-12-02 用户定，默认就是这一档）：
+ * 手指按住这条就开录，说完松手直接发出去——不用先录完再点发送。
+ *
+ * 按下即刻起录而不是等手势识别完：`onPress` 在手指落下的第一帧就来，
+ * 用户感觉是「按下去就开始听」。抬起（或手指滑出）都走 `onRelease`，
+ * 半路取消也算结束，不会把麦克风一直占着。
+ *
+ * 已识别到的字直接显示在这条上（[text]），所以他一边说一边能看到字在长；
+ * 还没出字时是「按住 说话」的提示。
+ */
+@Composable
+private fun HoldToTalkBar(
+    text: String,
+    listening: Boolean,
+    onHoldStart: () -> Unit,
+    onHoldEnd: () -> Unit,
+) {
+    val view = LocalView.current
+    val shown = text.trim()
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(FathomSpace.xs)
+            .clip(RoundedCornerShape(FathomRadius.pill))
+            .background(if (listening) FathomColors.RedSoft else Color.Transparent)
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onPress = {
+                        Haptics.longPress(view)
+                        onHoldStart()
+                        tryAwaitRelease()
+                        onHoldEnd()
+                    },
+                )
+            }
+            .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        if (shown.isNotEmpty()) {
+            Text(
+                text = shown,
+                style = MaterialTheme.typography.bodyMedium,
+                color = FathomColors.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        } else {
+            Text(
+                text = if (listening) "正在听…" else "按住 说话",
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (listening) FathomColors.Red else FathomColors.Muted,
             )
         }
     }
@@ -421,6 +512,7 @@ internal fun ComposerToolButton(icon: Int, label: String, onClick: () -> Unit) {
 internal fun ChatSendButton(
     busy: Boolean,
     queuing: Boolean,
+    edge: Dp = 44.dp,
     onSend: () -> Unit,
     onStop: () -> Unit,
 ) {
@@ -437,7 +529,7 @@ internal fun ChatSendButton(
         onLongClick = if (busy) ({ onStop() }) else null,
         // 纯停止钮要等 0.5 秒才生效，单击那一下不震；能发送时单击立即生效，照常震
         tapHaptic = send,
-        edge = 44.dp,
+        edge = edge,
         background = if (stopOnly) FathomColors.RedSoft else FathomColors.Panel,
         tint = if (stopOnly) FathomColors.Red else FathomColors.Accent,
     ) { tint, _ ->
@@ -447,7 +539,7 @@ internal fun ChatSendButton(
             ),
             contentDescription = null,
             tint = tint,
-            modifier = Modifier.size(if (stopOnly) FathomSpace.xl else FathomSpace.xxl),
+            modifier = Modifier.size(FathomSpace.xxl),
         )
     }
 }
