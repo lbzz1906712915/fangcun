@@ -78,10 +78,9 @@ object DocsUiState {
         private set
 
     fun load(context: Context) {
-        val prefs = context.getSharedPreferences(DocsApi.PREFS, Context.MODE_PRIVATE)
-        theme = DocsTheme.of(prefs.getString(KEY_THEME, null))
-        font = DocsFont.of(prefs.getString(KEY_FONT, null))
-        family = DocsFamily.of(prefs.getString(KEY_FAMILY, null))
+        theme = DocsTheme.of(DocsApi.prefStringOrNull(context, KEY_THEME))
+        font = DocsFont.of(DocsApi.prefStringOrNull(context, KEY_FONT))
+        family = DocsFamily.of(DocsApi.prefStringOrNull(context, KEY_FAMILY))
     }
 
     fun setTheme(context: Context, value: DocsTheme) {

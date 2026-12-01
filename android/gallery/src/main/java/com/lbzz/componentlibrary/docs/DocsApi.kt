@@ -192,27 +192,48 @@ object DocsApi {
         androidId = Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
             ?: "unknown"
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        configured = normalize(prefs.getString(KEY_BASE, null)).takeUnless { it.isNullOrBlank() }
+        configured = normalize(prefString(prefs, KEY_BASE)).takeUnless { it.isNullOrBlank() }
         // 逐接口的隧道开关：只记与默认清单不同的那些，其余按 TUNNEL_DEFAULT_ON
-        tunnelOn = prefs.getString(KEY_TUNNEL_ON, null)
+        tunnelOn = prefString(prefs, KEY_TUNNEL_ON)
             ?.split('\n')?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet()
             ?: emptySet()
-        tunnelOff = prefs.getString(KEY_TUNNEL_OFF, null)
+        tunnelOff = prefString(prefs, KEY_TUNNEL_OFF)
             ?.split('\n')?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet()
             ?: emptySet()
         // 上次学到的公网节点：局域网不在时直接用它（换节点后由 refreshTunnel 更新）
-        tunnelBase = prefs.getString(KEY_TUNNEL, null)?.trim()?.trimEnd('/')
+        tunnelBase = prefString(prefs, KEY_TUNNEL)?.trim()?.trimEnd('/')
             ?.takeIf { it.startsWith("http") } ?: FALLBACK_TUNNEL
     }
 
     /** 媒体请求与上传都要带上设备标识（管理面对非回环来源按白名单校验）。 */
     val deviceId: String get() = androidId
 
+    /**
+     * 读一个「本该是字符串」的偏好，读不到或存成了别的类型都当没有。
+     *
+     * `getString` 遇到布尔/整数会抛 ClassCastException，而这个方法在 `MainActivity.onCreate`
+     * 里跑——旧版本或手改偏好留下一个布尔值，App 就直接打不开（2026-12-01 两台设备同时闪退）。
+     * 类型不对时顺手把这条脏值删掉，下次启动不再踩。
+     */
+    private fun prefString(prefs: android.content.SharedPreferences, key: String): String? =
+        runCatching { prefs.getString(key, null) }
+            .getOrElse {
+                prefs.edit().remove(key).apply()
+                null
+            }
+
+    /** 同一份偏好文件的读取口，给 [DocsUiState] 用：类型不对按「没设置」处理。 */
+    internal fun prefStringOrNull(context: Context, key: String): String? =
+        prefString(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE), key)
+
     /** 设置页里手动保存的地址；null 表示自动。 */
     fun configuredBase(context: Context): String? {
         if (configured == null) {
             configured = normalize(
-                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_BASE, null),
+                prefString(
+                    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE),
+                    KEY_BASE,
+                ),
             ).takeUnless { it.isNullOrBlank() }
         }
         return configured
