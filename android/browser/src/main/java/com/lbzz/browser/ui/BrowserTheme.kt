@@ -52,6 +52,7 @@ object BrowserTheme {
     private const val KEY_FONT_SCALE = "font_scale"
     private const val KEY_INCOGNITO = "incognito"
     private const val KEY_SEARCH = "search_engine"
+    private const val KEY_DESKTOP = "desktop_mode"
 
     private var prefs: SharedPreferences? = null
 
@@ -74,6 +75,16 @@ object BrowserTheme {
 
     /** 地址栏搜索用哪家；默认必应，Google 在国内需要梯子（2026-11-23 用户定）。 */
     var searchEngine by mutableStateOf(SearchEngine.Bing)
+        private set
+
+    /**
+     * 电脑模式：开着就按桌面 Chromium 的 UA 去要页面，网站会回宽屏那一版（2026-12-01 用户定）。
+     *
+     * 与手机模式一样只改 UA，不动视口缩放：`useWideViewPort` 两档都是 true，
+     * 桌面版页面按设备像素铺开、可以双指缩放，不会挤成一条。
+     * 切换不需要重建 Activity，重新载入当前页即生效。
+     */
+    var desktopMode by mutableStateOf(false)
         private set
 
     /** 实际生效的深浅：跟随档看系统，其余按用户选择。 */
@@ -102,6 +113,7 @@ object BrowserTheme {
             searchEngine = store.getString(KEY_SEARCH, null)
                 ?.let { key -> SearchEngine.entries.firstOrNull { it.key == key } }
                 ?: SearchEngine.Bing
+            desktopMode = store.getBoolean(KEY_DESKTOP, false)
         }
         FathomThemeState.applyDark(dark)
     }
@@ -136,6 +148,29 @@ object BrowserTheme {
         searchEngine = value
         prefs?.edit()?.putString(KEY_SEARCH, value.key)?.apply()
     }
+
+    /** 切手机/电脑模式：只落盘，调用方接着重载当前页就生效。 */
+    fun updateDesktopMode(value: Boolean) {
+        if (value == desktopMode) return
+        desktopMode = value
+        prefs?.edit()?.putBoolean(KEY_DESKTOP, value)?.apply()
+    }
+
+    /**
+     * WebView 的 User-Agent（唯一口径，跟着 [desktopMode] 走）。
+     *
+     * 手机档伪装成 Android Chrome：默认 UA 带 "; wv" 与 "Version/4.0"，
+     * Google 的 OAuth 会一眼识别成内嵌浏览器并拒绝登录。
+     * 电脑档换成 Windows 版 Chrome，网站才会回桌面宽屏布局（Chrome 官方移动端"桌面版网站"同一条做法）。
+     */
+    val userAgent: String
+        get() = if (desktopMode) {
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        } else {
+            "Mozilla/5.0 (Linux; Android " + android.os.Build.VERSION.RELEASE +
+                "; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+        }
 
     fun requestReopenSettings() {
         reopenSettings = true

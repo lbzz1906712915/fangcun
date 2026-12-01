@@ -114,6 +114,8 @@ fun SettingsScreen(
                     AutoCompactRow()
                 }
                 Spacer(Modifier.height(FathomSpace.md))
+                VoiceModelCard()
+                Spacer(Modifier.height(FathomSpace.md))
                 UpdateCard(notice)
                 Spacer(Modifier.height(FathomSpace.xxxl))
             }

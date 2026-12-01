@@ -274,6 +274,77 @@ fun ChatScreen(
     var resuming by remember { mutableStateOf(false) }
     // 输入框左侧工具区展开态：拍照/图片/文件三个圆钮从加号上方长出（2026-11-18 用户定）
     var toolsOpen by remember { mutableStateOf(false) }
+
+    // ---- 语音输入（2026-12-01 用户定）----
+    // 端上 sherpa-onnx 流式识别：边说边出字，不联网、不要密钥。模型打进 assets/asr/。
+    // 进页面先预热（后台读模型），否则第一次点麦克风要等一两秒，像是按钮没反应。
+    LaunchedEffect(Unit) { VoiceInput.warmUp(context) }
+    var voiceOn by remember { mutableStateOf(false) }
+    var voiceMs by remember { mutableIntStateOf(0) }
+    var mic by remember { mutableStateOf<VoiceInput.Mic?>(null) }
+    // 点了麦克风就 +1：整段录音放在下面的 LaunchedEffect 里，权限刚给完也算一次触发
+    var voiceArm by remember { mutableIntStateOf(0) }
+    // 开录那一刻输入框里的原文：流式结果每来一版就「原文 + 已识别」重刷，不叠字
+    var voiceBase by remember { mutableStateOf("") }
+    var micGranted by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    // 权限：没给过就申请，给了就在同一轮里直接开录，不用让用户再点一次
+    val micPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        micGranted = granted
+        if (!granted) notice = "没给麦克风权限，没法语音输入"
+    }
+
+    fun stopVoice() {
+        mic?.stopped = true
+    }
+
+    // 点了麦克风就走一遍：权限 → 边录边识别 → 逐字回填。整段在 LaunchedEffect 里，
+    // 离开页面它被取消，listen 的 finally 会 stop + release，不会留着 AudioRecord 占住麦克风。
+    LaunchedEffect(voiceArm, micGranted) {
+        if (voiceArm == 0) return@LaunchedEffect
+        if (!VoiceInput.available(context)) {
+            notice = "语音模型还没下载：设置 → 离线语音，下好再用"
+            return@LaunchedEffect
+        }
+        if (!micGranted) {
+            micPermission.launch(Manifest.permission.RECORD_AUDIO)
+            return@LaunchedEffect
+        }
+        val opened = VoiceInput.open()
+        if (opened == null) {
+            notice = "麦克风被占用，稍后再试"
+            return@LaunchedEffect
+        }
+        mic = opened
+        voiceMs = 0
+        voiceBase = input.text.toString()
+        voiceOn = true
+        val prefix = if (voiceBase.isBlank() || voiceBase.last().isWhitespace()) {
+            voiceBase
+        } else "$voiceBase "
+        try {
+            val ticker = launch {
+                while (voiceOn) {
+                    voiceMs = opened.elapsedMs
+                    delay(100)
+                }
+            }
+            VoiceInput.listen(context, opened) { text ->
+                // 全量文本：每版都从原文重拼，避免「已定 + 临时」两段叠在一起
+                input.setTextAndPlaceCursorAtEnd(prefix + text)
+            }
+            ticker.cancel()
+        } finally {
+            mic = null
+            voiceOn = false
+        }
+    }
     // 顶栏模型浮层（2026-11-25 用户定）：点顶栏模型名就地弹面板，不进「模型」页；
     // 面板要贴在模型名正下方，所以把那一格的根坐标量下来，按页面级 Box 的坐标系摆。
     var modelPickerOpen by remember { mutableStateOf(false) }
@@ -1084,10 +1155,13 @@ fun ChatScreen(
         }
     }
 
-    // 回前台补数（旧 View 版 onResume 的 chat 分支，Compose 版漏了）：后台冻结期间事件流与
+    // 回前台补数（旧 View 版 onResume 的 chat 分支）：后台冻结期间事件流与
     // 合批一起停摆，轮次常在后台就跑完了，本地却还停在「运行中」，最后一段正文一条事件都没送到。
-    // 口径不变——收尾只认引擎终止事件，快照的「不忙」只用来补漏：先问守护真忙闲，
-    // 不在跑才收尾并按已装页数重拉正文；快照拿不到就不动忙闲，交给事件流与看门狗。
+    //
+    // 2026-12-01 用户定：回前台一律重取会话清单与当前会话正文，不再把它们塞进「快照拿到了、
+    // 且当前会话不忙」这个条件里——守护一时连不上时，原写法清单和消息一条都不动，
+    // 人从后台回来还是半天前的样子（新会话、改过的标题、别处删掉的会话都看不到）。
+    // 收尾口径不变：只认引擎终止事件，快照的「不忙」只用来补漏，不在跑才收尾。
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (booting || resuming) return@LifecycleEventEffect
         resuming = true
@@ -1095,15 +1169,15 @@ fun ChatScreen(
             try {
                 chat.flushDeltas()
                 val snap = runCatching { ChatApi.snapshot() }.getOrNull()
-                if (snap != null) {
-                    val live = snap.sessions.firstOrNull { it.sessionId == chat.sessionId }
-                    if (live == null || live.status != "busy") {
-                        if (chat.busy) chat.finishTurn()
-                        refreshHistoryQuiet()
-                        loadSessions()
-                    }
+                val live = snap?.sessions?.firstOrNull { it.sessionId == chat.sessionId }
+                if (snap != null && (live == null || live.status != "busy")) {
+                    if (chat.busy) chat.finishTurn()
                 }
-                // 后台那条 SSE 早被系统掐断且没收到终止事件：真忙的会话没收尾，靠重建流续上。
+                // 清单每趟必取；首屏没选出会话（启动取数失败、会话被外部删光后重置）就补开最近一条
+                loadSessions(openDefault = true)
+                // 正文按已装页数重拉；busy/loading 时它自己跳过，在跑的那轮继续由事件流补。
+                // 后台那条 SSE 早被系统掐断且没收到终止事件时，真忙的会话靠下面重建流续上。
+                refreshHistoryQuiet()
             } finally {
                 // 续传从 lastSeq 起；超出守护环形缓冲会先回一条 resync，正文由回填兜底
                 streamGen++
@@ -1634,62 +1708,31 @@ fun ChatScreen(
                 }
             }
 
-            // ---- 输入行：加号（工具区开关）+ 胶囊输入 + 发送/停止 ----
-            // 底对齐：输入框长到两行时只有框自己变高，左右两个圆钮停在原处，不跟着往上飘（2026-11-18 用户定）
-            Row(
-                Modifier
+            // ---- 输入卡片：一张圆角卡装住文字和底部操作条（2026-12-02 用户定）----
+            // 加号/麦克风/发送都收进卡内底栏，横向不用再挤四颗东西；
+            // 卡片顶边量给工具托盘，卡长高时托盘不跟着滑。
+            ChatComposerCard(
+                state = input,
+                placeholder = when {
+                    voiceOn -> "正在听…"
+                    else -> "发消息…"
+                },
+                voiceOn = voiceOn,
+                voiceSeconds = voiceMs / 1000,
+                busy = chat.busy,
+                queuing = chat.busy && (
+                    input.text.isNotBlank() || ChatAttachments.readyItems.isNotEmpty()
+                    ),
+                toolsOpen = toolsOpen,
+                onToggleTools = { toolsOpen = !toolsOpen },
+                onMic = { if (voiceOn) stopVoice() else voiceArm++ },
+                onSend = { send() },
+                onStop = { abortTurn() },
+                onTopPositioned = { plusTopPx = it },
+                modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = FathomSpace.pageEdge, vertical = FathomSpace.md),
-                verticalAlignment = Alignment.Bottom,
-            ) {
-                // 加号是工具区的开关；展开的按钮浮在它上方（页面级浮层），不进布局流
-                val plusAngle by animateFloatAsState(
-                    targetValue = if (toolsOpen) 45f else 0f,
-                    animationSpec = Motion.spatialFast,
-                    label = "attachPlus",
-                )
-                FathomIconButtonSlot(
-                    contentDescription = if (toolsOpen) "收起工具" else "展开工具",
-                    onClick = { toolsOpen = !toolsOpen },
-                    // 底对齐时加号贴着输入框下沿，视觉上偏低；抬一点点，圆钮与输入行看着齐（2026-11-18 用户定）
-                    modifier = Modifier
-                        .offset(y = -FathomSpace.sm)
-                        // 只报位置，不参与浮层布局：输入框长高时加号不动，浮层也就不动
-                        .onGloballyPositioned { coords -> plusTopPx = coords.positionInRoot().y.toInt() },
-                    edge = FathomSpace.huge,
-                    tint = FathomColors.Accent,
-                    // 加号也用玻璃：压在正文上时要有一块磨砂面才看得出是颗钮（2026-11-22 用户定）
-                ) { tint, _ ->
-                    Icon(
-                        painter = painterResource(R.drawable.ic_plus),
-                        contentDescription = null,
-                        tint = tint,
-                        modifier = Modifier
-                            .size(FathomSpace.xl)
-                            .rotate(plusAngle),
-                    )
-                }
-                Spacer(Modifier.width(FathomSpace.md))
-                // 胶囊输入框走组件库（FathomInput）：限行、框内滚动、上下渐隐都由组件负责
-                FathomInput(
-                    state = input,
-                    placeholder = "发消息…",
-                    // 输入框不做玻璃：小面积上玻璃只剩发白的雾，看着像框自己发亮
-                    glass = false,
-                    onImeSend = { send() },
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(FathomSpace.md))
-                ChatSendButton(
-                    busy = chat.busy,
-                    // 在跑 + 输入框有内容（或挂着待发附件）＝这颗钮回到发送，单击排进收件箱
-                    queuing = chat.busy && (
-                        input.text.isNotBlank() || ChatAttachments.readyItems.isNotEmpty()
-                        ),
-                    onSend = { send() },
-                    onStop = { abortTurn() },
-                )
-            }
+            )
         }
 
         // 工具区展开时，页面其它地方先接一次点击：点哪儿都把这列圆钮收起来（2026-11-24 用户定）。

@@ -1062,6 +1062,7 @@ fun BrowserScreen(
             BrowserSettingsPage(
                 onBack = { settingsOpen = false },
                 insetTop = insetTop,
+                onDesktopModeChange = { session.applyUserAgent() },
             )
         }
 
@@ -2579,10 +2580,9 @@ private class BrowserSession(
             // 网页正文按 CSS 16px 起步，App 正文是 13.5sp：压到 84% 两边才一样大。
             // 系统与 App 字号倍率走 Configuration.fontScale，两边同比例放大，这里只补差值
             textZoom = WEB_TEXT_ZOOM
-            // 伪装成 Android Chrome：默认 UA 带 "; wv" 与 "Version/4.0"，
-            // Google 的 OAuth 会一眼识别成内嵌浏览器并拒绝登录
-            userAgentString = "Mozilla/5.0 (Linux; Android " + Build.VERSION.RELEASE +
-                "; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+            // UA 跟着「手机/电脑模式」走（唯一口径在 BrowserTheme.userAgent）：
+            // 手机档伪装成 Android Chrome，电脑档伪装成 Windows Chrome，网站才回桌面宽屏布局
+            userAgentString = BrowserTheme.userAgent
         }
         w.setBackgroundColor(FathomColors.Bg.toArgb())
         // 网页深浅跟 App 走：浅色主题必须显式关掉系统强制反色，否则 WebView 仍会把白底页面弄黑。
@@ -3210,6 +3210,17 @@ private class BrowserSession(
         }
     }
 
+    /**
+     * 切「手机/电脑模式」后把新 UA 落到所有已开的标签与预热的那一个 WebView 上，
+     * 再重载当前页——不这么做，老标签还带着上一档的 UA，切了跟没切一样。
+     */
+    fun applyUserAgent() {
+        val ua = BrowserTheme.userAgent
+        tabs.forEach { runCatching { it.web.settings.userAgentString = ua } }
+        spare?.let { runCatching { it.settings.userAgentString = ua } }
+        reload()
+    }
+
     /** 打开地址：落在当前标签；还没有标签就新开一个。 */
     fun load(url: String) {
         navTicket++
@@ -3245,8 +3256,7 @@ private class BrowserSession(
         if (inflight != null) tab.web.loadUrl(inflight) else tab.web.reload()
     }
 
-    /** 当前页还有上一级吗：系统返回靠它决定是退网页还是收起网页。 */
-    fun canGoBack(): Boolean =
+    /** 当前页还有上一级吗：系统返回靠它决定是退网页还是收起网页。 */    fun canGoBack(): Boolean =
         tabs.firstOrNull { it.id == activeId }?.web?.canGoBack() == true
 
     /** 当前页还有下一级吗（后退之后能再前进）：手势往左划靠它判断。 */

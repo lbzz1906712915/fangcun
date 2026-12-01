@@ -46,6 +46,8 @@ import com.lbzz.guard.components.FathomSwitchRow
 fun BrowserSettingsPage(
     onBack: () -> Unit,
     insetTop: Boolean = true,
+    /** 切完手机/电脑模式后宿主把新 UA 落到所有标签并重载当前页。 */
+    onDesktopModeChange: (Boolean) -> Unit = {},
 ) {
     val theme = BrowserTheme.themeMode
     val scale = BrowserTheme.fontScale
@@ -86,6 +88,8 @@ fun BrowserSettingsPage(
                 FathomFontSizeRow(value = scale, onCommit = ::pickScale)
                 RowDivider()
                 IncognitoRow()
+                RowDivider()
+                DesktopModeRow(onChange = onDesktopModeChange)
             }
             Spacer(Modifier.height(FathomSpace.xxxl))
         }
@@ -122,8 +126,28 @@ private fun IncognitoRow() {
     )
 }
 
-/** 主题三档：跟随系统 / 浅色 / 深色，一排等宽；选中项用强调浅底（与方寸设置页同一套画法）。 */
+/**
+ * 手机 / 电脑模式开关（2026-12-01 用户定）：换 UA 去要页面，网站回桌面宽屏那一版。
+ *
+ * 不重建 Activity：只换 UA 并重载当前页，当场见效（主题/字号那两项要重建是因为
+ * 原生 View 与状态栏取的是创建时那档）。开着时重新载入的是当前地址，不是首页。
+ */
 @Composable
+private fun DesktopModeRow(onChange: (Boolean) -> Unit) {
+    FathomSwitchRow(
+        title = "电脑模式",
+        subtitle = "按桌面版网页显示，重新载入立即生效",
+        checked = BrowserTheme.desktopMode,
+        onCheckedChange = { value ->
+            BrowserTheme.updateDesktopMode(value)
+            onChange(value)
+        },
+        modifier = Modifier.padding(horizontal = FathomSpace.lg, vertical = FathomSpace.sm),
+        titleStyle = MaterialTheme.typography.bodyMedium,
+    )
+}
+
+/** 主题三档：跟随系统 / 浅色 / 深色，一排等宽；选中项用强调浅底（与方寸设置页同一套画法）。 */@Composable
 private fun ThemeRow(selected: ThemeMode, onSelect: (ThemeMode) -> Unit) {
     Column(
         Modifier

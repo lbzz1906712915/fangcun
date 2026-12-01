@@ -1,12 +1,24 @@
 package com.lbzz.servicemanager.ui.feature.chat
 
 import android.net.Uri
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +31,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -31,19 +44,30 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomDuration
 import com.lbzz.guard.components.FathomIconButtonSlot
+import com.lbzz.guard.components.FathomInput
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.Motion
+import com.lbzz.guard.components.fathomResize
 import com.lbzz.servicemanager.R
 import com.lbzz.servicemanager.ui.data.GuardApi
 import com.lbzz.servicemanager.ui.shell.LinkDownload
+import kotlin.math.PI
+import kotlin.math.sin
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -133,6 +157,178 @@ internal fun LinkDownloadBar(onNotice: (String) -> Unit) {
                 contentDescription = null,
                 tint = tint,
                 modifier = Modifier.size(FathomSpace.xl),
+            )
+        }
+    }
+}
+
+/**
+ * 输入卡片：一张圆角卡装住「文字 + 底部操作条」（2026-12-02 用户定，照手机端聊天 App 的做法）。
+ *
+ * 之前是加号、输入框、麦克风、发送四颗东西在页面底边平铺一行，窄屏上挤成一串；
+ * 改成一次只露一块面：卡片自己就是输入框，加号/麦克风/发送收进卡内底栏，
+ * 触控区够大，卡片宽度也就是整页宽度，不再靠左右挪动去抢位置。
+ *
+ * 在听时的变化（不新增布局层，只换卡内元素）：
+ * - 左边那颗加号换成跳动的音量条，告诉你「声音正被吃进去」；
+ * - 卡框由常态细边渐变到红色描边，同一时刻麦克风转红，两处是同一个信号；
+ * - 中间露一行小字「在听 · 3 秒」，省得盯着按钮猜。
+ *
+ * [onTopPositioned] 把卡片顶边交给调用方：工具托盘按这条边往上弹，
+ * 卡片长高时托盘不会跟着往下滑。
+ */
+@Composable
+internal fun ChatComposerCard(
+    state: TextFieldState,
+    placeholder: String,
+    voiceOn: Boolean,
+    voiceSeconds: Int,
+    busy: Boolean,
+    queuing: Boolean,
+    toolsOpen: Boolean,
+    onToggleTools: () -> Unit,
+    onMic: () -> Unit,
+    onSend: () -> Unit,
+    onStop: () -> Unit,
+    onTopPositioned: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val plusAngle by animateFloatAsState(
+        targetValue = if (toolsOpen) 45f else 0f,
+        animationSpec = Motion.spatialFast,
+        label = "attachPlus",
+    )
+    // 卡框：常态一档几乎看不见的细边（只负责让卡片从深底上分出来），
+    // 开工具区偏强调色，在听偏红——颜色变化只做透明度过渡，不弹簧，免得边线抖。
+    val edge by animateColorAsState(
+        targetValue = when {
+            voiceOn -> FathomColors.Red.copy(alpha = 0.55f)
+            toolsOpen -> FathomColors.Accent.copy(alpha = 0.42f)
+            else -> FathomColors.BorderSoft
+        },
+        animationSpec = tween(FathomDuration.fade),
+        label = "composerEdge",
+    )
+    val shape = RoundedCornerShape(FathomRadius.sheet)
+    Column(
+        modifier
+            .onGloballyPositioned { onTopPositioned(it.positionInRoot().y.toInt()) }
+            .fathomResize()
+            .clip(shape)
+            .background(FathomColors.Panel, shape)
+            .border(1.dp, edge, shape)
+            // 内边距只留按钮那一圈：文字区自己的内边距由 FathomInput 负责
+            .padding(start = FathomSpace.xs, end = FathomSpace.xs, bottom = FathomSpace.xs),
+    ) {
+        FathomInput(
+            state = state,
+            placeholder = placeholder,
+            // 卡片已经是底色了，输入框自己再铺一层实底就成了「卡中卡」
+            glass = false,
+            fill = Color.Transparent,
+            onImeSend = onSend,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = FathomSpace.xs),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // 左槽固定一颗钮的宽度：平时是加号，在听时换成音量条，两种内容不改变布局宽度
+            Box(Modifier.size(FathomSpace.huge), contentAlignment = Alignment.Center) {
+                AnimatedContent(
+                    targetState = voiceOn,
+                    transitionSpec = {
+                        fadeIn(animationSpec = Motion.fade) togetherWith fadeOut(animationSpec = Motion.fade)
+                    },
+                    label = "leftSlot",
+                ) { listening ->
+                    if (listening) {
+                        VoiceBars(color = FathomColors.Red)
+                    } else {
+                        FathomIconButtonSlot(
+                            contentDescription = if (toolsOpen) "收起工具" else "展开工具",
+                            onClick = onToggleTools,
+                            edge = FathomSpace.huge,
+                            tint = FathomColors.Accent,
+                        ) { tint, _ ->
+                            Icon(
+                                painter = painterResource(R.drawable.ic_plus),
+                                contentDescription = null,
+                                tint = tint,
+                                modifier = Modifier
+                                    .size(FathomSpace.xl)
+                                    .rotate(plusAngle),
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.width(FathomSpace.xs))
+            // 中间一行小字：只在在听时出现，平时是空的（按钮自然靠右）
+            if (voiceOn) {
+                Text(
+                    text = "在听 · ${voiceSeconds} 秒",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FathomColors.Red,
+                    maxLines = 1,
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            FathomIconButtonSlot(
+                contentDescription = if (voiceOn) "结束录音" else "语音输入",
+                onClick = onMic,
+                active = voiceOn,
+                edge = 40.dp,
+                background = if (voiceOn) FathomColors.RedSoft else FathomColors.Panel,
+                tint = if (voiceOn) FathomColors.Red else FathomColors.Accent,
+            ) { tint, _ ->
+                Icon(
+                    painter = painterResource(R.drawable.ic_mic),
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(FathomSpace.xxl),
+                )
+            }
+            Spacer(Modifier.width(FathomSpace.xs))
+            ChatSendButton(
+                busy = busy,
+                queuing = queuing,
+                onSend = onSend,
+                onStop = onStop,
+            )
+        }
+    }
+}
+
+/** 在听时左槽里的音量条：四根小柱按相位错开起伏，代替加号。 */
+@Composable
+private fun VoiceBars(color: Color) {
+    val transition = rememberInfiniteTransition(label = "voiceBars")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "voicePhase",
+    )
+    Canvas(Modifier.size(FathomSpace.xl)) {
+        val count = 4
+        val gap = size.width / (count * 2f)
+        val bar = (size.width - gap * (count + 1)) / count
+        for (i in 0 until count) {
+            // 每根柱错开 1.1 弧度：看着像随声音起伏，而不是整齐地一起呼吸
+            val wave = sin(phase * 2f * PI.toFloat() + i * 1.1f)
+            val heightRatio = 0.26f + 0.74f * ((wave + 1f) / 2f)
+            val h = size.height * heightRatio
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(gap + i * (bar + gap), (size.height - h) / 2f),
+                size = Size(bar, h),
+                cornerRadius = CornerRadius(bar / 2f),
             )
         }
     }

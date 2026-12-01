@@ -13,8 +13,12 @@ android {
         targetSdk = 34
         // 小改动不迭代版本号：versionName 保持 1.3.18，只在后面接一串构建时间数字区分（2026-11-29 用户定）。
         // versionCode 仍要自增，更新中心只比它，不涨就收不到更新。
-        versionCode = 59
-        versionName = "1.3.18.202611291842"
+        versionCode = 73
+        versionName = "1.3.18.202612020310"
+        // 只装 arm64：两台手机都是 arm64，别的 ABI 白占几百 MB（sherpa-onnx 每个 ABI 约 12MB）
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
     }
     buildTypes {
         debug {
@@ -66,6 +70,12 @@ dependencies {
     implementation("androidx.navigation:navigation-compose:2.9.8")
     // ui-tooling 是 IDE 预览/布局检查器用的，运行期不参与界面；debugImplementation 把它塞进
     // 日常装机包只会加体积与类初始化开销（2026-11-15 起去掉）。要用预览时临时加回本地依赖。
+
+    // 语音识别：sherpa-onnx 离线识别（2026-12-01 用户定）。
+    // 官方只发 AAR、不上 Maven，所以放 app/libs/ 本地引用。
+    // 模型不进包：160MB 流式 + 237MB 整句校准按需从守护 /dl/asr/ 下到 App 私有目录，
+    // 否则每改一行代码都要重传这一个几百 MB 的包（2026-12-01 用户定）。
+    implementation(files("libs/sherpa-onnx.aar"))
 }
 
 // 构建前先过设计闸门（裸颜色/裸字号/原生控件/未登记组件一律不让过）

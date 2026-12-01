@@ -9,6 +9,8 @@
     <!-- 检查更新：下载安装包走 dataSync 型前台服务（Android 14 起需单独声明） -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 聊天输入框语音输入：录一段 16k 单声道 PCM 推给守护转文字（2026-12-01） -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <application android:theme="@style/AppTheme" android:allowBackup="false" android:usesCleartextTraffic="true" android:label="方寸" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round">
         <activity
             android:name=".ui.GuardComposeActivity"

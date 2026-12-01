@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import com.lbzz.guard.components.FathomBreakpoint
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomDrawerWidth
@@ -50,9 +51,14 @@ fun GuardApp(modifier: Modifier = Modifier) {
     CompositionLocalProvider(LocalGuardNav provides nav) {
         BoxWithConstraints(modifier.fillMaxSize().background(FathomColors.Bg)) {
             val wide = maxWidth >= FathomBreakpoint.tablet
-            // 抽屉宽：手机档按屏宽 70%（2026-11-25 用户定，方寸专属），平板常驻栏仍走组件库口径 200dp。
-            // 面板右侧那条外沿投影的起点用的就是这个宽度，加宽时影子边缘自动跟着走到 70% 处。
-            val drawerWidth = FathomDrawerWidth.ofFraction(maxWidth, FathomDrawerWidth.phoneFraction)
+            // 抽屉宽：手机档按屏宽 70%（2026-11-25 用户定，方寸专属），
+            // 平板常驻栏在组件库口径 200dp 上加 100dp（2026-12-01 用户定，方寸专属）＝300dp。
+            // 面板右侧那条外沿投影的起点用的就是这个宽度，加宽时影子边缘自动跟着走。
+            val drawerWidth = if (wide) {
+                FathomDrawerWidth.tablet + TabletSidebarExtraWidth
+            } else {
+                FathomDrawerWidth.ofFraction(maxWidth, FathomDrawerWidth.phoneFraction)
+            }
             var drawer by remember { mutableStateOf(false) }
             // 平板常驻栏默认展开，可以收起（与手机同一套把手，2026-11-17 用户定）
             var sidebarOpen by remember { mutableStateOf(true) }
@@ -158,3 +164,10 @@ fun GuardApp(modifier: Modifier = Modifier) {
         }
     }
 }
+
+/**
+ * 平板常驻会话栏在组件库口径（[FathomDrawerWidth.tablet]）之上额外加出的宽度（2026-12-01 用户定）。
+ *
+ * 只加在方寸这一层：组件库的 160/200dp 是其它 App 共用的口径，不动。
+ */
+private val TabletSidebarExtraWidth = 100.dp

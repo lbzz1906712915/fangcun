@@ -2,3 +2,8 @@
 .kotlin/
 local.properties
 .DS_Store
+# 语音识别（2026-12-01）：模型不再打进 APK，改由守护 /dl/asr/ 按需下发；
+# 本机残留的模型文件也别误提交（hotwords.txt 几 KB 的配置照旧入库）。
+app/libs/
+app/src/main/assets/asr/*.onnx
+app/src/main/assets/asr/tokens.txt
