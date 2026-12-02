@@ -99,6 +99,8 @@ class ProcessPanelView @JvmOverloads constructor(
         // 已完成的历史过程不摆图标（2026-11-13 用户定：做完的窗口前面不要那个动态图标）。
         orb.layoutParams = LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(8) }
         orb.setMode(WorkingOrbView.Mode.Working)
+        // 2026-12-02 用户定：过程窗口左侧只要点阵本身，不套玻璃球壳（球心辉光 + 边光）
+        orb.setBare(true)
         orb.freeze()
         orb.visibility = GONE
         header.addView(orb)

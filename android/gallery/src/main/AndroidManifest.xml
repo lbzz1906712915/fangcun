@@ -2,8 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- 文档正文与接口清单由守护在局域网/隧道上只读提供，明文 HTTP -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 预测性返回（2026-12-02 用户定）：返回手势按住时页面缩成卡片、露出前一屏，松手才退。 -->
     <application
         android:theme="@style/GalleryTheme"
+        android:enableOnBackInvokedCallback="true"
         android:allowBackup="false"
         android:label="AI资产"
         android:usesCleartextTraffic="true"

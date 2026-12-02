@@ -41,6 +41,14 @@ internal object VoiceInput {
         /** 由外部置位：界面点结束/离开页面时停，录音循环下一圈就收尾。 */
         @Volatile
         var stopped = false
+
+        /**
+         * 上滑取消（2026-12-02 用户报「取消后第二次必被取消」）：
+         * 取消不该再上传转写——那一次网络会让界面继续占着「在听」一秒多，
+         * 用户紧接着的第二次按压就被并进这一轮，最后一起被判成取消。
+         */
+        @Volatile
+        var discard = false
     }
 
     /** 录音不需要本机模型，始终可录；连不上守护会在识别那一步如实报错。 */
@@ -119,6 +127,8 @@ internal object VoiceInput {
                 }
             }
             val pcm = pcmBytes(chunks)
+            // 上滑取消：整段丢掉，连上传都不做（用户已经反悔，没必要再花一秒转写）
+            if (mic.discard) return@withContext ""
             // 不足 0.1 秒基本是误触，传上去也只会得到空文本
             val text = if (pcm.size < SAMPLE_RATE / 10) "" else try {
                 trimTailPeriod(tidy(normalizeMarks(GuardApi.dictate(pcm).trim())))

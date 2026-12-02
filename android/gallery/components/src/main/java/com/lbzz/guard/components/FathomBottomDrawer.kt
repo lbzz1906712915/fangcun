@@ -1,7 +1,10 @@
 package com.lbzz.guard.components
 
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -27,6 +30,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 
 /**
  * 底部抽屉的高度（唯一口径）：占屏高 70%。
@@ -65,6 +72,7 @@ fun FathomBottomDrawer(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     heightFraction: Float = FathomBottomDrawerHeight.fraction,
+    predictiveBack: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val scrimSource = remember { MutableInteractionSource() }
@@ -72,6 +80,26 @@ fun FathomBottomDrawer(
     val shadow = remember { Animatable(0f) }
     LaunchedEffect(visible) {
         shadow.animateTo(if (visible) 1f else 0f, tween(if (visible) 220 else 180))
+    }
+    // 预测性返回（2026-12-02 用户定）：按住返回时面板跟着手指往下让，跟它自己的退场方向一致
+    val backProgress = remember { Animatable(0f) }
+    if (predictiveBack != null) {
+        PredictiveBackHandler(enabled = visible) { progress ->
+            try {
+                progress.collect { backProgress.snapTo(it.progress.coerceIn(0f, 1f)) }
+                backProgress.animateTo(1f, tween(Motion.PAGE_EXIT_MS))
+                predictiveBack()
+            } catch (e: CancellationException) {
+                backProgress.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                throw e
+            }
+        }
+    }
+    LaunchedEffect(visible) {
+        if (!visible) {
+            delay((Motion.PAGE_EXIT_MS + 60).toLong())
+            backProgress.snapTo(0f)
+        }
     }
     Box(modifier.fillMaxSize()) {
         AnimatedVisibility(
@@ -93,7 +121,8 @@ fun FathomBottomDrawer(
             Modifier
                 .fillMaxSize()
                 .drawBehind {
-                    val open = shadow.value.coerceIn(0f, 1f)
+                    // 预览期间阴影跟着淡掉：面板已经往下让开，影子不该还压在原位
+                    val open = shadow.value.coerceIn(0f, 1f) * (1f - backProgress.value)
                     if (open <= 0.01f) return@drawBehind
                     val panelTop = size.height * (1f - heightFraction)
                     if (panelTop < 1f) return@drawBehind
@@ -114,7 +143,9 @@ fun FathomBottomDrawer(
         )
         AnimatedVisibility(
             visible = visible,
-            modifier = Modifier.align(Alignment.BottomCenter),
+            modifier = Modifier.align(Alignment.BottomCenter).graphicsLayer {
+                translationY = size.height * backProgress.value
+            },
             enter = slideInVertically(tween(220)) { it },
             exit = slideOutVertically(tween(190)) { it },
         ) {

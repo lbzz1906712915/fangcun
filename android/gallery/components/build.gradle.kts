@@ -32,6 +32,8 @@ dependencies {
 
     // 组件库对外暴露 Compose 类型（Modifier/Color/TextStyle），必须 api 不能 implementation
     api(platform("androidx.compose:compose-bom:2026.03.01"))
+    // 子页面的预测性返回（2026-12-02 用户定）：页面层自己接管系统返回手势，默认预览与各 App 同一份
+    api("androidx.activity:activity-compose:1.12.4")
     api("androidx.compose.ui:ui")
     api("androidx.compose.ui:ui-graphics")
     api("androidx.compose.foundation:foundation")

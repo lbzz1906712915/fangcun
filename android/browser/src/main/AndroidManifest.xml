@@ -13,7 +13,9 @@
     <!-- 下载到的 APK 要能交给系统安装器；「安装未知应用」开关仍由用户在设置里打开 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- 预测性返回（2026-12-02 用户定）：返回手势按住时页面缩成卡片、露出前一屏，松手才退。 -->
     <application
+        android:enableOnBackInvokedCallback="true"
         android:theme="@style/AppTheme"
         android:allowBackup="false"
         android:usesCleartextTraffic="true"

@@ -155,10 +155,8 @@ fun GuardApp(modifier: Modifier = Modifier) {
                 }
             }
 
-            // 返回：抽屉开着先收抽屉；子页面有栈就退一层；退干净由聊天页交系统退出。
-            BackHandler(enabled = nav.stack.isNotEmpty()) {
-                nav.pop()
-            }
+            // 返回：抽屉开着先收抽屉；子页面的返回由 GuardNavHost 的预测性返回接管
+            // （2026-12-02 用户定：按住返回要能看到返回预览，这里不能再抢先注册一个普通返回）。
             // 后注册的先吃：抽屉与子页面同时存在时，返回先收抽屉
             BackHandler(enabled = drawer) { drawer = false }
         }

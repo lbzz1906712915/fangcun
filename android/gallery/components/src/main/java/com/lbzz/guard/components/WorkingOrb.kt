@@ -85,6 +85,12 @@ class WorkingOrbView @JvmOverloads constructor(
     /** 0=静止、1=满强度；跑完收尾时降到 0。 */
     private var intensity = 1f
 
+    /**
+     * 只画点阵，不画外面那层玻璃球壳（球心辉光 + 边光）。
+     * 2026-12-02 用户定：过程窗口左侧的点阵图不要玻璃面板，直接把点阵暴露在最外层。
+     */
+    private var bare = false
+
     /** 软圆光晕贴图（白色径向渐变，画的时候用 alpha 控制强度），一次生成、按尺寸复用。 */
     private var halo: android.graphics.Bitmap? = null
 
@@ -121,6 +127,15 @@ class WorkingOrbView @JvmOverloads constructor(
         if (mode == value) return
         mode = value
         glowKey = ""   // 配色变了，缓存作废
+        rimKey = ""
+        invalidate()
+    }
+
+    /** 打开"只留点阵"：去掉球心辉光与边光那层玻璃壳（过程窗口用，2026-12-02 用户定）。 */
+    fun setBare(value: Boolean) {
+        if (bare == value) return
+        bare = value
+        glowKey = ""
         rimKey = ""
         invalidate()
     }
@@ -204,19 +219,22 @@ class WorkingOrbView @JvmOverloads constructor(
 
         // 1. 球心辉光（shader 缓存：只有尺寸/强度/模式变了才重建）
         val lum = brightnessFor(mode) * intensity
-        val tint = tintFor(mode)
-        val gk = "${w}x${h}:${(lum * 20).toInt()}:${mode.ordinal}:${FathomThemeState.dark}"
-        if (glowKey != gk) {
-            glowKey = gk
-            glowShader = RadialGradient(
-                cx, cy, radius * 1.15f,
-                intArrayOf(Color.argb((46 * lum).toInt().coerceIn(0, 255), tint[0], tint[1], tint[2]), Color.TRANSPARENT),
-                floatArrayOf(0f, 1f),
-                Shader.TileMode.CLAMP,
-            )
+        // bare：不铺这层玻璃壳，点阵直接落在页面底色上
+        if (!bare) {
+            val tint = tintFor(mode)
+            val gk = "${w}x${h}:${(lum * 20).toInt()}:${mode.ordinal}:${FathomThemeState.dark}"
+            if (glowKey != gk) {
+                glowKey = gk
+                glowShader = RadialGradient(
+                    cx, cy, radius * 1.15f,
+                    intArrayOf(Color.argb((46 * lum).toInt().coerceIn(0, 255), tint[0], tint[1], tint[2]), Color.TRANSPARENT),
+                    floatArrayOf(0f, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+            }
+            glowPaint.shader = glowShader
+            canvas.drawCircle(cx, cy, radius * 1.15f, glowPaint)
         }
-        glowPaint.shader = glowShader
-        canvas.drawCircle(cx, cy, radius * 1.15f, glowPaint)
 
         // 2. 点阵
         val haloBmp = ensureHalo()
@@ -273,8 +291,8 @@ class WorkingOrbView @JvmOverloads constructor(
             }
         }
 
-        // 3. 边光：斜向渐变，只在球缘内侧
-        if (lum > 0.05f) {
+        // 3. 边光：斜向渐变，只在球缘内侧（bare 时不要这圈壳）
+        if (!bare && lum > 0.05f) {
             val rk = "${w}x${h}:${(lum * 20).toInt()}:${mode.ordinal}:${FathomThemeState.dark}"
             if (rimKey != rk) {
                 rimKey = rk

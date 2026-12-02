@@ -1058,7 +1058,14 @@ fun BrowserScreen(
 
         // 设置页盖在书签首页/网页之上：底层页面原地不动，WebView 不被拆掉重挂，
         // 返回时向右滑出（与方寸子页面同一个转场，2026-11-17 用户提）。
-        FathomPageLayer(visible = settingsOpen) {
+        // 返回手势按住时的纸卡预览走组件库同一套口径（2026-12-02 用户定）；上面还有
+        // 遮罩/选择态时让给普通返回，别抢它的优先级。
+        val settingsPredictive = settingsOpen && !immersive && !drawerOpen &&
+            downloadMarked.isEmpty() && historyMarked.isEmpty()
+        FathomPageLayer(
+            visible = settingsOpen,
+            predictiveBack = if (settingsPredictive) ({ settingsOpen = false }) else null,
+        ) {
             BrowserSettingsPage(
                 onBack = { settingsOpen = false },
                 insetTop = insetTop,

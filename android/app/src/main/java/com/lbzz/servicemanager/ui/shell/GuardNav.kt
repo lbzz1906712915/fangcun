@@ -1,6 +1,5 @@
 package com.lbzz.servicemanager.ui.shell
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -106,8 +105,14 @@ fun GuardNavHost(nav: GuardNavState, modifier: Modifier = Modifier) {
     }
     val onBack: () -> Unit = { nav.pop() }
 
+    // 预测性返回预览（2026-12-02 用户定）已经收进组件库的页面层：这里只把「按返回该退哪一层」
+    // 交给它，缩纸卡、露底页、松手才退这些口径全 App 共用一份（FathomPageLayer / FathomBottomDrawer）。
     Box(modifier.fillMaxSize()) {
-        FathomBottomDrawer(visible = drawerTop != null, onDismiss = onBack) {
+        FathomBottomDrawer(
+            visible = drawerTop != null,
+            onDismiss = onBack,
+            predictiveBack = if (drawerTop != null) onBack else null,
+        ) {
             val route = drawerTop ?: keptDrawer
             if (route != null) {
                 // 抽屉里没有状态栏可让、也不铺页面底色：面板本身就是玻璃
@@ -116,7 +121,10 @@ fun GuardNavHost(nav: GuardNavState, modifier: Modifier = Modifier) {
                 }
             }
         }
-        FathomPageLayer(visible = drawerTop == null && top != null) {
+        FathomPageLayer(
+            visible = drawerTop == null && top != null,
+            predictiveBack = if (drawerTop == null && top != null) onBack else null,
+        ) {
             val route = if (drawerTop == null) top else keptPage
             if (route != null) {
                 // 按路由 id 建键：换页就是换一棵子组合树，旧页的 WebView / MediaPlayer / 图片
@@ -158,7 +166,6 @@ private fun GuardScreenHost(route: Route, onBack: () -> Unit) {
         // 返回就直接回聊天页，不管之前从哪一路进来；系统返回键同口径，
         // 否则按钮回主页、返回键退一层，两层行为对不上。
         route.id.startsWith(ReaderRoutePrefix) -> {
-            BackHandler { nav.clearAll() }
             ReaderScreen(
                 path = route.id.removePrefix(ReaderRoutePrefix),
                 onBack = { nav.clearAll() },

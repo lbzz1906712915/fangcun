@@ -11,7 +11,9 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- 聊天输入框语音输入：录一段 16k 单声道 PCM 推给守护转文字（2026-12-01） -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <application android:theme="@style/AppTheme" android:allowBackup="false" android:usesCleartextTraffic="true" android:label="方寸" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round">
+    <!-- 预测性返回（2026-12-02 用户定）：返回手势按住不放时，整页缩成圆角卡片、露出后面一屏，
+         松手才真的退；自家 App 全部打开这个特效（红果短剧那套是系统自带的，targetSdk 36 强制开启）。 -->
+    <application android:theme="@style/AppTheme" android:allowBackup="false" android:usesCleartextTraffic="true" android:label="方寸" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:enableOnBackInvokedCallback="true">
         <activity
             android:name=".ui.GuardComposeActivity"
             android:exported="true"

@@ -292,6 +292,9 @@ fun ChatScreen(
     var mic by remember { mutableStateOf<VoiceInput.Mic?>(null) }
     // 点了麦克风就 +1：整段录音放在下面的 LaunchedEffect 里，权限刚给完也算一次触发
     var voiceArm by remember { mutableIntStateOf(0) }
+    // 当前录音轮次：上一轮取消后的收尾是异步的，只有最新一轮才允许清界面状态，
+    // 否则迟到的 finally 会把用户紧接着开的下一轮一起关掉（2026-12-02 用户报）
+    var voiceRun by remember { mutableIntStateOf(0) }
     // 开录那一刻输入框里的原文：发送时与识别结果拼成一条
     var voiceBase by remember { mutableStateOf("") }
     // 这一次说出来的字只放这里给语音条显示，不写进输入框（2026-12-02 用户定：
@@ -337,6 +340,7 @@ fun ChatScreen(
     // 离开页面它被取消，listen 的 finally 会 stop + release，不会留着 AudioRecord 占住麦克风。
     LaunchedEffect(voiceArm, micGranted) {
         if (voiceArm == 0) return@LaunchedEffect
+        val run = ++voiceRun
         if (!VoiceInput.available(context)) {
             notice = "语音输入要连上电脑才能用：先确认手机和守护在同一网络"
             return@LaunchedEffect
@@ -351,6 +355,8 @@ fun ChatScreen(
             return@LaunchedEffect
         }
         mic = opened
+        // 开麦前就已经上滑取消了：这一轮从一开始就作废，别再录也别再传
+        opened.discard = discardVoice
         // 等权限期间手指已经抬起来了（点一下就走）：这一轮直接作废，别白占麦克风。
         // 第一次用会走权限弹窗，回来时手指早松了，必须提示再按一次，否则看着就是「没反应」。
         if (holdRequested && !holding) {
@@ -405,13 +411,17 @@ fun ChatScreen(
                 notice = voiceProblem
             }
         } finally {
-            mic = null
-            voiceOn = false
-            voiceBusy = false
-            voiceText = ""
-            sendAfterVoice = false
-            holdRequested = false
-            discardVoice = false
+            // 只让最新一轮清界面状态：上一轮取消后的收尾是异步的，可能晚于下一轮开始；
+            // 那时若照样清空，就会把刚开的新一轮一起关掉（2026-12-02 用户报的强制取消）
+            if (voiceRun == run) {
+                voiceOn = false
+                voiceBusy = false
+                voiceText = ""
+                sendAfterVoice = false
+                holdRequested = false
+                discardVoice = false
+            }
+            if (mic === opened) mic = null
         }
     }
     // 顶栏模型浮层（2026-11-25 用户定）：点顶栏模型名就地弹面板，不进「模型」页；
@@ -1924,16 +1934,22 @@ fun ChatScreen(
                     holding = true
                     holdRequested = true
                     if (!voiceOn) {
+                        // 新的一轮从干净状态开始：上一轮的取消标记不能带进来
+                        discardVoice = false
                         sendAfterVoice = true
                         voiceArm++
                     }
                 },
                 onHoldEnd = { cancelled ->
                     holding = false
-                    // 上滑取消：这一次说的话整段丢掉，既不发送，也把框里的字撤回
-                    if (cancelled) discardVoice = true
-                    // 非取消的松手：麦克风这就停，接下来等电脑出字（一般几秒）
-                    else if (voiceOn) voiceBusy = true
+                    // 上滑取消：这一次说的话整段丢掉，既不发送，也把框里的字撤回。
+                    // 同时让录音循环立刻收尾、跳过上传，界面马上能接下一次按压。
+                    if (cancelled) {
+                        discardVoice = true
+                        mic?.discard = true
+                    } else if (voiceOn) {
+                        voiceBusy = true
+                    }
                     // 抬手就收：voiceOn 还没起来也照样设 stopped，
                     // listen 一开始就会看到 stopped 立刻收尾，不会白占一次麦克风。
                     stopVoice()

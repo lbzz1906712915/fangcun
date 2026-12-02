@@ -479,7 +479,12 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
 
             // 设置两页都走同一套页面转场：设置页盖在内容上，地址页再盖在设置页上；
             // 返回时逐层向右滑出，底层内容原地不动（2026-11-17 用户提「完全跳出去」）。
-            FathomPageLayer(visible = settingsOpen) {
+            // 返回手势按住时逐层缩成纸卡、露出下一层（2026-12-02 用户定：口径在组件库，
+            // 纸卡不透明）；地址页在最上面，它开着时设置页不抢手势。
+            FathomPageLayer(
+                visible = settingsOpen,
+                predictiveBack = if (settingsOpen && !addressOpen) ({ settingsOpen = false }) else null,
+            ) {
                 DocsSettingsScreen(
                     configured = configured,
                     effective = base,
@@ -491,7 +496,10 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
                     onFont = { DocsUiState.setFont(context, it) },
                 )
             }
-            FathomPageLayer(visible = addressOpen) {
+            FathomPageLayer(
+                visible = addressOpen,
+                predictiveBack = if (addressOpen) ({ addressOpen = false }) else null,
+            ) {
                 DocsAddressScreen(
                     configured = configured,
                     effective = base,
