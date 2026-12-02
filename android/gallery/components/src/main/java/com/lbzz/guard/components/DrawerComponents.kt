@@ -671,7 +671,7 @@ private fun DrawerHandle(
             .height(FathomDrawerHandleHeight)
             .clip(shape)
             .then(
-                if (blurAllowed) Modifier.fathomBackdropBlur(blurPx)
+                if (blurAllowed) Modifier.fathomBackdropBlur(blurPx, shape = shape)
                 else Modifier.background(FathomColors.Panel)
             )
             .background(FathomGlass.mistColor(mist).copy(alpha = mistAlpha))

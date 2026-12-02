@@ -40,7 +40,12 @@ private val PopoverSlide = 8.dp
  * **玻璃照旧是真模糊，但模糊强度跟着淡入淡出一起收**（`blurStrength = 进度`）：糊底由系统
  * 合成器采真实背景画，不跟着整层 `alpha` 淡，只压 `alpha` 会先剩一块**方角**糊底
  * （2026-11-26 用户连报两次「先变成没有圆角的玻璃面板」）。半径收到 0 时糊底就等于背景本身，
- * 一点痕迹都没有；雾、边光、内容走整层透明度正常淡。
+ * 一点痕迹都没有。
+ *
+ * **玻璃和内容必须分层**：玻璃只做位移（`graphicsLayer` 不带 alpha），内容单独一层淡。
+ * 只要整块套了 `alpha` 就成了离屏图层，糊底会丢掉这一层的圆角裁剪、露出方角
+ * （2026-12-02 用户报「模型选择器的玻璃弹窗框仍然有拆切问题」）。内容那层的离屏没关系——
+ * 玻璃的 backdrop 节点不在它里面。
  *
  * 宽高不在这里定：想要多宽、要不要限高，都由调用点写进 [modifier]（宽度、heightIn）。
  * [open] 由宿主持有；逐帧只改绘制属性，不在组合期读动画值，也不触发重量。
@@ -101,20 +106,30 @@ fun FathomGlassPopover(
                         onClick = onDismiss,
                     ),
             )
-            FathomGlassSurface(
-                modifier = modifier
+            // 玻璃和内容分成两层兄弟：玻璃那层只做位移（不套透明度），内容单独一层淡。
+            // 反过来把整块（玻璃 + 内容）套一个 alpha 就会出问题：那是一个离屏图层，
+            // 系统合成器画 backdrop 糊底时会丢掉这一层的圆角裁剪，露出方角
+            // （2026-12-02 用户报「模型选择器的玻璃弹窗框仍然有拆切问题」）。
+            Box(
+                modifier
                     .offset { offset }
-                    .graphicsLayer {
-                        alpha = fade.value
-                        // 展开方向是"从锚点那边滑过来"：收起位往上（更贴锚点）偏 8dp
-                        translationY = -PopoverSlide.toPx() * slide.value
-                    },
-                shape = shape,
-                // 整层透明度管雾面、边光、内容；糊底不跟着透明，得靠半径一起收（见类注释）
-                blurStrength = { fade.value },
-                fallback = FathomColors.Panel,
-                content = content,
-            )
+                    // 展开方向是"从锚点那边滑过来"：收起位往上（更贴锚点）偏 8dp
+                    .graphicsLayer { translationY = -PopoverSlide.toPx() * slide.value },
+            ) {
+                FathomGlassSurface(
+                    modifier = Modifier.matchParentSize(),
+                    shape = shape,
+                    // 糊底不跟着层透明度走，只能靠半径一起收（见类注释）
+                    blurStrength = { fade.value },
+                    fade = { fade.value },
+                    fallback = FathomColors.Panel,
+                    content = {},
+                )
+                // 内容自己这一层可以放心套透明度：它不在玻璃那层的图层里，裁不到糊底
+                Box(Modifier.graphicsLayer { alpha = fade.value }) {
+                    content()
+                }
+            }
         }
     }
 }

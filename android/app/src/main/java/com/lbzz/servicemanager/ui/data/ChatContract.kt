@@ -212,6 +212,9 @@ data class ChatHistory(
     val total: Int,
     val pending: List<ChatQuestion>,
     val title: String,
+    /** 会话自己的模型（引擎口径 provider/model/variant），null=守护老版本没回。 */
+    val model: Pair<String, String>? = null,
+    val variant: String? = null,
 )
 
 fun parseHistory(data: JSONObject): ChatHistory {
@@ -232,7 +235,20 @@ fun parseHistory(data: JSONObject): ChatHistory {
         }
     }
     val title = data.optJSONObject("session")?.optString("name").orEmpty()
-    return ChatHistory(lines, data.optInt("totalMessages"), pending, title)
+    val session = data.optJSONObject("session")
+    val model = session?.optJSONObject("model")?.let { mo ->
+        val p = mo.optString("provider")
+        val m = mo.optString("model")
+        if (p.isNotBlank() && m.isNotBlank()) p to m else null
+    }
+    return ChatHistory(
+        lines = lines,
+        total = data.optInt("totalMessages"),
+        pending = pending,
+        title = title,
+        model = model,
+        variant = session?.optJSONObject("model")?.optString("variant")?.takeIf { it.isNotBlank() },
+    )
 }
 
 /** 聊天域接口的薄封装：所有路径都走管理面，鉴权头由 [GuardApi] 统一加。 */

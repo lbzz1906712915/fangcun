@@ -16,6 +16,7 @@ import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlin.concurrent.thread
 
 /**
  * 守护管理面客户端（Compose 版）。
@@ -181,6 +182,92 @@ object GuardApi {
     }
 
     /**
+     * 语音输入：16k 单声道 PCM16 原始字节推给守护，回识别文字。
+     *
+     * 识别全在电脑上跑（2026-12-02 用户定），手机不再下载任何模型。
+     * [readTimeoutMs] 默认 20 秒（用户定）：一句常 4~8 秒，超过就是卡住了，
+     * 宁可早点报失败、把输入框放开，也不让人对着转写点阵干等。
+     */
+    suspend fun dictate(pcm: ByteArray, readTimeoutMs: Int = 20000): String =
+        withContext(Dispatchers.IO) {
+            val list = currentBases()
+            val start = preferred.coerceIn(0, (list.size - 1).coerceAtLeast(0))
+            val order = listOf(start, (start + 1) % list.size).distinct()
+            var lastError: Exception? = null
+            for (index in order) {
+                val base = list[index]
+                try {
+                    val text = postPcm("$base/api/v1/asr/dictate", pcm, readTimeoutMs)
+                    preferred = index
+                    if (DynamicTunnel.isLan(base)) {
+                        appContext?.let { DynamicTunnel.refreshAsync(it, base) }
+                    }
+                    return@withContext text
+                } catch (e: java.net.SocketTimeoutException) {
+                    // 超时是电脑那边卡住了，换个地址只会再干等一轮；直接报失败
+                    throw e
+                } catch (e: Exception) {
+                    lastError = e
+                }
+            }
+            throw lastError ?: IllegalStateException("无法连接守护")
+        }
+
+    private fun postPcm(url: String, pcm: ByteArray, readTimeoutMs: Int): String {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.requestMethod = "POST"
+        c.connectTimeout = 2500
+        c.readTimeout = readTimeoutMs
+        c.doOutput = true
+        c.setFixedLengthStreamingMode(pcm.size)
+        c.setRequestProperty("Content-Type", "application/octet-stream")
+        c.setRequestProperty("Accept", "application/json")
+        c.setRequestProperty("X-Android-ID", androidId)
+        // 流式模式必须先写完正文再取响应码，否则服务端在等 Content-Length 时撞 EOF
+        c.outputStream.use { it.write(pcm) }
+        val code = c.responseCode
+        val stream = if (code in 200..299) c.inputStream else c.errorStream
+        val resp = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        if (code in 200..299) {
+            val obj = JSONObject(resp)
+            if (obj.optBoolean("ok")) return obj.optString("text")
+            throw IllegalStateException(obj.optString("message").ifBlank { "语音转写失败" })
+        }
+        val message = runCatching { JSONObject(resp).optString("message") }.getOrDefault("")
+        throw IllegalStateException(message.ifBlank { "HTTP $code" })
+    }
+
+    /**
+     * 语音热词表（存在电脑上，2026-12-02 用户定）：读当前这份。
+     *
+     * 词表归守护管，识别时它自己读，所以每句录音的请求里不带任何热词数据；
+     * 手机端只在设置页打开/改动时跟这里同步一次。
+     */
+    suspend fun hotwords(): List<String> =
+        json("/api/v1/asr/hotwords").optJSONArray("hotwords").toWords()
+
+    /** 整表替换：把改完的整份交回去，返回守护真正存下的那份（已去重、截断）。 */
+    suspend fun saveHotwords(words: List<String>): List<String> {
+        val body = JSONObject().put("hotwords", JSONArray(words)).toString()
+        return json("/api/v1/asr/hotwords", "POST", body).optJSONArray("hotwords").toWords()
+    }
+
+    private fun JSONArray?.toWords(): List<String> {
+        if (this == null) return emptyList()
+        return (0 until length()).map { optString(it) }.filter { it.isNotBlank() }
+    }
+
+    /** 按下麦克风时后台预热电脑上的模型；失败不提示，真正识别时会把原因带出来。 */
+    fun warmDictation() {
+        thread(name = "asr-warm") {
+            runCatching {
+                val base = currentBases().firstOrNull() ?: return@thread
+                call("$base/api/v1/asr/warm", "POST", "{}", 3000)
+            }
+        }
+    }
+
+    /**
      * 媒体直连地址：工具回包里的音频 url 是相对路径，播放器只认绝对地址。
      * 与请求同一份优先基址（局域网不通时自然落到隧道地址）。
      */
@@ -317,6 +404,12 @@ data class GuardModelGroup(
     val id: String,
     val name: String,
     val models: List<GuardModel>,
+    /**
+     * 这一组在引擎侧的 provider id（守护 /api/v1/models 的 bridgeProvider，
+     * 如 opengo-deepseek → opencode-go、opencode-free → opencode）；
+     * 库里的几家就是分组 id 本身。回填会话模型时按它把引擎口径翻回分组。
+     */
+    val bridgeProvider: String = "",
 )
 
 /**
@@ -374,6 +467,26 @@ data class ModelCatalog(
             group.models.firstOrNull { it.enabled }?.let { group.id to it.id }
         }
     }
+
+    /**
+     * 引擎口径的会话模型（provider 是 cmd/opencode-go 这种）→ 分组 id + 模型 id；认不出返回 null。
+     *
+     * 守护把会话的 model.providerID 原样回给我们（不替端上猜分组），这里按
+     * [GuardModelGroup.bridgeProvider] 反查：先认桥接组，再认分组 id 本身的同名情况。
+     * 模型必须在这一组里且启用，避免把已下架的旧模型回填到顶栏。
+     */
+    fun sessionSelection(provider: String?, model: String?): Pair<String, String>? {
+        val p = provider?.takeIf { it.isNotBlank() } ?: return null
+        val m = model?.takeIf { it.isNotBlank() } ?: return null
+        val byBridge = groups.firstOrNull { it.bridgeProvider == p && it.models.any { mm -> mm.id == m } }
+        val target = byBridge ?: groups.firstOrNull { it.id == p && it.models.any { mm -> mm.id == m } }
+            ?: return null
+        return target.id to m
+    }
+
+    /** 别名映射：模型库侧 provider 与引擎侧 provider 不一致时，找到分组自己的 bridgeProvider。 */
+    fun bridgeProviderOf(provider: String): String =
+        groups.firstOrNull { it.id == provider }?.bridgeProvider?.takeIf { it.isNotBlank() } ?: provider
 }
 
 fun parseModels(root: JSONObject): ModelCatalog {
@@ -400,6 +513,7 @@ fun parseModels(root: JSONObject): ModelCatalog {
                     id = g.optString("id"),
                     name = g.optString("name").ifBlank { g.optString("id") },
                     models = models,
+                    bridgeProvider = g.optString("bridgeProvider"),
                 ),
             )
         }

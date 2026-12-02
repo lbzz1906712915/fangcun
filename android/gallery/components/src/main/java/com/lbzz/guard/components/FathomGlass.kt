@@ -268,6 +268,15 @@ fun FathomGlassSurface(
      * 压到一半会先剩一块方角糊底（2026-11-26 用户报）。要淡就把半径一起收。
      */
     blurStrength: () -> Float = { 1f },
+    /**
+     * 整块玻璃的进出场进度 0..1。
+     *
+     * 淡入淡出**只能靠它**，不能在外面给整块套一层 `alpha`：套了透明度就成了离屏图层，
+     * 系统合成器画 backdrop 糊底时会丢掉那层的圆角裁剪，露出方角（2026-11-26、2026-12-02
+     * 用户各报一次「玻璃展示出来的时候没有圆角」）。所以这里把进度乘到糊底、雾、染色、
+     * 边光和不支持模糊时的实底上，0 时整块什么都不画，全程都是圆的。
+     */
+    fade: () -> Float = { 1f },
     shape: Shape = RoundedCornerShape(FathomRadius.card),
     mist: FathomGlassMist? = null,
     mistAlpha: Float? = null,
@@ -295,6 +304,8 @@ fun FathomGlassSurface(
             FathomGlass.defaultMistAlpha(surfaceMist)
         }
     } else 0f
+    val fadeAmount = fade().coerceIn(0f, 1f)
+    val mistNow = mistStrength * fadeAmount
 
     Box(
         modifier
@@ -307,27 +318,32 @@ fun FathomGlassSurface(
             modifier = Modifier.matchParentSize(),
             blurAllowed = blurAllowed && blurBackground,
             blurRadius = blurRadius,
-            fallback = fallback,
+            fallback = fallback.copy(alpha = fallback.alpha * fadeAmount),
             blurStrength = blurStrength,
+            shape = shape,
         )
         // 雾：玻璃的材质本体。黑雾压深托白字，白雾提亮托深字。
-        if (mistStrength > 0f) {
-            Box(Modifier.matchParentSize().background(mistColor.copy(alpha = mistStrength)))
+        if (mistNow > 0f) {
+            Box(Modifier.matchParentSize().background(mistColor.copy(alpha = mistNow)))
         }
         if (tintAlpha > 0f) {
-            Box(Modifier.matchParentSize().background(tint.copy(alpha = tintAlpha)))
+            Box(Modifier.matchParentSize().background(tint.copy(alpha = tintAlpha * fadeAmount)))
         }
         if (wash != Color.Transparent) {
-            Box(Modifier.matchParentSize().background(wash))
+            Box(Modifier.matchParentSize().background(wash.copy(alpha = wash.alpha * fadeAmount)))
         }
         // 边光：与圆钮同一套布光（上亮、中暗、下微亮），面板的"厚度"就靠这一圈。
         // 边光颜色跟雾面反着来：黑雾上配亮边（反光），白雾上配暗边（断面阴影），
         // 否则浅色主题里白边贴在白雾上等于没画。
+        val rimColor = FathomGlass.edgeColor(surfaceMist)
         GlassRim(
             modifier = Modifier.matchParentSize(),
             rim = rim,
-            color = FathomGlass.edgeColor(surfaceMist),
+            color = rimColor,
             shape = shape,
+            // 边光也要跟着淡：只淡糊底和雾的话，收起最后一段只剩一圈亮线，很突兀
+            // （2026-12-02 用户定）
+            fade = fadeAmount,
         )
         // 里层元素与这一层同属一套玻璃：卡片/幽灵按钮切玻璃（panel），玻璃面沿用它这层雾。
         CompositionLocalProvider(
@@ -346,15 +362,15 @@ fun FathomGlassSurface(
  * 圆角面板要缺边时，得先把弧线补上再开放。
  */
 @Composable
-private fun GlassRim(modifier: Modifier, rim: FathomRim, color: Color, shape: Shape) {
+private fun GlassRim(modifier: Modifier, rim: FathomRim, color: Color, shape: Shape, fade: Float = 1f) {
     if (rim == FathomRim.All) {
         Box(
             modifier.border(
                 width = 1.dp,
                 brush = Brush.verticalGradient(
-                    0f to color.copy(alpha = FathomGlass.edgeAlphaTop),
-                    0.45f to color.copy(alpha = FathomGlass.edgeAlphaMid),
-                    1f to color.copy(alpha = FathomGlass.edgeAlphaBottom),
+                    0f to color.copy(alpha = FathomGlass.edgeAlphaTop * fade),
+                    0.45f to color.copy(alpha = FathomGlass.edgeAlphaMid * fade),
+                    1f to color.copy(alpha = FathomGlass.edgeAlphaBottom * fade),
                 ),
                 shape = shape,
             ),
@@ -366,9 +382,9 @@ private fun GlassRim(modifier: Modifier, rim: FathomRim, color: Color, shape: Sh
         modifier.drawBehind {
             val inset = stroke / 2f
             val brush = Brush.verticalGradient(
-                0f to color.copy(alpha = FathomGlass.edgeAlphaTop),
-                0.45f to color.copy(alpha = FathomGlass.edgeAlphaMid),
-                1f to color.copy(alpha = FathomGlass.edgeAlphaBottom),
+                0f to color.copy(alpha = FathomGlass.edgeAlphaTop * fade),
+                0.45f to color.copy(alpha = FathomGlass.edgeAlphaMid * fade),
+                1f to color.copy(alpha = FathomGlass.edgeAlphaBottom * fade),
                 startY = 0f,
                 endY = size.height,
             )
@@ -399,7 +415,9 @@ private fun GlassRim(modifier: Modifier, rim: FathomRim, color: Color, shape: Sh
 }
 
 /**
- * 面板的玻璃底：一块铺满面板的系统原生 backdrop 模糊，形状由外层 `clip` 裁。
+ * 面板的玻璃底：一块铺满面板的系统原生 backdrop 模糊。
+ *
+ * 形状由 [shape] 在绘制时自己裁（不能只靠外层 `clip`，那层裁剪会被合成器忽略）。
  */
 @Composable
 private fun GlassPanelFill(
@@ -408,6 +426,7 @@ private fun GlassPanelFill(
     blurRadius: Dp,
     fallback: Color,
     blurStrength: () -> Float,
+    shape: Shape? = null,
 ) {
     val density = LocalDensity.current
     val blurPx = with(density) { blurRadius.roundToPx() }
@@ -419,7 +438,7 @@ private fun GlassPanelFill(
     // 模糊半径按像素传。面板这类大块给到 48px 左右最像磨砂，再大就成了糊墙，
     // 所以上限收在 64px；半径小时（卡片）按原值。
     val radiusPx = blurPx.toFloat().coerceIn(1f, 64f)
-    Box(modifier.fathomBackdropBlur(radiusPx, blurStrength))
+    Box(modifier.fathomBackdropBlur(radiusPx, blurStrength, shape))
 }
 
 /**
@@ -523,5 +542,5 @@ private fun GlassFill(blurAllowed: Boolean, sidePx: Int) {
         Box(Modifier.size(sideDp).background(FathomColors.GlassFallback))
         return
     }
-    Box(Modifier.size(sideDp).fathomBackdropBlur(radiusPx))
+    Box(Modifier.size(sideDp).fathomBackdropBlur(radiusPx, shape = CircleShape))
 }

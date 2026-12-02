@@ -5,16 +5,32 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -23,30 +39,45 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.lbzz.guard.components.FathomButton
+import com.lbzz.guard.components.FathomButtonSize
+import com.lbzz.guard.components.FathomButtonTone
 import com.lbzz.guard.components.FathomCard
+import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomInput
 import com.lbzz.guard.components.FathomNoticeHost
 import com.lbzz.guard.components.FathomNoticeState
-import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomFontSizeRow
+import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSegmented
 import com.lbzz.guard.components.FathomSlider
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.rememberFathomNotice
 import com.lbzz.servicemanager.ui.components.GuardSubPage
 import com.lbzz.servicemanager.ui.components.findActivity
+import com.lbzz.servicemanager.ui.data.GuardApi
 import com.lbzz.servicemanager.ui.shell.GuardSettings
 import com.lbzz.servicemanager.ui.shell.ThemeMode
 import com.lbzz.servicemanager.update.UpdateCenter
 import com.lbzz.servicemanager.update.UpdateState
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+
+/** 语音热词条数上限，与守护侧 `guard/services/dictation.py` 的 MAX_HOTWORDS 对齐。 */
+private const val HOTWORDS_MAX = 100
 
 /** 字体档位走组件库的 FathomFontSizeRow（四档刻度），这里只管提交与重建。 */
 
@@ -114,7 +145,7 @@ fun SettingsScreen(
                     AutoCompactRow()
                 }
                 Spacer(Modifier.height(FathomSpace.md))
-                VoiceModelCard()
+                HotwordsCard(notice)
                 Spacer(Modifier.height(FathomSpace.md))
                 UpdateCard(notice)
                 Spacer(Modifier.height(FathomSpace.xxxl))
@@ -198,6 +229,177 @@ private fun AutoCompactRow() {
 }
 
 /** 浏览器角色判断与「默认浏览器」卡片已移除（2026-11-16 用户定）：设置页不再摆这一项。 */
+
+/**
+ * 语音热词（2026-12-02 用户定）：识别前把这份词表喂给电脑上的模型做偏置，
+ * 专名与技术词一次就认对，不用事后再跑一遍纠错模型（那一步要 1 秒，还会误改）。
+ *
+ * 词表存在**电脑上**（`state/hotwords.json`），识别时守护自己读；这一页只是编辑器，
+ * 进页面读一次、每次增删把整份交回去——录音请求里不带任何热词数据。
+ *
+ * 折叠收纳（2026-12-02 用户定）：平时只占一行标题，展开才是输入框和词条；
+ * 词条就是「词 ×」，叉紧挨着词，点叉即删，不写说明文字。
+ */
+@Composable
+private fun HotwordsCard(notice: FathomNoticeState) {
+    var expanded by remember { mutableStateOf(false) }
+    // null = 还在读；空列表 = 电脑上确实一条都没有
+    var words by remember { mutableStateOf<List<String>?>(null) }
+    val input = rememberTextFieldState("")
+    val scope = rememberCoroutineScope()
+
+    fun push(next: List<String>, after: () -> Unit = {}) {
+        scope.launch {
+            try {
+                words = GuardApi.saveHotwords(next)
+                after()
+            } catch (t: Throwable) {
+                notice.show(t.message?.takeIf { it.isNotBlank() } ?: "连不上电脑，热词没存上", true)
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        runCatching { GuardApi.hotwords() }
+            .onSuccess { words = it }
+            .onFailure { notice.show("连不上电脑，热词读不出来", true) }
+    }
+
+    fun submit() {
+        val current = words ?: return
+        val text = input.text.toString().trim()
+        when {
+            text.isEmpty() -> return
+            current.size >= HOTWORDS_MAX -> notice.show("最多 $HOTWORDS_MAX 条，先删掉不用的")
+            current.any { it.equals(text, ignoreCase = true) } -> notice.show("这条已经在列表里了")
+            else -> push(current + text) { input.clearText() }
+        }
+    }
+
+    FathomCard {
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "语音热词",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = FathomColors.White,
+                    modifier = Modifier.weight(1f),
+                )
+                words?.takeIf { it.isNotEmpty() }?.let { list ->
+                    Text(
+                        "${list.size}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = FathomColors.MutedDim,
+                    )
+                    Spacer(Modifier.width(FathomSpace.sm))
+                }
+                HotwordsChevron(expanded)
+            }
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = FathomSpace.lg)
+                        .padding(bottom = FathomSpace.md),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) {
+                            FathomInput(
+                                state = input,
+                                placeholder = "例如 Dockerfile",
+                                maxLines = 1,
+                                glass = false,
+                                fill = FathomColors.Track,
+                                verticalPadding = FathomSpace.sm,
+                                onImeSend = ::submit,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        Spacer(Modifier.width(FathomSpace.sm))
+                        FathomButton(
+                            text = "添加",
+                            onClick = ::submit,
+                            size = FathomButtonSize.Small,
+                            enabled = input.text.isNotBlank(),
+                        )
+                    }
+                    val list = words.orEmpty()
+                    if (list.isNotEmpty()) {
+                        Spacer(Modifier.height(FathomSpace.sm))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm),
+                            verticalArrangement = Arrangement.spacedBy(FathomSpace.sm),
+                        ) {
+                            list.forEach { word ->
+                                HotwordChip(word) { push(list - word) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 展开指示：一个细折角，展开时转 180°，不另占位置。 */
+@Composable
+private fun HotwordsChevron(expanded: Boolean) {
+    val angle by animateFloatAsState(if (expanded) 180f else 0f, label = "hotwords-chevron")
+    Canvas(Modifier.size(12.dp).rotate(angle)) {
+        val path = Path().apply {
+            moveTo(size.width * 0.15f, size.height * 0.35f)
+            lineTo(size.width * 0.5f, size.height * 0.7f)
+            lineTo(size.width * 0.85f, size.height * 0.35f)
+        }
+        drawPath(
+            path,
+            color = FathomColors.MutedDim,
+            style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round),
+        )
+    }
+}
+
+/** 词条：词后面紧跟着一个叉，点叉即删（2026-12-02 用户定的紧凑写法）。 */
+@Composable
+private fun HotwordChip(word: String, onRemove: () -> Unit) {
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(FathomRadius.pill))
+            .background(FathomColors.Track)
+            .padding(start = FathomSpace.md, end = 1.dp, top = 1.dp, bottom = 1.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            word,
+            style = MaterialTheme.typography.labelMedium,
+            color = FathomColors.White,
+            maxLines = 1,
+        )
+        Box(
+            Modifier
+                .size(20.dp)
+                .clip(CircleShape)
+                .clickable(onClickLabel = "删除 $word", onClick = onRemove),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                "×",
+                style = MaterialTheme.typography.labelMedium,
+                color = FathomColors.MutedDim,
+            )
+        }
+    }
+}
 
 /**
  * 「版本 + 检查更新」卡片：只有一行，左边「版本」、右边版本号，整张卡点一下就检查。

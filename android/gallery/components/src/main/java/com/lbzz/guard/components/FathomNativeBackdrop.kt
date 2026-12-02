@@ -7,7 +7,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import kotlin.math.roundToInt
@@ -112,7 +116,24 @@ internal class FathomBackdropNode {
  * 节点按调用点各建一个（`composed` 里的 `remember`）：同一个 RenderNode 一帧画多处时，
  * 除了一处以外都拿不到 backdrop，抽屉里一堆玻璃叠在一起就会像没开模糊。
  */
-fun Modifier.fathomBackdropBlur(radiusPx: Float, strength: () -> Float = { 1f }): Modifier = composed {
+fun Modifier.fathomBackdropBlur(
+    radiusPx: Float,
+    strength: () -> Float = { 1f },
+    shape: Shape? = null,
+): Modifier = composed {
     val backdrop = remember { FathomBackdropNode() }
-    drawBehind { backdrop.draw(this, radiusPx, strength()) }
+    drawBehind {
+        // 圆角要在这里用画布裁一次，不能只靠外层的 `Modifier.clip`：
+        // 外层的 clip 是"图层裁剪"，而 backdrop 糊底由系统合成器在图层之外画，
+        // 展开/淡入的那几帧不认那层裁剪，会先露出一块方角再变圆
+        // （2026-12-02 用户报"所有玻璃面板展开时没有圆角，然后恢复成圆角"）。
+        // 画布上的 clipPath 是真正作用在这次绘制上的裁剪，不会被图层吃掉。
+        val outline = shape?.createOutline(size, layoutDirection, this)
+        val path = outline?.let { Path().apply { addOutline(it) } }
+        if (path == null) {
+            backdrop.draw(this, radiusPx, strength())
+        } else {
+            clipPath(path) { backdrop.draw(this, radiusPx, strength()) }
+        }
+    }
 }

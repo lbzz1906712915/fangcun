@@ -26,8 +26,6 @@ internal fun ChatPickerOverlays(
     effortOpen: Boolean,
     onEffortOpenChange: (Boolean) -> Unit,
     catalog: ModelCatalog?,
-    diskModel: Pair<String, String>?,
-    diskVariant: String?,
     pickerLeftPx: Int,
     pickerBottomPx: Int,
     effortLeftPx: Int,
@@ -45,9 +43,8 @@ internal fun ChatPickerOverlays(
     val gapPx = with(density) { FathomSpace.sm.toPx() }.toInt()
     val edgePx = with(density) { FathomSpace.md.toPx() }.toInt()
 
-    val curSel = ChatModelSelection.current ?: diskModel
-    val curVariant = (if (ChatModelSelection.current != null) ChatModelSelection.variant
-    else diskVariant)?.takeIf { v ->
+    val curSel = ChatModelSelection.effective
+    val curVariant = ChatModelSelection.effectiveVariant?.takeIf { v ->
         curSel != null && v in catalog?.variantsOf(curSel.first, curSel.second).orEmpty()
     }
 

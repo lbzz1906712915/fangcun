@@ -373,12 +373,14 @@ export default function ChatPane({
     return () => 观.disconnect();
   }, [落底]);
 
-  useEffect(() => {
+  // 换会话落底要在绘制前完成（useLayoutEffect）：等 useEffect 跑完那一帧已经画在屏幕上了，
+  // 用户先看到的就是列表最旧的那几条，再一闪跳到最新。
+  useLayoutEffect(() => {
     落底();
   }, [详情, 落底]);
 
-  // 换会话从底部开始读
-  useEffect(() => {
+  // 换会话从底部开始读（绘制前就摆好，别先画在旧位置）
+  useLayoutEffect(() => {
     贴底.current = true;
     const el = 滚动容器.current;
     if (el) el.scrollTop = el.scrollHeight;

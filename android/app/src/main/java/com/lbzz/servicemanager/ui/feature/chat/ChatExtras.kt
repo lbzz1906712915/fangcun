@@ -40,6 +40,12 @@ data class ChatSessionMeta(
     val sub: Boolean,
     /** 用户锁住的会话：深夜记忆提炼后原文保留，侧栏行首显示锁标。 */
     val locked: Boolean = false,
+    /**
+     * 会话自己的模型（引擎口径：provider 是 cmd/opencode-go 这类桥侧 id，不是分组 id）。
+     * 2026-12-02 用户定：每个会话各用各的模型，切会话按它回填顶栏；null=守护老版本没回。
+     */
+    val model: Pair<String, String>? = null,
+    val variant: String? = null,
 )
 
 data class ChatSessions(
@@ -57,6 +63,9 @@ data class ChatHistoryPage(
     /** 这一页之前还剩多少条（>0 才能「加载更早」）。 */
     val older: Int,
     val hasMore: Boolean,
+    /** 会话自己的模型（引擎口径 provider/model），null=守护老版本没回。 */
+    val model: Pair<String, String>? = null,
+    val variant: String? = null,
 )
 
 /** 本机已备好、等待上传的附件（上传成功后 macPath 才是电脑侧路径）。 */
@@ -95,6 +104,13 @@ object ChatExtras {
                         contextPct = if (s.has("contextPct")) s.optInt("contextPct") else null,
                         sub = s.optBoolean("sub"),
                         locked = s.optBoolean("locked"),
+                        model = s.optJSONObject("model")?.let { mo ->
+                            val p = mo.optString("provider")
+                            val m = mo.optString("model")
+                            if (p.isNotBlank() && m.isNotBlank()) p to m else null
+                        },
+                        variant = s.optJSONObject("model")?.optString("variant")
+                            ?.takeIf { it.isNotBlank() },
                     ),
                 )
             }
@@ -131,6 +147,8 @@ object ChatExtras {
             title = base.title,
             older = data.optInt("olderMessages"),
             hasMore = data.optBoolean("hasMore"),
+            model = base.model,
+            variant = base.variant,
         )
     }
 
@@ -275,21 +293,6 @@ object ChatExtras {
         val provider = prefs.getString("provider", null)?.takeIf { it.isNotBlank() } ?: return null
         val model = prefs.getString("model", null)?.takeIf { it.isNotBlank() } ?: return null
         return provider to model
-    }
-
-    /**
-     * 输入框是不是「打字态」。
-     *
-     * 默认是按住说话（false）——2026-12-02 用户定：进聊天页就能按住说话、松手即发。
-     * 只有用户主动点过键盘钮才把这一项存成 true，之后回来还是打字。
-     */
-    fun readTypeMode(context: Context): Boolean =
-        context.getSharedPreferences("chat_input", Context.MODE_PRIVATE)
-            .getBoolean("typeMode", false)
-
-    fun writeTypeMode(context: Context, typeMode: Boolean) {
-        context.getSharedPreferences("chat_input", Context.MODE_PRIVATE)
-            .edit().putBoolean("typeMode", typeMode).apply()
     }
 
     /** 内容选择器回的 Uri 先落本机缓存；引擎不收的图（HEIC/AVIF）重编码成 JPEG 92。 */

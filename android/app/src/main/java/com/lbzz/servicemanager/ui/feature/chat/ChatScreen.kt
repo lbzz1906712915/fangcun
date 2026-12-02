@@ -142,6 +142,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -268,6 +269,10 @@ fun ChatScreen(
     // 首屏加载：快照 + 会话清单 + 最近一页正文取齐之前不画消息区。
     // 这样打开时不会先空一帧、再随着回包逐块跳出来，只留顶栏一行「加载中…」。
     var booting by remember { mutableStateOf(true) }
+    // 换会话落底遮罩：历史是按「最旧→最新」装进列表的，第一帧必然停在顶部，
+    // 再补一次滚到底，就成了「先看到最旧的消息、一闪又跳到最新」。
+    // 落底完成前先把列表藏着，装好并落到底再露出来（2026-12-02 用户报）。
+    var landing by remember { mutableStateOf(false) }
     // 事件流的重建键：值一变，LaunchedEffect(streamGen) 整条重连（回前台补数时用）
     var streamGen by remember { mutableStateOf(0) }
     // 回前台补数正在跑：避免 resume 连发两次拉两份历史
@@ -276,27 +281,31 @@ fun ChatScreen(
     var toolsOpen by remember { mutableStateOf(false) }
 
     // ---- 语音输入（2026-12-01 用户定）----
-    // 端上 sherpa-onnx 流式识别：边说边出字，不联网、不要密钥。模型打进 assets/asr/。
-    // 进页面先预热（后台读模型），否则第一次点麦克风要等一两秒，像是按钮没反应。
-    LaunchedEffect(Unit) { VoiceInput.warmUp(context) }
+    // 手机上只录音，松手整段上传给电脑上的 whisper 转写（2026-12-02 用户定）。
     var voiceOn by remember { mutableStateOf(false) }
+    // 松手之后到出字之前（上传 + 电脑转写 + 校对，通常 4~8 秒）：麦克风已经停了，
+    // 但还在这条链路上跑，提示语要说「正在转写」，别让人以为还在听（2026-12-02）
+    var voiceBusy by remember { mutableStateOf(false) }
     var voiceMs by remember { mutableIntStateOf(0) }
+    // 实时音量 0~1：左边那颗钮上的声波照它起伏，静音就落回去（2026-12-02）
+    var voiceLevel by remember { mutableFloatStateOf(0f) }
     var mic by remember { mutableStateOf<VoiceInput.Mic?>(null) }
     // 点了麦克风就 +1：整段录音放在下面的 LaunchedEffect 里，权限刚给完也算一次触发
     var voiceArm by remember { mutableIntStateOf(0) }
-    // 开录那一刻输入框里的原文：流式结果每来一版就「原文 + 已识别」重刷，不叠字
+    // 开录那一刻输入框里的原文：发送时与识别结果拼成一条
     var voiceBase by remember { mutableStateOf("") }
-    // 输入模式（2026-12-02 用户定）：默认「按住说话」——按住那条就说，松手直接发。
-    // 点右侧键盘钮切到打字模式；选了打字就记住，下次回来还是打字。
-    // 存的是「打字态」，因为默认值是说话——没存过就等于说话模式。
-    var talkMode by remember { mutableStateOf(!ChatExtras.readTypeMode(context)) }
+    // 这一次说出来的字只放这里给语音条显示，不写进输入框（2026-12-02 用户定：
+    // 说完直接发，别先落到框里再发）；松手发送走的是这份文本
+    var voiceText by remember { mutableStateOf("") }
+    // 输入不再分「打字/说话」两档（2026-12-02 用户定，取代键盘↔语音切换钮）：
+    // 中间那块轻点就弹输入法，按住不动就转成按住说话、松手即发。
     // 这一次录音是按住说话触发的：松手后要自动发出去，而不是把字留在框里
     var sendAfterVoice by remember { mutableStateOf(false) }
     // 手指是否还按在那条上：按下置真、抬起置假。
     // 录音真正开起来之前（等权限、开麦克风）就抬手的话，靠它把这次录音直接作废。
     var holding by remember { mutableStateOf(false) }
-    // 这一轮是不是「按住说话」起的：只有按住这条路径才在抬手时作废，
-    // 打字模式下点话筒是正常的点开始/点结束，不能跟着一起作废。
+    // 这一轮是不是「按住说话」起的：抬手时要作废（按太短、权限还没给就松手），
+    // 不再有「点话筒开始/点话筒结束」那条路径，所以恒为真。
     var holdRequested by remember { mutableStateOf(false) }
     // 按下的时刻：按得太短（误触）就整轮作废，把输入框恢复成按住前的样子
     var holdStartAt by remember { mutableLongStateOf(0L) }
@@ -322,13 +331,14 @@ fun ChatScreen(
     // 按住说话松手后要立刻发出去，但 send() 定义在下面：
     // 本地函数必须先声明后使用，这里留一个引用，等 send 定义处回填。
     // LaunchedEffect/事件回调都在组合结束后才跑，那时引用已经填好了。
-    var sendNow: () -> Unit = {}
+    // 参数是这次要发的文本：语音结果直接进发送，不先落进输入框。
+    var sendNow: (String?) -> Unit = {}
     // 点了麦克风就走一遍：权限 → 边录边识别 → 逐字回填。整段在 LaunchedEffect 里，
     // 离开页面它被取消，listen 的 finally 会 stop + release，不会留着 AudioRecord 占住麦克风。
     LaunchedEffect(voiceArm, micGranted) {
         if (voiceArm == 0) return@LaunchedEffect
         if (!VoiceInput.available(context)) {
-            notice = "语音模型还没下载：设置 → 离线语音，下好再用"
+            notice = "语音输入要连上电脑才能用：先确认手机和守护在同一网络"
             return@LaunchedEffect
         }
         if (!micGranted) {
@@ -341,13 +351,16 @@ fun ChatScreen(
             return@LaunchedEffect
         }
         mic = opened
-        // 等待期间手指已经抬起来了（点一下就走）：这一轮直接作废，别白占麦克风。
-        // 只对按住说话这条路生效——点话筒起的那一轮本来就该等用户再点一次结束。
+        // 等权限期间手指已经抬起来了（点一下就走）：这一轮直接作废，别白占麦克风。
+        // 第一次用会走权限弹窗，回来时手指早松了，必须提示再按一次，否则看着就是「没反应」。
         if (holdRequested && !holding) {
             opened.stopped = true
             sendAfterVoice = false
+            notice = "按住说话，说完再松手"
         }
         voiceMs = 0
+        voiceLevel = 0f
+        voiceText = ""
         voiceBase = input.text.toString()
         voiceOn = true
         val prefix = if (voiceBase.isBlank() || voiceBase.last().isWhitespace()) {
@@ -357,26 +370,48 @@ fun ChatScreen(
             val ticker = launch {
                 while (voiceOn) {
                     voiceMs = opened.elapsedMs
-                    delay(100)
+                    voiceLevel = opened.level
+                    delay(60)
                 }
             }
-            VoiceInput.listen(context, opened) { text ->
-                // 全量文本：每版都从原文重拼，避免「已定 + 临时」两段叠在一起
-                input.setTextAndPlaceCursorAtEnd(prefix + text)
+            // 识别不出来时要说出原因（麦克风被占、模型坏了），不能只是「按了没反应」
+            var voiceProblem: String? = null
+            VoiceInput.listen(
+                context,
+                opened,
+                onProblem = { voiceProblem = it },
+            ) { text ->
+                // 全量文本：每版直接覆盖，避免「已定 + 临时」两段叠在一起。
+                // 只喂给语音条显示，输入框一个字都不碰
+                voiceText = text
             }
             ticker.cancel()
-            // 按住说话松手了：文本已经在框里，直接发出去，不用再点发送。
-            // 标志位在录音启动前就该定好，所以这里只认这一个入口。
-            if (sendAfterVoice) {
+            // 按住说话松手了，看抬手那一刻是哪一种：
+            // - 上滑取消：这一次说的字整段丢掉，输入框里原有的草稿原样留着，不发送；
+            // - 正常松手：识别结果直接发出去，不再「先落进输入框再点发送」（2026-12-02 用户定）。
+            if (discardVoice) {
+                notice = "已取消"
+            } else if (sendAfterVoice) {
                 sendAfterVoice = false
-                val finalText = input.text.toString().trim()
-                if (finalText.isNotBlank()) sendNow()
+                val finalText = (prefix + voiceText).trim()
+                if (finalText.isNotBlank()) {
+                    // 直接把这段识别结果交给 send()，不经过输入框
+                    sendNow(finalText)
+                } else {
+                    // 一个字都没识别出来：给一句准话，别让人对着空框猜
+                    notice = voiceProblem ?: "没听清，再说一遍"
+                }
+            } else if (voiceProblem != null) {
+                notice = voiceProblem
             }
         } finally {
             mic = null
             voiceOn = false
+            voiceBusy = false
+            voiceText = ""
             sendAfterVoice = false
             holdRequested = false
+            discardVoice = false
         }
     }
     // 顶栏模型浮层（2026-11-25 用户定）：点顶栏模型名就地弹面板，不进「模型」页；
@@ -395,9 +430,39 @@ fun ChatScreen(
     val lastEventAt = remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     var modelCatalog by remember { mutableStateOf<com.lbzz.servicemanager.ui.data.ModelCatalog?>(null) }
-    // 落盘的模型选择：顶栏标签与模型浮层都拿它兜底（进程内真源优先）
-    val diskModel = remember { ChatExtras.readModel(context) }
-    val diskVariant = remember { readVariant(context) }
+    // 落盘那份（chat_model prefs）= 新对话的默认；同步灌进进程内状态（不能等 LaunchedEffect，
+    // 否则首帧顶栏会空一下），之后每次在新对话里选模型再同步更新
+    remember {
+        ChatModelSelection.loadFallback(ChatExtras.readModel(context), readVariant(context))
+    }
+    // 本进程里每个会话最近一次手选的模型（还没发消息时也记住，切走再回来不丢）
+    val sessionPicks = remember { mutableStateMapOf<String, Pair<Pair<String, String>, String?>>() }
+    // 打开会话时拿到的引擎口径模型（provider, model, variant）——等模型库到了再翻成分组 id
+    var sessionModelRaw by remember { mutableStateOf<Triple<String, String, String?>?>(null) }
+
+    /**
+     * 本会话发送时该带哪个模型（2026-12-02 用户定：各会话各用各的）。
+     *
+     * 优先本进程手选/已翻好的分组 id；其次守护回的会话模型原文（引擎口径，守护认）；
+     * 都没有（新对话、或守护老版本）才用落盘默认。
+     */
+    fun sendSelection(): Pair<String, String>? {
+        if (chat.sessionId != null) {
+            ChatModelSelection.current?.let { return it }
+            sessionModelRaw?.let { (p, m, _) -> return p to m }
+        }
+        val saved = ChatModelSelection.effective
+        return modelCatalog?.effectiveSelection(saved?.first, saved?.second) ?: saved
+    }
+
+    /** 本会话发送时的思考档位；会话原文那段档位也照带（守护按模型自己认档）。 */
+    fun sendVariant(selected: Pair<String, String>?): String? {
+        val picked = ChatModelSelection.effectiveVariant
+        val raw = if (ChatModelSelection.current == null) sessionModelRaw?.third else null
+        val v = picked ?: raw ?: return null
+        val supported = modelCatalog?.variantsOf(selected?.first ?: "", selected?.second ?: "")
+        return if (supported.isNullOrEmpty() || v in supported) v else null
+    }
 
     val bufferedEvents = remember { mutableListOf<ChatEvent>() }
 
@@ -412,11 +477,15 @@ fun ChatScreen(
     fun resetToNew() {
         saveDraft()
         chat.clear(null)
+        landing = false
         histPages = 0
         loadingOlder = false
         queued = emptyList()
         queuedAt = 0
         queuedShown = emptySet()
+        // 新对话没有自己的模型：顶栏与发送回落到落盘偏好（上次的选择）
+        sessionModelRaw = null
+        ChatModelSelection.clear()
         input.setTextAndPlaceCursorAtEnd(drafts[""].orEmpty())
     }
 
@@ -563,9 +632,25 @@ fun ChatScreen(
         queuedAt = 0
         queuedShown = emptySet()
         chat.title = meta.title
+        // 模型跟着会话走（2026-12-02 用户定：每个会话各用各的模型）：
+        // 本进程里手选过就用手选的那份，否则用守护回的会话模型；都没有才回落到落盘默认。
+        val picked = sessionPicks[meta.id]
+        if (picked != null) {
+            ChatModelSelection.bind(meta.id, picked.first, picked.second)
+        } else {
+            ChatModelSelection.bind(meta.id, null)
+            sessionModelRaw = meta.model?.let { (p, m) -> Triple(p, m, meta.variant) }
+            // 模型库已经到了就当场翻成分组 id（还没到就等 LaunchedEffect 再兜一次）
+            meta.model?.let { (p, m) ->
+                modelCatalog?.sessionSelection(p, m)?.let { sel ->
+                    ChatModelSelection.update(sel, meta.variant)
+                }
+            }
+        }
         // 模式按钮跟着会话走：每个会话的 agent 是它自己的（守护 sessions 回包带 agent）
         GuardSettings.syncAgentMode(meta.id, meta.agent)
         chat.loading = true
+        landing = true
         restoreDraft()
         scope.launch {
             val result = runCatching {
@@ -588,6 +673,15 @@ fun ChatScreen(
                 page.lines.forEach { line -> chat.addHistoryLine(line.role, line.text) }
                 chat.pending = page.pending
                 if (page.title.isNotBlank()) chat.title = page.title
+                // 历史回包也带会话模型：清单还没刷新时先点进来，按它把顶栏对齐
+                if (sessionPicks[meta.id] == null && page.model != null) {
+                    sessionModelRaw = Triple(page.model.first, page.model.second, page.variant)
+                    modelCatalog?.sessionSelection(page.model.first, page.model.second)?.let { sel ->
+                        if (ChatModelSelection.sessionId == meta.id) {
+                            ChatModelSelection.update(sel, page.variant)
+                        }
+                    }
+                }
                 chat.busy = running.contains(meta.id)
                 chat.inTurn = chat.busy
                 scope.launch { refreshQueued() }
@@ -596,10 +690,12 @@ fun ChatScreen(
                 } else {
                     waiting + (meta.id to page.pending.map { it.requestId }.toSet())
                 }
-                // 打开会话直接落到底（旧版 force 口径）：前一个会话滚到哪不带过来
+                // 打开会话直接落到底（旧版 force 口径）：前一个会话滚到哪不带过来。
+                // 露脸不在这一处做：等整页装完、列表真落到底，由 landing 那条 effect 撤遮罩
                 scrollToBottom()
             }.onFailure { error ->
                 if (chat.sessionId != meta.id) return@onFailure
+                landing = false
                 val message = error.message ?: "读取失败"
                 if (message.contains("会话不存在")) {
                     resetToNew()
@@ -739,6 +835,21 @@ fun ChatScreen(
                 if (openDefault && chat.sessionId == null && !userSelected) {
                     data.list.firstOrNull()?.let { openSession(it, byUser = false) }
                 }
+                // 当前会话还没手选过模型：清单刷新时按会话自己的模型对齐（别的端换过模型也能跟上）。
+                // 已手选过（sessionPicks 有）就不动，正在跑的一轮也不会被切走。
+                val sid = chat.sessionId
+                if (sid != null && sessionPicks[sid] == null) {
+                    data.list.firstOrNull { it.id == sid }?.let { meta ->
+                        // 原样记住会话自己的模型（模型库认不出也能按引擎口径发、按它显示）
+                        sessionModelRaw = meta.model?.let { (p, m) -> Triple(p, m, meta.variant) }
+                        meta.model?.let { (p, m) ->
+                            val sel = modelCatalog?.sessionSelection(p, m)
+                            if (sel != null && sel != ChatModelSelection.current) {
+                                ChatModelSelection.update(sel, meta.variant)
+                            }
+                        }
+                    }
+                }
             }
             .onFailure { error ->
                 // 刷新失败：已有清单就保留（数据是真的，只是可能过时）；从没读到才如实报错
@@ -854,14 +965,17 @@ fun ChatScreen(
         }
     }
 
-    fun send() {
+    fun send(textOverride: String? = null) {
         if (ChatAttachments.busyUploading) {
             notice = "附件还在上传，稍候"
             return
         }
-        val text = input.text.trim().toString()
+        val text = (textOverride ?: input.text.toString()).trim()
         val ready = ChatAttachments.readyItems
-        if (text.isEmpty() && ready.isEmpty()) return
+        if (text.isEmpty() && ready.isEmpty()) {
+            android.util.Log.i("ChatSend", "空文本且无附件，不发送")
+            return
+        }
         if (chat.busy) {
             queueSend(text, ready)
             return
@@ -887,16 +1001,10 @@ fun ChatScreen(
         drafts.remove(chat.sessionId ?: "")
         val sid = chat.sessionId
         val wasNew = sid == null
-        val selected = modelCatalog?.let { catalog ->
-            val saved = ChatExtras.readModel(context)
-            catalog.effectiveSelection(saved?.first, saved?.second)
-        } ?: ChatExtras.readModel(context)
+        // 本会话自己的模型优先（2026-12-02 用户定：各会话各用各的）；新对话回落到落盘默认
+        val selected = sendSelection()
         // 思考强度只在当前模型支持这个档位时才带，避免把 A 的档位塞给 B
-        val selectedVariant = selected?.let { (provider, model) ->
-            readVariant(context)?.takeIf {
-                it in modelCatalog?.variantsOf(provider, model).orEmpty()
-            }
-        }
+        val selectedVariant = sendVariant(selected)
         scope.launch {
             runCatching {
                 ChatExtras.prompt(
@@ -912,6 +1020,12 @@ fun ChatScreen(
                 if (ready.isNotEmpty()) ChatAttachments.removeAll(ready)
                 if (wasNew && newId.isNotBlank()) {
                     chat.sessionId = newId
+                    // 新会话认领刚发的模型：之后刷新清单别把它回填成落盘默认
+                    ChatModelSelection.attach(newId)
+                    if (selected != null) {
+                        ChatModelSelection.update(selected, selectedVariant)
+                        sessionPicks[newId] = selected to selectedVariant
+                    }
                     // 新会话落到的 agent 记进本机草稿：清单还没刷新时切走再回来，按钮也按这档显示
                     GuardSettings.updateAgentMode(GuardSettings.agentMode, sessionId = newId)
                     if (chat.title == "新会话") {
@@ -936,7 +1050,7 @@ fun ChatScreen(
         }
     }
     // send 定义完了，把引用接上：按住说话的松手自动发送走这里
-    sendNow = { send() }
+    sendNow = { textOverride -> send(textOverride) }
 
     /**
      * 兜底收尾：事件流没把终态送到时（守护重启后序号错位、连接静默但心跳还在），
@@ -1036,8 +1150,11 @@ fun ChatScreen(
                     } else {
                         notice = "已创建分支会话，上下文一致"
                         scope.launch { loadSessions() }
-                        // 分支沿用源会话的模式，别在切过去时把按钮刷回默认
-                        openSession(ChatSessionMeta(newId, "分支会话", meta.agent, "", 0, null, false))
+                        // 分支沿用源会话的模式与模型，别在切过去时把按钮和顶栏刷回默认
+                        openSession(
+                            ChatSessionMeta(newId, "分支会话", meta.agent, "", 0, null, false,
+                                model = meta.model, variant = meta.variant),
+                        )
                     }
                 }
                 .onFailure { error -> notice = "创建分支失败：${error.message ?: "守护没回应"}" }
@@ -1254,6 +1371,16 @@ fun ChatScreen(
             .onSuccess { catalog -> modelCatalog = catalog }
     }
     LaunchedEffect(Unit) { refreshCatalog() }
+    // 模型库到得比会话晚：打开会话时没能翻成分组 id 的，等清单回来再补一次
+    LaunchedEffect(modelCatalog, sessionModelRaw, chat.sessionId) {
+        val raw = sessionModelRaw ?: return@LaunchedEffect
+        val sid = chat.sessionId ?: return@LaunchedEffect
+        if (ChatModelSelection.sessionId != sid) return@LaunchedEffect
+        if (ChatModelSelection.current != null) return@LaunchedEffect
+        modelCatalog?.sessionSelection(raw.first, raw.second)?.let { sel ->
+            ChatModelSelection.update(sel, raw.third)
+        }
+    }
     // 打开任一浮层就是「要看清单了」：更新一下，别拿半天前的清单让人选
     LaunchedEffect(modelPickerOpen, effortPickerOpen) {
         if (modelPickerOpen || effortPickerOpen) refreshCatalog()
@@ -1312,6 +1439,26 @@ fun ChatScreen(
                 if (chat.lines.isEmpty() || !follow) return@collect
                 scrollToBottom()
             }
+    }
+
+    // 换会话露脸：列表真落到底那一帧再撤遮罩。一直等不到（空会话/落底失败）
+    // 也要有个兜底，不能把消息区永远藏着。
+    LaunchedEffect(landing) {
+        if (!landing) return@LaunchedEffect
+        withTimeoutOrNull(500) {
+            snapshotFlow { listState.layoutInfo }
+                .collect { info ->
+                    // 空会话没有项可等，别为它空遮 500ms
+                    if (info.totalItemsCount == 0) {
+                        if (!chat.loading) landing = false
+                        return@collect
+                    }
+                    val last = info.visibleItemsInfo.lastOrNull() ?: return@collect
+                    // 最后一项真的露出来了（没被视口下沿切掉）才算落到底
+                    if (last.offset + last.size <= info.viewportEndOffset + 1) landing = false
+                }
+        }
+        landing = false
     }
 
     // 键盘抬起时视口高度是逐帧变的：列表还停在原偏移上，末尾会被顶到输入区下面。
@@ -1444,19 +1591,25 @@ fun ChatScreen(
                 }
                 // 会话标题换成模型选择器（2026-11-25 用户定）：点开不再跳「模型」页，
                 // 就地在这行正下方弹悬浮面板挑（2026-11-25 用户定），挑完写 chat_model 偏好
-                // 并推守护，下一发聊天即生效。顶栏只摆模型名，分组名在面板里看。
-                val savedModel = ChatModelSelection.current ?: diskModel
-                val modelLabel = savedModel?.let { (provider, model) ->
-                    modelCatalog?.modelName(provider, model) ?: model
+                // 并推守护，下一发聊天即生效。顶栏只摆供应商分组名，模型名在面板里看
+                //（2026-12-02 用户定：这儿不再显示模型名称，显示分组名称）。
+                // 2026-12-02 用户定：模型是会话自己的——有会话按会话的（ChatModelSelection
+                // 在 openSession 里已绑定），新对话才用落盘默认。
+                val shownModel = sendSelection()
+                // 会话模型可能是引擎口径（cmd/opencode-go），先翻回分组 id 再取分组名
+                val shownProvider = shownModel?.let { (provider, model) ->
+                    modelCatalog?.sessionSelection(provider, model)?.first ?: provider
+                }
+                val modelLabel = shownProvider?.let { provider ->
+                    modelCatalog?.groupName(provider) ?: provider
                 } ?: "选择模型"
                 // 当前模型支持的思考强度档位（OpenCode variant）；空=这枚模型不支持选，
                 // 顶栏不摆「思考」那颗（不拿不存在的档位骗人）。
-                val variantOptions = savedModel
+                val variantOptions = shownModel
                     ?.let { (provider, model) -> modelCatalog?.variantsOf(provider, model) }
                     .orEmpty()
-                val savedVariant =
-                    if (ChatModelSelection.current != null) ChatModelSelection.variant
-                    else diskVariant
+                // 会话自己的档位优先；新对话才用落盘那份
+                val savedVariant = ChatModelSelection.effectiveVariant
                 val shownVariant = savedVariant?.takeIf { it in variantOptions }
                 Row(
                     Modifier
@@ -1604,7 +1757,8 @@ fun ChatScreen(
                         // 渐隐是黑底上的一层遮罩，录进去会把玻璃压成一片黑
                         modifier = Modifier
                             .fillMaxSize()
-                            .graphicsLayer { alpha = reflowAlpha }
+                            // 换会话装历史期间先藏着：等落到底再露，不去闪最旧那几条
+                            .graphicsLayer { alpha = if (landing) 0f else reflowAlpha }
                             .fathomBackdropSource(glassBackdrop),
                         contentPadding = PaddingValues(
                             horizontal = FathomSpace.pageEdge,
@@ -1660,7 +1814,7 @@ fun ChatScreen(
                 }
                 // 空态不进 LazyColumn：撑满视口的占位会被内容内边距顶成"可滚动"，
                 // 收起/展开输入法时视口逐帧变化，canScrollForward 跟着抖、「↓」按钮闪成一片。
-                if (chat.lines.isEmpty() && !booting) {
+                if (chat.lines.isEmpty() && !booting && !landing) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         ChatEmptyState()
                     }
@@ -1745,27 +1899,26 @@ fun ChatScreen(
             }
 
             // ---- 输入卡片：一张圆角卡装住文字和底部操作条（2026-12-02 用户定）----
-            // 加号/麦克风/发送都收进卡内底栏，横向不用再挤四颗东西；
+            // 加号/发送收进卡内底栏；中间那块不分模式——轻点弹输入法、按住说话。
             // 卡片顶边量给工具托盘，卡长高时托盘不跟着滑。
             ChatComposerCard(
                 state = input,
                 placeholder = when {
+                    // 转写中不摆字：整卡交给扫描点阵（2026-12-02 用户定）
+                    voiceBusy -> ""
                     voiceOn -> "正在听…"
-                    else -> "发消息…"
+                    else -> "点按打字，按住说话"
                 },
-                talkMode = talkMode,
                 voiceOn = voiceOn,
-                voiceSeconds = voiceMs / 1000,
+                voiceLevel = voiceLevel,
+                voiceText = voiceText,
+                transcribing = voiceBusy,
                 busy = chat.busy,
                 queuing = chat.busy && (
                     input.text.isNotBlank() || ChatAttachments.readyItems.isNotEmpty()
                     ),
                 toolsOpen = toolsOpen,
                 onToggleTools = { toolsOpen = !toolsOpen },
-                onToggleMode = {
-                    talkMode = !talkMode
-                    ChatExtras.writeTypeMode(context, !talkMode)
-                },
                 onHoldStart = {
                     // 按住就开始录：松手后由 onHoldEnd 收尾并直接发出去
                     holding = true
@@ -1775,21 +1928,15 @@ fun ChatScreen(
                         voiceArm++
                     }
                 },
-                onHoldEnd = {
+                onHoldEnd = { cancelled ->
                     holding = false
+                    // 上滑取消：这一次说的话整段丢掉，既不发送，也把框里的字撤回
+                    if (cancelled) discardVoice = true
+                    // 非取消的松手：麦克风这就停，接下来等电脑出字（一般几秒）
+                    else if (voiceOn) voiceBusy = true
                     // 抬手就收：voiceOn 还没起来也照样设 stopped，
                     // listen 一开始就会看到 stopped 立刻收尾，不会白占一次麦克风。
                     stopVoice()
-                },
-                onMic = {
-                    if (voiceOn) {
-                        stopVoice()
-                    } else {
-                        // 点话筒起的一轮：抬手不作废，等再点一次结束
-                        holdRequested = false
-                        sendAfterVoice = false
-                        voiceArm++
-                    }
                 },
                 onSend = { send() },
                 onStop = { abortTurn() },
@@ -1852,8 +1999,6 @@ fun ChatScreen(
             effortOpen = effortPickerOpen,
             onEffortOpenChange = { effortPickerOpen = it },
             catalog = modelCatalog,
-            diskModel = diskModel,
-            diskVariant = diskVariant,
             pickerLeftPx = pickerLeftPx,
             pickerBottomPx = pickerBottomPx,
             effortLeftPx = effortLeftPx,
@@ -1862,13 +2007,28 @@ fun ChatScreen(
             pageTopPx = pageTopPx,
             pageWidthPx = pageWidthPx,
             onPickModel = { provider, model, variant ->
-                writeSelection(context, provider, model, variant)
-                scope.launch { pushSelection(provider, model, variant) }
+                val sid = chat.sessionId
+                if (sid != null) {
+                    // 已有会话：只改这个会话自己的模型（2026-12-02 用户定），
+                    // 不落盘、不推守护——否则换个会话发消息就把新对话的默认带跑
+                    ChatModelSelection.bind(sid, provider to model, variant)
+                    sessionPicks[sid] = (provider to model) to variant?.takeIf { it.isNotBlank() }
+                } else {
+                    // 新对话（还没建号）：这次选择就是"下次新对话的默认"
+                    writeSelection(context, provider, model, variant)
+                    scope.launch { pushSelection(provider, model, variant) }
+                }
             },
             onPickVariant = { variant ->
                 ChatModelSelection.current?.let { (provider, model) ->
-                    writeSelection(context, provider, model, variant)
-                    scope.launch { pushSelection(provider, model, variant) }
+                    val sid = chat.sessionId
+                    if (sid != null) {
+                        ChatModelSelection.bind(sid, provider to model, variant)
+                        sessionPicks[sid] = (provider to model) to variant?.takeIf { it.isNotBlank() }
+                    } else {
+                        writeSelection(context, provider, model, variant)
+                        scope.launch { pushSelection(provider, model, variant) }
+                    }
                 }
             },
         )
@@ -2113,5 +2273,8 @@ internal fun DrawerButton(onClick: () -> Unit) {
         onClick = onClick,
         size = FathomButtonSize.Medium,
         shape = FathomButtonShape.Pill,
+        // 不做玻璃（2026-12-02 用户定）：顶栏压在正文上，玻璃在这颗钮上只剩
+        // 一块发白的实心圆，看着像贴上去的
+        glass = false,
     )
 }

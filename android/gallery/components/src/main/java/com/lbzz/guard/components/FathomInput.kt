@@ -14,11 +14,19 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
@@ -29,8 +37,8 @@ import androidx.compose.ui.unit.dp
 /** 输入框默认最多显示行数：再多就在框内自己滚，上下边缘渐隐提示那边还有内容。 */
 private const val INPUT_MAX_LINES = 2
 
-/** 渐隐浓度：输入框面积小，压到九成——六成在深浅两套卡面底色上几乎看不出边缘糊掉。 */
-private const val INPUT_FADE_STRENGTH = 0.9f
+/** 边缘化开的厚度：约大半行字，第三行露头时能明显看出「上面还有」。 */
+private val INPUT_FADE_EDGE = FathomSpace.lg
 
 /**
  * 判断"还有内容"的余量：只留一像素级的舍入余地。
@@ -41,6 +49,57 @@ private const val INPUT_FADE_STRENGTH = 0.9f
 private val INPUT_OVERFLOW_SLACK = 1.dp
 
 /**
+ * 输入框内部的上下边缘化开：字还在，只是靠近边沿那半行逐渐变成透明。
+ *
+ * 以前是压一层与卡面同色的渐隐遮罩，问题是输入框铺在卡上、卡又可能是玻璃/透明底，
+ * 遮罩的颜色永远对不准底下那层，看上去就是一条实心色带盖住了字（2026-12-02 用户报）。
+ * 现在改成擦内容本身：用 DstOut 把这一条带里的字擦成透明，露出的是卡面原样，
+ * 深色卡、浅色卡、透明卡都一个效果，且不会盖住任何东西。
+ */
+private fun Modifier.inputOverflowDissolve(
+    moreAbove: Boolean,
+    moreBelow: Boolean,
+    enabled: Boolean = true,
+    bandHeight: Dp = INPUT_FADE_EDGE,
+): Modifier {
+    if (!enabled || (!moreAbove && !moreBelow)) return this
+    // 先单独起一层离屏缓冲：DstOut 只擦这一层里的字，不会把背后的卡面一起擦掉
+    return graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            // 带子最多占一半高：两行字时上下各擦掉一小截，中间那截还看得清
+            val band = bandHeight.toPx().coerceAtMost(size.height * 0.4f)
+            if (band <= 0f) return@drawWithContent
+            if (moreAbove) {
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0f to Color.Black,
+                        1f to Color.Transparent,
+                        startY = 0f,
+                        endY = band,
+                    ),
+                    topLeft = Offset.Zero,
+                    size = Size(size.width, band),
+                    blendMode = BlendMode.DstOut,
+                )
+            }
+            if (moreBelow) {
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        1f to Color.Black,
+                        startY = size.height - band,
+                        endY = size.height,
+                    ),
+                    topLeft = Offset(0f, size.height - band),
+                    size = Size(size.width, band),
+                    blendMode = BlendMode.DstOut,
+                )
+            }
+        }
+}
+
+/**
  * 胶囊输入框（唯一口径）：聊天输入、页面内单行长文本都套这一个，不再各页自己拼
  * `Box + clip + background + BasicTextField`。
  *
@@ -48,7 +107,7 @@ private val INPUT_OVERFLOW_SLACK = 1.dp
  * 正好差出"两行文字还能上下滚"这一截。这里用同一套样式量一段 N 行样例，量到的就是
  * 肉眼看到的真实高度；超过上限就在框内滚，不把整块布局顶高。
  *
- * [fade] 控制上下边缘渐隐的开关（默认打开）：内容真的溢出那一侧才画遮罩，
+ * [fade] 控制上下边缘化开的开关（默认打开）：内容真的溢出那一侧才把字化开成透明，
  * 关闭后框内照样能滚，只是边缘不做淡出。
  *
  * [glass] 是否做成玻璃面。输入框面积小、压在正文上，玻璃在那上面只剩一层白雾，
@@ -67,6 +126,8 @@ fun FathomInput(
     /** 上下内边距。默认 12dp（单行输入框的高度参考）；装进外框卡片、上下需要收紧时传小一档。 */
     verticalPadding: Dp = FathomSpace.lg,
     onImeSend: (() -> Unit)? = null,
+    /** 溢出时是否始终贴住末尾（语音回填这类「只关心最新一句」的场景用）。 */
+    pinToEnd: Boolean = false,
 ) {
     val scroll = rememberScrollState()
     val textStyle = MaterialTheme.typography.bodyMedium
@@ -80,6 +141,12 @@ fun FathomInput(
     }
     // 溢出判定按实测量出来的滚动范围走，不猜光标位置
     val slackPx = with(density) { INPUT_OVERFLOW_SLACK.toPx() }
+    // 贴住末尾：文本一变就滚到底；maxValue 布局后才算出来，所以也当刷新键
+    if (pinToEnd) {
+        LaunchedEffect(state.text, scroll.maxValue) {
+            if (scroll.maxValue > 0) scroll.scrollTo(scroll.maxValue)
+        }
+    }
     val shape = RoundedCornerShape(FathomRadius.pill)
     val body: @Composable () -> Unit = {
         Box(
@@ -87,16 +154,10 @@ fun FathomInput(
                 .padding(horizontal = FathomSpace.lg, vertical = verticalPadding),
         ) {
             Box(
-                Modifier.fathomOverflowFade(
+                Modifier.inputOverflowDissolve(
                     moreAbove = scroll.value > slackPx,
                     moreBelow = scroll.value < scroll.maxValue - slackPx,
                     enabled = fade,
-                    // 渐隐要压在输入框自己的底上：玻璃面取主题那层薄纱，实底面取调用点给的底色
-                    color = if (glass) FathomColors.GlassFallback else (fill ?: FathomColors.Card),
-                    // 渐隐带必须越过 12dp 内边距压到第一行字上：只铺在内边距里就是卡面叠卡面，
-                    // 画的等于没有，用户看到的就是「看不出溢出」
-                    fadeHeight = FathomSpace.xl,
-                    strength = INPUT_FADE_STRENGTH,
                 ),
             ) {
                 if (state.text.isEmpty() && placeholder.isNotEmpty()) {

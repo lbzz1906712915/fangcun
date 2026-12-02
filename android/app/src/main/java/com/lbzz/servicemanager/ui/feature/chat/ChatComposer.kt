@@ -2,25 +2,21 @@ package com.lbzz.servicemanager.ui.feature.chat
 
 import android.net.Uri
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,13 +43,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -71,9 +76,9 @@ import com.lbzz.guard.components.fathomResize
 import com.lbzz.servicemanager.R
 import com.lbzz.servicemanager.ui.data.GuardApi
 import com.lbzz.servicemanager.ui.shell.LinkDownload
-import kotlin.math.PI
-import kotlin.math.sin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 /**
@@ -168,16 +173,22 @@ internal fun LinkDownloadBar(onNotice: (String) -> Unit) {
 }
 
 /**
- * 输入卡片：一张圆角卡装住「文字 + 底部操作条」（2026-12-02 用户定，照手机端聊天 App 的做法）。
+ * 输入卡片：一条圆角卡，里面就是「加号 · 输入 · 发送」一行（2026-12-02 用户定）。
  *
- * 之前是加号、输入框、麦克风、发送四颗东西在页面底边平铺一行，窄屏上挤成一串；
- * 改成一次只露一块面：卡片自己就是输入框，加号/麦克风/发送收进卡内底栏，
- * 触控区够大，卡片宽度也就是整页宽度，不再靠左右挪动去抢位置。
+ * 曾经试过上下两层（文字一层、按钮一层），单行时整块高出一截，中间空一块；
+ * 现在收回一行：三颗钮同高、输入框占中间，整条就是聊天 App 那种输入栏。
  *
- * 在听时的变化（不新增布局层，只换卡内元素）：
- * - 左边那颗加号换成跳动的音量条，告诉你「声音正被吃进去」；
- * - 卡框由常态细边渐变到红色描边，同一时刻麦克风转红，两处是同一个信号；
- * - 中间露一行小字「在听 · 3 秒」，省得盯着按钮猜。
+ * 2026-12-02 用户再定（取代「键盘/语音」切换钮）：
+ * - 轻点中间这块 → 进输入法打字；
+ * - 按住不动 → 转为按住说话，松手直接发。
+ * 所以中间永远是同一块地方，不再有模式开关，也不会有「切了模式整条变样」的跳变；
+ * 在听时卡框转红、左边换声波、框内显示已识别的字，都是同一块区域原地换内容。
+ * 识别出来的字只显示在这条语音条里，不写回输入框（2026-12-02 用户定：
+ * 说完松手直接发，不要再「先落进框里、再点一次发送」）。
+ *
+ * 手势只在 Initial 阶段「观察」：没跨过长按时限就松手（或一开始就在滑）一个字节都不吃，
+ * 输入框照常收下这一下——弹输入法、移光标、滚字都还是它自己的事。
+ * 只有真的按下不动、跨过系统长按时限，才吃掉这一局并原地转成录音。
  *
  * [onTopPositioned] 把卡片顶边交给调用方：工具托盘按这条边往上弹，
  * 卡片长高时托盘不会跟着往下滑。
@@ -186,22 +197,38 @@ internal fun LinkDownloadBar(onNotice: (String) -> Unit) {
 internal fun ChatComposerCard(
     state: TextFieldState,
     placeholder: String,
-    talkMode: Boolean,
     voiceOn: Boolean,
-    voiceSeconds: Int,
+    voiceLevel: Float,
+    voiceText: String,
+    /** 松手后到出字之前：麦克风已停，正在转写。整卡改铺扫描点阵，不摆字（2026-12-02 用户定）。 */
+    transcribing: Boolean,
     busy: Boolean,
     queuing: Boolean,
     toolsOpen: Boolean,
     onToggleTools: () -> Unit,
-    onToggleMode: () -> Unit,
     onHoldStart: () -> Unit,
-    onHoldEnd: () -> Unit,
-    onMic: () -> Unit,
+    onHoldEnd: (cancelled: Boolean) -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
     onTopPositioned: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val view = LocalView.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    // 这一局已经是「按住说话」了：中间这块换成语音条（松手前不再走输入框）
+    var holding by remember { mutableStateOf(false) }
+    // 按住往上滑出了输入框：框内改成「松开 取消」
+    var armed by remember { mutableStateOf(false) }
+    // 整张输入卡的根坐标范围：取消的判据只有一条——手指离开这张卡
+    //（2026-12-02 用户定：不再用"上滑 64dp"那条隐形线，太容易误取消）
+    var cardBounds by remember { mutableStateOf(Rect.Zero) }
+    // 手势区自己的根坐标原点：指针位置是相对手势区的，换算成根坐标才能跟卡的范围比。
+    // 必须用根坐标：一开录音法盘收起，整张卡会往下挪，手指没动、相对坐标却像往上滑了一大截，
+    // 之前就是这么被误判成取消的
+    var gestureOrigin by remember { mutableStateOf(Offset.Zero) }
+    val leaveSlack = with(LocalDensity.current) { 8.dp.toPx() }
+
     val plusAngle by animateFloatAsState(
         targetValue = if (toolsOpen) 45f else 0f,
         animationSpec = Motion.spatialFast,
@@ -211,7 +238,10 @@ internal fun ChatComposerCard(
     // 开工具区偏强调色，在听偏红——颜色变化只做透明度过渡，不弹簧，免得边线抖。
     val edge by animateColorAsState(
         targetValue = when {
-            voiceOn -> FathomColors.Red.copy(alpha = 0.55f)
+            // 卡框只在「上滑取消」时转红（2026-12-02 用户定）：
+            // 一开录就红会提前给出「正在丢东西」的暗示，正常录音应当是安静的
+            holding && voiceOn && armed -> FathomColors.Red.copy(alpha = 0.55f)
+            voiceOn -> FathomColors.BorderSoft
             toolsOpen -> FathomColors.Accent.copy(alpha = 0.42f)
             else -> FathomColors.BorderSoft
         },
@@ -219,59 +249,66 @@ internal fun ChatComposerCard(
         label = "composerEdge",
     )
     val shape = RoundedCornerShape(FathomRadius.sheet)
-    Column(
+    Box(
         modifier
-            .onGloballyPositioned { onTopPositioned(it.positionInRoot().y.toInt()) }
+            .onGloballyPositioned {
+                onTopPositioned(it.positionInRoot().y.toInt())
+                cardBounds = it.boundsInRoot()
+            }
             .fathomResize()
             .clip(shape)
             .background(FathomColors.Panel, shape)
-            .border(1.dp, edge, shape)
-            // 内边距只留按钮那一圈：文字区自己的内边距由 FathomInput 负责
-            .padding(start = FathomSpace.xs, end = FathomSpace.xs, bottom = FathomSpace.xs),
+            .border(1.dp, edge, shape),
     ) {
-        if (talkMode) {
-            HoldToTalkBar(
-                text = state.text.toString(),
-                listening = voiceOn,
-                onHoldStart = onHoldStart,
-                onHoldEnd = onHoldEnd,
+        // 点阵波形铺满整张卡（含左边那颗钮的位置），2026-12-02 用户定：
+        // 只铺中间那截的话左边永远空一块，看着像没画完
+        // 常态用 FathomColors.White（语义是正文前景色：浅色主题里就是黑，深色里是白），
+        // 上滑取消才整片转红（2026-12-02 用户定）。别写死 Color.White——
+        // 浅色主题的卡片是米白底，白点会直接看不见。
+        if (holding && voiceOn) {
+            DotWave(
+                level = voiceLevel,
+                color = if (armed) FathomColors.Red else FathomColors.White,
+                modifier = Modifier.matchParentSize(),
             )
-        } else {
-            FathomInput(
-                state = state,
-                placeholder = placeholder,
-                // 卡片已经是底色了，输入框自己再铺一层实底就成了「卡中卡」
-                glass = false,
-                fill = Color.Transparent,
-                // 卡片顶边到按钮条之间不再留 12dp：单行时整块高出一截，看着像空了一块
-                verticalPadding = FathomSpace.sm,
-                onImeSend = onSend,
-                modifier = Modifier.fillMaxWidth(),
+        } else if (transcribing) {
+            // 松手之后不再写「正在转写…」：同一块屏换成扫描点阵，
+            // 一眼能看出还在跑，又不用一行字压住整块波形（2026-12-02 用户定）
+            DotScan(
+                color = FathomColors.White,
+                modifier = Modifier.matchParentSize(),
             )
         }
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = FathomSpace.xs),
+                // 卡在听时会加高，内容始终竖向居中，不会贴在顶上
+                .align(Alignment.Center)
+                // 内边距只留按钮那一圈：文字区自己的内边距由 FathomInput 负责
+                .padding(horizontal = FathomSpace.xs, vertical = FathomSpace.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // 左槽固定一颗钮：平时是加号，在听时换成音量条，两种内容不改变布局宽度
+            // 左槽固定一颗钮：平时是加号，在听时只留等宽占位——
+            // 波形已经铺在整张卡底下了，左槽让出位置才不会被按钮挡住
             Box(Modifier.size(BUTTON_EDGE), contentAlignment = Alignment.Center) {
                 AnimatedContent(
-                    targetState = voiceOn,
+                    targetState = voiceOn || transcribing,
                     transitionSpec = {
                         fadeIn(animationSpec = Motion.fade) togetherWith fadeOut(animationSpec = Motion.fade)
                     },
                     label = "leftSlot",
                 ) { listening ->
                     if (listening) {
-                        VoiceBars(color = FathomColors.Red)
+                        Spacer(Modifier.size(BUTTON_EDGE))
                     } else {
                         FathomIconButtonSlot(
                             contentDescription = if (toolsOpen) "收起工具" else "展开工具",
                             onClick = onToggleTools,
                             edge = BUTTON_EDGE,
                             tint = FathomColors.Accent,
+                            // 不做玻璃（2026-12-02 用户定）：卡面上这一小块玻璃只会
+                            // 糊成一块发白的圆，看着像贴上去的；实底才和整张卡是一体
+                            glass = false,
                         ) { tint, _ ->
                             Icon(
                                 painter = painterResource(R.drawable.ic_plus),
@@ -285,39 +322,105 @@ internal fun ChatComposerCard(
                     }
                 }
             }
-            Spacer(Modifier.width(FathomSpace.xs))
-            // 中间一行小字：只在在听时出现，平时是空的（按钮自然靠右）
-            if (voiceOn) {
-                Text(
-                    text = if (talkMode) "松开即发送 · ${voiceSeconds} 秒" else "在听 · ${voiceSeconds} 秒",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = FathomColors.Red,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Spacer(Modifier.weight(1f))
-            // 右侧第一颗钮是模式开关：说话模式显示键盘（点了去打字），打字模式显示话筒（点了回到按住说话）。
-            // 正在听时这一颗只当「结束」用，不再切模式。
-            FathomIconButtonSlot(
-                contentDescription = when {
-                    voiceOn -> "结束录音"
-                    talkMode -> "切换到键盘输入"
-                    else -> "切换到按住说话"
+        // 中间就是同一块地方：轻点是输入框（弹输入法），按住不动转成语音条（松手发）。
+        // 手势挂在这块的外层、只在 Initial 阶段观察——自己没认定成长按时一个事件都不吃，
+        // 输入框照常收下这次点击/拖动；认定成长按才吃掉这一局、收起输入法并开录。
+        // 转写中点阵铺满这一屏，这时这块**整块不接输入**（2026-12-02 用户报：
+        // 点阵还在走的时候点一下照样弹键盘）。这里把这一局的事件全部吃掉，
+        // 输入框收不到点击就不会拿焦点、键盘也就起不来；也不再认长按，免得又开一局录音。
+        Box(
+            Modifier
+                .weight(1f)
+                .onGloballyPositioned { gestureOrigin = it.positionInRoot() }
+                .pointerInput(transcribing) {
+                    if (transcribing) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent().changes.forEach { it.consume() }
+                            }
+                        }
+                    }
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        // 先只等「有没有跨过长按时限」：这期间松手或开始滑动都不算长按，
+                        // 一个事件都不消费，输入框那边该怎么响应就怎么响应。
+                        val releasedEarly = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                            var done = false
+                            while (!done) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                done = change == null || !change.pressed ||
+                                    (change.position - down.position).getDistance() > viewConfiguration.touchSlop
+                            }
+                            true
+                        }
+                        if (releasedEarly != null) return@awaitEachGesture
+                        // 到这里就是长按成立：收起输入法，原地转成按住说话
+                        holding = true
+                        armed = false
+                        // 取消范围量在这一刻（还是带输入法的布局）就定死：一开录音法盘收起，
+                        // 整张卡往下挪，如果每帧拿新位置去比，手指没动也会瞬间落到卡外被判取消
+                        val cancelBox = cardBounds.inflate(leaveSlack)
+                        Haptics.longPress(view)
+                        keyboard?.hide()
+                        focusManager.clearFocus()
+                        onHoldStart()
+                        var cancelled = false
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            if (change == null) {
+                                cancelled = armed
+                                break
+                            }
+                            // 取消只看一件事：手指整体离开按下时那张输入卡（留 8dp 余量，贴着边不算）
+                            val finger = gestureOrigin + change.position
+                            val nowArmed = !cancelBox.contains(finger)
+                            if (nowArmed != armed) {
+                                armed = nowArmed
+                                if (nowArmed) Haptics.longPress(view) else Haptics.softTap(view)
+                            }
+                            if (!change.pressed) {
+                                cancelled = armed
+                                change.consume()
+                                break
+                            }
+                            change.consume()
+                        }
+                        holding = false
+                        armed = false
+                        onHoldEnd(cancelled)
+                    }
                 },
-                onClick = { if (voiceOn) onMic() else onToggleMode() },
-                active = voiceOn,
-                edge = BUTTON_EDGE,
-                background = if (voiceOn) FathomColors.RedSoft else FathomColors.Panel,
-                tint = if (voiceOn) FathomColors.Red else FathomColors.Accent,
-            ) { tint, _ ->
-                Icon(
-                    painter = painterResource(if (talkMode) R.drawable.ic_keyboard else R.drawable.ic_mic),
-                    contentDescription = null,
-                    tint = tint,
-                    modifier = Modifier.size(BUTTON_ICON),
+        ) {
+            if (holding) {
+                // 已认定成语音：这块原位换成语音条，不再走输入框
+                HoldToTalkBar(
+                    listening = voiceOn,
+                    armed = armed,
+                    text = voiceText,
+                )
+            } else {
+                FathomInput(
+                    state = state,
+                    // 转写中不摆任何字：这一屏交给点阵，占位提示也不留（2026-12-02 用户定）
+                    placeholder = if (transcribing) "" else placeholder,
+                    // 卡片已经是底色了，输入框自己再铺一层实底就成了「卡中卡」
+                    glass = false,
+                    fill = Color.Transparent,
+                    // 卡片顶边到按钮条之间不再留 12dp：单行时整块高出一截，看着像空了一块
+                    verticalPadding = FathomSpace.sm,
+                    onImeSend = onSend,
+                    // 语音回填的文字常常超过一屏：焦点被收掉了，光标不会自己把视图带下去，
+                    // 只能在这里钉住末尾，否则用户看到的永远是最早那一行（2026-12-02 用户报）
+                    pinToEnd = true,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
+        }
+        // 在听、转写中右侧都不挂发送按钮（2026-12-02 用户定）：这两段都还没到
+        // 「可以发」的时候，摆一颗只会抢走点阵的宽度；空出来的地方正好让点阵铺到卡边。
+        if (!voiceOn && !transcribing) {
             Spacer(Modifier.width(FathomSpace.xs))
             ChatSendButton(
                 busy = busy,
@@ -326,6 +429,7 @@ internal fun ChatComposerCard(
                 onSend = onSend,
                 onStop = onStop,
             )
+        }
         }
     }
 }
@@ -336,90 +440,71 @@ private val BUTTON_EDGE = 40.dp
 private val BUTTON_ICON = 20.dp
 
 /**
- * 按住说话条（2026-12-02 用户定，默认就是这一档）：
- * 手指按住这条就开录，说完松手直接发出去——不用先录完再点发送。
+ * 按住说话条空着时给的提示：这里不是打字框，按住就能说。
+ * 2026-12-02 用户点名——能长按说话时不要显示「发消息」，要显示能说话的提示。
+ */
+private const val HOLD_TO_TALK_HINT = "按住说话，松手发送"
+
+/**
+ * 按住说话条（2026-12-02 用户定）：
+ * 它只是这一局的「显示面」——手势认在卡片那层（[ChatComposerCard]），
+ * 长按成立后这块原地替换掉输入框，抬起手指就地换成发送。
  *
- * 按下即刻起录而不是等手势识别完：`onPress` 在手指落下的第一帧就来，
- * 用户感觉是「按下去就开始听」。抬起（或手指滑出）都走 `onRelease`，
- * 半路取消也算结束，不会把麦克风一直占着。
+ * 形态与输入框完全一致：一行高、同一处内边距，替换时不改变整块高度。
+ * 按住期间整条铺一层点阵波形（[DotWave]），字压在它上面照常滚动。
  *
- * 已识别到的字直接显示在这条上（[text]），所以他一边说一边能看到字在长；
- * 还没出字时是「按住 说话」的提示。
+ * 说的话超过一行时，这条永远停在**最新那句**上（2026-12-02 用户定）：
+ * 横向滚动挂在这条上、每次文本变化就贴到最右，看到的是刚说出来的字，
+ * 而不是最早那一行；想看前面还可以自己往回划。
+ *
+ * 撤回照微信那种做法：按住往上一滑 → 整片点阵由白转红，松手就整段丢掉，
+ * 既不发送也把这一次识别出来的字撤掉（2026-12-02 用户定：不再显示「松开 取消」文字）。
+ * 滑回原位再松手又恢复成发送——改主意不用先松手。
+ * [armed] 由手势那一层传下来，这里不接任何指针事件：两层各认一套就会互相抢。
  */
 @Composable
 private fun HoldToTalkBar(
-    text: String,
     listening: Boolean,
-    onHoldStart: () -> Unit,
-    onHoldEnd: () -> Unit,
+    armed: Boolean,
+    text: String,
 ) {
-    val view = LocalView.current
-    val shown = text.trim()
-    Row(
+    Box(
         Modifier
             .fillMaxWidth()
-            .padding(FathomSpace.xs)
+            .padding(horizontal = FathomSpace.xs)
             .clip(RoundedCornerShape(FathomRadius.pill))
-            .background(if (listening) FathomColors.RedSoft else Color.Transparent)
-            .pointerInput(Unit) {
-                detectTapGestures(
-                    onPress = {
-                        Haptics.longPress(view)
-                        onHoldStart()
-                        tryAwaitRelease()
-                        onHoldEnd()
-                    },
-                )
-            }
-            .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
+            // 在听时自己不铺底：点阵波形画在整张卡底下，这里再盖一层就把点挡掉了
+            .background(Color.Transparent)
+            // 与 FathomInput 同档：单行时两块高度一模一样，替换不跳
+            .padding(horizontal = FathomSpace.md, vertical = FathomSpace.sm),
     ) {
-        if (shown.isNotEmpty()) {
-            Text(
-                text = shown,
-                style = MaterialTheme.typography.bodyMedium,
-                color = FathomColors.White,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        } else {
-            Text(
-                text = if (listening) "正在听…" else "按住 说话",
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (listening) FathomColors.Red else FathomColors.Muted,
-            )
+        // 字数超过一行时贴住最新：横向滚动条每次文本变化都滚到最右，
+        // 看到的是刚说出来的那句；想回看前面可以自己往回划。
+        val barScroll = rememberScrollState()
+        // 上滑取消不再显示「松开 取消」文字（2026-12-02 用户定）：
+        // 波形变红就是提示，再压一行字只会挡住点阵
+        val line = when {
+            armed -> " "
+            listening -> text
+            else -> HOLD_TO_TALK_HINT
         }
-    }
-}
-
-/** 在听时左槽里的音量条：四根小柱按相位错开起伏，代替加号。 */
-@Composable
-private fun VoiceBars(color: Color) {
-    val transition = rememberInfiniteTransition(label = "voiceBars")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 900, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "voicePhase",
-    )
-    Canvas(Modifier.size(FathomSpace.xl)) {
-        val count = 4
-        val gap = size.width / (count * 2f)
-        val bar = (size.width - gap * (count + 1)) / count
-        for (i in 0 until count) {
-            // 每根柱错开 1.1 弧度：看着像随声音起伏，而不是整齐地一起呼吸
-            val wave = sin(phase * 2f * PI.toFloat() + i * 1.1f)
-            val heightRatio = 0.26f + 0.74f * ((wave + 1f) / 2f)
-            val h = size.height * heightRatio
-            drawRoundRect(
-                color = color,
-                topLeft = Offset(gap + i * (bar + gap), (size.height - h) / 2f),
-                size = Size(bar, h),
-                cornerRadius = CornerRadius(bar / 2f),
+        val tint = FathomColors.Muted
+        LaunchedEffect(line, barScroll.maxValue) {
+            // maxValue 是布局之后才知道的，所以要把它也当键，直到真的溢出才滚得动
+            if (barScroll.maxValue > 0) barScroll.scrollTo(barScroll.maxValue)
+        }
+        Row(
+            Modifier.horizontalScroll(barScroll),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                // 空串会被当成 0 高，这一行跟着塌下去；留一个空格撑住与输入框同高
+                text = line.ifEmpty { " " },
+                style = MaterialTheme.typography.bodyMedium,
+                color = tint,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -445,27 +530,40 @@ internal fun ComposerToolTray(
     onImage: () -> Unit,
     onFile: () -> Unit,
 ) {
-    AnimatedVisibility(
-        visible = open,
-        modifier = modifier,
-        enter = expandVertically(
-            expandFrom = Alignment.Bottom,
-            animationSpec = Motion.spatialSizeStrict,
-        ) + fadeIn(animationSpec = Motion.fade),
-        exit = shrinkVertically(
-            shrinkTowards = Alignment.Bottom,
-            animationSpec = Motion.spatialSizeStrict,
-        ) + fadeOut(animationSpec = Motion.fade),
+    // 整列一入一出（2026-12-02 用户定）：不做高度伸缩，整列共用一个弹簧进度，
+    // 从加号那一侧顶上来、放大到位。注意进度**不能**乘到整列的 alpha 上——
+    // 那会给整列套一层离屏图层，玻璃的 backdrop 糊底在离屏图层里会丢掉圆角裁剪，
+    // 露出方角（用户原话「玻璃框展示出来的时候没有圆角」）。所以：
+    // 整列只做位移＋缩放，淡入淡出交给每颗钮自己的玻璃（FathomGlassSurface.fade）。
+    val enter by animateFloatAsState(
+        targetValue = if (open) 1f else 0f,
+        animationSpec = Motion.spatial,
+        label = "toolTrayInOut",
+    )
+    // 收完就整列不参与布局与命中，收起时不会留一块透明区域吃掉点击
+    if (enter <= 0f) return
+    Column(
+        // 这一列圆钮的中轴要与加号的中轴重合（2026-12-02 用户定）：
+        // 加号中心 = 页边距 + 卡片内边距 + 半颗卡钮；圆钮比卡钮小一档，
+        // 起点要再补上两者半径之差，否则整列会比加号偏左一截
+        modifier
+            .graphicsLayer {
+                // 从底边（加号那一侧）长出来：位移 8dp + 纵向 0.88→1 的缩放
+                translationY = (1f - enter) * 8.dp.toPx()
+                val scale = 0.88f + 0.12f * enter
+                scaleX = scale
+                scaleY = scale
+                transformOrigin = TransformOrigin(0.5f, 1f)
+            }
+            .padding(
+                start = FathomSpace.pageEdge + FathomSpace.xs + (BUTTON_EDGE - FathomSpace.huge) / 2,
+            ),
+        verticalArrangement = Arrangement.spacedBy(FathomSpace.md),
     ) {
-        Column(
-            Modifier.padding(start = FathomSpace.pageEdge),
-            verticalArrangement = Arrangement.spacedBy(FathomSpace.md),
-        ) {
-            // 拍照在最上面（2026-11-18 用户定）：随手拍一张就是最常用的那一档
-            ComposerToolButton(icon = R.drawable.ic_camera, label = "拍照", onClick = onCamera)
-            ComposerToolButton(icon = R.drawable.ic_file_image, label = "图片", onClick = onImage)
-            ComposerToolButton(icon = R.drawable.ic_file_doc, label = "文件", onClick = onFile)
-        }
+        // 拍照在最上面（2026-11-18 用户定）：随手拍一张就是最常用的那一档
+        ComposerToolButton(R.drawable.ic_camera, "拍照", onCamera, fade = { enter })
+        ComposerToolButton(R.drawable.ic_file_image, "图片", onImage, fade = { enter })
+        ComposerToolButton(R.drawable.ic_file_doc, "文件", onFile, fade = { enter })
     }
 }
 
@@ -475,13 +573,20 @@ internal fun ComposerToolTray(
  * 只承接「图片／文件」这类一次性动作，点完就把工具区收起；模式切换有自己的状态，不走这里。
  */
 @Composable
-internal fun ComposerToolButton(icon: Int, label: String, onClick: () -> Unit) {
+internal fun ComposerToolButton(
+    icon: Int,
+    label: String,
+    onClick: () -> Unit,
+    fade: () -> Float = { 1f },
+) {
     FathomIconButtonSlot(
         contentDescription = label,
         onClick = onClick,
         edge = FathomSpace.huge,
         tint = FathomColors.Accent,
-        // 浮在正文上的一列小圆钮：跟抽屉里一样走玻璃（2026-11-22 用户定）
+        // 浮在正文上的一列小圆钮：跟抽屉里一样走玻璃（2026-11-22 用户定，
+        // 2026-12-02 再次确认保留玻璃面板）。进出场靠玻璃自己的强度推进，不套图层透明度
+        fade = fade,
     ) { tint, _ ->
         Icon(
             painter = painterResource(icon),
@@ -529,6 +634,9 @@ internal fun ChatSendButton(
         onLongClick = if (busy) ({ onStop() }) else null,
         // 纯停止钮要等 0.5 秒才生效，单击那一下不震；能发送时单击立即生效，照常震
         tapHaptic = send,
+        // 不做玻璃（2026-12-02 用户定）：这块小面积里玻璃的雾只会把卡面糊成
+        // 一块发白的实心圆，看着像贴了张纸
+        glass = false,
         edge = edge,
         background = if (stopOnly) FathomColors.RedSoft else FathomColors.Panel,
         tint = if (stopOnly) FathomColors.Red else FathomColors.Accent,

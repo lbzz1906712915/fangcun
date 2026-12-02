@@ -395,6 +395,8 @@ private fun IconButtonShell(
     background: Color? = null,
     tint: Color? = null,
     glass: Boolean = true,
+    /** 玻璃的进出场进度 0..1（见 [FathomGlassSurface.fade]）；不传就是常亮。 */
+    fade: () -> Float = { 1f },
     onLongClick: (() -> Unit)? = null,
     /** 单击那一下要不要震。带长按的按钮可关掉：动作 0.5 秒后才生效时，按下即震等于报了假信号。 */
     tapHaptic: Boolean = true,
@@ -462,13 +464,16 @@ private fun IconButtonShell(
             modifier = modifier.defaultMinSize(minWidth = side, minHeight = side).pressFeedback(interaction),
             shape = corner,
             blurRadius = FathomGlass.iconBlurRadius,
+            blurStrength = fade,
+            fade = fade,
             fallback = bg,
         ) {
             Box(
                 Modifier.matchParentSize().then(tap),
                 contentAlignment = Alignment.Center,
             ) {
-                content(fg.copy(alpha = alpha), side * 0.5f)
+                // 图标跟着玻璃一起淡：这里是普通绘制，套 alpha 不会把糊底裁成方角
+                content(fg.copy(alpha = alpha * fade()), side * 0.5f)
             }
         }
         return
@@ -516,6 +521,8 @@ fun FathomIconButtonSlot(
     background: Color = FathomColors.Panel,
     tint: Color = FathomColors.FgSoft,
     glass: Boolean = true,
+    /** 玻璃的进出场进度 0..1（见 [FathomGlassSurface.fade]）；不传就是常亮。 */
+    fade: () -> Float = { 1f },
     /** 传了就走长按：按住系统阈值（500ms）才回调，单击回到 [onClick]。防擦边误触用。 */
     onLongClick: (() -> Unit)? = null,
     /**
@@ -537,6 +544,7 @@ fun FathomIconButtonSlot(
         background = background,
         tint = tint,
         glass = glass,
+        fade = fade,
         onLongClick = onLongClick,
         tapHaptic = tapHaptic,
         content = content,
