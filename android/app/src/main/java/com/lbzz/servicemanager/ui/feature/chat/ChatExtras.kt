@@ -203,6 +203,11 @@ object ChatExtras {
         val out = ArrayList<QueuedMessage>()
         for (i in 0 until arr.length()) {
             val row = arr.optJSONObject(i) ?: continue
+            // serve 的 inbox 不只有排队的用户消息：本轮 steer 的内联插话与
+            // synthetic（shell 结果回灌这类）也停在这张表里，跟着列出来会变成
+            // 一条写着 "<shell id=…" 的「待发」气泡。只认 delivery=queue 的用户消息。
+            if (row.optString("type") != "user") continue
+            if (row.optString("delivery") != "queue") continue
             val payload = row.optJSONObject("payload") ?: continue
             val text = payload.optString("text")
             val files = ArrayList<Pair<String, String>>()

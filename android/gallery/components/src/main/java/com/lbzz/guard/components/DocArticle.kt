@@ -50,7 +50,7 @@ data class DocKeyValue(val label: String, val value: String, val onClick: (() ->
  * 文档正文的通用容器（文档站唯一入口）：静态 md 正文 + 可选标题行 + 可选文末数据块。
  *
  * 用法口径：
- * - 普通文档（开发规范、组件库…）：只给 [markdown]，标题由 md 自己带；
+ * - 普通文档（工程细则、组件库…）：只给 [markdown]，标题由 md 自己带；
  * - 接口文档：md 是守护生成的静态正文（地址/入参/出参/示例/说明），[header] 放方法徽章、
  *   路径与右侧调用频率（频率会变，不能进 md），[blocks] 放「调用情况」；
  * - [onHeadingOffset] 只回报标题位置，点导航滚动由宿主页自己做，组件不碰滚动状态。

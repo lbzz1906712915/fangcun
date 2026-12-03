@@ -138,11 +138,15 @@ internal fun ProcessPanel(
     // 等于白算；这里钉死，视图侧 hash 比较才能真正短路。
     val rows = remember(lines, running) {
         lines.takeLast(5).map { line ->
+            // 行内只留一行摘要，完整原文跟着走：点开这一行才看得全（面板不做第二份数据源）
+            val full = line.text
             ProcessPanelView.Row(
                 iconRes = if (line.role == "thought") R.drawable.ic_brain else toolIconRes(line.raw, line.title),
                 name = if (line.role == "thought") "思考" else ChatDictionary.toolTitle(line.title),
-                detail = line.text,
+                detail = full,
                 running = running && line === lines.last(),
+                full = full,
+                key = line.key,
             )
         }
     }
@@ -151,6 +155,7 @@ internal fun ProcessPanel(
         modifier = modifier.fillMaxWidth(),
         update = { view ->
             view.onExpandedChange = { expanded -> if (expanded) onExpand() }
+            view.onRowExpand = onExpand
             view.setRunning(running)
             view.setRows(rows, totalCount = lines.size)
         },

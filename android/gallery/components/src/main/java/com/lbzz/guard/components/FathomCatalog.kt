@@ -211,6 +211,7 @@ object FathomCatalog {
                 "纯展示不要传 onClick，传了就有点击涟漪和触觉，用户会以为能进",
                 "页面里不要再手写 Surface + 圆角 + 描边，直接用它",
                 "卡片不嵌套卡片；需要分区就用卡内分隔行或 SectionLabel",
+                "卡内不再叠 Material 卡；需要内凹块用 FathomColors.CardInner",
                 "画在玻璃面板里（LocalFathomGlassPanel：底部抽屉、侧栏）时自动切成玻璃面，雾跟主题走：浅色白雾、深色黑雾；面板里不要再铺实心卡面",
             ),
         ),
@@ -362,6 +363,7 @@ object FathomCatalog {
             notes = listOf(
                 "页面不再写「clip + background(Soft) + padding + labelSmall」四件套：行高、圆角一次定好，六处手写实现（首页 TagPill、日程 Pill、日志 StatePill、额度 ModelsScreen 与 BalanceScreen 的 StatusPill、隧道 BgTag）已全部迁过来",
                 "状态胶囊只表达状态，不是按钮；可点的标签切换才传 onClick",
+                "新建只用 padding = Compact / Normal / Wide 三档，不写 8/4、12/2 这类不成档的覆盖值",
                 "同一行里最多一个胶囊，两个以上会跟标题抢注意力",
             ),
         ),
@@ -481,7 +483,8 @@ object FathomCatalog {
             notes = listOf(
                 "尺寸按字号倍率自动缩放，页面不要再包 size 或改轨道宽高",
                 "整行已有点击入口时（如 FathomSwitchRow）传 null，避免一行两个点击热区",
-                "不要和 Material3 的 Switch 混用，两套轨道高度对不齐",
+                "别用 Material3 的 Switch：它把轨道 requiredSize(52×32dp)，Modifier.size 压不下去，两套高度也对不齐",
+                "设置页开关行、首页开关、定时任务行三处都走它",
             ),
         ),
         FathomComponentEntry(
@@ -512,6 +515,7 @@ object FathomCatalog {
                 "标头右侧自带「展开 / 收起」提示，不要再加图标或副标题",
                 "同组多条时默认只开一条，开哪条由调用方决定",
                 "body 里放列表就用行组件，不要再套一层卡片",
+                "空段不摆空卡：没有入参／出参／示例就不出这一张",
             ),
         ),
         FathomComponentEntry(
@@ -666,6 +670,7 @@ object FathomCatalog {
                 "只给正在跑的过程用；完成或失败换成一个小圆点，不要留着球继续转",
                 "列表滚动时球会自己停帧，页面要把滚动状态报给 ScrollPause，否则滚动时还在耗电",
                 "一个页面同时转的球越少越好，进行中的行才摆",
+                "浅色模式整球单色黑；停止钮保持语义红，不跟主题走",
             ),
         ),
         FathomComponentEntry(
@@ -740,6 +745,9 @@ object FathomCatalog {
                 "忙碌时同一个按钮变「打断」，不要并排两个按钮",
                 "空输入时发送按钮不可点，不要等点了再提示",
                 "输入框是胶囊形的，不要再套一层卡片",
+                "发送前先处理 IME 组合态再发送和清空：发送后立即整体清空会抹掉随后上屏的内容",
+                "「发出旧内容／首字截断／发送后又冒字」先查 IME composition 时序，不先归因网络",
+                "超过两行在框内自滚，顶部压渐隐提示上面还有内容（同一套 FathomOverflowFade）",
             ),
         ),
         FathomComponentEntry(
@@ -770,6 +778,7 @@ object FathomCatalog {
             notes = listOf(
                 "渐隐只在真的溢出那一侧出现，调用方不用再算一遍",
                 "渐隐浓度是 0.9，别再往六成压（卡面底色上几乎看不出来）",
+                "渐隐带要比内边距长（输入框 16dp 对 12dp 内边距）：只铺在粉饰区等于卡面叠卡面，画了看不见",
                 "不要在页面里自己拼 Box + clip + BasicTextField",
             ),
         ),
@@ -1026,6 +1035,9 @@ object FathomCatalog {
                 "modifier 传 fillMaxSize，把页头一起包进来，否则指示器从中间冒出来",
                 "子页已经由页壳托管 refreshing / onRefresh，就不要再包一层",
                 "refreshing 只由调用方置回，组件不会自己结束",
+                "收尾只归用户主动下拉那一次：切页、onResume、回包触发的刷新不碰 finishRefresh()",
+                "同一请求在飞不叠请求，挂补读标记，落地后串一次强制重读，期间保持下拉态",
+                "强制重读不清空旧值：卡头显「更新中…」，进度条用 indeterminate",
             ),
         ),
         FathomComponentEntry(
@@ -1057,6 +1069,8 @@ object FathomCatalog {
                 "页面已有常驻底栏就把高度传给 extraBottom，别自己改底距",
                 "停留时长、圆角、进出场动画由组件统一，页面不要再包定时器或自己写淡入淡出",
                 "提示本身不占布局：别把它放在 Column 的固定位置，否则消失时下面的内容会跳一下",
+                "结果统一用屏下一句提示（正在检查／已是最新／失败原因／已下载），停留 2.6 秒由组件管，页面不叠自己的状态条",
+                "进页面不重复弹旧状态；android.widget.Toast 一律不再新增，也不自拼 clip + background + 定时器",
             ),
         ),
         FathomComponentEntry(
@@ -1080,6 +1094,7 @@ object FathomCatalog {
                 "show 传空串会被忽略，不必自己判空",
                 "成功走默认中性色，失败才传 isError = true，别把成功也刷成红色",
                 "同一条重复 show 会重新计时，适合连续点按的按钮",
+                "每页一个宿主，跨页共用要提到外层，别各页各造一个",
             ),
         ),
         FathomComponentEntry(
@@ -1105,6 +1120,8 @@ object FathomCatalog {
                 "不是通用解析器：要新语法先改文档，别往渲染器里加方言",
                 "配色直接写色块 @c(#RRGGBB)，比读十六进制直观",
                 "链接的落点归宿主页，onLink 不传就只显示文字",
+                "表格同列等宽、有格线，格内换行不破版",
+                "正文只走主题字号与行高，不在渲染里另设字族",
             ),
         ),
         FathomComponentEntry(
@@ -1133,6 +1150,7 @@ object FathomCatalog {
                 "静态内容进 markdown，会变的数据进 blocks，不要在 md 里拼实时值",
                 "标题由 md 自带，不要再另设标题行，否则同页出现两个标题",
                 "onHeadingOffset 只报位置，滚动由宿主页自己拿 ScrollState 做",
+                "文档页正文交给它渲染，页面不再自己切分段落与样式",
             ),
         ),
         FathomComponentEntry(

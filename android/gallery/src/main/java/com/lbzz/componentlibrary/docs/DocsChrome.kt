@@ -73,7 +73,7 @@ internal data class DocsChrome(
 
 internal val LocalDocsChrome = compositionLocalOf { DocsChrome() }
 
-/** 正文最大阅读宽度：文档、记忆、接口、字体各页同一档，超宽居中限宽。 */
+/** 正文最大阅读宽度：文档、记忆、接口各页同一档，超宽居中限宽。 */
 internal val DocsTextMax = 880.dp
 
 /**

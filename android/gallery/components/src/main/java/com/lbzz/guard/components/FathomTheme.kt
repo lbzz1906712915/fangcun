@@ -312,32 +312,24 @@ private val LightColorScheme = lightColorScheme(
     scrim = Color(0x66000000),
 )
 
-/**
- * 当前界面字体族：默认 Inter，字体页可以整 App 换成系统字体 / 衬线 / 等宽。
- *
- * 只有字族跟着走，字号、字重、行高仍由 [fathomTypography] 定死，页面照旧只认 typography。
- */
-val LocalFathomFontFamily = androidx.compose.runtime.staticCompositionLocalOf { FathomFonts.Sans }
-
 /** 字号比 Material 默认紧一档：App 是信息密度型界面，不是消费类大字号。
  *  字体与字距照 OpenCode：Inter + 轻微负字距，行距偏松。字号全部取 [FathomText]，页面不许再写字面量。 */
-private fun fathomTypography(family: androidx.compose.ui.text.font.FontFamily) = Typography(
-    headlineSmall = TextStyle(fontFamily = family, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, letterSpacing = FathomText.trackingTight.em),
-    titleLarge = TextStyle(fontFamily = family, fontSize = FathomText.section.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold, letterSpacing = FathomText.trackingTight.em),
-    titleMedium = TextStyle(fontFamily = family, fontSize = FathomText.page.sp, lineHeight = 21.sp, fontWeight = FontWeight.Medium, letterSpacing = FathomText.trackingTight.em),
-    titleSmall = TextStyle(fontFamily = family, fontSize = FathomText.body.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium, letterSpacing = FathomText.trackingTight.em),
-    bodyLarge = TextStyle(fontFamily = family, fontSize = FathomText.page.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium, letterSpacing = FathomText.trackingTight.em),
-    bodyMedium = TextStyle(fontFamily = family, fontSize = FathomText.body.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium, letterSpacing = FathomText.trackingTight.em),
-    bodySmall = TextStyle(fontFamily = family, fontSize = FathomText.caption.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium, letterSpacing = -0.005.em),
-    labelLarge = TextStyle(fontFamily = family, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium, letterSpacing = FathomText.trackingTight.em),
-    labelMedium = TextStyle(fontFamily = family, fontSize = FathomText.caption.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, letterSpacing = FathomText.trackingTight.em),
-    labelSmall = TextStyle(fontFamily = family, fontSize = FathomText.micro.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, letterSpacing = -0.005.em),
+private fun fathomTypography() = Typography(
+    headlineSmall = TextStyle(fontFamily = FathomFonts.Sans, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, letterSpacing = FathomText.trackingTight.em),
+    titleLarge = TextStyle(fontFamily = FathomFonts.Sans, fontSize = FathomText.section.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold, letterSpacing = FathomText.trackingTight.em),
+    titleMedium = TextStyle(fontFamily = FathomFonts.Sans, fontSize = FathomText.page.sp, lineHeight = 21.sp, fontWeight = FontWeight.Medium, letterSpacing = FathomText.trackingTight.em),
+    titleSmall = TextStyle(fontFamily = FathomFonts.Sans, fontSize = FathomText.body.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium, letterSpacing = FathomText.trackingTight.em),
+    bodyLarge = TextStyle(fontFamily = FathomFonts.Sans, fontSize = FathomText.page.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium, letterSpacing = FathomText.trackingTight.em),
+    bodyMedium = TextStyle(fontFamily = FathomFonts.Sans, fontSize = FathomText.body.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium, letterSpacing = FathomText.trackingTight.em),
+    bodySmall = TextStyle(fontFamily = FathomFonts.Sans, fontSize = FathomText.caption.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium, letterSpacing = -0.005.em),
+    labelLarge = TextStyle(fontFamily = FathomFonts.Sans, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium, letterSpacing = FathomText.trackingTight.em),
+    labelMedium = TextStyle(fontFamily = FathomFonts.Sans, fontSize = FathomText.caption.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, letterSpacing = FathomText.trackingTight.em),
+    labelSmall = TextStyle(fontFamily = FathomFonts.Sans, fontSize = FathomText.micro.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, letterSpacing = -0.005.em),
 )
 
 @Composable
 fun FathomTheme(content: @Composable () -> Unit) {
-    val family = LocalFathomFontFamily.current
-    val typography = androidx.compose.runtime.remember(family) { fathomTypography(family) }
+    val typography = androidx.compose.runtime.remember { fathomTypography() }
     MaterialTheme(
         // 透明档的前景/强调色与深色档完全相同，只是面变薄，所以共用深色 ColorScheme
         colorScheme = if (FathomThemeState.mode == FathomThemeMode.Light) LightColorScheme else DarkColorScheme,

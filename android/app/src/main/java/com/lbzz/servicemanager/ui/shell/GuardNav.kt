@@ -25,6 +25,8 @@ import com.lbzz.guard.components.LoadingBlock
 import com.lbzz.servicemanager.ui.components.LocalGuardSubPageInDrawer
 import com.lbzz.servicemanager.ui.feature.quota.BalanceScreen
 import com.lbzz.servicemanager.ui.feature.reader.ReaderScreen
+import com.lbzz.servicemanager.ui.feature.rules.RulesScreen
+import com.lbzz.servicemanager.ui.feature.skills.SkillsScreen
 import com.lbzz.servicemanager.ui.feature.schedule.ScheduleScreen
 import com.lbzz.servicemanager.ui.feature.settings.SettingsScreen
 
@@ -142,7 +144,6 @@ fun GuardNavHost(nav: GuardNavState, modifier: Modifier = Modifier) {
  * 文件页（自带工具栏与多选）、日志页（左列表右详情/行内展开）、设置页（表单）与阅读页保持整页。
  */
 private val BottomDrawerRoutes = setOf(
-    "schedule",
     "balance",
 )
 
@@ -159,6 +160,8 @@ private fun GuardScreenHost(route: Route, onBack: () -> Unit) {
         // ---- 侧栏与聊天页顶栏入口 ----
         route.id == "balance" -> BalanceScreen(onBack = onBack)
         route.id == "schedule" -> ScheduleScreen(onBack = onBack)
+        route.id == "rules" -> RulesScreen(onBack = onBack)
+        route.id == "skills" -> SkillsScreen(onBack = onBack)
         route.id == "settings" -> SettingsScreen(onBack = onBack)
 
         // ---- 带参数页面 ----

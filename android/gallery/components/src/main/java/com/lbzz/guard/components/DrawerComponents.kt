@@ -309,6 +309,12 @@ fun FathomDrawer(
                 .pointerInput(fromStart, closed, visible) {
                     val lo = minOf(closed, 0f)
                     val hi = maxOf(closed, 0f)
+                    // 认成「拖面板」的横向门槛：必须比抽屉里列表行自己的横滑门槛大（会话行 12dp），
+                    // 否则面板在 2dp 就先认领并 consume，行的右滑锁定/左滑删除永远拿不到这一次拖动
+                    // （2026-12-03 报「左划删会话，结果收起的是侧边栏」）。
+                    // 手势两条都读 Main pass：子层（行）先、父层（面板）后，行到 12dp 就 consume，
+                    // 面板到这里看到 isConsumed 会直接放手。
+                    val panelSlop = 18.dp.toPx()
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         var acc = shift.value
@@ -336,7 +342,7 @@ fun FathomDrawer(
                                 totalX += nextFingerX - fingerX
                                 totalY += change.position.y - change.previousPosition.y
                                 fingerX = nextFingerX
-                                if (abs(totalX) < 6f) continue
+                                if (abs(totalX) < panelSlop) continue
                                 if (abs(totalX) <= abs(totalY)) break
                                 claimed = true
                                 // 接管这一下：程序动画停下，位置从当前位置接着跟手

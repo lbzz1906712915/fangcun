@@ -1216,6 +1216,7 @@ private fun MacCard(
             Spacer(Modifier.height(FathomSpace.sm))
             Row(Modifier.fillMaxWidth()) {
                 MetricBox("磁盘", R.drawable.ic_disk, mac?.disk, Modifier.weight(1f))
+                Spacer(Modifier.width(FathomSpace.sm))
                 MetricBox(
                     "电量",
                     R.drawable.ic_battery,

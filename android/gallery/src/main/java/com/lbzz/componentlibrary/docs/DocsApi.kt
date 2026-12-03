@@ -15,7 +15,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * AI资产 APP 的取数客户端：只读 `/api/v1/documents*`、`/api/v1/api-docs*` 与 `/api/v1/memory`。
+ * AI资产 APP 的取数客户端：只读 `/api/v1/api-docs*`、`/api/v1/memory` 与文件/仪表盘接口。
  *
  * 接口地址（基址）不再写死在文档里，也不再只认本机：设置页里可以改，存在端上
  * `dev_docs` 偏好里；没设置时仍按旧口径先局域网、失败退到隧道。文档正文里的
@@ -53,9 +53,7 @@ object DocsApi {
         // 中枢自己要读的清单与正文
         "GET /api/v1/api-docs",
         "GET /api/v1/api-docs/md",
-        // 仪表盘、文档、记忆
-        "GET /api/v1/documents",
-        "GET /api/v1/documents/{id}",
+        // 仪表盘、记忆
         "GET /api/v1/memory",
         "GET /api/v1/settings",
         "GET /api/v1/snapshot",
@@ -132,7 +130,7 @@ object DocsApi {
                     routeMatches(key.substring(space + 1), path)
             }
 
-    /** 清单里的 `/api/v1/documents/{id}` 这种模板对实际路径：段数相同、`{…}` 段算通配。 */
+    /** 清单里的 `/api/v1/memory/{file}` 这种模板对实际路径：段数相同、`{…}` 段算通配。 */
     private fun routeMatches(pattern: String, path: String): Boolean {
         val pat = pattern.trim('/').split('/')
         val seg = path.trim('/').split('/')

@@ -13,7 +13,7 @@ android {
         targetSdk = 34
         // 小改动不迭代版本号：versionName 保持 1.3.18，只在后面接一串构建时间数字区分（2026-11-29 用户定）。
         // versionCode 仍要自增，更新中心只比它，不涨就收不到更新。
-        versionCode = 77
+        versionCode = 79
         versionName = "1.3.18.202612020630"
         // 只装 arm64：两台手机都是 arm64，别的 ABI 白占体积
         ndk {
@@ -57,8 +57,8 @@ dependencies {
     // MarkdownView，音频用 android.media.MediaPlayer，PDF/大图用自家 PdfPageView）——
     // 白白往包里塞了约 6MB 的类。要用时再按需加回，别整包挂进来。
 
-    // Compose：新界面统一走这套。BOM 2026.03.01 = Compose 1.10.6，是 compileSdk 36 能用到的最后一档稳定版
-    // （BOM 2026.05 起要求 compileSdk 37 / AGP 9.1，本项目暂不升到 37）
+    // Compose：新界面统一走这套。BOM 2026.03.01 = Compose 1.10.6。
+    // compileSdk 36 的上限是 BOM 2026.06.01（Compose 1.11.4，minCompileSdk 35），2026.08.00 起要 37 / AGP 9.1
     implementation(platform("androidx.compose:compose-bom:2026.03.01"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")

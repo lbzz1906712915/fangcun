@@ -36,6 +36,11 @@ def show(entry):
     print('```kotlin')
     print(signature)
     print('```')
+    notes = entry.get('notes') or []
+    if notes:
+        print('注意事项：')
+        for line in notes:
+            print(f'- {line}')
 
 
 def main(argv):

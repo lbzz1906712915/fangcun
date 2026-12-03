@@ -11,6 +11,7 @@ import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.compose.ui.graphics.toArgb
 import com.lbzz.guard.components.WorkingOrbView
@@ -40,7 +41,16 @@ class ProcessPanelView @JvmOverloads constructor(
 ) : LinearLayout(context, attrs) {
 
     /** 一条工具调用（图标资源、中文工具名、参数/命令、是否正在进行）。 */
-    data class Row(val iconRes: Int, val name: String, val detail: String, val running: Boolean)
+    data class Row(
+        val iconRes: Int,
+        val name: String,
+        val detail: String,
+        val running: Boolean,
+        /** 完整原文（思考全文 / 完整命令参数）：点开这一行时显示，与 [detail] 同一条数据源的未截断版。 */
+        val full: String = detail,
+        /** 行身份（消息行自己的 key）：流式期间内容在长，展开态要钉在这一行上，不能按文字认。 */
+        val key: String = "",
+    )
 
     private val orb = WorkingOrbView(context)
     private val header = LinearLayout(context)
@@ -55,9 +65,16 @@ class ProcessPanelView @JvmOverloads constructor(
     private val headerIdle = TextView(context)
     private val chevron = ImageView(context)
     private val card = LinearLayout(context)
+    private val scroll = ScrollView(context)
     private val rows = LinearLayout(context)
 
     private var expanded = false
+
+    /** 哪一行点开了全文（'' 没有）：按消息行自己的 key 认，流式期间正文在长也不会丢。 */
+    private var expandedKey = ""
+
+    /** 展开行变化回调（宿主据此把面板底边拉进可视区）。 */
+    var onRowExpand: (() -> Unit)? = null
 
     /** 展开态变化回调（宿主用它把状态记回消息对象）。 */
     var onExpandedChange: ((Boolean) -> Unit)? = null
@@ -68,6 +85,8 @@ class ProcessPanelView @JvmOverloads constructor(
     private var maxBodyHeight = 0
     private var breathing: ValueAnimator? = null
     private var breathingTarget: View? = null
+    /** 最后一条是否在跑：点开全文关掉呼吸后，收起全文要能按它恢复。 */
+    private var runningTail = false
     /** 上次为多少行量过高度：行数没变、单行又是 maxLines=1，就不必每 tick 重新测量。 */
     private var measuredForRows = -1
 
@@ -77,7 +96,14 @@ class ProcessPanelView @JvmOverloads constructor(
         val icon: ImageView,
         val name: TextView,
         val detail: TextView,
-    )
+        val full: TextView,
+    ) {
+        /** 这一行有没有可展开的全文（详情被省略或含换行）。 */
+        var expandable = false
+
+        /** 认行用的键（消息行的 key），展开态跟着这一行走。 */
+        var key = ""
+    }
 
     private val rowViews = ArrayList<RowView>(5)
 
@@ -177,7 +203,24 @@ class ProcessPanelView @JvmOverloads constructor(
         card.setPadding(dp(12), dp(6), dp(12), dp(6))
         card.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, 0)
         card.alpha = 0f
-        card.addView(rows.apply { orientation = VERTICAL })
+        // 卡面装进滚动容器：单条展开全文后可能超出一屏，超出部分在面板内滚动，不去挤消息流
+        scroll.isFillViewport = false
+        scroll.overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+        // 卡面里的空白也要吃掉点击：否则点偏一行会冒泡到面板，把整个抽屉收起来
+        scroll.isClickable = true
+        scroll.addView(
+            rows.apply { orientation = VERTICAL },
+            android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        // 滚动容器必须撑满卡面：给 WRAP_CONTENT 时它会按全文高度量出来、被卡面裁掉，
+        // 看起来就是「展开后下面看不到、也滑不动」
+        card.addView(
+            scroll,
+            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT),
+        )
         addView(card)
     }
 
@@ -331,24 +374,32 @@ class ProcessPanelView @JvmOverloads constructor(
                 rows.addView(it.root)
             }
             bindRow(holder, row, index == list.lastIndex)
+            // 行一律吃掉点击：没有全文可看的行点了什么都不做，也不该冒泡去把整个面板收起来
+            holder.root.setOnClickListener { toggleRow(holder) }
         }
-        // 行数没变就不重新量高：工具行是 maxLines=1，文字变长变短都不会改变高度
-        if (expanded && rowViews.size != measuredForRows) {
+        // 流式刷新会原地改字：展开态按 key 重新落一次，别让开着的全文被新内容悄悄关掉
+        applyRowExpansion()
+        // 收起时不跑呼吸：不可见的东西不该占帧预算
+        runningTail = list.lastOrNull()?.running == true
+        // 开着全文的行内容还在长、行数也变了：都得重新量一次高（摘要行是单行，文字长度不影响高度）
+        if (expanded && (expandedKey.isNotEmpty() || rowViews.size != measuredForRows)) {
             measuredForRows = rowViews.size
             setCardHeight(bodyHeight())
         }
-        // 收起时不跑呼吸：不可见的东西不该占帧预算
-        startBreathing(expanded && list.lastOrNull()?.running == true)
+        startBreathing(expanded && runningTail && expandedKey.isEmpty())
     }
 
     /** 建一行视图（只在行数增加时调用一次，之后走 [bindRow] 原地更新）。 */
     private fun newRow(): RowView {
-        val line = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        val root = LinearLayout(context).apply {
+            orientation = VERTICAL
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(5); bottomMargin = dp(5)
             }
+        }
+        val line = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
         val icon = ImageView(context).apply {
             imageTintList = android.content.res.ColorStateList.valueOf(
@@ -372,10 +423,24 @@ class ProcessPanelView @JvmOverloads constructor(
             ellipsize = android.text.TextUtils.TruncateAt.END
             layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
         }
+        // 点开的全文：与参数同字号、可换行，行高放松；平时 GONE，不占高度
+        val full = TextView(context).apply {
+            textSize = FathomText.caption
+            setTextColor(FathomColors.Muted.toArgb())
+            letterSpacing = FathomText.trackingNormal
+            setLineSpacing(0f, FathomText.lineHeight)
+            visibility = GONE
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(4)
+                marginStart = dp(24)
+            }
+        }
         line.addView(icon)
         line.addView(name)
         line.addView(detail)
-        return RowView(line, icon, name, detail)
+        root.addView(line)
+        root.addView(full)
+        return RowView(root, icon, name, detail, full)
     }
 
     /** 原地更新一行：图标没换就不重设，文字没变就不 setText（setText 会触发测量与重绘）。 */
@@ -387,9 +452,54 @@ class ProcessPanelView @JvmOverloads constructor(
         if (holder.name.text != row.name) holder.name.text = row.name
         val detail = if (row.detail.isBlank()) "" else " " + row.detail
         if (holder.detail.text != detail) holder.detail.text = detail
+        val whole = row.full.ifBlank { row.detail }
+        // key 优先用消息行自己的 key：流式增量在长正文，按文字认行会让展开态每一批就丢一次
+        holder.key = row.key.ifBlank { row.name + '\u0001' + whole }
+        // 一行摘要放不下（长文/含换行）就有得展开；按长度判断而不是实测宽度，
+        // 流式每 120ms 一次，长文每次 measureText 是白花的重绘开销
+        holder.expandable = whole.isNotBlank() && (whole.contains('\n') || whole.length > 24 ||
+            (expandedKey.isNotEmpty() && expandedKey == holder.key))
+        if (holder.full.text != whole) holder.full.text = whole
         holder.root.tag = isLast && row.running
         holder.root.alpha = 1f
         holder.root.translationY = 0f
+    }
+
+    /** 展开/收起某一行的全文；同一时刻只开一条，卡面不会被几条长文撑散。 */
+    private fun toggleRow(holder: RowView) {
+        // 摘要一行装不下也算有全文可看：bindRow 那一步布局可能还没量出来，
+        // 这里补看一次实际省略情况，避免第一次点击没反应。
+        if (!holder.expandable && (holder.detail.layout?.getEllipsisCount(0) ?: 0) > 0) {
+            holder.expandable = true
+        }
+        if (!holder.expandable) return
+        expandedKey = if (expandedKey == holder.key) "" else holder.key
+        applyRowExpansion()
+        if (expanded) {
+            // 全文可能高过卡面上限：卡面按内容重新量一次（上限内滚动）
+            measuredForRows = rowViews.size
+            setCardHeight(bodyHeight())
+            val y = (holder.root.top - dp(8)).coerceAtLeast(0)
+            scroll.post { scroll.smoothScrollTo(0, y) }
+        } else if (expandedKey.isEmpty() && expanded) {
+            measuredForRows = rowViews.size
+            setCardHeight(bodyHeight())
+        }
+        onRowExpand?.invoke()
+    }
+
+    private fun applyRowExpansion() {
+        var matched = false
+        for (holder in rowViews) {
+            val open = holder.key.isNotEmpty() && holder.key == expandedKey && holder.expandable
+            if (open) matched = true
+            holder.full.visibility = if (open) VISIBLE else GONE
+            holder.detail.visibility = if (open) GONE else VISIBLE
+        }
+        // 展开的那一行滑出窗口（只渲染尾部几条）就别把呼吸一直停着，回落到「跑着的最后一条」
+        if (expandedKey.isNotEmpty() && !matched) expandedKey = ""
+        // 展开的全文不做呼吸：正在跑的行一旦被点开，读字优先于动效
+        if (expandedKey.isNotEmpty()) startBreathing(false) else startBreathing(expanded && runningTail)
     }
 
     /** 正在跑的那条呼吸：整行透明度 1→0.45→1，只跑一条，滚动时冻结。 */
@@ -433,7 +543,7 @@ class ProcessPanelView @JvmOverloads constructor(
                 rows.getChildAt(i).alpha = 1f
                 rows.getChildAt(i).translationY = 0f
             }
-            startBreathing(rows.childCount > 0)
+            startBreathing(runningTail && expandedKey.isEmpty())
         } else {
             collapseImmediate()
         }
@@ -464,12 +574,16 @@ class ProcessPanelView @JvmOverloads constructor(
             }
             start()
         }
-        startBreathing(rows.childCount > 0)
+        startBreathing(runningTail && expandedKey.isEmpty())
     }
 
     fun collapse() {
         if (!expanded) return
         expanded = false
+        // 收面板时把全文展开态一起复位：下次展开是一行摘要，不自己摊开一大段
+        expandedKey = ""
+        applyRowExpansion()
+        scroll.scrollTo(0, 0)
         chevron.animate().rotation(-90f).setDuration(220).start()
         animator?.cancel()
         val start = (card.layoutParams as LayoutParams).height
@@ -494,6 +608,10 @@ class ProcessPanelView @JvmOverloads constructor(
 
     private fun collapseImmediate() {
         expanded = false
+        // 收起面板连全文展开态一起复位：下次展开回到一行摘要，不自己摊开一大段
+        expandedKey = ""
+        applyRowExpansion()
+        scroll.scrollTo(0, 0)
         setCardHeight(0)
         card.alpha = 0f
         chevron.rotation = -90f
@@ -510,7 +628,10 @@ class ProcessPanelView @JvmOverloads constructor(
         val content = rows.measuredHeight + dp(12)
         val fallback = dp(220)
         val h = if (content > dp(12)) content else fallback
-        return if (maxBodyHeight > 0) h.coerceAtMost(maxBodyHeight) else h
+        // 展开全文可能有几万字：卡面一律不超过半屏多一点，超出部分交给内部滚动
+        val cap = maxBodyHeight.takeIf { it > 0 }
+            ?: (resources.displayMetrics.heightPixels * 0.58f).toInt()
+        return h.coerceAtMost(cap)
     }
 
     override fun onDetachedFromWindow() {

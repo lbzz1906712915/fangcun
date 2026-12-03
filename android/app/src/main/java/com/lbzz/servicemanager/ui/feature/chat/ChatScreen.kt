@@ -1118,6 +1118,12 @@ fun ChatScreen(
 
     fun deleteSession(meta: ChatSessionMeta) {
         if (meta.id in deleting) return
+        // 锁住的会话不允许删（2026-12-03 用户定）：左滑到底只跳过删除、行弹回，
+        // 长按菜单也不会真删。要删先解锁，免得手滑把攒了很久的会话删掉。
+        if (meta.id in locks) {
+            notice = "会话已锁定，先解锁再删"
+            return
+        }
         deleting = deleting + meta.id
         scope.launch {
             runCatching { ChatExtras.deleteSession(meta.id) }

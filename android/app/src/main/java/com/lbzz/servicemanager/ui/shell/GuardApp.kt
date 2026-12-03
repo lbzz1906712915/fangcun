@@ -92,6 +92,8 @@ fun GuardApp(modifier: Modifier = Modifier) {
                         // 新建会话：与抽屉里点空 id 同一条路（聊天页收到 "" 就开新会话）
                         onNew = { openFromDrawer("") },
                         onSchedule = { openTool("schedule", "定时任务") },
+                        onRules = { openTool("rules", "规则") },
+                        onSkills = { openTool("skills", "技能") },
                         onSettings = { nav.push(Route("settings", "设置")) },
                     )
                 }
@@ -128,6 +130,8 @@ fun GuardApp(modifier: Modifier = Modifier) {
                             onOpen = ::openFromDrawer,
                             onNew = { openFromDrawer("") },
                             onSchedule = { openTool("schedule", "定时任务") },
+                            onRules = { openTool("rules", "规则") },
+                            onSkills = { openTool("skills", "技能") },
                             onSettings = {
                                 drawer = false
                                 nav.push(Route("settings", "设置"))

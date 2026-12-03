@@ -2,6 +2,7 @@ package com.lbzz.servicemanager.ui.feature.chat
 
 import android.content.Context
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import com.lbzz.servicemanager.ui.data.GuardApi
@@ -18,6 +19,9 @@ import kotlinx.coroutines.withContext
  * 所以这里只做两件事：录一段 16k 单声道 PCM（[Mic.level] 给点阵波形），松手后整段上传给守护转写。
  *
  * 代价是得连着守护，和聊天本身的要求一致；断网时如实提示连不上，不静默失败。
+ *
+ * 录音期间持有「短暂可压低」的音频焦点（[listen] 开头申请、finally 里归还）：
+ * 别的播放被压低音量但不停、不跳进度，抬手自动恢复原声。
  */
 internal object VoiceInput {
     /** 一段最长 60 秒：输入框的语音条没那么长，再长基本是误触。 */
@@ -97,6 +101,22 @@ internal object VoiceInput {
         val chunks = ArrayList<ShortArray>(256)
         var total = 0L
 
+        // 录音期间把别人的播放压下去（2026-12-03 用户定：不停止、不改变进度，只是压低音量）。
+        // 走的是系统音频焦点里最轻的一档「短暂可压低」：音乐/视频/播客收到后自己把音量降到两三成，
+        // 抬手放回焦点，它们照原进度、原状态自己恢复，不会被暂停，也不会从头上重播。
+        // 只对遵守焦点的播放器有效（主流音乐、视频 App 都遵守）；外放扬声器漏进麦克风的声音
+        // 也因此小了很多，本来就该这样——说话时别让背景把人声盖住。
+        val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        val focus = audio?.let {
+            runCatching {
+                it.requestAudioFocus(
+                    null,
+                    AudioManager.STREAM_VOICE_CALL,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK,
+                ) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            }.getOrDefault(false)
+        } ?: false
+
         // 开录失败（被别的应用占着 / 设备没准备好）必须说出来：这时 read 会一直返错，
         // 循环空转到松手，最后只得到一句空文本，界面上就是「按了没反应」。
         val started = runCatching { mic.record.startRecording() }.isSuccess &&
@@ -143,6 +163,8 @@ internal object VoiceInput {
         } finally {
             runCatching { mic.record.stop() }
             runCatching { mic.record.release() }
+            // 抬手就还回去：被压低的其他播放恢复原音量，进度和播放状态一直没动过
+            if (focus) runCatching { audio?.abandonAudioFocus(null) }
         }
     }
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """构建前的设计闸门（机械可判，不听解释）。
 
-规则只有四条，全部是正则/清单比对，不依赖人评审：
+规则全部是正则/清单比对，不依赖人评审：
 
 1. `app/**/ui/**` 里不许裸写颜色 `Color(0x…)`，只能取 `FathomColors`；
 2. `app/**/ui/**` 里不许裸写字号 `13.5.sp`，只能取 `FathomText` 或 `MaterialTheme.typography`；
@@ -9,15 +9,13 @@
    （需要原生 View 的东西留在 MainActivity 或自定义 View 层）；
 4. `:gallery:components` 模块里每个公开 `@Composable` 必须在 `FathomCatalog.kt` 登记，
    gallery 目录除外（那是组件库自己的展示页，不供页面引用）；
-5. AI资产 App 的侧边栏清单不许按 id 过滤文档：服务端列出的每一份都得有入口，
-   要换目标页就改 `picked` 的决议，不许 `continue` 掉（幽灵文档就是这么来的）。
-6. 玻璃面板的雾必须跟主题走（2026-11-25 用户定，组件库标准规范）：页面里不许出现
+5. 玻璃面板的雾必须跟主题走（2026-11-25 用户定，组件库标准规范）：页面里不许出现
    `FathomGlassMist.Black` / `FathomGlassMist.White`——一律用 Auto（也就是不传 `mist`），
    深色档黑雾、浅色档白雾由组件库自己按主题落。
-7. 主题色不许被顶层 `val` 冻结：`val x = FathomColors.y` 取的是初始化那一刻的档位，
+6. 主题色不许被顶层 `val` 冻结：`val x = FathomColors.y` 取的是初始化那一刻的档位，
    切主题不换色（Markdown 粗体深色下看不清就是这个坑）。要么 `get() =`，要么使用处现取。
 
-为什么是这四条：AI 写界面最容易失控的三处就是自造颜色、自造字号、绕过共享组件；
+为什么是这几条：AI 写界面最容易失控的三处就是自造颜色、自造字号、绕过共享组件；
 登记表强制"先入库再使用"，让组件库成为约束而不是装饰。
 """
 import re
@@ -128,41 +126,19 @@ def check_catalog():
                 break
 
 
-DOC_APP = GALLERY_SRC / 'com/lbzz/componentlibrary/DevDocsApp.kt'
-DOC_ID_COMPARE = re.compile(r'\bid\s*[!=]=\s*"')
-
-
-def check_doc_list():
-    """文档清单只许跳过空 id：出现 `id == "某份文档"` 就是把它藏起来了。"""
-    text = DOC_APP.read_text(encoding='utf-8')
-    start = text.find('optJSONArray("sections")')
-    end = text.find('docs = list', start)
-    if start < 0 or end < 0:
-        errors.append(f'{rel(DOC_APP)} 找不到文档清单的构造块，规则 5 无法校验')
-        return
-    base = text[:start].count('\n') + 1
-    for offset, line in enumerate(text[start:end].splitlines()):
-        code = line.split('//')[0]
-        if DOC_ID_COMPARE.search(code):
-            errors.append(
-                f'{rel(DOC_APP)}:{base + offset} 文档清单按 id 过滤：每份文档都要出现在侧边栏，'
-                f'换入口请改 picked 的决议')
-
-
 def main():
     check_app()
     check_glass_mist()
     check_gallery()
     check_catalog()
     check_color_capture()
-    check_doc_list()
     if errors:
         print('设计闸门未通过：', file=sys.stderr)
         for item in errors:
             print(f'  - {item}', file=sys.stderr)
         print('规则见 gallery/components/README.md 与 tools/check-design-rules.py 顶部说明。', file=sys.stderr)
         return 1
-    print('设计闸门通过：颜色/字号/玻璃雾面/Compose 区/组件登记/文档清单/主题色冻结七项全过')
+    print('设计闸门通过：颜色/字号/玻璃雾面/Compose 区/组件登记/主题色冻结六项全过')
     return 0
 
 

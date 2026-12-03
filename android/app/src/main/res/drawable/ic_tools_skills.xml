@@ -1,0 +1,11 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="22dp" android:height="22dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <!-- 技能：一颗主星 + 一颗小星，指「会做的能力」，与规则的清单点线区分开 -->
+    <path android:pathData="M10,4 L11.7,8.6 L16.4,10.3 L11.7,12 L10,16.6 L8.3,12 L3.6,10.3 L8.3,8.6 Z"
+        android:strokeColor="#000000" android:strokeWidth="1.7"
+        android:strokeLineJoin="round" android:fillColor="#00000000" />
+    <path android:pathData="M17,13.6 L17.8,15.8 L20,16.6 L17.8,17.4 L17,19.6 L16.2,17.4 L14,16.6 L16.2,15.8 Z"
+        android:strokeColor="#000000" android:strokeWidth="1.5"
+        android:strokeLineJoin="round" android:fillColor="#00000000" />
+</vector>

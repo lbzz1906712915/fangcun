@@ -39,7 +39,7 @@ import com.lbzz.guard.components.FathomButtonTone
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomSpace
 
-/** 页面点节点要跳去的原生页：`target` 是资产图下发的稳定键，`ref` 是页内定位（文档 id、记忆文件名），`plugin` 是 H5 插件名。 */
+/** 页面点节点要跳去的原生页：`target` 是资产图下发的稳定键，`ref` 是页内定位（记忆文件名、组件名、模块名），`plugin` 是 H5 插件名。 */
 internal data class NeuralJump(
     val target: String,
     val ref: String,

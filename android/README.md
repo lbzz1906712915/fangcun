@@ -96,5 +96,5 @@ JAVA_HOME=/path/to/jdk ANDROID_HOME=/path/to/sdk ADB=/path/to/adb ./build-instal
 
 ## 消息流渲染
 
-口径见开发文档「开发规范·十、流式列表」（切段、缓存实例、90ms 合批、250ms 判停、跟底、动画），这里不再重复。
+口径见 `assets/Document/工程细则.md`「流式 Markdown 与聊天流」（切段、缓存实例、90ms 合批、250ms 判停、跟底、动画），这里不再重复。
 参考实现：`components/.../MarkdownView.kt`（解析与块渲染）、`ui/feature/chat/ChatScreen.kt`（流式列表与滚动让位）。

@@ -99,6 +99,8 @@ fun SessionDrawer(
     onOpen: (String) -> Unit,
     onNew: () -> Unit,
     onSchedule: () -> Unit,
+    onRules: () -> Unit,
+    onSkills: () -> Unit,
     onSettings: () -> Unit,
 ) {
     // 手机档用「把手」形态：开关就是贴在侧栏外沿的那一小块，跟着侧栏一起滑进滑出，
@@ -115,6 +117,8 @@ fun SessionDrawer(
                 onOpen = onOpen,
                 onNew = onNew,
                 onSchedule = onSchedule,
+                onRules = onRules,
+                onSkills = onSkills,
                 modifier = Modifier.fillMaxSize(),
             )
         },
@@ -137,6 +141,8 @@ fun SessionSidebar(
     onOpen: (String) -> Unit,
     onNew: () -> Unit,
     onSchedule: () -> Unit,
+    onRules: () -> Unit,
+    onSkills: () -> Unit,
     onSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -154,6 +160,8 @@ fun SessionSidebar(
                 onOpen = onOpen,
                 onNew = onNew,
                 onSchedule = onSchedule,
+                onRules = onRules,
+                onSkills = onSkills,
                 modifier = Modifier.fillMaxSize(),
             )
         },
@@ -168,6 +176,12 @@ fun SessionSidebar(
 internal object SidebarDock {
     var schedule by mutableStateOf<Int?>(null)
 
+    /** 规则条数：/api/v1/rules 现算（各层 AGENTS.md 的条目总数），不在端上重复解析。 */
+    var rules by mutableStateOf<Int?>(null)
+
+    /** 技能个数：/api/v1/skills 现算（自带 + 资产合计），不在端上另拼。 */
+    var skills by mutableStateOf<Int?>(null)
+
     private var loading = false
 
     suspend fun load() {
@@ -177,6 +191,10 @@ internal object SidebarDock {
             .onSuccess { tools ->
                 schedule = tools.firstOrNull { it.id == "schedule" }?.count
             }
+        runCatching { GuardApi.json("/api/v1/rules").optInt("count") }
+            .onSuccess { rules = it }
+        runCatching { GuardApi.json("/api/v1/skills").optInt("count") }
+            .onSuccess { skills = it }
         loading = false
     }
 }
@@ -218,11 +236,30 @@ private fun SessionList(
     onOpen: (String) -> Unit,
     onNew: () -> Unit,
     onSchedule: () -> Unit,
+    onRules: () -> Unit,
+    onSkills: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val list = ChatAgenda.sessions
     val error = ChatAgenda.error
     val locks = ChatAgenda.locks
+    // 会话只留两天（2026-12-03 用户定）：今天的照常列，不是今天的收进「归档」折叠区；
+    // 超过两天的由凌晨提炼班删掉，这里也不再摆（点开只会是一条已不存在的会话）。
+    val today = dayKey(Date())
+    var archiveOpen by remember { mutableStateOf(false) }
+    val fresh = list.filter { sessionDay(it.updatedAt)?.let { it == today } != false }
+    val archived = list.filter { sessionDay(it.updatedAt) != null && sessionDay(it.updatedAt) != today }
+    val row: @Composable (ChatSessionMeta) -> Unit = { meta ->
+        SessionDrawerRow(
+            meta = meta,
+            active = meta.id == ChatAgenda.currentId,
+            running = meta.id in ChatAgenda.running,
+            waiting = ChatAgenda.waiting[meta.id]?.isNotEmpty() == true,
+            compacting = meta.id in ChatAgenda.compacting,
+            locked = meta.id in locks,
+            onOpen = { onOpen(meta.id) },
+        )
+    }
     Column(modifier.fillMaxWidth()) {
         // 新建会话独占最上面一整排（2026-11-25 用户定：从聊天页右上角挪进来）：
         // 行尾不给进入箭头，点了就是新开一条会话，与抽屉点空 id 同一条路。
@@ -233,12 +270,24 @@ private fun SessionList(
             showChevron = false,
             onClick = onNew,
         )
-        // 固定入口：定时任务；数量取 `/api/v1/tools` 的 core 条目，不在端上另算。
+        // 固定入口：定时任务、规则；数量取守护现算（定时任务=在排班数，规则=条目总数），不在端上另算。
         DrawerShortcutRow(
             icon = R.drawable.ic_tools_schedule,
             label = "定时任务",
             count = SidebarDock.schedule,
             onClick = onSchedule,
+        )
+        DrawerShortcutRow(
+            icon = R.drawable.ic_tools_rules,
+            label = "规则",
+            count = SidebarDock.rules,
+            onClick = onRules,
+        )
+        DrawerShortcutRow(
+            icon = R.drawable.ic_tools_skills,
+            label = "技能",
+            count = SidebarDock.skills,
+            onClick = onSkills,
         )
         if (list.isEmpty()) {
             Text(
@@ -259,16 +308,16 @@ private fun SessionList(
                 ),
                 verticalArrangement = Arrangement.spacedBy(FathomSpace.xxs),
             ) {
-                items(list, key = { it.id }) { meta ->
-                    SessionDrawerRow(
-                        meta = meta,
-                        active = meta.id == ChatAgenda.currentId,
-                        running = meta.id in ChatAgenda.running,
-                        waiting = ChatAgenda.waiting[meta.id]?.isNotEmpty() == true,
-                        compacting = meta.id in ChatAgenda.compacting,
-                        locked = meta.id in locks,
-                        onOpen = { onOpen(meta.id) },
-                    )
+                items(fresh, key = { it.id }) { meta -> row(meta) }
+                if (archived.isNotEmpty()) {
+                    item(key = "archive-toggle") {
+                        ArchiveToggleRow(count = archived.size, expanded = archiveOpen) {
+                            archiveOpen = !archiveOpen
+                        }
+                    }
+                }
+                if (archiveOpen) {
+                    items(archived, key = { "arch:" + it.id }) { meta -> row(meta) }
                 }
             }
         }
@@ -323,8 +372,52 @@ private fun DrawerShortcutRow(
     }
 }
 
-/** 抽屉里的一行会话：标题一行省略，前面按运行/等待挂状态点，长按出压缩/分支/删除。 */
-@OptIn(ExperimentalFoundationApi::class)
+/**
+ * 「归档」这一行的开合：昨天的会话收在这里，默认收起。
+ *
+ * 用行而不是 SectionLabel 之类的小标题：侧栏里每一块入口都是整行可点，
+ * 这里也照同一个手感，点一下展开/收起，右侧数量是归档里的会话条数。
+ */
+@Composable
+private fun ArchiveToggleRow(count: Int, expanded: Boolean, onToggle: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onToggle)
+            .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Image(
+            painter = painterResource(R.drawable.ic_archive),
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+            colorFilter = ColorFilter.tint(FathomColors.Muted),
+        )
+        Spacer(Modifier.width(FathomSpace.sm))
+        Text(
+            text = "归档",
+            style = MaterialTheme.typography.bodyMedium,
+            color = FathomColors.White,
+        )
+        Spacer(Modifier.weight(1f))
+        Text(
+            text = "$count",
+            style = MaterialTheme.typography.bodySmall,
+            color = FathomColors.MutedDim,
+        )
+        Spacer(Modifier.width(FathomSpace.xs))
+        Image(
+            painter = painterResource(R.drawable.ic_chevron_right),
+            contentDescription = if (expanded) "收起" else "展开",
+            modifier = Modifier
+                .size(14.dp)
+                .graphicsLayer { rotationZ = if (expanded) 90f else 0f },
+            colorFilter = ColorFilter.tint(FathomColors.MutedDim),
+        )
+    }
+}
+
+/** 抽屉里的一行会话：标题一行省略，前面按运行/等待挂状态点，长按出压缩/分支/删除。 */@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SessionDrawerRow(
     meta: ChatSessionMeta,
@@ -379,6 +472,8 @@ private fun SessionDrawerRow(
         Haptics.tap(view)
         ChatAgenda.remove(meta)
     }
+    // 锁态给手势协程用最新那份：锁着的行照常能往左拖，只是到末尾不删（2026-12-03 用户定）
+    val lockedNow = rememberUpdatedState(locked)
 
     // 长按行弹文字菜单：紧凑档由组件库统一（行高 30dp、宽度随文字、8dp 圆角），
     // 不再用 Material DropdownMenu 那套 48dp 行高、最小 112dp 宽的板
@@ -388,7 +483,15 @@ private fun SessionDrawerRow(
             add(FathomMenuItem("压缩($pct%)") { ChatAgenda.compact(meta) })
         }
         add(FathomMenuItem("创建分支") { ChatAgenda.fork(meta) })
-        add(FathomMenuItem("删除", danger = true, separatorBefore = true) { ChatAgenda.remove(meta) })
+        // 锁着的会话不给删：菜单项置灰，点不动，也不发提示（2026-12-03 用户定）
+        add(
+            FathomMenuItem(
+                label = "删除",
+                danger = true,
+                enabled = !locked,
+                separatorBefore = true,
+            ) { ChatAgenda.remove(meta) },
+        )
     }
 
     FathomMenu(
@@ -495,8 +598,9 @@ private fun SessionDrawerRow(
                                     change.consume()
                                     // 行跟手走，最多推到整行出屏外一点（再远也没东西可看）
                                     dragX = (base + totalX).coerceIn(-rowWidthPx, travelPx)
-                                    // 手指进到行首那段容错里就"上膛"：垃圾桶放大，松手即删
-                                    deleteArmed = totalX <= -deleteMinPx &&
+                                    // 手指进到行首那段容错里就"上膛"：垃圾桶放大，松手即删。
+                                    // 锁着的行不上膛：照样能一路拖到底，末尾那步删除跳过（2026-12-03 用户定）
+                                    deleteArmed = !lockedNow.value && totalX <= -deleteMinPx &&
                                         (startLocalX + totalX) <= deleteTolerancePx
                                 }
                                 if (!claimed) return@awaitEachGesture
@@ -590,7 +694,6 @@ private fun SessionDrawerRow(
 /**
  * 会话行右侧的更新时间：五分钟内「刚刚」，其余一律显示时分；不是今天就在前面带上
  * 昨天／月日／年月日，免得只看「14:32」分不清是哪天。
- *
  * 守护给的是本地时刻 `yyyy-MM-dd'T'HH:mm:ss`（`_fmt_time` 按本机时区格式化），
  * 按同一时区解析；空串或解析不了就整段不显示，不写占位的假时间。
  */
@@ -602,11 +705,9 @@ private fun sessionStamp(updatedAt: String): String {
     val now = System.currentTimeMillis()
     if (now - at.time < 5 * 60_000L) return "刚刚"
     val clock = SimpleDateFormat("HH:mm", Locale.getDefault()).format(at)
-    val dayFmt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
-    val today = dayFmt.format(Date(now))
-    val thatDay = dayFmt.format(at)
-    if (thatDay == today) return clock
-    if (thatDay == dayFmt.format(Date(now - 86_400_000L))) return "昨天 $clock"
+    val thatDay = dayKey(at)
+    if (thatDay == dayKey(Date(now))) return clock
+    if (thatDay == dayKey(Date(now - 86_400_000L))) return "昨天 $clock"
     val yearFmt = SimpleDateFormat("yyyy", Locale.getDefault())
     val day = if (yearFmt.format(at) == yearFmt.format(Date(now))) {
         SimpleDateFormat("M月d日", Locale.getDefault()).format(at)
@@ -614,6 +715,18 @@ private fun sessionStamp(updatedAt: String): String {
         SimpleDateFormat("yyyy/MM/dd", Locale.getDefault()).format(at)
     }
     return "$day $clock"
+}
+
+/** 某天对应的 `yyyy-MM-dd` 键：归档分组按本地自然日算，与端上显示的时间同一时区。 */
+private fun dayKey(date: Date): String = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(date)
+
+/** 会话归属哪一天（取最后更新时间，与守护的两天窗口同一字段）；解析不了回 null。 */
+private fun sessionDay(updatedAt: String): String? {
+    if (updatedAt.isBlank()) return null
+    val at = runCatching {
+        SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.getDefault()).parse(updatedAt)
+    }.getOrNull() ?: return null
+    return dayKey(at)
 }
 
 /** 会话状态点：等待中常亮琥珀，运行中做呼吸（与过程窗口那行同一档节奏）。 */

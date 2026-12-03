@@ -27,7 +27,6 @@ import com.lbzz.componentlibrary.docs.DocsUiState
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomTheme
 import com.lbzz.guard.components.FathomThemeState
-import com.lbzz.guard.components.LocalFathomFontFamily
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -40,8 +39,8 @@ import java.io.FileOutputStream
 /**
  * AI资产 App 的唯一入口。
  *
- * 侧边栏只列模块：仪表盘 / 中枢 / 文件 / 开发功能 / 记忆。
- * 开发功能里再分工具（组件库、功能模块、字体）与文档子目录；文档统一放在这里，不单设模块。
+ * 侧边栏只列模块：仪表盘 / 中枢 / 文件 / 组件库 / 记忆 / 神经网络。
+ * 规范类内容放在技能里，不进 App。
  * 数据都由守护只读提供，组件本体在 `:components` 模块，主 App 引同一份。
  *
  * 外观偏好（主题/字号）在这里统一落生效：主题决定 [FathomThemeState] 的深浅，
@@ -53,7 +52,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // 文档接口要带 X-Android-ID，管理面按设备白名单校验
+        // 管理面接口要带 X-Android-ID，按设备白名单校验
         DocsApi.init(this)
         DocsUiState.load(this)
         // 状态栏/导航栏与 App 连成一体（2026-11-22 用户定）：内容画到系统栏底下，
@@ -101,7 +100,6 @@ class MainActivity : ComponentActivity() {
             val fontScale = density.fontScale * DocsUiState.font.scale
             CompositionLocalProvider(
                 LocalDensity provides Density(density.density, fontScale),
-                LocalFathomFontFamily provides DocsUiState.family.family,
             ) {
                 FathomTheme {
                     Surface(Modifier.fillMaxSize(), color = FathomColors.Bg) {
