@@ -18,12 +18,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import android.content.Intent
-import android.net.Uri
 import com.lbzz.componentlibrary.docs.ApiDocsScreen
 import com.lbzz.componentlibrary.docs.DashboardScreen
 import com.lbzz.componentlibrary.docs.DocsAddressScreen
@@ -45,12 +42,9 @@ import com.lbzz.guard.components.FathomDrawerToggle
 import com.lbzz.guard.components.FathomDrawerWidth
 import com.lbzz.guard.components.FathomPageLayer
 import com.lbzz.guard.components.FathomSpace
-import com.lbzz.guard.components.FathomNoticeHost
-import com.lbzz.guard.components.rememberFathomNotice
 import com.lbzz.guard.components.fathomSidebarSwipe
-import com.lbzz.componentlibrary.neural.NeuralScreen
 
-/** 板块：仪表盘（首页）/ 中枢 / 文件 / 组件库 / 记忆 / 神经网络。 */
+/** 板块：仪表盘（首页）/ 中枢 / 文件 / 组件库 / 记忆。 */
 private sealed interface DevSection {
     /** 首页：仪表盘（Mac 指标 + 服务 + 环境 + 中枢 / 文件 / 记忆卡），2026-11-25 用户定。 */
     data object Home : DevSection
@@ -63,37 +57,29 @@ private sealed interface DevSection {
     data class MemoryDoc(val file: String, val name: String) : DevSection
     /** 中枢（功能模块接口）。 */
     data object Api : DevSection
-    /** 「神经网络」：四域资产的三维全景图（H5 页装在 WebView 里，2026-11-27 用户定）。 */
-    data object Neural : DevSection
 }
 
 /** 组件库是一页（菜单里的那个组件库）：清单与详情都由登记表驱动。 */
 private const val PICK_LIBRARY = "library"
-
-/** 浏览器 App 的包名：资产图里「工具」节点要跳到它的「应用」栏，那边才装着 H5 插件。 */
-private const val BROWSER_PACKAGE = "com.lbzz.browser"
-
-/** 技能目录（技能节点从图里跳过来时直接落这里，不用自己翻三层目录）。 */
-private const val HOME_SKILLS = "~/AI/assets/skill"
 
 private const val PICK_API = "api"
 /** 「文件」板块：电脑侧文件浏览与预览（2026-11-25 从方寸接管）。 */
 private const val PICK_FILES = "files"
 /** 「记忆」板块的列表页（只读浏览，与工具面的 /v1/memory 同一实现）。 */
 private const val PICK_MEMORY = "memory"
-/** 「神经网络」：四域资产三维全景（2026-11-27 用户定，挂侧边栏）。 */
-private const val PICK_NEURAL = "neural"
 
 /**
  * AI资产 App 的根页面：**首页是仪表盘**（Mac 指标 + 服务 + 环境，2026-11-25 用户定）。
  *
- * 侧边栏只列模块（2026-11-24 用户定）：仪表盘 / 中枢 / 文件 / 组件库 / 记忆 / 神经网络。
+ * 侧边栏只列模块（2026-11-24 用户定）：仪表盘 / 中枢 / 文件 / 组件库 / 记忆。
  * 功能模块单列成「中枢」（2026-11-25 用户定）；组件库 2026-12-03 起直接挂侧边栏，不再过入口页。
  * 最下方脚栏是设置图标（地址 / 主题 / 字号）。
  *
+ * 资产全景图（神经网络页）2026-12-04 从本 App 摘掉：浏览器「应用」栏里已经能开同一张图，
+ * 一份页面只留一个入口，App 内不再内嵌 WebView 容器。
+ *
  * 全局搜索已下线（2026-11-26 用户定）：App 里没有搜索页，找东西走侧边栏与各模块自己的清单。
- * 板块存在 `rememberSaveable` 里，转屏不丢。`origin` 记着是从哪个模块点进来的，
- * 返回先回模块、再回首页。
+ * 板块存在 `rememberSaveable` 里，转屏不丢。
  * 接口地址从端上偏好读（没设置时跟着自动选中的那一档），正文里的 `{{base}}` 由各页渲染时替换，
  * 所以换域名只改设置、不重装。
  */
@@ -102,9 +88,6 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
     val context = LocalContext.current
 
     var picked by rememberSaveable { mutableStateOf("") }
-    // 从资产图点进某一页时记下来源：返回先回图，不一步跳首页。
-    // 从侧边栏直接进来时为空，返回照旧回首页。
-    var origin by rememberSaveable { mutableStateOf("") }
     // 组件库自己也有一层（清单 → 组件页），它的选中状态由 ComponentLibraryApp 持有，
     // 这里只收一个「现在是不是在详情页」的回报，用来决定把手与侧栏出不出现。
     // 它随选中项一起存盘：转屏与进程重启后两边不会对不上，第一帧也不会闪一下把手。
@@ -114,16 +97,11 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
     var memoryName by rememberSaveable { mutableStateOf("") }
     // 文件页进来时直接落的目录：从仪表盘「文件」卡进落在临时区，从侧栏进走默认落点
     var filesStart by rememberSaveable { mutableStateOf("") }
-    // 资产图跳进组件库/中枢时要落到的那一项（组件英文名 / `METHOD /path` / 模块名）；
-    // 只用作那一次进页的初值，用户自己再点就不该被它拽回去
-    var neuralRef by rememberSaveable { mutableStateOf("") }
     var drawer by remember { mutableStateOf(false) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var addressOpen by rememberSaveable { mutableStateOf(false) }
     var configured by remember { mutableStateOf(DocsApi.configuredBase(context)) }
     var base by remember { mutableStateOf(DocsApi.displayBase(context)) }
-    // 提示条：目前只有一处会用到——资产图里点「工具」节点而手机没装浏览器 App
-    val notice = rememberFathomNotice()
 
     // 页内二级页的回报位：页面自己压了第二层（服务日志、隧道明细、文件阅读器）就往这里写 true
     val nestedSubPage = remember { mutableStateOf(false) }
@@ -134,14 +112,9 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
     // 组件详情（组件库清单点进来）、记忆整篇、设置与接口地址。
     // 判断口径就是「这页是点进去的一层」：返回与把手不同时出现。
     // 记忆从侧边栏进来是列表（顶层，保留把手）。
-    // 顶层菜单页（记忆列表、组件库清单、功能模块）照旧保留把手；
-    // 从模块页点进去的子页也算点进去的一层，返回先回模块（origin 非空）。
     // 设置两页虽然是盖上去的页面层，但手机浮层抽屉是内容之上的兄弟层，不一起收掉，
     // 把手就浮在返回键旁边。
     val subPage = (picked == PICK_LIBRARY && libraryDetail) || memoryFile.isNotBlank() ||
-        // 从资产图跳出去的页面不算「点进去的一层」：图是另一个入口而不是父模块，
-        // 目标页照旧保留把手与侧栏，返回时按 origin 回图（2026-11-27）
-        (origin.isNotEmpty() && origin != PICK_NEURAL && picked.isNotEmpty() && picked != PICK_MEMORY) ||
         settingsOpen || addressOpen ||
         // 页内二级页（服务日志、隧道明细、文件阅读器）由页面自己回报：
         // 首行是返回键，把手浮上去正好压住它，所以同样按子页面处理（2026-11-25 用户定）
@@ -154,7 +127,6 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
         PICK_LIBRARY -> DevSection.Library
         PICK_API -> DevSection.Api
         PICK_MEMORY -> DevSection.Memory
-        PICK_NEURAL -> DevSection.Neural
         else -> DevSection.Home
     }
 
@@ -162,22 +134,19 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
     // 或挂出「下载到电脑」这条待办（两件事都落在文件页上，别让人在首页找不到入口）
     LaunchedEffect(AppIntents.pendingOpenFile, AppIntents.pendingLink) {
         if (AppIntents.pendingOpenFile.isNotBlank() || AppIntents.pendingLink != null) {
-            origin = ""
             memoryFile = ""
             memoryName = ""
             picked = PICK_FILES
         }
     }
 
-    // 子页返回：从资产图点进来的先回图，其余回首页。
-    // 记忆整篇按返回退回记忆列表。
+    // 子页返回：回首页。记忆整篇按返回退回记忆列表。
     BackHandler(
         enabled = picked.isNotEmpty() && !drawer && !settingsOpen && !addressOpen,
     ) {
         memoryFile = ""
         memoryName = ""
-        picked = origin
-        origin = ""
+        picked = ""
     }
     // 记忆详情先退回记忆列表，再按一次才回首页（分层返回，不一步跳出去）
     BackHandler(
@@ -214,18 +183,13 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
                 hubSelected = picked == PICK_API,
                 librarySelected = picked == PICK_LIBRARY,
                 memorySelected = picked == PICK_MEMORY || memoryFile.isNotBlank(),
-                neuralSelected = picked == PICK_NEURAL,
                 onPick = { key ->
                     libraryDetail = false
-                    // 从侧边栏进任何一页都算顶层：子页返回回首页，不记上一层的模块
-                    origin = ""
                     // 侧边栏进「记忆」看列表；要看某一篇由列表点进去
                     memoryFile = ""
                     memoryName = ""
                     // 侧边栏进「文件」走默认落点；仪表盘卡片那条路自己带目录
                     filesStart = ""
-                    // 侧边栏是干净的顶层入口，不吃资产图留下的定位
-                    neuralRef = ""
                     picked = key
                     drawer = false
                 },
@@ -265,15 +229,12 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
                         .fillMaxHeight()
                         // 侧栏滑动手势（全 App 同一口径）：往右划拉出左侧菜单栏，往左划把它推回去。
                         // 平板常驻档与子页面不挂（常驻栏不是浮层，子页面不该被拉出菜单）。
-                        // 神经网络页也不挂（2026-11-27 用户定）：那张图的横向拖动是转视角，
-                        // WebView 不会像 Compose 子层那样把手势标成已消费，外层就会把这一下
-                        // 当成"右划开侧栏"，图转不动还误开菜单。开侧栏只剩把手这一条入口。
                         .fathomSidebarSwipe(
                             startOpen = drawer,
                             endOpen = false,
                             onOpenStart = { drawer = true },
                             onClose = { drawer = false },
-                            enabled = !dockedSidebar && !subPage && section != DevSection.Neural,
+                            enabled = !dockedSidebar && !subPage,
                         ),
                 ) {
             when (val now = section) {
@@ -301,7 +262,6 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
                 DevSection.Library -> ComponentLibraryApp(
                     onMenu = { drawer = true },
                     onDetail = { libraryDetail = it },
-                    initialPick = neuralRef,
                 )
 
                 DevSection.Memory -> MemoryScreen(
@@ -324,66 +284,6 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
                 DevSection.Api -> ApiDocsScreen(
                     base = base,
                     onMenu = { drawer = true },
-                    initialPick = neuralRef,
-                )
-
-                DevSection.Neural -> NeuralScreen(
-                    base = base,
-                    // 图上每个节点都对应一个真入口：点「打开」就跳过去，不做看着亮却点不动的假按钮。
-                    // 从图里跳出去的那一页，返回先回图（origin 记着来源），再按才回首页。
-                    onOpen = { jump ->
-                        when (jump.target) {
-                            "home" -> {
-                                origin = ""
-                                picked = ""
-                            }
-                            // 记忆：带 ref 就直接开那一篇（ref 是记忆文件名），不带就进列表
-                            "memory" -> {
-                                origin = PICK_NEURAL
-                                memoryFile = jump.ref
-                                memoryName = jump.ref.substringAfterLast('/').removeSuffix(".md")
-                                picked = PICK_MEMORY
-                            }
-                            // 文件：技能节点带 ref（技能名），直接落在它的目录；其余落默认目录
-                            "files" -> {
-                                origin = PICK_NEURAL
-                                filesStart = jump.ref.takeIf { it.isNotBlank() }
-                                    ?.let { "$HOME_SKILLS/$it" }.orEmpty()
-                                picked = PICK_FILES
-                            }
-                            // 开发功能与组件库都直接落组件库，带 ref 就开那一项
-                            "dev", "library" -> {
-                                origin = PICK_NEURAL
-                                neuralRef = jump.ref
-                                picked = PICK_LIBRARY
-                            }
-                            "api" -> {
-                                origin = PICK_NEURAL
-                                neuralRef = jump.ref
-                                picked = PICK_API
-                            }
-                            // 工具在另一个 App 里（浏览器「应用」栏）：带上插件地址跳过去
-                            "browser" -> {
-                                val url = jump.plugin.takeIf { it.isNotBlank() }
-                                    ?.let { "${base.trimEnd('/')}/h5/$it/index.html?android_id=${DocsApi.deviceId}" }
-                                    ?: base
-                                runCatching {
-                                    context.startActivity(
-                                        Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                                            .setPackage(BROWSER_PACKAGE)
-                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                                    )
-                                }.onFailure {
-                                    notice.show("没装上浏览器 App，打不开「应用」栏", isError = true)
-                                }
-                            }
-                            else -> Unit
-                        }
-                    },
-                    onBack = {
-                        picked = ""
-                        origin = ""
-                    },
                 )
             }
 
@@ -438,11 +338,6 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
                     onSettings = openSettings,
                 )
             }
-            // 提示条压在内容之上：跳外站 App 失败这类事发一句话就够，不用弹框
-            FathomNoticeHost(
-                state = notice,
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
         }
     }
 }
@@ -450,7 +345,7 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
 /**
  * 侧边栏内容：只列模块，不逐份列内容（2026-11-24 用户定）。
  *
- * 顺序：仪表盘 / 中枢 / 文件 / 组件库 / 记忆 / 神经网络。功能模块单列成「中枢」。
+ * 顺序：仪表盘 / 中枢 / 文件 / 组件库 / 记忆。功能模块单列成「中枢」。
  */
 @Composable
 private fun DevDrawerContent(
@@ -459,7 +354,6 @@ private fun DevDrawerContent(
     hubSelected: Boolean,
     librarySelected: Boolean,
     memorySelected: Boolean,
-    neuralSelected: Boolean,
     onPick: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -504,13 +398,6 @@ private fun DevDrawerContent(
                 text = "记忆",
                 selected = memorySelected,
                 onClick = { onPick(PICK_MEMORY) },
-            )
-        }
-        item {
-            FathomDrawerItem(
-                text = "神经网络",
-                selected = neuralSelected,
-                onClick = { onPick(PICK_NEURAL) },
             )
         }
     }
