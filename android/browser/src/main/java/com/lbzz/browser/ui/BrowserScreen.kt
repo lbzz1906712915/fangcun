@@ -133,6 +133,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.lbzz.guard.components.FathomBreakpoint
 import com.lbzz.guard.components.FathomButton
 import com.lbzz.guard.components.FathomButtonSize
@@ -250,6 +251,20 @@ fun BrowserScreen(
     var pageTitle by remember { mutableStateOf("") }
     var showingWeb by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
+    // 网页下拉刷新：只认下拉触发的这趟加载，普通点链接仍走地址条那条进度线，别重复亮圈
+    var pulling by remember { mutableStateOf(false) }
+    // 下拉刷新的圈：至少亮 600ms（命中缓存时页面一帧就回来，圈刚出就没了），
+    // 之后等这趟加载结束；万一一帧不回调也别让它一直转
+    LaunchedEffect(pulling) {
+        if (!pulling) return@LaunchedEffect
+        delay(600)
+        var waited = 600
+        while (loading && waited < 15_000) {
+            delay(200)
+            waited += 200
+        }
+        pulling = false
+    }
     // 点下去先亮的那条线：还没确认是跳转，猜错就撤（与 loading 分开，撤的时候不等最短可见时间）
     var tapLoading by remember { mutableStateOf(false) }
 
@@ -513,6 +528,18 @@ fun BrowserScreen(
             return
         }
         scope.launch {
+            // 清单里已经算出「本机副本对不上守护那份」就先拉新的再开：离线包不自动跟新的话，
+            // 守护侧改了页面，手机上永远还是旧的那份（只有点「更新」才会动）
+            if (app.plugin in appsUpdatable) {
+                try {
+                    val base = GuardApi.lastBase() ?: GuardApi.base()
+                        ?: throw IllegalStateException("未连接守护程序")
+                    H5Apps.pull(context, base, app.plugin)
+                    refreshAppState()
+                } catch (e: Exception) {
+                    notice = "「${app.name}」没更到最新：${e.message ?: "网络错误"}"
+                }
+            }
             // 已下载的包全在本机：优先用上次连通的来源打开，省掉两次探测的超时等待；
             // 从没连过才现探一次（字节从头到尾都被拦截器接管，页面资源不出网）
             val base = GuardApi.lastBase() ?: GuardApi.base()
@@ -918,9 +945,44 @@ fun BrowserScreen(
                         }
                         Box(Modifier.fillMaxWidth().weight(1f)) {
                             AndroidView(
-                                // 所有标签页的 WebView 都住在这个宿主里，切换只改可见性（不重挂、不重建）
-                                factory = { ctx -> session.attachHost(ctx) },
+                                // 所有标签页的 WebView 都住在这个宿主里，切换只改可见性（不重挂、不重建）。
+                                // 外面再包一层原生 SwipeRefreshLayout：网页是原生 View，不吐 Compose 的
+                                // 嵌套滚动事件，PullToRefreshBox 接不住它的下拉。
+                                factory = { ctx ->
+                                    SwipeRefreshLayout(ctx).apply {
+                                        layoutParams = ViewGroup.LayoutParams(
+                                            ViewGroup.LayoutParams.MATCH_PARENT,
+                                            ViewGroup.LayoutParams.MATCH_PARENT,
+                                        )
+                                        setColorSchemeColors(FathomColors.Accent.toArgb())
+                                        setProgressBackgroundColorSchemeColor(FathomColors.Panel.toArgb())
+                                        // 只有网页已经滚到最顶才认下拉，否则整页往下滚就被截走了。
+                                        // WebView 的 canScrollVertically 由 Chromium 按页面滚动位置算，
+                                        // 不能拿 View.getScrollY()（网页滚动不动它）。
+                                        setOnChildScrollUpCallback { _, _ ->
+                                            session.web?.canScrollVertically(-1) == true
+                                        }
+                                        setOnRefreshListener {
+                                            // 没有当前页时 refresh() 会直接返回，加载圈就没机会被撤掉
+                                            if (session.web == null) {
+                                                isRefreshing = false
+                                                return@setOnRefreshListener
+                                            }
+                                            pulling = true
+                                            loading = true
+                                            session.reload()
+                                        }
+                                        addView(
+                                            session.attachHost(ctx),
+                                            ViewGroup.LayoutParams(
+                                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                            ),
+                                        )
+                                    }
+                                },
                                 modifier = Modifier.fillMaxSize(),
+                                update = { swipe -> swipe.isRefreshing = pulling },
                             )
                             // 全屏没有地址条了，右上角留一颗小浮钮专门退出（返回键也认）
                             if (immersive) {

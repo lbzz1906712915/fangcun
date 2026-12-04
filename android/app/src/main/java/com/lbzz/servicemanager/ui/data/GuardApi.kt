@@ -33,6 +33,12 @@ object GuardApi {
     @Volatile
     private var preferred = 0
 
+    /** 出门在外顺便探一下家里通不通；回家后要把首选从隧道换回局域网。 */
+    @Volatile
+    private var lastLanProbeAt = 0L
+
+    private const val LAN_PROBE_INTERVAL_MS = 30_000L
+
     @Volatile
     private var androidId: String = "unknown"
 
@@ -41,6 +47,26 @@ object GuardApi {
         return DynamicTunnel.lanCandidates() +
             (if (ctx != null) DynamicTunnel.current(ctx) else "")
                 .let { if (it.isBlank()) emptyList() else listOf(it) }
+    }
+
+    /**
+     * 现在走的是隧道时，顺手在后台探一下家里的局域网通没通。
+     *
+     * 不改这个的话，出门切到隧道后首选会一直停在隧道地址，回到家也还在绕公网，
+     * 白花流量还慢。探到就立刻把首选换回家，不阻塞当前请求。
+     */
+    private fun probeLanIfTunnelled(base: String) {
+        if (DynamicTunnel.isLan(base)) return
+        val lan = DynamicTunnel.lanCandidates().firstOrNull() ?: return
+        val now = System.currentTimeMillis()
+        if (now - lastLanProbeAt < LAN_PROBE_INTERVAL_MS) return
+        lastLanProbeAt = now
+        thread(name = "lan-probe") {
+            val ok = runCatching { call("$lan/api/v1/asr/engines", "GET", null, 2500) }.isSuccess
+            if (!ok) return@thread
+            preferred = 0
+            appContext?.let { DynamicTunnel.refreshAsync(it, lan) }
+        }
     }
 
     fun init(context: Context) {
@@ -71,6 +97,7 @@ object GuardApi {
                 val result = call("$base$path", method, body, readTimeoutMs)
                 preferred = index
                 if (DynamicTunnel.isLan(base)) appContext?.let { DynamicTunnel.refreshAsync(it, base) }
+                else probeLanIfTunnelled(base)
                 return@withContext result
             } catch (e: Exception) {
                 lastError = e
@@ -201,7 +228,7 @@ object GuardApi {
                     preferred = index
                     if (DynamicTunnel.isLan(base)) {
                         appContext?.let { DynamicTunnel.refreshAsync(it, base) }
-                    }
+                    } else probeLanIfTunnelled(base)
                     return@withContext text
                 } catch (e: java.net.SocketTimeoutException) {
                     // 超时是电脑那边卡住了，换个地址只会再干等一轮；直接报失败
@@ -252,17 +279,61 @@ object GuardApi {
         return json("/api/v1/asr/hotwords", "POST", body).optJSONArray("hotwords").toWords()
     }
 
+    /** 识别引擎清单（GET /api/v1/asr/engines）：设置页列出可选档位与当前生效项。 */
+    suspend fun asrEngines(): List<AsrEngine> {
+        val arr = json("/api/v1/asr/engines").optJSONArray("engines") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            arr.optJSONObject(i)?.let { o ->
+                AsrEngine(
+                    id = o.optString("id"),
+                    label = o.optString("label").ifBlank { o.optString("id") },
+                    size = o.optString("size"),
+                    hint = o.optString("hint"),
+                    active = o.optBoolean("active"),
+                )
+            }
+        }
+    }
+
+    /** 切换识别引擎：守护落盘后立刻换模型重起，返回换过的整份清单。 */
+    suspend fun setAsrEngine(id: String): List<AsrEngine> {
+        val body = JSONObject().put("engine", id).toString()
+        val arr = json("/api/v1/asr/engine", "POST", body, readTimeoutMs = 30000)
+            .optJSONArray("engines") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            arr.optJSONObject(i)?.let { o ->
+                AsrEngine(
+                    id = o.optString("id"),
+                    label = o.optString("label").ifBlank { o.optString("id") },
+                    size = o.optString("size"),
+                    hint = o.optString("hint"),
+                    active = o.optBoolean("active"),
+                )
+            }
+        }
+    }
+
     private fun JSONArray?.toWords(): List<String> {
         if (this == null) return emptyList()
         return (0 until length()).map { optString(it) }.filter { it.isNotBlank() }
     }
 
-    /** 按下麦克风时后台预热电脑上的模型；失败不提示，真正识别时会把原因带出来。 */
+    /**
+     * 按下麦克风时后台预热电脑上的模型；失败不提示，真正识别时会把原因带出来。
+     *
+     * 走和普通请求同一套地址回退（局域网不通就试隧道）：在外网时只试局域网的话
+     * 预热永远打空，抬手那一句就得多等一次模型加载。
+     */
     fun warmDictation() {
         thread(name = "asr-warm") {
-            runCatching {
-                val base = currentBases().firstOrNull() ?: return@thread
-                call("$base/api/v1/asr/warm", "POST", "{}", 3000)
+            val list = currentBases()
+            if (list.isEmpty()) return@thread
+            val start = preferred.coerceIn(0, list.size - 1)
+            for (index in listOf(start, (start + 1) % list.size).distinct()) {
+                if (runCatching { call("${list[index]}/api/v1/asr/warm", "POST", "{}", 3000) }.isSuccess) {
+                    preferred = index
+                    return@thread
+                }
             }
         }
     }
@@ -359,6 +430,17 @@ object GuardApi {
     }.flowOn(Dispatchers.IO)
 
 }
+
+/** /api/v1/asr/engines 的一档识别引擎（模型在电脑上，切换后由守护重起子进程）。 */
+data class AsrEngine(
+    val id: String,
+    val label: String,
+    /** 参数量，如 0.8B；守护没给就空。 */
+    val size: String,
+    /** 一句话取向说明。 */
+    val hint: String,
+    val active: Boolean,
+)
 
 /**
  * /api/v1/tools 的一条清单项。

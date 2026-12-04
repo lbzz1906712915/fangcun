@@ -289,6 +289,13 @@ private fun SessionList(
             count = SidebarDock.skills,
             onClick = onSkills,
         )
+        // 归档紧贴技能下面（2026-12-04 用户定）：它是入口不是会话分组，
+        // 之前沉在列表尾巴上，会话一多就要滑到底才找得到。
+        if (archived.isNotEmpty()) {
+            ArchiveToggleRow(count = archived.size, expanded = archiveOpen) {
+                archiveOpen = !archiveOpen
+            }
+        }
         if (list.isEmpty()) {
             Text(
                 text = if (error != null) "会话读取失败：$error" else "暂无会话",
@@ -308,17 +315,12 @@ private fun SessionList(
                 ),
                 verticalArrangement = Arrangement.spacedBy(FathomSpace.xxs),
             ) {
-                items(fresh, key = { it.id }) { meta -> row(meta) }
-                if (archived.isNotEmpty()) {
-                    item(key = "archive-toggle") {
-                        ArchiveToggleRow(count = archived.size, expanded = archiveOpen) {
-                            archiveOpen = !archiveOpen
-                        }
-                    }
-                }
+                // 展开的归档会话紧跟在「归档」那一行下面，今天的不被推到别处看不见；
+                // 收起时今天的一行照常在最上面。
                 if (archiveOpen) {
                     items(archived, key = { "arch:" + it.id }) { meta -> row(meta) }
                 }
+                items(fresh, key = { it.id }) { meta -> row(meta) }
             }
         }
     }
