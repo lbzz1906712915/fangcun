@@ -27,7 +27,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -39,15 +38,11 @@ import com.lbzz.componentlibrary.docs.DocsLayout
 import com.lbzz.guard.components.fathomOverflowFade
 import com.lbzz.componentlibrary.docs.DocsPageColumn
 import com.lbzz.componentlibrary.docs.DocsSubtitle
-import com.lbzz.componentlibrary.docs.LocalDocsChrome
-import com.lbzz.guard.components.FathomButtonShape
-import com.lbzz.guard.components.FathomButtonSize
 import com.lbzz.guard.components.FathomCard
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomComponentEntry
 import com.lbzz.guard.components.FathomDrawerHandleHeight
 import com.lbzz.guard.components.FathomFonts
-import com.lbzz.guard.components.FathomIconButton
 import com.lbzz.guard.components.FathomParam
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
@@ -67,7 +62,6 @@ import com.lbzz.guard.components.gallery.FathomSamples
 fun ComponentDetailScreen(
     entry: FathomComponentEntry,
     onBack: () -> Unit,
-    onMenu: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     key(entry.name) {
@@ -82,7 +76,6 @@ fun ComponentDetailScreen(
                 title = entry.zh.ifEmpty { entry.name },
                 subtitle = entry.name.takeIf { entry.zh.isNotEmpty() },
                 onBack = onBack,
-                onMenu = onMenu,
             )
             val scroll = rememberScrollState()
             Column(
@@ -170,21 +163,19 @@ fun ComponentDetailScreen(
     }
 }
 
-/** 页头：返回 chip + 组件名（中文主标题、英文名作副标题）+ 侧边栏开关，横向栏由 [DocsPageColumn] 给；
+/** 页头：返回 chip + 组件名（中文主标题、英文名作副标题），横向栏由 [DocsPageColumn] 给；
  *  让位与中线对齐交给 [DevHeaderRow]，跟其余页头一致。 */
 @Composable
 private fun PageHeader(
     title: String,
     onBack: () -> Unit,
-    onMenu: () -> Unit,
     subtitle: String? = null,
 ) {
-    val chrome = LocalDocsChrome.current
     DevHeaderRow {
         BackChip(onBack)
         Spacer(Modifier.width(FathomSpace.md))
         Column(Modifier.weight(1f)) {
-            // 标题单独占一行高，副标题另起一行：带副标题时标题中线仍与把手对齐
+            // 标题单独占一行高，副标题另起一行：带副标题时标题中线仍与返回键对齐
             Box(
                 Modifier.height(FathomDrawerHandleHeight),
                 contentAlignment = Alignment.CenterStart,
@@ -199,16 +190,6 @@ private fun PageHeader(
             }
             // 副标题紧贴标题下方，与正文同栏（[DocsLayout.titleToSubtitle]）
             if (subtitle != null) DocsSubtitle(subtitle)
-        }
-        Spacer(Modifier.width(FathomSpace.sm))
-        if (chrome.showMenu) {
-            FathomIconButton(
-                icon = painterResource(R.drawable.ic_menu),
-                contentDescription = "打开侧边栏",
-                onClick = onMenu,
-                size = FathomButtonSize.Small,
-                shape = FathomButtonShape.Square,
-            )
         }
     }
 }

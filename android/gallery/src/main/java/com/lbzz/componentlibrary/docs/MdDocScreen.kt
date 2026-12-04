@@ -55,7 +55,7 @@ import kotlinx.coroutines.launch
  * 的同一条左栏——把手形态下标题与正文一起让开把手，不会出现标题在把手右边、正文压在把手底下。
  *
  * 电脑上改了文件端上自己跟上：每 5 秒静默重取一次，内容没变不动界面；下拉刷新是手动口。
- * 大类切换交给 App 侧边栏；长文内部的标题跳转在页内：手机上右上角「目录」抽屉，
+ * 大类切换交给首页卡片；长文内部的标题跳转在页内：手机上右上角「目录」抽屉，
  * 平板直接把目录栏放在正文左侧。
  */
 @Composable
@@ -63,7 +63,7 @@ fun MdDocScreen(
     id: String,
     title: String,
     base: String,
-    onMenu: () -> Unit,
+    onBack: () -> Unit,
     modifier: Modifier = Modifier,
     /** 标题下的一行元信息（记忆的类型/作用域/更新时间）；空则不占位。 */
     meta: String? = null,
@@ -131,7 +131,7 @@ fun MdDocScreen(
         DocsPageColumn(Modifier.fillMaxSize()) {
             DevTopBar(
                 title = title,
-                onMenu = onMenu,
+                onBack = onBack,
                 actions = {
                     if (compact && headings.isNotEmpty()) {
                         FathomIconButton(

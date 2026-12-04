@@ -22,7 +22,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,28 +50,6 @@ import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
 import kotlinx.coroutines.delay
 
-/**
- * 页头口径：侧栏换成把手（`FathomDrawerToggle.Handle`）之后，左上角那个菜单按钮不再出现；
- * 手机上把手浮在页头最左，标题要从它右边开始。
- *
- * 由根页面 `DevDocsApp` 统一提供，各页面的 `onMenu` 参数原样留着——按钮出不出现、
- * 左边让不让位只在这里说一次，不在每个页面各写一遍（2026-11-18 用户定）。
- */
-internal data class DocsChrome(
-    val showMenu: Boolean = true,
-    val startInset: Dp = 0.dp,
-    /**
-     * 页内二级页回报口：页面自己再压一层（服务日志、隧道明细、文件阅读器……）时调它，
-     * 根页面据此收掉侧栏与把手——子页面首行是返回键，把手浮上去就正好压在返回键的位置
-     * （2026-11-25 用户定：子页面一律不显示把手）。
-     *
-     * 离开这一层时记得回报 false（`DisposableEffect` 的 `onDispose`）。
-     */
-    val onSubPage: (Boolean) -> Unit = {},
-)
-
-internal val LocalDocsChrome = compositionLocalOf { DocsChrome() }
-
 /** 正文最大阅读宽度：文档、记忆、接口各页同一档，超宽居中限宽。 */
 internal val DocsTextMax = 880.dp
 
@@ -83,9 +60,8 @@ internal val DocsTextMax = 880.dp
  * 2. **副标题紧贴标题**：类型、来源、更新时间这类一行元信息放在标题正下方 [titleToSubtitle]，
  *    与正文同一条左栏，没有内容就不占位；
  * 3. **正文从标题下 [headerToBody] 起**：页头与正文之间必须有这一档空白，不许首行顶到标题；
- * 4. **正文不让位，只有标题行让位**：把手是悬浮的、不占列宽，正文左端只留 [FathomSpace.pageEdge]，
- *    不被推到把手右边；页头在标题前补 [DocsChrome.startInset]，让标题落在把手右侧，行高按
- *    [FathomDrawerHandleHeight] 撑开，标题中线与把手中线重合（方寸同款，2026-11-18 用户定）。
+ * 4. **页头与正文同一条左栏**：左端都从 [FathomSpace.pageEdge] 起，页头行高按
+ *    [FathomDrawerHandleHeight] 撑开。
  */
 internal object DocsLayout {
     /** 页头标题到底下那行副标题。 */
@@ -98,25 +74,27 @@ internal object DocsLayout {
 /**
  * 正文的横向栏：只让开 `pageEdge`，超宽居中限宽。
  *
- * 侧栏把手是悬浮层、不参与布局，所以正文不被它推右；让位只在页头标题行做（见 [DevTopBar]）。
  * 页面自己只负责纵向滚动与上下间距，不再写 `pageEdge` 或 `widthIn`。
  *
- * 系统栏由这一层让开：外壳整棵不再让位（否则侧栏、页面层都缩在状态栏下面），
- * 页面正文自己让开状态栏与手势条，侧栏这类浮层照旧通到屏幕边（2026-11-22 用户定）。
+ * 系统栏由这一层让开：外壳整棵不让位，页面正文自己让开状态栏与手势条。
  *
  * [edge] 是正文左右边距，默认 `pageEdge`；文件阅读页这类「正文卡片直接铺满两边」的页传 0，
  * 页头自己补回 `pageEdge`，免得返回键贴到屏幕边（2026-11-27 用户定：文档查看左右太空）。
+ *
+ * [topInset] 默认让开状态栏；外层已经用 [com.lbzz.guard.components.FathomPullRefresh]
+ * 让过一次的页面传 false，不然状态栏让两遍、内容白空一截。
  */
 @Composable
 internal fun DocsPageColumn(
     modifier: Modifier = Modifier,
     edge: Dp = FathomSpace.pageEdge,
+    topInset: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Box(
         modifier
             .fillMaxSize()
-            .statusBarsPadding()
+            .then(if (topInset) Modifier.statusBarsPadding() else Modifier)
             .navigationBarsPadding(),
         contentAlignment = Alignment.TopCenter,
     ) {
@@ -171,65 +149,46 @@ internal fun DocsPageSidePanel(
 /**
  * 页头行：各页第一行统一走这里，别各自拼 `Row`。
  *
- * - 上边距 [FathomSpace.sm] ＋ 最小行高 [FathomDrawerHandleHeight]，标题垂直居中后
- *   中线正好落在把手中线（把手顶边距 sm + 半高 19dp）上，横着也不会被把手压住；
- * - 左侧先让出 [DocsChrome.startInset]：这是把手占的横向位置，正文不让、只有这一行让；
- * - `showMenu` 形态（老页面顶栏放菜单按钮）由调用方自己塞按钮，这里不管。
+ * 上边距 [FathomSpace.sm] ＋ 最小行高 [FathomDrawerHandleHeight]，退回键与标题在这一行垂直居中。
  */
 @Composable
 internal fun DevHeaderRow(
     modifier: Modifier = Modifier,
     content: @Composable RowScope.() -> Unit,
 ) {
-    val chrome = LocalDocsChrome.current
     Row(
         modifier
             .fillMaxWidth()
             .padding(top = FathomSpace.sm)
             .heightIn(min = FathomDrawerHandleHeight),
         verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (chrome.startInset > 0.dp) Spacer(Modifier.width(chrome.startInset))
-        content()
-    }
+        content = content,
+    )
 }
 
 /**
- * AI资产各页共用的页头条：左上角是侧边栏入口（把手形态下不出现），右边放当前页自己的动作。
+ * AI资产各页共用的页头条：左边（子页面）返回键或标题，右边放当前页自己的动作。
  * 页面标题只在这里出现一次，正文里不再重复。
  *
- * 横向边距由 [DocsPageColumn] 给（pageEdge），标题额外让开 [DocsChrome.startInset]，
- * 让标题左沿落在把手右沿之外；正文不跟着让位。子页面不挂把手，根页面把 startInset 给 0，
- * 标题就从 pageEdge 起（2026-11-22 用户定）。
- * 行高由 [DevHeaderRow] 撑开，标题中线与把手中线重合（方寸同款，2026-11-18 用户定）。
+ * 横向边距由 [DocsPageColumn] 给（pageEdge），标题就从 pageEdge 起。
+ * 行高由 [DevHeaderRow] 撑开。
  *
- * [onBack] 非空＝页内压下去的一层（同一页里点进去的层级），左上角摆返回键而不是菜单键；
- * 点它回到上一层级，与系统返回键同一个动作（2026-11-30 用户定）。
+ * [onBack] 非空＝页内压下去的一层（同一页里点进去的层级）或从首页卡片进来的板块页，
+ * 左上角摆返回键；点它回到上一层级，与系统返回键同一个动作。
  */
 @Composable
 internal fun DevTopBar(
     title: String,
-    onMenu: () -> Unit,
     modifier: Modifier = Modifier,
     onBack: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
-    val chrome = LocalDocsChrome.current
     DevHeaderRow(modifier) {
         if (onBack != null) {
             FathomIconButton(
                 icon = painterResource(R.drawable.ic_back),
                 contentDescription = "返回上一层级",
                 onClick = onBack,
-                size = FathomButtonSize.Small,
-                shape = FathomButtonShape.Square,
-            )
-            Spacer(Modifier.width(FathomSpace.sm))
-        } else if (chrome.showMenu) {
-            FathomIconButton(
-                icon = painterResource(R.drawable.ic_menu),
-                contentDescription = "打开侧边栏",
-                onClick = onMenu,
                 size = FathomButtonSize.Small,
                 shape = FathomButtonShape.Square,
             )

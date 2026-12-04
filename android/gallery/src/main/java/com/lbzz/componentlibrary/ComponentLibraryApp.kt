@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -22,29 +21,21 @@ import com.lbzz.componentlibrary.docs.DocsPageColumn
 import com.lbzz.guard.components.FathomCatalog
 
 /**
- * 组件库 App 的页面栈，只有两级：清单页 → 组件页。
+ * 组件库页面的栈，只有两级：清单页 → 组件页。
  *
  * 选中哪个组件只存组件名（可存盘），回来时按名字在登记表里查，
  * 不把整个 [com.lbzz.guard.components.FathomComponentEntry] 塞进状态。
  *
- * 顶部开关跟着页面走：清单页是 [DevTopBar]（标题 + 侧边栏入口），
- * 组件页在返回 chip 右侧给一个同样的开关。
- *
- * [onDetail] 把「现在是不是在组件页」回报给根页面：组件页是子页面，没有侧边栏把手
- * （2026-11-22 用户定），而它由本页自己持有选中项，根页面看不到。
+ * 清单页的返回键回首页（侧边栏去掉后，板块之间只靠首页卡片与返回键走）；
+ * 组件页的返回键回清单页。
  */
 @Composable
 fun ComponentLibraryApp(
-    onMenu: () -> Unit,
+    onBack: () -> Unit,
     modifier: Modifier = Modifier,
-    onDetail: (Boolean) -> Unit = {},
 ) {
     var pickedName by rememberSaveable { mutableStateOf<String?>(null) }
     val picked = pickedName?.let { name -> FathomCatalog.entries.firstOrNull { it.name == name } }
-
-    // 用 SideEffect 而不是 LaunchedEffect：进详情的那一帧就把状态报上去，
-    // 根页面同一帧内重组掉把手/侧栏，不会先闪一下把手再消失
-    SideEffect { onDetail(picked != null) }
 
     BackHandler(enabled = picked != null) { pickedName = null }
 
@@ -67,11 +58,11 @@ fun ComponentLibraryApp(
         ) { entry ->
             if (entry == null) {
                 DocsPageColumn(Modifier.fillMaxSize()) {
-                    DevTopBar(title = "组件库", onMenu = onMenu)
+                    DevTopBar(title = "组件库", onBack = onBack)
                     ComponentListScreen(onPick = { pickedName = it })
                 }
             } else {
-                ComponentDetailScreen(entry = entry, onBack = { pickedName = null }, onMenu = onMenu)
+                ComponentDetailScreen(entry = entry, onBack = { pickedName = null })
             }
         }
     }

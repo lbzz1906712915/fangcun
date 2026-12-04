@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -45,9 +46,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -79,7 +78,6 @@ import androidx.activity.compose.BackHandler
 import com.lbzz.componentlibrary.docs.DocsApi
 import com.lbzz.componentlibrary.docs.DocsPageColumn
 import com.lbzz.componentlibrary.docs.DevHeaderRow
-import com.lbzz.componentlibrary.docs.LocalDocsChrome
 import com.lbzz.guard.components.FathomButtonSize
 import com.lbzz.guard.components.FathomIconButton
 import com.lbzz.guard.components.FathomPullRefresh
@@ -123,7 +121,7 @@ import java.net.URLEncoder
  */
 @Composable
 fun FilesScreen(
-    onMenu: () -> Unit,
+    onBack: () -> Unit,
     modifier: Modifier = Modifier,
     /** 进页直接落的目录（仪表盘「文件」卡落在 `~/AI/.tmp`）；空串走守护默认落点。 */
     initialPath: String = "",
@@ -359,11 +357,6 @@ fun FilesScreen(
         }
     }
     val row: FileRow? = readerTarget
-    // 阅读器是页内压下去的又一层，首行是返回键：把手不跟着浮上来（2026-11-25 用户定），
-    // 常驻侧栏也一起收掉，正文拿满宽；退回目录时再交回把手
-    val chrome = LocalDocsChrome.current
-    SideEffect { chrome.onSubPage(row != null) }
-    DisposableEffect(Unit) { onDispose { chrome.onSubPage(false) } }
     if (row != null) {
         // 页内二级页：阅读器铺满文件页（不走全局路由），返回落回当前目录，目录状态不丢
         ReaderScreen(
@@ -374,281 +367,285 @@ fun FilesScreen(
         return
     }
 
-    DocsPageColumn(modifier.fillMaxSize()) {
-        DevHeaderRow {
-            if (LocalDocsChrome.current.showMenu) {
-                FathomIconButton(
-                    icon = painterResource(R.drawable.ic_menu),
-                    contentDescription = "打开侧边栏",
-                    onClick = onMenu,
-                    size = FathomButtonSize.Small,
-                    shape = FathomButtonShape.Square,
-                )
-                Spacer(Modifier.width(FathomSpace.sm))
-            }
-            // 项数/隐藏数靠左，右侧留给三枚控制按钮
-            Box(Modifier.weight(1f)) {
-                if (loading) {
-                    LoadingHint(summary)
-                } else {
-                    Text(
-                        text = summary,
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
-                        color = summaryTone,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            // 手机 → 电脑：系统文件器里选文件，传进电脑 ~/AI/.tmp/（2026-11-26 用户定）
-            IconChip(
-                icon = R.drawable.ic_upload,
-                description = "上传手机文件到电脑",
-                tint = FathomColors.Accent,
-                onClick = {
-                    if (uploading) {
-                        notice = "上一批还在传，稍等…"
-                    } else {
-                        runCatching { pickFiles.launch(arrayOf("*/*")) }
-                            .onFailure { notice = "打不开系统文件选择器：${it.message ?: "未知错误"}" }
-                    }
-                },
-            )
-            Spacer(Modifier.width(FathomSpace.md))
-            // 隐藏/排序/排布三枚小按钮留在右侧
-            IconChip(
-                icon = if (showHidden) R.drawable.ic_eye else R.drawable.ic_eye_off,
-                description = if (showHidden) "隐藏隐藏文件" else "显示隐藏文件",
-                tint = if (showHidden) FathomColors.Green else FathomColors.Muted,
-                onClick = {
-                    showHidden = !showHidden
-                    prefs.edit().putBoolean("show_hidden", showHidden).apply()
-                    scope.launch { load(path) }
-                },
-            )
-            Spacer(Modifier.width(FathomSpace.md))
-            IconChip(
-                icon = R.drawable.ic_sort,
-                description = if (sortByName) "当前按名称排序，点击切换为时间排序" else "当前按时间排序，点击切换为名称排序",
-                tint = if (sortByName) FathomColors.Green else FathomColors.Accent,
-                onClick = {
-                    sortByName = !sortByName
-                    prefs.edit().putBoolean("sort_by_name", sortByName).apply()
-                },
-            )
-            Spacer(Modifier.width(FathomSpace.md))
-            IconChip(
-                icon = if (grid) R.drawable.ic_layout_grid else R.drawable.ic_layout_list,
-                description = if (grid) "切换到列表布局" else "切换到网格布局",
-                tint = FathomColors.Accent,
-                onClick = { grid = !grid },
-            )
-        }
-        // 站外点链接进来（「打开方式」选了 AI资产）：一条待办，问一句要不要下载到电脑。
-        // AI资产不当浏览器：链接只交给守护代抓，落 ~/AI/.tmp/，与「浏览器」App 同一接口。
-        LinkDownloadBar(
-            onNotice = { notice = it },
-            modifier = Modifier.padding(top = FathomSpace.md),
-        )
+    Box(modifier.fillMaxSize()) {
+        // 下拉刷新包住整页（含页头）：指示器从 App 最上方滑出，不从目录列表顶部冒出来。
+        // 状态栏由这一层让开，里面的 DocsPageColumn 不再让（2026-12-04 用户定）
         FathomPullRefresh(
             refreshing = refreshing,
             onRefresh = {
                 refreshing = true
                 scope.launch { load(path) }
             },
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = Modifier.fillMaxSize().statusBarsPadding(),
         ) {
-        Box(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize()) {
-                // 回上级（钉住不跟着滚）+ 同一尺寸的根目录快捷入口（可横向滚）
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(start = FathomSpace.pageEdge, top = FathomSpace.lg, end = FathomSpace.pageEdge),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val up = parent
-                    if (up != null) {
-                        IconChip(
-                            icon = R.drawable.ic_arrow_up,
-                            description = "回到上级目录",
-                            tint = FathomColors.Muted,
-                            onClick = { scope.launch { load(up) } },
-                        )
-                        Spacer(Modifier.width(FathomSpace.md))
-                    }
-                    Row(
-                        Modifier
-                            .weight(1f)
-                            .horizontalScroll(rootScroll),
-                        horizontalArrangement = Arrangement.spacedBy(FathomSpace.md),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        roots.forEach { root ->
-                            RootChip(
-                                name = root.name,
-                                on = root.path == path,
-                                onClick = { scope.launch { load(root.path) } },
+            DocsPageColumn(modifier.fillMaxSize(), topInset = false) {
+                DevHeaderRow {
+                    FathomIconButton(
+                        icon = painterResource(R.drawable.ic_back),
+                        contentDescription = "返回首页",
+                        onClick = onBack,
+                        size = FathomButtonSize.Small,
+                        shape = FathomButtonShape.Square,
+                    )
+                    Spacer(Modifier.width(FathomSpace.sm))
+                    // 项数/隐藏数靠左，右侧留给三枚控制按钮
+                    Box(Modifier.weight(1f)) {
+                        if (loading) {
+                            LoadingHint(summary)
+                        } else {
+                            Text(
+                                text = summary,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
+                                color = summaryTone,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
+                    // 手机 → 电脑：系统文件器里选文件，传进电脑 ~/AI/.tmp/（2026-11-26 用户定）
+                    IconChip(
+                        icon = R.drawable.ic_upload,
+                        description = "上传手机文件到电脑",
+                        tint = FathomColors.Accent,
+                        onClick = {
+                            if (uploading) {
+                                notice = "上一批还在传，稍等…"
+                            } else {
+                                runCatching { pickFiles.launch(arrayOf("*/*")) }
+                                    .onFailure { notice = "打不开系统文件选择器：${it.message ?: "未知错误"}" }
+                            }
+                        },
+                    )
+                    Spacer(Modifier.width(FathomSpace.md))
+                    // 隐藏/排序/排布三枚小按钮留在右侧
+                    IconChip(
+                        icon = if (showHidden) R.drawable.ic_eye else R.drawable.ic_eye_off,
+                        description = if (showHidden) "隐藏隐藏文件" else "显示隐藏文件",
+                        tint = if (showHidden) FathomColors.Green else FathomColors.Muted,
+                        onClick = {
+                            showHidden = !showHidden
+                            prefs.edit().putBoolean("show_hidden", showHidden).apply()
+                            scope.launch { load(path) }
+                        },
+                    )
+                    Spacer(Modifier.width(FathomSpace.md))
+                    IconChip(
+                        icon = R.drawable.ic_sort,
+                        description = if (sortByName) "当前按名称排序，点击切换为时间排序" else "当前按时间排序，点击切换为名称排序",
+                        tint = if (sortByName) FathomColors.Green else FathomColors.Accent,
+                        onClick = {
+                            sortByName = !sortByName
+                            prefs.edit().putBoolean("sort_by_name", sortByName).apply()
+                        },
+                    )
+                    Spacer(Modifier.width(FathomSpace.md))
+                    IconChip(
+                        icon = if (grid) R.drawable.ic_layout_grid else R.drawable.ic_layout_list,
+                        description = if (grid) "切换到列表布局" else "切换到网格布局",
+                        tint = FathomColors.Accent,
+                        onClick = { grid = !grid },
+                    )
                 }
-
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        // 目录列表贴满左右两边，不留 pageEdge 的空隙（2026-11-25 用户定：
-                        // 文件子页面下方清除左右两侧空隙），上下间距照旧
-                        .padding(top = FathomSpace.lg),
-                ) {
-                    val bottomInset = pathBarHeight + 6.dp
-                    if (grid) {
-                        LazyVerticalGrid(
-                            columns = GridCells.Adaptive(minSize = 150.dp),
-                            state = gridState,
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(
-                                start = 10.dp,
-                                top = 10.dp,
-                                end = 10.dp,
-                                bottom = bottomInset,
-                            ),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                // 站外点链接进来（「打开方式」选了 AI资产）：一条待办，问一句要不要下载到电脑。
+                // AI资产不当浏览器：链接只交给守护代抓，落 ~/AI/.tmp/，与「浏览器」App 同一接口。
+                LinkDownloadBar(
+                    onNotice = { notice = it },
+                    modifier = Modifier.padding(top = FathomSpace.md),
+                )
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                Box(Modifier.fillMaxSize()) {
+                    Column(Modifier.fillMaxSize()) {
+                        // 回上级（钉住不跟着滚）+ 同一尺寸的根目录快捷入口（可横向滚）
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(start = FathomSpace.pageEdge, top = FathomSpace.lg, end = FathomSpace.pageEdge),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            if (sorted.isEmpty() && loading) {
-                                item(span = { GridItemSpan(maxLineSpan) }) {
-                                    LoadingBlock("正在读取目录…")
+                            val up = parent
+                            if (up != null) {
+                                IconChip(
+                                    icon = R.drawable.ic_arrow_up,
+                                    description = "回到上级目录",
+                                    tint = FathomColors.Muted,
+                                    onClick = { scope.launch { load(up) } },
+                                )
+                                Spacer(Modifier.width(FathomSpace.md))
+                            }
+                            Row(
+                                Modifier
+                                    .weight(1f)
+                                    .horizontalScroll(rootScroll),
+                                horizontalArrangement = Arrangement.spacedBy(FathomSpace.md),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                roots.forEach { root ->
+                                    RootChip(
+                                        name = root.name,
+                                        on = root.path == path,
+                                        onClick = { scope.launch { load(root.path) } },
+                                    )
                                 }
                             }
-                            items(sorted, key = { it.path }) { item ->
-                                FileCell(
-                                    row = item,
-                                    selecting = selecting,
-                                    checked = item.path in selectedSet,
-                                    onClick = onRowClick,
-                                    onLongClick = onRowLongClick,
-                                )
-                            }
                         }
-                    } else {
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(bottom = bottomInset),
+
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                // 目录列表贴满左右两边，不留 pageEdge 的空隙（2026-11-25 用户定：
+                                // 文件子页面下方清除左右两侧空隙），上下间距照旧
+                                .padding(top = FathomSpace.lg),
                         ) {
-                            if (sorted.isEmpty() && loading) {
-                                item { LoadingBlock("正在读取目录…") }
-                            }
-                            items(sorted, key = { it.path }) { item ->
-                                FileListRow(
-                                    row = item,
-                                    selecting = selecting,
-                                    checked = item.path in selectedSet,
-                                    onClick = onRowClick,
-                                    onLongClick = onRowLongClick,
-                                )
+                            val bottomInset = pathBarHeight + 6.dp
+                            if (grid) {
+                                LazyVerticalGrid(
+                                    columns = GridCells.Adaptive(minSize = 150.dp),
+                                    state = gridState,
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(
+                                        start = 10.dp,
+                                        top = 10.dp,
+                                        end = 10.dp,
+                                        bottom = bottomInset,
+                                    ),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    if (sorted.isEmpty() && loading) {
+                                        item(span = { GridItemSpan(maxLineSpan) }) {
+                                            LoadingBlock("正在读取目录…")
+                                        }
+                                    }
+                                    items(sorted, key = { it.path }) { item ->
+                                        FileCell(
+                                            row = item,
+                                            selecting = selecting,
+                                            checked = item.path in selectedSet,
+                                            onClick = onRowClick,
+                                            onLongClick = onRowLongClick,
+                                        )
+                                    }
+                                }
+                            } else {
+                                LazyColumn(
+                                    state = listState,
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(bottom = bottomInset),
+                                ) {
+                                    if (sorted.isEmpty() && loading) {
+                                        item { LoadingBlock("正在读取目录…") }
+                                    }
+                                    items(sorted, key = { it.path }) { item ->
+                                        FileListRow(
+                                            row = item,
+                                            selecting = selecting,
+                                            checked = item.path in selectedSet,
+                                            onClick = onRowClick,
+                                            onLongClick = onRowLongClick,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
+
+                    // 底部地址条：撑满一整排，每一段都可点，直接跳到该层目录；超出宽度可左右拖
+                    PathBar(
+                        path = path,
+                        home = home,
+                        onJump = { scope.launch { load(it) } },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            // 底部地址条也贴满左右两边（2026-11-25 用户定：清除左右空隙），只留底边距
+                            .padding(bottom = FathomSpace.md)
+                            .onSizeChanged { pathBarHeight = with(density) { it.height.toDp() } },
+                    )
+
+                    if (selecting) {
+                        EditBar(
+                            count = selected.size,
+                            onSelectAll = {
+                                if (selected.size == sorted.size) {
+                                    selected.clear()
+                                } else {
+                                    selected.clear()
+                                    sorted.forEach { selected.add(it.path) }
+                                }
+                            },
+                            onRename = {
+                                val only = if (selected.size == 1) sorted.firstOrNull { it.path == selected.first() } else null
+                                if (only == null) {
+                                    notice = "重命名只能选中一项"
+                                } else {
+                                    selected.clear()
+                                    renameTarget = only
+                                }
+                            },
+                            onShare = {
+                                val targets = sorted.filter { it.path in selected }
+                                when {
+                                    targets.isEmpty() -> Unit
+                                    targets.any { it.dir } -> notice = "目录不能分享，请选中文件"
+                                    else -> {
+                                        selected.clear()
+                                        scope.launch { notice = shareToSystem(context, targets) }
+                                    }
+                                }
+                            },
+                            onDownload = {
+                                val targets = sorted.filter { it.path in selected }
+                                when {
+                                    targets.isEmpty() -> Unit
+                                    targets.any { it.dir } -> notice = "目录不能下载，请选中文件"
+                                    else -> {
+                                        selected.clear()
+                                        notice = if (targets.size == 1) "正在下载「${targets[0].name}」…"
+                                        else "正在下载 ${targets.size} 个文件…"
+                                        scope.launch { notice = downloadToPhone(context, targets) }
+                                    }
+                                }
+                            },
+                            onCompress = {
+                                val targets = sorted.filter { it.path in selected }
+                                if (targets.isNotEmpty()) scope.launch {
+                                    val failed = ArrayList<String>()
+                                    targets.forEach { t ->
+                                        mutate(
+                                            "/api/v1/files/compress",
+                                            JSONObject().put("path", t.path).toString(),
+                                        )?.let { failed.add("${t.name}：$it") }
+                                    }
+                                    load(path)
+                                    if (failed.isNotEmpty()) notice = "压缩失败：${failed.joinToString("、")}"
+                                }
+                            },
+                            onDelete = {
+                                val targets = sorted.filter { it.path in selected }
+                                if (targets.isNotEmpty()) deleteTargets = targets
+                            },
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(
+                                    start = FathomSpace.xl,
+                                    end = FathomSpace.xl,
+                                    bottom = pathBarHeight + 18.dp,
+                                )
+                                .onSizeChanged { editBarHeight = with(density) { it.height.toDp() } },
+                        )
+                    }
+
+                    // 提示走组件库唯一出口：底部居中、让过路径栏（多选时再让过批量操作栏）
+                    FathomNoticeHost(
+                        text = notice,
+                        onDismiss = { notice = null },
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                        // 让过路径栏 + 操作栏真实高度（+ 面板自身离路径栏那 18dp 与一档间距），大字号下也对
+                        extraBottom = pathBarHeight + if (selecting) editBarHeight + 30.dp else 0.dp,
+                    )
+                    }
                 }
             }
-
-            // 底部地址条：撑满一整排，每一段都可点，直接跳到该层目录；超出宽度可左右拖
-            PathBar(
-                path = path,
-                home = home,
-                onJump = { scope.launch { load(it) } },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    // 底部地址条也贴满左右两边（2026-11-25 用户定：清除左右空隙），只留底边距
-                    .padding(bottom = FathomSpace.md)
-                    .onSizeChanged { pathBarHeight = with(density) { it.height.toDp() } },
-            )
-
-            if (selecting) {
-                EditBar(
-                    count = selected.size,
-                    onSelectAll = {
-                        if (selected.size == sorted.size) {
-                            selected.clear()
-                        } else {
-                            selected.clear()
-                            sorted.forEach { selected.add(it.path) }
-                        }
-                    },
-                    onRename = {
-                        val only = if (selected.size == 1) sorted.firstOrNull { it.path == selected.first() } else null
-                        if (only == null) {
-                            notice = "重命名只能选中一项"
-                        } else {
-                            selected.clear()
-                            renameTarget = only
-                        }
-                    },
-                    onShare = {
-                        val targets = sorted.filter { it.path in selected }
-                        when {
-                            targets.isEmpty() -> Unit
-                            targets.any { it.dir } -> notice = "目录不能分享，请选中文件"
-                            else -> {
-                                selected.clear()
-                                scope.launch { notice = shareToSystem(context, targets) }
-                            }
-                        }
-                    },
-                    onDownload = {
-                        val targets = sorted.filter { it.path in selected }
-                        when {
-                            targets.isEmpty() -> Unit
-                            targets.any { it.dir } -> notice = "目录不能下载，请选中文件"
-                            else -> {
-                                selected.clear()
-                                notice = if (targets.size == 1) "正在下载「${targets[0].name}」…"
-                                else "正在下载 ${targets.size} 个文件…"
-                                scope.launch { notice = downloadToPhone(context, targets) }
-                            }
-                        }
-                    },
-                    onCompress = {
-                        val targets = sorted.filter { it.path in selected }
-                        if (targets.isNotEmpty()) scope.launch {
-                            val failed = ArrayList<String>()
-                            targets.forEach { t ->
-                                mutate(
-                                    "/api/v1/files/compress",
-                                    JSONObject().put("path", t.path).toString(),
-                                )?.let { failed.add("${t.name}：$it") }
-                            }
-                            load(path)
-                            if (failed.isNotEmpty()) notice = "压缩失败：${failed.joinToString("、")}"
-                        }
-                    },
-                    onDelete = {
-                        val targets = sorted.filter { it.path in selected }
-                        if (targets.isNotEmpty()) deleteTargets = targets
-                    },
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(
-                            start = FathomSpace.xl,
-                            end = FathomSpace.xl,
-                            bottom = pathBarHeight + 18.dp,
-                        )
-                        .onSizeChanged { editBarHeight = with(density) { it.height.toDp() } },
-                )
-            }
-
-            // 提示走组件库唯一出口：底部居中、让过路径栏（多选时再让过批量操作栏）
-            FathomNoticeHost(
-                text = notice,
-                onDismiss = { notice = null },
-                modifier = Modifier.align(Alignment.BottomCenter),
-                // 让过路径栏 + 操作栏真实高度（+ 面板自身离路径栏那 18dp 与一档间距），大字号下也对
-                extraBottom = pathBarHeight + if (selecting) editBarHeight + 30.dp else 0.dp,
-            )
-        }
         }
     }
 

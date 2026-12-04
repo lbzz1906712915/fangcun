@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -26,9 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -55,9 +54,11 @@ import com.lbzz.guard.components.AnimatedNumber
 import com.lbzz.guard.components.FathomBar
 import com.lbzz.guard.components.FathomBottomDrawer
 import com.lbzz.guard.components.FathomButton
+import com.lbzz.guard.components.FathomButtonShape
 import com.lbzz.guard.components.FathomButtonSize
 import com.lbzz.guard.components.FathomButtonTone
 import com.lbzz.guard.components.FathomCard
+import com.lbzz.guard.components.FathomCatalog
 import com.lbzz.guard.components.FathomChip
 import com.lbzz.guard.components.FathomChipTone
 import com.lbzz.guard.components.FathomColors
@@ -65,6 +66,7 @@ import com.lbzz.guard.components.FathomDangerAt
 import com.lbzz.guard.components.FathomDialog
 import com.lbzz.guard.components.FathomDialogAction
 import com.lbzz.guard.components.FathomGridSlot
+import com.lbzz.guard.components.FathomIconButton
 import com.lbzz.guard.components.FathomListCard
 import com.lbzz.guard.components.FathomNoticeHost
 import com.lbzz.guard.components.FathomPullRefresh
@@ -94,6 +96,9 @@ import kotlin.math.roundToInt
  * 页面形态与方寸首页一致（2026-11-25 用户定）：Mac 指标常驻，服务与环境各占入口卡的一格，
  * 只报「几项 / 全部正常」这类汇总数；清单默认收起，点格子从屏幕底部滑出抽屉看（服务含
  * 自动重启总开关与逐行启停，环境含版本与检查）。页面本身不再平铺两条长清单。
+ *
+ * 侧边栏去掉后（2026-12-04 用户定），中枢 / 组件库 / 文件 / 记忆都做成首页卡片，
+ * 组件库卡上的数就是登记表里的组件条数，点卡进清单页。
  *
  * 数据同方寸一处口径：`GET /api/v1/snapshot`（服务、设备指标、autoRelaunch）与
  * `GET /api/v1/units?kind=runtime`（运行时）；启停走 unit actions，检查走
@@ -180,24 +185,28 @@ private fun sizeLabel(bytes: Long): String = when {
 }
 
 /** 卡片顺序：存过的按存的来，没见过的新卡接在后面，认不出的旧 id 丢掉。 */
-private val DashCardIds = listOf("mac", "services", "env", "hub", "files", "memory")
+private val DashCardIds = listOf("mac", "services", "env", "hub", "library", "files", "memory")
+
+/** 后加的卡：老顺序里没有它，按锚点插进去，不甩到最末（卡 → 插在它后面）。 */
+private val DashNewCards = listOf("hub" to "env", "library" to "hub")
 
 private fun cardSlots(raw: String?): List<FathomGridSlot> {
     // 老版本的「服务/环境」是一张卡（dock）：拆成两张时按 services、env 还原位置
     val saved = raw.orEmpty().split(',').map { it.trim() }
         .flatMap { if (it == "dock") listOf("services", "env") else listOf(it) }
         .filter { it in DashCardIds }
-    // 「中枢」是后加的：老顺序里没有它，按默认落点补在环境后面，不甩到最末
-    val withHub = if (saved.isEmpty() || "hub" in saved) {
-        saved
+    val order = if (saved.isEmpty()) {
+        DashCardIds.toMutableList()
     } else {
         saved.toMutableList().also { list ->
-            val at = list.indexOf("env").let { if (it >= 0) it + 1 else list.size }
-            list.add(at, "hub")
+            for ((id, after) in DashNewCards) {
+                if (id in list) continue
+                val at = list.indexOf(after).let { if (it >= 0) it + 1 else list.size }
+                list.add(at, id)
+            }
         }
     }
-    val order = (withHub + DashCardIds).distinct()
-    return order.map { FathomGridSlot(it, 1) }
+    return (order + DashCardIds).distinct().map { FathomGridSlot(it, 1) }
 }
 
 private data class CheckInfo(val latest: String?, val updateAvailable: Boolean, val note: String?)
@@ -338,8 +347,9 @@ private fun parseProcesses(root: JSONObject): List<DashProc> {
 
 @Composable
 internal fun DashboardScreen(
-    onMenu: () -> Unit,
+    onOpenSettings: () -> Unit,
     onOpenHub: () -> Unit,
+    onOpenLibrary: () -> Unit,
     onOpenFiles: () -> Unit,
     onOpenMemory: () -> Unit,
     modifier: Modifier = Modifier,
@@ -508,12 +518,6 @@ internal fun DashboardScreen(
         if (logService != null) logService = null else tunnelOpen = false
     }
     val logTarget = logService
-    // 服务日志、隧道明细是页内压下去的又一层：首行就是返回键，把手浮在这会被当成菜单入口
-    // （2026-11-25 用户定：子页面一律不显示把手），顺带把常驻侧栏一起收掉、正文拿到满宽。
-    val chrome = LocalDocsChrome.current
-    SideEffect { chrome.onSubPage(tunnelOpen || logTarget != null) }
-    // 离开这一页时把回报位交回去，否则退回侧栏顶层也还是一直没有把手
-    DisposableEffect(Unit) { onDispose { chrome.onSubPage(false) } }
     if (tunnelOpen) {
         TunnelScreen(onBack = { tunnelOpen = false }, modifier = modifier)
         return
@@ -531,44 +535,55 @@ internal fun DashboardScreen(
     }
 
     Box(modifier.fillMaxSize()) {
-        DocsPageColumn(Modifier.fillMaxSize()) {
-            DevTopBar(
-                title = "仪表盘",
-                onMenu = onMenu,
-                actions = {
-                    // 编辑态给一个明确的出口：拖完点它退出（点任意卡片也能退出）
-                    if (editing) {
-                        Text(
-                            text = "完成",
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            color = FathomColors.Accent,
-                            modifier = Modifier
-                                .clickable { editing = false }
-                                .padding(horizontal = FathomSpace.sm, vertical = FathomSpace.xxs),
-                        )
+        // 下拉刷新包住整页（含页头）：指示器从 App 最上方滑出，不从卡片区顶部冒出来。
+        // 状态栏由这一层让开，里面的 DocsPageColumn 不再让（2026-12-04 用户定）
+        FathomPullRefresh(
+            refreshing = refreshing,
+            onRefresh = {
+                refreshing = true
+                scope.launch {
+                    try {
+                        load()
+                    } finally {
+                        refreshing = false
                     }
-                },
-            )
-            Spacer(Modifier.height(DocsLayout.headerToBody))
-            FathomPullRefresh(
-                refreshing = refreshing,
-                onRefresh = {
-                    refreshing = true
-                    scope.launch {
-                        try {
-                            load()
-                        } finally {
-                            refreshing = false
+                }
+            },
+            modifier = Modifier.fillMaxSize().statusBarsPadding(),
+        ) {
+            DocsPageColumn(Modifier.fillMaxSize(), topInset = false) {
+                DevTopBar(
+                    title = "仪表盘",
+                    actions = {
+                        // 侧边栏去掉后，设置（地址 / 主题 / 字号）收在这一颗齿轮里（2026-12-04 用户定）
+                        if (!editing) {
+                            FathomIconButton(
+                                icon = painterResource(R.drawable.ic_settings),
+                                contentDescription = "设置",
+                                onClick = onOpenSettings,
+                                size = FathomButtonSize.Small,
+                                shape = FathomButtonShape.Square,
+                            )
                         }
-                    }
-                },
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-            ) {
+                        // 编辑态给一个明确的出口：拖完点它退出（点任意卡片也能退出）
+                        if (editing) {
+                            Text(
+                                text = "完成",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                color = FathomColors.Accent,
+                                modifier = Modifier
+                                    .clickable { editing = false }
+                                    .padding(horizontal = FathomSpace.sm, vertical = FathomSpace.xxs),
+                            )
+                        }
+                    },
+                )
+                Spacer(Modifier.height(DocsLayout.headerToBody))
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxSize().fathomOverflowFade(listState),
+                    modifier = Modifier.fillMaxWidth().weight(1f).fathomOverflowFade(listState),
                     contentPadding = PaddingValues(bottom = FathomSpace.huge),
                 ) {
                     if (editing) {
@@ -586,7 +601,7 @@ internal fun DashboardScreen(
                             )
                         }
                     }
-                    // 四张卡同在一个可拖拽宫格里：长按进编辑态，拖动换位，顺序存本地
+                    // 各卡同在一个可拖拽宫格里：长按进编辑态，拖动换位，顺序存本地
                     item(key = "cards") {
                         FathomReorderGrid(
                             slots = slots,
@@ -622,6 +637,13 @@ internal fun DashboardScreen(
                                     value = hubModules?.toString() ?: "--",
                                     note = if (hubModules == null) "功能模块读取中…" else "个功能模块",
                                     onClick = if (editing) null else onOpenHub,
+                                )
+                                "library" -> DashNavCard(
+                                    icon = R.drawable.ic_tool_package,
+                                    title = "组件库",
+                                    value = FathomCatalog.entries.size.toString(),
+                                    note = "个组件",
+                                    onClick = if (editing) null else onOpenLibrary,
                                 )
                                 "files" -> DashNavCard(
                                     icon = R.drawable.ic_file_dir,

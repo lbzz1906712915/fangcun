@@ -85,11 +85,11 @@ private fun DrawScope.drawDotScope(scope: DotScope, color: Color, @Suppress("UNU
  *
  * 和「在听」的 [DotWave] 刻意长得不一样，一眼就能分出现在是哪种状态：
  * - 在听：两条被声音推着走的乱波，幅度跟着音量抖；
- * - 转写：**一道窄头快速扫过**，扫过的位置随机闪点，像机器在逐段解码刚录的音频。
+ * - 转写：**一团圆光扫过**，扫过的位置冒小星星，像机器在逐段解码刚录的音频。
  * 没有声音也不假装在听——就是"机器正在读你刚说的话"。
  *
- * 为什么是快扫（2026-12-02 用户从三版草稿里选的 B）：识别通常 0.8 秒就结束，
- * 原来 1.6 秒一轮的斜光根本走不完，看着像卡住；现在 0.66 秒一轮，松手就看得到一整趟。
+ * 2026-12-04 用户定：原来的匀速扫 + 9Hz 整组闪点是「一跳一跳的进度光」，不够流畅。
+ * 现在改成圆团缓入缓出、尾部淡出，星星各闪各的、只长在光团身后一条带子里。
  */
 @Composable
 internal fun DotScan(color: Color, modifier: Modifier = Modifier) {
@@ -339,6 +339,7 @@ private fun DrawScope.drawDotField(
     presence: Float,
     glow: Float,
     glowCenter: Offset = center,
+    grow: Float = 0f,
 ) {
     if (cols == 0 || rows == 0) return
     val ox = (cols - 1) / 2f
@@ -370,13 +371,21 @@ private fun DrawScope.drawDotField(
             val row = abs((j - oy) * pitch) / max(halfH, 1f)
             val floorAlpha = 0.25f * (1f - 0.4f * smoothstep(0.35f, 0.95f, row)) * presence
             val alpha = floorAlpha + (1f - floorAlpha) * power.pow(0.9f * (1.4f - 0.4f * fresh))
-            val dotR = (0.25f + 0.17f * power.pow(0.6f)) *
-                (1f + (0.82f + 0.18f * fresh - 1f) * smoothstep(0.03f, 0.2f, power)) * pitch
+            // 半径分两段：原来那段「一亮就略胀」不动（在听已认可），
+            // 转写再叠一层 grow：被光团扫到时明显撑大、外圈也扩开，光在动才有体积感
+            val bulge = smoothstep(0.02f, 0.55f, power)
+            val baseR = (0.25f + 0.17f * power.pow(0.6f)) *
+                (1f + (0.82f + 0.18f * fresh - 1f) * smoothstep(0.03f, 0.2f, power))
+            val dotR = baseR * (1f + grow * bulge + grow * 0.6f * fresh * bulge) * pitch
             val coreT = (power * power * 1.1f).coerceIn(0f, 0.9f) * (0.3f + 0.7f * fresh)
             val col = lerp(color, Color.White, coreT)
             // 只让亮的地方留一点外扩，暗点不要糊成一片
             if (power > 0.05f) {
-                drawCircle(col.copy(alpha = 0.132f * power * power), dotR * 2f, Offset(cx, cy))
+                drawCircle(
+                    col.copy(alpha = (0.132f + 0.008f * grow) * power * power),
+                    dotR * (2f + 2.4f * grow * bulge),
+                    Offset(cx, cy),
+                )
             }
             drawCircle(col.copy(alpha = alpha.coerceIn(0f, 1f)), dotR, Offset(cx, cy))
         }
@@ -384,11 +393,13 @@ private fun DrawScope.drawDotField(
 }
 
 /**
- * 转写扫描的仿真（[DotScan]）：没有声音进来，只推进一个匀速的扫描头。
+ * 转写扫描的仿真（[DotScan]）：没有声音进来，只推进一团扫过点阵的光。
  *
- * 2026-12-02 用户选的 B 版（草稿见 `voice-dot-draft.html`）：
- * 窄头每 0.66 秒从左扫到右，身后拖一小段尾光；被扫过的点按 9Hz 随机闪一下，
- * 半秒内灭掉。整体像一条正在被机器读过去的数据带，不是一道循环的进度光。
+ * 2026-12-04 用户定（草稿 `/Users/mac/AI/.tmp/fangcun-voice-dot-draft.html`）：
+ * - 光团是椭圆高斯，横竖同一尺度，圆润、边界柔和，不再是细月牙；
+ * - 缓入缓出，走到尾部整道光淡出，再从左侧淡入，取代原来 1.4 秒匀速后的硬切重启；
+ * - 星星各点各有频率、相位、余辉，只长在光团身后一条带子里，越往尾越暗，
+ *   取代原来 9Hz 整组同时明灭——那看着是一跳一跳的进度光。
  */
 private class ScanScope {
     var cols = 0
@@ -399,21 +410,35 @@ private class ScanScope {
     /** 每点的（亮度, 新鲜度），按行优先展开，与 [DotScope] 同一套画法。 */
     private var dots = FloatArray(0)
 
-    /** 每点的 8 组随机值：闪点按 9Hz 轮换取一组，省掉每帧对每个点算随机数。 */
-    private var sparks = FloatArray(0)
+    /** 每点三个随机量：成不成星、闪烁频率、相位，另有余辉倍率与亮度上限。 */
+    private var starPick = FloatArray(0)
+    private var starFreq = FloatArray(0)
+    private var starPhase = FloatArray(0)
+    private var lifeK = FloatArray(0)
+    private var amp = FloatArray(0)
 
     private var time = 0f
     private var enter = 0f
-    private var headNorm = 2f
 
     fun resize(c: Int, r: Int) {
         if (c == cols && r == rows) return
         cols = c
         rows = r
-        dots = FloatArray(c * r * 2)
-        sparks = FloatArray(c * r * SPARK_FRAMES)
-        val random = java.util.Random(20261202L)
-        for (n in sparks.indices) sparks[n] = random.nextFloat()
+        val n = c * r
+        dots = FloatArray(n * 2)
+        starPick = FloatArray(n)
+        starFreq = FloatArray(n)
+        starPhase = FloatArray(n)
+        lifeK = FloatArray(n)
+        amp = FloatArray(n)
+        val random = java.util.Random(20261204L)
+        for (i in 0 until n) {
+            starPick[i] = random.nextFloat()
+            starFreq[i] = 0.45f + 0.9f * random.nextFloat()
+            starPhase[i] = random.nextFloat()
+            lifeK[i] = 0.65f + 0.7f * random.nextFloat()
+            amp[i] = 0.55f + 0.45f * random.nextFloat()
+        }
     }
 
     /**
@@ -429,45 +454,51 @@ private class ScanScope {
     private fun step(dt: Float) {
         if (dt <= 0f) return
         time += dt
-        // 一进来先淡入，别让扫描头凭空砸在屏上
+        // 一进来先淡入，别让光团凭空砸在屏上
         enter = smoothstep(0f, 0.3f, time)
         val ph = (time % SCAN_PERIOD) / SCAN_PERIOD
-        // 头从卡外一点点进、到卡外一点点出：两端都不会在边缘突然冒出来
-        headNorm = -0.06f + 1.12f * ph
+        // 中段快、两端慢：一路摸着走，不是匀速传送带
+        val eased = 0.5f * ph + 0.5f * smoothstep(0f, 1f, ph)
+        val headNorm = -0.02f + 1.04f * eased
+        // 尾部整道光淡出再从左边淡入，接缝处没有亮度突变
+        val gain = smoothstep(0f, 0.1f, ph) * (1f - smoothstep(0.88f, 1f, ph))
 
         val span = (cols - 1).coerceAtLeast(1).toFloat()
         val head = headNorm * span
-        // 头的宽度：太窄会跳格（点阵本来就是离散的），至少留小半格
-        val sigma = (SCAN_HEAD * span).coerceAtLeast(0.32f)
-        val tailSpan = (SCAN_TAIL * span).coerceAtLeast(1f)
-        // 月牙的弧度：中段往右鼓出去，上下两端回到头线的位置，收成两个尖
-        val bow = SCAN_BOW * span
-        // 闪点按 9Hz 换一组、组内线性衰减：一亮就灭，像瞬时解码
-        val tick = time * SCAN_SPARK_RATE
-        val k = (floor(tick).toInt() % SPARK_FRAMES + SPARK_FRAMES) % SPARK_FRAMES
-        val sparkGain = 0.85f * (1f - (tick - floor(tick)))
-        val keep = exp(-dt / SCAN_PHOSPHOR)
+        // 光团半径横竖同一个尺度，铺在点阵上才是一团圆的光；至少 2 格，
+        // 否则点阵离散会让光团碎成几个亮点
+        val sigma = max(rows * 0.30f, 2f)
+        val tailSpan = max(span * 0.05f, 2.5f)
+        // 星星只长在光团身后这一条带子里：跟着光走，越往尾越暗
+        val starBand = span * 0.26f
         val oy = (rows - 1) / 2f
-        val oySafe = oy.coerceAtLeast(1f)
+        val speed = time * SCAN_SPARK_SPEED * TAU
         for (j in 0 until rows) {
-            val yn = (j - oy) / oySafe
-            // 2026-12-02 用户定：不要平直的光带，要一道月牙——中间鼓、两头尖、尖端压暗
-            val rowHead = head + bow * (1f - yn * yn)
-            val tip = 1f - 0.9f * smoothstep(0.35f, 1f, abs(yn))
+            val dy = (j - oy) / sigma
+            val gy = exp(-0.5f * dy * dy)
             for (i in 0 until cols) {
-                val d = i - rowHead
-                val core = exp(-(d * d) / (2f * sigma * sigma))
-                val tail = if (d < 0f) exp(d / tailSpan) * 0.3f else 0f
+                val d = i - head
                 val n = j * cols + i
-                // 扫过去的区域随机闪点；头前面的点保持安静，还没读到的部分不剧透
-                val spark = if (d <= 0.5f && sparks[n * SPARK_FRAMES + k] > SCAN_SPARK_CHANCE) {
-                    sparkGain * tip
+                // 椭圆高斯 + 外圈柔光：有体积感，边界不硬
+                val core = gy * exp(-0.5f * (d / sigma) * (d / sigma)) * gain
+                val halo = gy * exp(-abs(d) / (sigma * 2.2f)) * 0.38f * gain
+                val tail = if (d < 0f) gy * exp(d / tailSpan) * 0.3f * gain else 0f
+
+                // 星星：sin 取 6 次方，亮一下很快就安静；频率、相位、余辉各不相同，
+                // 所以是稀稀拉拉各处闪，不是一批点同时明灭
+                val gate = if (d < 0f) exp(d / starBand) * gy else 0f
+                val star = if (gate > 0.01f && starPick[n] < SCAN_SPARK_DENSITY) {
+                    val s = 0.5f + 0.5f * sin(speed * starFreq[n] + starPhase[n] * TAU)
+                    val b = s * s * s
+                    b * b * gate * 0.95f * amp[n]
                 } else {
                     0f
                 }
-                val inst = ((core + tail) * tip + 0.04f + spark).coerceIn(0f, 1f)
+
+                val inst = min(core + halo + tail + star, 1f)
+                val keep = exp(-dt / (SCAN_PHOSPHOR * lifeK[n]))
                 dots[n * 2] = max(dots[n * 2] * keep, inst)
-                dots[n * 2 + 1] = max(dots[n * 2 + 1] * keep, max(core, spark))
+                dots[n * 2 + 1] = max(dots[n * 2 + 1] * keep, max(core, star))
             }
         }
     }
@@ -482,6 +513,7 @@ private class ScanScope {
             color = color,
             presence = 0.55f + 0.45f * enter,
             glow = 0f,
+            grow = SCAN_GROW,
         )
     }
 }
@@ -582,27 +614,20 @@ private const val BREATH_PERIOD = 5.5f
 /** 历史波的读取速度（格/秒）：越大，同一个尾迹越短、跟着声音越紧。 */
 private const val HISTORY_SPEED = 58f
 
-/** 转写扫描：一趟走完的时间（2026-12-02 用户定 1.4 秒）。 */
-private const val SCAN_PERIOD = 1.4f
+/** 转写扫描：一趟走完的时间（2026-12-04 用户定 2 秒）。 */
+private const val SCAN_PERIOD = 2.0f
 
-/** 扫描头的宽度（占整行宽度的比例）：越小越像一道细光。 */
-private const val SCAN_HEAD = 0.0025f
+/** 扫过之后每点余辉的衰减时间（秒）：用户定 0.8 秒，星星灭得慢一点。 */
+private const val SCAN_PHOSPHOR = 0.8f
 
-/** 头身后的拖尾长度（占整行宽度的比例）：很短，弧线才不糊成一条宽带。 */
-private const val SCAN_TAIL = 0.02f
+/** 星星密度：约 7.5% 的点会闪（2026-12-04 用户定）。 */
+private const val SCAN_SPARK_DENSITY = 0.075f
 
-/** 月牙的弧度（占整行宽度的比例）：中段向右鼓出这么多格，两端收回成尖。 */
-private const val SCAN_BOW = 0.022f
+/** 星星闪烁速度倍率：0.9 倍时一颗星约一盏茶的功夫亮一次，太慢像卡住。 */
+private const val SCAN_SPARK_SPEED = 0.9f
 
-/** 扫过之后每点余辉的衰减时间（秒）：短一点，闪点才是一亮就灭。 */
-private const val SCAN_PHOSPHOR = 0.2f
-
-/** 身后闪点的频率（次/秒）与每点的随机组数：9Hz 够碎，又不至于每帧算随机。 */
-private const val SCAN_SPARK_RATE = 9f
-private const val SPARK_FRAMES = 8
-
-/** 随机值高于这个阈值的点才会闪：约 3% 的点，密而不糊。 */
-private const val SCAN_SPARK_CHANCE = 0.972f
+/** 点被光扫亮时额外放大的比例：0 回到只变色不胀大（2026-12-04 用户定 0.2）。 */
+private const val SCAN_GROW = 0.2f
 
 private fun smoothstep(a: Float, b: Float, x: Float): Float {
     val t = ((x - a) / (b - a)).coerceIn(0f, 1f)

@@ -125,7 +125,7 @@ internal fun memoryMetaFrom(markdown: String): String? {
 @Composable
 internal fun MemoryScreen(
     base: String,
-    onMenu: () -> Unit,
+    onBack: () -> Unit,
     onOpen: (MemoryEntry) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -161,7 +161,7 @@ internal fun MemoryScreen(
         DocsPageColumn(Modifier.fillMaxSize()) {
             DevTopBar(
                 title = "记忆",
-                onMenu = onMenu,
+                onBack = onBack,
                 actions = {
                     // 平板上分类栏常驻，页头不再给入口；手机走右上角抽屉
                     if (compact && sections.isNotEmpty()) {

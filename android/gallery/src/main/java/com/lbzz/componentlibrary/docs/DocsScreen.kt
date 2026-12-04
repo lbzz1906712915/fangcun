@@ -25,9 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -83,12 +81,12 @@ internal sealed interface ApiPick {
  *
  * 会变的数据不进静态文件：调用频率在标题行右侧，调用情况是文末卡片，都取 `/api/v1/api-docs`。
  *
- * 从侧边栏进来是总览：模块默认收起，点了再展开。
+ * 从首页「中枢」卡进来是总览：模块默认收起，点了再展开。
  */
 @Composable
 internal fun ApiDocsScreen(
     base: String,
-    onMenu: () -> Unit,
+    onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val compact = LocalConfiguration.current.screenWidthDp.dp < FathomBreakpoint.tablet
@@ -192,18 +190,11 @@ internal fun ApiDocsScreen(
         if (phoneNav) phoneNav = false else goBack()
     }
 
-    // 进到模块/接口这一层就按子页面处理：收起侧栏与把手，首行是返回键（2026-11-25 用户定）。
-    // 离开这页时把回报位交回去，否则退回侧栏顶层也还是一直没有把手
-    val chrome = LocalDocsChrome.current
-    SideEffect { chrome.onSubPage(depth > 0) }
-    DisposableEffect(Unit) { onDispose { chrome.onSubPage(false) } }
-
     val page: @Composable () -> Unit = {
         DocsPageColumn(Modifier.fillMaxSize()) {
             DevTopBar(
                 title = "中枢",
-                onMenu = onMenu,
-                onBack = if (depth > 0) goBack else null,
+                onBack = if (depth > 0) goBack else onBack,
                 actions = {
                     if (compact) {
                         FathomIconButton(
