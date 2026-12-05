@@ -83,12 +83,16 @@ internal object DocsLayout {
  *
  * [topInset] 默认让开状态栏；外层已经用 [com.lbzz.guard.components.FathomPullRefresh]
  * 让过一次的页面传 false，不然状态栏让两遍、内容白空一截。
+ *
+ * [maxWidth] 是正文最大阅读宽，默认 [DocsTextMax]（文档类页面超宽居中）；
+ * 卡片宫格这类本来就按列铺开的页面传 null，直接铺满可用宽度，不在平板两侧留大片空白。
  */
 @Composable
 internal fun DocsPageColumn(
     modifier: Modifier = Modifier,
     edge: Dp = FathomSpace.pageEdge,
     topInset: Boolean = true,
+    maxWidth: Dp? = DocsTextMax,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Box(
@@ -100,7 +104,10 @@ internal fun DocsPageColumn(
     ) {
         Column(
             Modifier
-                .widthIn(max = DocsTextMax + edge * 2)
+                .then(
+                    if (maxWidth != null) Modifier.widthIn(max = maxWidth + edge * 2)
+                    else Modifier.fillMaxWidth(),
+                )
                 .fillMaxSize()
                 .padding(start = edge, end = edge),
             content = content,

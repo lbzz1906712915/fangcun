@@ -113,9 +113,12 @@ fun FathomReorderGrid(
     val shakeAngle: State<Float>? = if (editing) {
         val shake = rememberInfiniteTransition(label = "gridShake")
         shake.animateFloat(
-            initialValue = -1.1f,
-            targetValue = 1.1f,
-            animationSpec = infiniteRepeatable(tween(240, easing = LinearEasing), RepeatMode.Reverse),
+            initialValue = -Motion.SHAKE_DEGREE,
+            targetValue = Motion.SHAKE_DEGREE,
+            animationSpec = infiniteRepeatable(
+                tween(Motion.SHAKE_MS, easing = LinearEasing),
+                RepeatMode.Reverse,
+            ),
             label = "gridShakeAngle",
         )
     } else {

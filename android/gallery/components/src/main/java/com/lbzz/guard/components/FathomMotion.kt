@@ -60,6 +60,13 @@ object Motion {
     const val PRESS_SCALE = 0.972f
 
     /**
+     * 编辑态卡片抖动的半程时长（毫秒）与最大角度。
+     * 一个来回是它的两倍；角度过 1.5° 看着像散架，时长过 200ms 就只是慢慢摇。
+     */
+    const val SHAKE_MS = 120
+    const val SHAKE_DEGREE = 1.2f
+
+    /**
      * View 层尺寸变化（骨架换真值这类高度跳变）的弹簧，供 [AnimatedHeightLayout] 用。
      * 与 [spatial] 同一档刚度；阻尼取临界值 1：高度回弹会把底部内容裁掉一帧，这里宁可慢一点也不弹过头。
      */

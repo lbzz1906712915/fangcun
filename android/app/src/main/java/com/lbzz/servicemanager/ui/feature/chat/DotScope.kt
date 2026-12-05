@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.abs
@@ -72,11 +73,13 @@ private fun DrawScope.drawDotScope(scope: DotScope, color: Color, @Suppress("UNU
     // 宽屏（平板）例外：卡宽是手机的两三倍，只按 2.6dp 排会排出七八千个点，
     // 所以点太多时把格距整体放大一档，宁可点大一点也要铺满整张卡
     // （2026-12-02 用户报：平板下点阵只占中间一小段，两侧是空的）。
+    // 波的横向长度不跟卡宽走（见 [REFERENCE_SPAN]）：平板宽出来的部分接着往后排同样的波，
+    // 不是把一条波横着拉扁——2026-12-05 用户报「平板点阵被拉伸、太扭曲」就是按整幅宽度归一造成的。
     val pitch = fitPitch(size.width, size.height, DOT_PITCH.toPx())
     if (pitch <= 0f || size.width <= 0f || size.height <= 0f) return
     val cols = (size.width / pitch).toInt().coerceAtLeast(8)
     val rows = (size.height / pitch).toInt().coerceAtLeast(3)
-    scope.resize(cols, rows)
+    scope.resize(cols, rows, REFERENCE_SPAN.toPx() / pitch)
     with(scope) { draw(color, pitch) }
 }
 
@@ -163,10 +166,16 @@ private class DotScope {
     private var carrier = 0f
     private var time = 0f
     private var glow = 0f
+    /**
+     * 一条波横跨多少格（不是卡宽）：波形按这个尺度归一，宽屏就多排几段同样的波。
+     * 按卡宽归一时，平板会把同一条波横向拉扁（2026-12-05 用户报）。
+     */
+    private var span = 1f
     // 一开场的「展开」：从中间亮起来，0.4 秒铺满
     private var enter = 0f
 
-    fun resize(c: Int, r: Int) {
+    fun resize(c: Int, r: Int, spanCells: Float) {
+        span = max(spanCells, 1f)
         if (c == cols && r == rows) return
         cols = c
         rows = r
@@ -224,6 +233,9 @@ private class DotScope {
         val mid = (rowCount - 1) / 2f
         val half = mid - 0.55f
         val halfCols = (columns - 1) / 2f
+        // 波长按参考跨度归一，不按卡宽：宽屏多排几段同样的波，不是把一条波横着拉扁
+        //（2026-12-05 用户报「平板点阵被拉伸」就是这里按整幅宽度归一造成的）。
+        val spanCols = max(span, 1f)
 
         for (k in 0..1) {
             val trace = traces[k]
@@ -234,7 +246,7 @@ private class DotScope {
                 // 列坐标（单位：格）
                 val x = s.toFloat() / SUB - halfCols
                 val own = abs(x)
-                val xn = (x + halfCols) / max(columns - 1f, 1f)
+                val xn = (x + halfCols) / spanCols
                 // 两端收边：靠近卡边时高度自己收回去，不硬生生被裁断
                 val ends = min(
                     smoothstep(1.2f, 9f, x + halfCols),
@@ -342,6 +354,9 @@ private fun DrawScope.drawDotField(
     grow: Float = 0f,
 ) {
     if (cols == 0 || rows == 0) return
+    // 亮芯色：深色主题往白偏（发光），浅色主题就保持正文墨色不再提亮——
+    // 一律往白偏会在浅底上把每个亮点的中心挖成一个白色空心点（2026-12-05 用户报）。
+    val coreTint = if (color.luminance() > 0.5f) Color.White else color
     val ox = (cols - 1) / 2f
     val oy = (rows - 1) / 2f
     val halfH = (rows - 1) * pitch / 2f
@@ -378,7 +393,7 @@ private fun DrawScope.drawDotField(
                 (1f + (0.82f + 0.18f * fresh - 1f) * smoothstep(0.03f, 0.2f, power))
             val dotR = baseR * (1f + grow * bulge + grow * 0.6f * fresh * bulge) * pitch
             val coreT = (power * power * 1.1f).coerceIn(0f, 0.9f) * (0.3f + 0.7f * fresh)
-            val col = lerp(color, Color.White, coreT)
+            val col = lerp(color, coreTint, coreT)
             // 只让亮的地方留一点外扩，暗点不要糊成一片
             if (power > 0.05f) {
                 drawCircle(
@@ -591,6 +606,14 @@ private class Trace(val phases: FloatArray) {
 
 /** 点距 2.6dp：一行高的卡也能排十几行、一百多列，密到看得出是「一块点阵屏」。 */
 private val DOT_PITCH = 2.6.dp
+
+/**
+ * 一条波形横跨多宽（dp）：按手机输入卡的内容宽度定，不跟卡的实时宽度走。
+ *
+ * 卡比这更宽（平板、横屏）时，宽出来的部分接着往后排同样的波，波长不变；
+ * 否则同一条波会被横向拉扁，看着扭曲（2026-12-05 用户报）。
+ */
+private val REFERENCE_SPAN = 320.dp
 
 /** 一块卡上最多铺这么多点：超过就放大格距，宽屏才铺得满又不至于拖垮帧率。 */
 private const val MAX_DOTS = 7000f

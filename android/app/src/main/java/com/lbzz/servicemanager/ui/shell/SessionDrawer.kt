@@ -1,5 +1,7 @@
 package com.lbzz.servicemanager.ui.shell
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Animatable
@@ -7,6 +9,10 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -14,6 +20,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +38,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -52,11 +60,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.AnimatedNumber
 import com.lbzz.guard.components.FathomDrawer
 import com.lbzz.guard.components.FathomDrawerSide
 import com.lbzz.guard.components.FathomDrawerToggle
@@ -68,6 +78,7 @@ import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.Haptics
 import com.lbzz.guard.components.Motion
+import com.lbzz.guard.components.pressFeedback
 import com.lbzz.servicemanager.R
 import com.lbzz.servicemanager.ui.data.GuardApi
 import com.lbzz.servicemanager.ui.data.parseTools
@@ -249,7 +260,7 @@ private fun SessionList(
     var archiveOpen by remember { mutableStateOf(false) }
     val fresh = list.filter { sessionDay(it.updatedAt)?.let { it == today } != false }
     val archived = list.filter { sessionDay(it.updatedAt) != null && sessionDay(it.updatedAt) != today }
-    val row: @Composable (ChatSessionMeta) -> Unit = { meta ->
+    val row: @Composable (ChatSessionMeta, Boolean) -> Unit = { meta, dimmed ->
         SessionDrawerRow(
             meta = meta,
             active = meta.id == ChatAgenda.currentId,
@@ -257,11 +268,12 @@ private fun SessionList(
             waiting = ChatAgenda.waiting[meta.id]?.isNotEmpty() == true,
             compacting = meta.id in ChatAgenda.compacting,
             locked = meta.id in locks,
+            dimmed = dimmed,
             onOpen = { onOpen(meta.id) },
         )
     }
     Column(modifier.fillMaxWidth()) {
-        // 新建会话独占最上面一整排（2026-11-25 用户定：从聊天页右上角挪进来）：
+        // 新建会话独占最上面一整排（2026-12-05 用户定：放回 2×2 上方）。
         // 行尾不给进入箭头，点了就是新开一条会话，与抽屉点空 id 同一条路。
         DrawerShortcutRow(
             icon = R.drawable.ic_plus,
@@ -270,30 +282,53 @@ private fun SessionList(
             showChevron = false,
             onClick = onNew,
         )
-        // 固定入口：定时任务、规则；数量取守护现算（定时任务=在排班数，规则=条目总数），不在端上另算。
-        DrawerShortcutRow(
-            icon = R.drawable.ic_tools_schedule,
-            label = "定时任务",
-            count = SidebarDock.schedule,
-            onClick = onSchedule,
-        )
-        DrawerShortcutRow(
-            icon = R.drawable.ic_tools_rules,
-            label = "规则",
-            count = SidebarDock.rules,
-            onClick = onRules,
-        )
-        DrawerShortcutRow(
-            icon = R.drawable.ic_tools_skills,
-            label = "技能",
-            count = SidebarDock.skills,
-            onClick = onSkills,
-        )
-        // 归档紧贴技能下面（2026-12-04 用户定）：它是入口不是会话分组，
-        // 之前沉在列表尾巴上，会话一多就要滑到底才找得到。
-        if (archived.isNotEmpty()) {
-            ArchiveToggleRow(count = archived.size, expanded = archiveOpen) {
-                archiveOpen = !archiveOpen
+        // 固定入口排 2×2 宫格（2026-12-05 用户定，原来是竖着四行）：
+        // 一屏放下四个常用入口，会话列表不用为此往下滚。
+        // 数量取守护现算（定时任务=在排班数，规则=条目总数），不在端上另算。
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = FathomSpace.sm, vertical = FathomSpace.xs),
+            verticalArrangement = Arrangement.spacedBy(FathomSpace.sm),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm)) {
+                DrawerShortcutTile(
+                    icon = R.drawable.ic_tools_schedule,
+                    label = "定时任务",
+                    count = SidebarDock.schedule,
+                    onClick = onSchedule,
+                    modifier = Modifier.weight(1f),
+                )
+                DrawerShortcutTile(
+                    icon = R.drawable.ic_tools_rules,
+                    label = "规则",
+                    count = SidebarDock.rules,
+                    onClick = onRules,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm)) {
+                DrawerShortcutTile(
+                    icon = R.drawable.ic_tools_skills,
+                    label = "技能",
+                    count = SidebarDock.skills,
+                    onClick = onSkills,
+                    modifier = Modifier.weight(1f),
+                )
+                // 归档和技能并排（2026-12-05 用户定）：它是入口不是会话分组，
+                // 之前沉在列表尾巴上，会话一多就要滑到底才找得到。
+                if (archived.isNotEmpty()) {
+                    DrawerShortcutTile(
+                        icon = R.drawable.ic_archive,
+                        label = "归档",
+                        count = archived.size,
+                        expanded = archiveOpen,
+                        onClick = { archiveOpen = !archiveOpen },
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
             }
         }
         if (list.isEmpty()) {
@@ -315,15 +350,42 @@ private fun SessionList(
                 ),
                 verticalArrangement = Arrangement.spacedBy(FathomSpace.xxs),
             ) {
-                // 展开的归档会话紧跟在「归档」那一行下面，今天的不被推到别处看不见；
-                // 收起时今天的一行照常在最上面。
-                if (archiveOpen) {
-                    items(archived, key = { "arch:" + it.id }) { meta -> row(meta) }
+                // 归档整组挂在同一个 item 里，展开/收起走 shrinkVertically + 淡入淡出：
+                // 整块高度和透明度一起变，比一次性插进来一串行更看得出「打开了」。
+                item(key = "archive-group") {
+                    AnimatedVisibility(
+                        visible = archiveOpen,
+                        enter = expandVertically(animationSpec = Motion.spatialSizeStrict) +
+                            fadeIn(animationSpec = Motion.fade),
+                        exit = shrinkVertically(animationSpec = Motion.spatialSizeStrict) +
+                            fadeOut(animationSpec = Motion.fade),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.xxs)) {
+                            archived.forEach { meta -> row(meta, true) }
+                        }
+                    }
                 }
-                items(fresh, key = { it.id }) { meta -> row(meta) }
+                items(fresh, key = { it.id }) { meta -> row(meta, false) }
             }
         }
     }
+}
+
+/** 侧栏入口的按压反馈：组件库同一套弹簧缩放 + 强调色涟漪 + 轻触觉，不再裸 clickable。 */
+@Composable
+private fun Modifier.sidebarPress(onClick: () -> Unit): Modifier {
+    val view = LocalView.current
+    val interaction = remember { MutableInteractionSource() }
+    return this
+        .pressFeedback(interaction)
+        .clickable(
+            interactionSource = interaction,
+            indication = ripple(color = FathomColors.Accent),
+            role = Role.Button,
+        ) {
+            Haptics.tap(view)
+            onClick()
+        }
 }
 
 /** 侧栏最上面的固定入口一格：图标 + 名称 + 右侧数量/箭头，整排可点。 */
@@ -338,7 +400,7 @@ private fun DrawerShortcutRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .sidebarPress(onClick)
             .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -375,51 +437,65 @@ private fun DrawerShortcutRow(
 }
 
 /**
- * 「归档」这一行的开合：昨天的会话收在这里，默认收起。
+ * 2×2 宫格里的一格：一行「图标 + 名称 + 数量」，不上卡片底、不吃整排高度。
  *
- * 用行而不是 SectionLabel 之类的小标题：侧栏里每一块入口都是整行可点，
- * 这里也照同一个手感，点一下展开/收起，右侧数量是归档里的会话条数。
+ * 侧栏每多一层卡片，列表可用高度就少一截；固定入口只是入口，不是内容，
+ * 所以这里只留图标与文字（2026-12-05 用户定：特别紧凑，别把每个子项包成卡）。
  */
 @Composable
-private fun ArchiveToggleRow(count: Int, expanded: Boolean, onToggle: () -> Unit) {
+private fun DrawerShortcutTile(
+    icon: Int,
+    label: String,
+    count: Int?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    expanded: Boolean = false,
+) {
+    // 展开态给一层强调浅底：和 FathomSegmented 的选中项同一口径，
+    // 颜色走 Motion.fade，收放的时候底色跟着淡出，不是硬切。
+    val tint by animateColorAsState(
+        targetValue = if (expanded) FathomColors.AccentSoft else Color.Transparent,
+        animationSpec = tween<Color>(durationMillis = FathomDuration.fade),
+        label = "archiveTint",
+    )
     Row(
-        Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onToggle)
-            .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.sm),
+        modifier
+            .clip(RoundedCornerShape(FathomRadius.row))
+            .background(tint)
+            .sidebarPress(onClick)
+            .padding(horizontal = FathomSpace.md, vertical = FathomSpace.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Image(
-            painter = painterResource(R.drawable.ic_archive),
+            painter = painterResource(icon),
             contentDescription = null,
-            modifier = Modifier.size(18.dp),
-            colorFilter = ColorFilter.tint(FathomColors.Muted),
+            modifier = Modifier.size(15.dp),
+            colorFilter = ColorFilter.tint(if (expanded) FathomColors.AccentHi else FathomColors.Muted),
         )
         Spacer(Modifier.width(FathomSpace.sm))
         Text(
-            text = "归档",
+            text = label,
             style = MaterialTheme.typography.bodyMedium,
-            color = FathomColors.White,
+            color = if (expanded) FathomColors.AccentHi else FathomColors.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
         )
-        Spacer(Modifier.weight(1f))
-        Text(
-            text = "$count",
-            style = MaterialTheme.typography.bodySmall,
-            color = FathomColors.MutedDim,
-        )
-        Spacer(Modifier.width(FathomSpace.xs))
-        Image(
-            painter = painterResource(R.drawable.ic_chevron_right),
-            contentDescription = if (expanded) "收起" else "展开",
-            modifier = Modifier
-                .size(14.dp)
-                .graphicsLayer { rotationZ = if (expanded) 90f else 0f },
-            colorFilter = ColorFilter.tint(FathomColors.MutedDim),
-        )
+        if (count != null) {
+            // 数量用组件库的滚数字：归档条数变化时数字自己滚一格，不整行重排
+            AnimatedNumber(
+                value = "$count",
+                style = MaterialTheme.typography.labelSmall,
+                color = FathomColors.MutedDim,
+            )
+        }
     }
 }
 
-/** 抽屉里的一行会话：标题一行省略，前面按运行/等待挂状态点，长按出压缩/分支/删除。 */@OptIn(ExperimentalFoundationApi::class)
+/** 抽屉里的一行会话：标题一行省略，前面按运行/等待挂状态点，长按出压缩/分支/删除。
+ *
+ * 归档里的行（[dimmed]）整体压淡：它们在展开后和今天的会话同处一列，
+ * 不压淡就看不出哪条是翻出来的旧会话（2026-12-05 用户定：归档的灰一点，别和正常的抢眼）。 */@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SessionDrawerRow(
     meta: ChatSessionMeta,
@@ -428,6 +504,7 @@ private fun SessionDrawerRow(
     waiting: Boolean,
     compacting: Boolean,
     locked: Boolean,
+    dimmed: Boolean,
     onOpen: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -671,7 +748,11 @@ private fun SessionDrawerRow(
                         style = MaterialTheme.typography.bodyMedium.copy(
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                         ),
-                        color = if (active) FathomColors.AccentHi else FathomColors.FgSoft,
+                        color = when {
+                            active -> FathomColors.AccentHi
+                            dimmed -> FathomColors.MutedDim
+                            else -> FathomColors.FgSoft
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         // 给右侧时间留位：名字占满剩余宽度后省略，时间始终贴右不被挤走
@@ -683,7 +764,7 @@ private fun SessionDrawerRow(
                         Text(
                             text = stamp,
                             style = MaterialTheme.typography.labelSmall,
-                            color = FathomColors.MutedDim,
+                            color = if (dimmed) FathomColors.MutedDim.copy(alpha = 0.55f) else FathomColors.MutedDim,
                             maxLines = 1,
                         )
                     }

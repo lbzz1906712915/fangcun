@@ -5,7 +5,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,7 +24,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,10 +38,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -52,9 +49,9 @@ import com.lbzz.componentlibrary.logs.LogsScreen
 import com.lbzz.componentlibrary.tunnel.TunnelScreen
 import com.lbzz.guard.components.AnimatedNumber
 import com.lbzz.guard.components.FathomBar
+import com.lbzz.guard.components.FathomBreakpoint
 import com.lbzz.guard.components.FathomBottomDrawer
 import com.lbzz.guard.components.FathomButton
-import com.lbzz.guard.components.FathomButtonShape
 import com.lbzz.guard.components.FathomButtonSize
 import com.lbzz.guard.components.FathomButtonTone
 import com.lbzz.guard.components.FathomCard
@@ -66,7 +63,6 @@ import com.lbzz.guard.components.FathomDangerAt
 import com.lbzz.guard.components.FathomDialog
 import com.lbzz.guard.components.FathomDialogAction
 import com.lbzz.guard.components.FathomGridSlot
-import com.lbzz.guard.components.FathomIconButton
 import com.lbzz.guard.components.FathomListCard
 import com.lbzz.guard.components.FathomNoticeHost
 import com.lbzz.guard.components.FathomPullRefresh
@@ -76,10 +72,8 @@ import com.lbzz.guard.components.FathomSlider
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.FathomToggleSwitch
 import com.lbzz.guard.components.FathomWarnAt
-import com.lbzz.guard.components.Haptics
 import com.lbzz.guard.components.fathomLevelOf
 import com.lbzz.guard.components.fathomOverflowFade
-import com.lbzz.guard.components.pressFeedback
 import com.lbzz.guard.components.rememberFathomNotice
 import com.lbzz.guard.components.tone
 import kotlinx.coroutines.async
@@ -185,29 +179,54 @@ private fun sizeLabel(bytes: Long): String = when {
 }
 
 /** 卡片顺序：存过的按存的来，没见过的新卡接在后面，认不出的旧 id 丢掉。 */
-private val DashCardIds = listOf("mac", "services", "env", "hub", "library", "files", "memory")
+private val DashCardIds = listOf("mac", "services", "env", "hub", "library", "files", "memory", "settings")
 
 /** 后加的卡：老顺序里没有它，按锚点插进去，不甩到最末（卡 → 插在它后面）。 */
-private val DashNewCards = listOf("hub" to "env", "library" to "hub")
+private val DashNewCards = listOf("hub" to "env", "library" to "hub", "settings" to "memory")
 
 private fun cardSlots(raw: String?): List<FathomGridSlot> {
     // 老版本的「服务/环境」是一张卡（dock）：拆成两张时按 services、env 还原位置
     val saved = raw.orEmpty().split(',').map { it.trim() }
-        .flatMap { if (it == "dock") listOf("services", "env") else listOf(it) }
-        .filter { it in DashCardIds }
+        .filter { it.isNotEmpty() }
+        .map { token ->
+            val id = token.substringBefore('@')
+            // 平板分栏记在 id 后面（id@列号）；老数据只有 id，列号留给排布时按宽度补
+            val column = token.substringAfter('@', "").toIntOrNull() ?: 0
+            FathomGridSlot(id, column)
+        }
+        .flatMap { if (it.id == "dock") listOf(FathomGridSlot("services"), FathomGridSlot("env")) else listOf(it) }
+        .filter { it.id in DashCardIds }
     val order = if (saved.isEmpty()) {
-        DashCardIds.toMutableList()
+        DashCardIds.map { FathomGridSlot(it, 0) }
     } else {
         saved.toMutableList().also { list ->
             for ((id, after) in DashNewCards) {
-                if (id in list) continue
-                val at = list.indexOf(after).let { if (it >= 0) it + 1 else list.size }
-                list.add(at, id)
+                if (list.any { it.id == id }) continue
+                val at = list.indexOfFirst { it.id == after }.let { if (it >= 0) it + 1 else list.size }
+                list.add(at, FathomGridSlot(id, 0))
             }
         }
     }
-    return (order + DashCardIds).distinct().map { FathomGridSlot(it, 1) }
+    return (order + DashCardIds.map { FathomGridSlot(it, 0) })
+        .distinctBy { it.id }
 }
+
+/**
+ * 列号补齐：存过的列号照用；没存过的（老顺序、刚加的卡）按当前宽度给——
+ * 平板按行铺三列，手机一律单列（2026-12-05 用户定：平板三列）。
+ *
+ * 手机必须把列号压成 1：宫格单列时按列号稳定排序，带着平板那套 1/2/3 会按列重排，
+ * 上平板排过的顺序到手机上就散了。
+ */
+private fun slotsFor(slots: List<FathomGridSlot>, wide: Boolean): List<FathomGridSlot> =
+    slots.mapIndexed { index, slot ->
+        val column = when {
+            !wide -> 1
+            slot.column > 0 -> slot.column
+            else -> index % 3 + 1
+        }
+        slot.copy(column = column)
+    }
 
 private data class CheckInfo(val latest: String?, val updateAvailable: Boolean, val note: String?)
 
@@ -551,22 +570,15 @@ internal fun DashboardScreen(
             },
             modifier = Modifier.fillMaxSize().statusBarsPadding(),
         ) {
-            DocsPageColumn(Modifier.fillMaxSize(), topInset = false) {
-                DevTopBar(
-                    title = "仪表盘",
-                    actions = {
-                        // 侧边栏去掉后，设置（地址 / 主题 / 字号）收在这一颗齿轮里（2026-12-04 用户定）
-                        if (!editing) {
-                            FathomIconButton(
-                                icon = painterResource(R.drawable.ic_settings),
-                                contentDescription = "设置",
-                                onClick = onOpenSettings,
-                                size = FathomButtonSize.Small,
-                                shape = FathomButtonShape.Square,
-                            )
-                        }
-                        // 编辑态给一个明确的出口：拖完点它退出（点任意卡片也能退出）
-                        if (editing) {
+            DocsPageColumn(Modifier.fillMaxSize(), topInset = false, maxWidth = null) {
+                // 平板铺三列、手机单列（2026-12-05 用户定）：按最小宽度判，横竖屏都稳定三列
+                val wide = LocalConfiguration.current.smallestScreenWidthDp.dp >= FathomBreakpoint.tablet
+                // 页面标题与齿轮都撤了（2026-12-05 用户定）：设置变成最末一张卡，
+                // 顶栏只在编辑态留一个「完成」出口，平时不占一行空白
+                if (editing) {
+                    DevTopBar(
+                        title = "",
+                        actions = {
                             Text(
                                 text = "完成",
                                 style = MaterialTheme.typography.labelMedium.copy(
@@ -577,10 +589,12 @@ internal fun DashboardScreen(
                                     .clickable { editing = false }
                                     .padding(horizontal = FathomSpace.sm, vertical = FathomSpace.xxs),
                             )
-                        }
-                    },
-                )
-                Spacer(Modifier.height(DocsLayout.headerToBody))
+                        },
+                    )
+                    Spacer(Modifier.height(DocsLayout.headerToBody))
+                } else {
+                    Spacer(Modifier.height(FathomSpace.sm))
+                }
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxWidth().weight(1f).fathomOverflowFade(listState),
@@ -604,16 +618,24 @@ internal fun DashboardScreen(
                     // 各卡同在一个可拖拽宫格里：长按进编辑态，拖动换位，顺序存本地
                     item(key = "cards") {
                         FathomReorderGrid(
-                            slots = slots,
+                            slots = slotsFor(slots, wide),
                             editing = editing,
                             onEditingChange = { editing = it },
                             onSlotsChange = { next ->
-                                slots = next
+                                // 列号一起存：平板三列的位置下次起壳要照旧；
+                                // 手机上拖动只改先后，不动记着的列号（否则换回平板全挤到第一列）
+                                val saved = next.map { slot ->
+                                    if (wide) slot
+                                    else slot.copy(
+                                        column = slots.firstOrNull { it.id == slot.id }?.column ?: 0,
+                                    )
+                                }
+                                slots = saved
                                 prefs.edit()
-                                    .putString("card_order", next.joinToString(",") { it.id })
+                                    .putString("card_order", saved.joinToString(",") { "${it.id}@${it.column}" })
                                     .apply()
                             },
-                            columns = 1,
+                            columns = if (wide) 3 else 1,
                             modifier = Modifier.fillMaxWidth(),
                         ) { id ->
                             when (id) {
@@ -631,21 +653,21 @@ internal fun DashboardScreen(
                                     runtimes = runtimes,
                                     onClick = if (editing) null else { { sheet = "env" } },
                                 )
-                                "hub" -> DashNavCard(
+                                "hub" -> DashStatCard(
                                     icon = R.drawable.ic_layout_grid,
                                     title = "中枢",
                                     value = hubModules?.toString() ?: "--",
                                     note = if (hubModules == null) "功能模块读取中…" else "个功能模块",
                                     onClick = if (editing) null else onOpenHub,
                                 )
-                                "library" -> DashNavCard(
+                                "library" -> DashStatCard(
                                     icon = R.drawable.ic_tool_package,
                                     title = "组件库",
                                     value = FathomCatalog.entries.size.toString(),
                                     note = "个组件",
                                     onClick = if (editing) null else onOpenLibrary,
                                 )
-                                "files" -> DashNavCard(
+                                "files" -> DashStatCard(
                                     icon = R.drawable.ic_file_dir,
                                     title = "文件",
                                     value = files?.count?.toString() ?: "--",
@@ -653,7 +675,7 @@ internal fun DashboardScreen(
                                         ?: "临时区读取中…",
                                     onClick = if (editing) null else onOpenFiles,
                                 )
-                                "memory" -> DashNavCard(
+                                "memory" -> DashStatCard(
                                     icon = R.drawable.ic_memory,
                                     title = "记忆",
                                     value = memory?.count?.toString() ?: "--",
@@ -661,6 +683,14 @@ internal fun DashboardScreen(
                                         ?.let { "条 · 最近《$it》" }
                                         ?: "记忆读取中…",
                                     onClick = if (editing) null else onOpenMemory,
+                                )
+                                // 设置从右上角齿轮挪成最后一张卡（2026-12-05 用户定）：地址 / 主题 / 字号都在里面
+                                "settings" -> DashStatCard(
+                                    icon = R.drawable.ic_settings,
+                                    title = "设置",
+                                    value = null,
+                                    note = null,
+                                    onClick = if (editing) null else onOpenSettings,
                                 )
                             }
                         }
@@ -741,22 +771,19 @@ private fun ServiceCard(snapshot: DashSnapshot?, error: String?, onClick: (() ->
     val services = snapshot?.services.orEmpty()
     val normal = services.count { it.running }
     val abnormal = services.size - normal
-    FathomCard {
-        QuickStat(
-            icon = R.drawable.ic_server,
-            title = "服务",
-            value = if (snapshot == null) "--" else "$normal/${services.size}",
-            valueColor = if (abnormal > 0) FathomColors.Amber else FathomColors.White,
-            note = when {
-                snapshot == null -> if (error != null) "读取失败" else "读取中…"
-                services.isEmpty() -> "暂无服务"
-                abnormal > 0 -> "正常 $normal · 异常 $abnormal"
-                else -> "全部正常"
-            },
-            modifier = Modifier.fillMaxWidth(),
-            onClick = onClick,
-        )
-    }
+    DashStatCard(
+        icon = R.drawable.ic_server,
+        title = "服务",
+        value = if (snapshot == null) "--" else "$normal/${services.size}",
+        valueColor = if (abnormal > 0) FathomColors.Amber else FathomColors.White,
+        note = when {
+            snapshot == null -> if (error != null) "读取失败" else "读取中…"
+            services.isEmpty() -> "暂无服务"
+            abnormal > 0 -> "正常 $normal · 异常 $abnormal"
+            else -> "全部正常"
+        },
+        onClick = onClick,
+    )
 }
 
 /**
@@ -764,53 +791,38 @@ private fun ServiceCard(snapshot: DashSnapshot?, error: String?, onClick: (() ->
  */
 @Composable
 private fun EnvCard(runtimes: List<DashRuntime>?, onClick: (() -> Unit)?) {
-    FathomCard {
-        QuickStat(
-            icon = R.drawable.ic_tool_package,
-            title = "环境",
-            value = runtimes?.size?.toString() ?: "--",
-            note = "个运行时",
-            modifier = Modifier.fillMaxWidth(),
-            onClick = onClick,
-        )
-    }
+    DashStatCard(
+        icon = R.drawable.ic_tool_package,
+        title = "环境",
+        value = runtimes?.size?.toString() ?: "--",
+        note = "个运行时",
+        onClick = onClick,
+    )
 }
 
-/** 入口卡里的一格：图标＋名字在上，大数字与说明同一排，整格可点（方寸首页同款）。 */
+/**
+ * 仪表盘上的入口卡（服务 / 环境 / 中枢 / 组件库 / 文件 / 记忆）唯一版式：
+ * 第一排图标＋名字（同一行对齐，箭头在最右），第二排整行「大数字＋说明」；整卡可点（编辑态不给点）。
+ */
 @Composable
-private fun QuickStat(
-    icon: Int?,
+private fun DashStatCard(
+    icon: Int,
     title: String,
-    value: String,
-    note: String,
-    modifier: Modifier,
-    valueColor: Color = FathomColors.White,
+    value: String?,
+    note: String?,
     onClick: (() -> Unit)?,
+    valueColor: Color = FathomColors.White,
 ) {
-    val view = LocalView.current
-    val interaction = remember { MutableInteractionSource() }
-    Column(
-        modifier
-            .then(
-                if (onClick != null) {
-                    Modifier
-                        .pressFeedback(interaction, 0.985f)
-                        .clickable(
-                            interactionSource = interaction,
-                            indication = ripple(color = FathomColors.Accent),
-                            role = Role.Button,
-                        ) {
-                            Haptics.tap(view)
-                            onClick()
-                        }
-                } else {
-                    Modifier
-                },
-            )
-            .padding(horizontal = FathomSpace.xl, vertical = FathomSpace.lg),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (icon != null) {
+    FathomCard(onClick = onClick) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.lg),
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Image(
                     painter = painterResource(icon),
                     contentDescription = null,
@@ -818,93 +830,51 @@ private fun QuickStat(
                     colorFilter = ColorFilter.tint(FathomColors.FgSoft),
                 )
                 Spacer(Modifier.width(FathomSpace.sm))
-            }
-            Text(
-                title,
-                style = MaterialTheme.typography.labelSmall,
-                color = FathomColors.FgSoft,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Row(
-            Modifier.padding(top = FathomSpace.sm),
-            verticalAlignment = Alignment.Bottom,
-        ) {
-            AnimatedNumber(
-                value = value,
-                style = MaterialTheme.typography.headlineSmall,
-                color = valueColor,
-            )
-            Text(
-                note,
-                style = MaterialTheme.typography.labelSmall,
-                color = FathomColors.MutedDim,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = 4.dp, bottom = 3.dp).weight(1f, fill = false),
-            )
-        }
-    }
-}
-
-/** 仪表盘上的入口卡（文件 / 记忆）：图标＋名字，下面大数字与一句说明，整卡可点（编辑态不给点）。 */
-@Composable
-private fun DashNavCard(
-    icon: Int,
-    title: String,
-    value: String,
-    note: String,
-    onClick: (() -> Unit)?,
-) {
-    FathomCard(onClick = onClick) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.lg),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Image(
-                painter = painterResource(icon),
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-                colorFilter = ColorFilter.tint(FathomColors.FgSoft),
-            )
-            Spacer(Modifier.width(FathomSpace.sm))
-            Column(Modifier.weight(1f)) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.labelSmall,
                     color = FathomColors.FgSoft,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
-                Row(
-                    Modifier.padding(top = FathomSpace.xxs),
-                    verticalAlignment = Alignment.Bottom,
-                ) {
-                    AnimatedNumber(
-                        value = value,
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = FathomColors.White,
-                    )
-                    Text(
-                        text = note,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = FathomColors.MutedDim,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = 6.dp, bottom = 3.dp).weight(1f, fill = false),
+                if (onClick != null) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_chevron_right),
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                        colorFilter = ColorFilter.tint(FathomColors.MutedDim),
                     )
                 }
             }
-            if (onClick != null) {
-                Image(
-                    painter = painterResource(R.drawable.ic_chevron_right),
-                    contentDescription = null,
-                    modifier = Modifier.size(14.dp),
-                    colorFilter = ColorFilter.tint(FathomColors.MutedDim),
-                )
+            if (value != null || note != null) {
+                Row(
+                    Modifier.padding(top = FathomSpace.sm),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    if (value != null) {
+                        AnimatedNumber(
+                            value = value,
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = valueColor,
+                        )
+                    }
+                    if (note != null) {
+                        Text(
+                            text = note,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = FathomColors.MutedDim,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .padding(
+                                    start = if (value != null) 6.dp else 0.dp,
+                                    bottom = if (value != null) 3.dp else 0.dp,
+                                )
+                                .weight(1f, fill = false),
+                        )
+                    }
+                }
             }
         }
     }

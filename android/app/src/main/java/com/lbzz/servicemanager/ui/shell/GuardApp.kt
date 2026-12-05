@@ -66,6 +66,10 @@ fun GuardApp(modifier: Modifier = Modifier) {
             // 抽屉里点会话：交给聊天页切过去；手机顺手把抽屉收起来
             fun openFromDrawer(id: String) {
                 drawer = false
+                // 平板常驻栏点会话时先退干净子页面（2026-12-05 用户定）：
+                // 栏一直在，人在子页面上也点得到会话；不退的话底下切了会话，上面还盖着子页面。
+                // 手机不适用——抽屉画在子页面下面，子页面开着时根本点不到栏里的会话。
+                if (wide) nav.clearAll()
                 ChatAgenda.openRequest = id
             }
 

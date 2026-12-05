@@ -356,11 +356,10 @@ private fun HotwordsCard(notice: FathomNoticeState) {
 }
 
 /**
- * 语音识别引擎（2026-12-04 用户定）：模型都在电脑上，这里只挑一档。
+ * 语音识别引擎（2026-12-05 用户定）：模型都在电脑上，现在只有 Fun-ASR 一档。
  *
- * 切换后守护立刻收掉旧子进程、按新模型重起；每档是一份独立权重，
- * 首次切到某档那一下要多等几秒（下一次按录音时守护自己预热）。
- * 取向写在档位下面一行「参数量 · 一句话」，不另开说明页。
+ * 只剩一档时不画切换器，只显示「名称 · 参数量 · 一句话」；以后守护多回一档，
+ * 分段控件会自动出现，手机端不用改。
  */
 @Composable
 private fun AsrEngineCard(notice: FathomNoticeState) {
@@ -413,17 +412,23 @@ private fun AsrEngineCard(notice: FathomNoticeState) {
                 )
                 else -> {
                     val active = list.firstOrNull { it.active } ?: list.first()
-                    FathomSegmented(
-                        items = list,
-                        selected = active,
-                        onSelect = { pick(it.id) },
-                        label = { it.label },
-                    )
-                    Spacer(Modifier.height(FathomSpace.sm))
+                    // 只剩一档时不给切换器：没有第二个可选项，摆个单选控件只会让人反复点。
+                    if (list.size > 1) {
+                        FathomSegmented(
+                            items = list,
+                            selected = active,
+                            onSelect = { pick(it.id) },
+                            label = { it.label },
+                        )
+                        Spacer(Modifier.height(FathomSpace.sm))
+                    }
                     Text(
                         if (switching) "正在切换，电脑在重载模型…"
-                        else listOf(active.size, active.hint).filter { it.isNotBlank() }
-                            .joinToString(" · "),
+                        else listOfNotNull(
+                            active.label.takeIf { list.size == 1 },
+                            active.size,
+                            active.hint,
+                        ).filter { it.isNotBlank() }.joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall,
                         color = FathomColors.Muted,
                     )
