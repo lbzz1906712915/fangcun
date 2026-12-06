@@ -7,7 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -117,12 +117,11 @@ fun FathomPopupActions(
             Popup(
                 popupPositionProvider = remember(side, gapPx) {
                     PopupActionsPositionProvider(side = side, gapPx = gapPx)
-                },
-                onDismissRequest = onDismiss,
+                },                onDismissRequest = onDismiss,
                 properties = PopupProperties(focusable = true),
             ) {
                 // 出现＝从锚点那一角长出来：位移 + 缩放 + 淡入共用同一个进度，收起沿原路缩回
-                Column(
+                Row(
                     Modifier.graphicsLayer {
                         alpha = reveal.value
                         val grow = 0.92f + 0.08f * reveal.value
@@ -133,11 +132,11 @@ fun FathomPopupActions(
                             FathomPopupSide.Above -> 8.dp.toPx()
                         }
                         transformOrigin = TransformOrigin(
-                            1f,
+                            0.5f,
                             if (side == FathomPopupSide.Below) 0f else 1f,
                         )
                     },
-                    verticalArrangement = Arrangement.spacedBy(FathomSpace.xs),
+                    horizontalArrangement = Arrangement.spacedBy(FathomSpace.xs),
                 ) {
                     actions.forEach { action ->
                         FathomPopupActionButton(action) {
@@ -161,7 +160,9 @@ private fun FathomPopupActionButton(action: FathomPopupAction, onClick: () -> Un
             .shadow(6.dp, RoundedCornerShape(FathomRadius.row)),
         shape = RoundedCornerShape(FathomRadius.row),
         blurRadius = FathomGlass.iconBlurRadius,
-        // 浮层是独立窗口，已经有近不透明的 Sheet 底，雾就不要再叠了
+        // 浮层是独立窗口：同窗 backdrop 采不到窗口外那层画面，只会剩一块发白的空底
+        // （同 FathomMenu，2026-11-26 用户连报两次）。这里一律不糊，靠 Sheet 底 + 边光成板。
+        blurBackground = false,
         mistAlpha = 0f,
         tint = FathomColors.Sheet,
         tintAlpha = 0.7f,
@@ -181,7 +182,7 @@ private fun FathomPopupActionButton(action: FathomPopupAction, onClick: () -> Un
     }
 }
 
-/** 按锚点真实坐标摆浮层：右沿与锚点对齐，往上/往下留 [gapPx]；越界时贴屏幕边。 */
+/** 按锚点真实坐标摆浮层：右沿与锚点对齐（横排时整串贴住气泡右沿），往上/往下留 [gapPx]；越界时贴屏幕边。 */
 private class PopupActionsPositionProvider(
     private val side: FathomPopupSide,
     private val gapPx: Int,

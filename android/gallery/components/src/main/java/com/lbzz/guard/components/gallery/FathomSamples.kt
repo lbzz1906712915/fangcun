@@ -518,7 +518,10 @@ private fun WorkingOrbSample() {
 @Composable
 private fun MessageBubbleSample() {
     Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.md)) {
-        MessageBubble(text = "帮我看下这台机器", mine = true)
+        // 气泡自己贴合宽度，靠右由调用列的 Alignment.End 负责（长按菜单按这个框量）
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+            MessageBubble(text = "帮我看下这台机器", mine = true)
+        }
         MessageBubble(text = "正在读取内存占用，稍等。", mine = false)
     }
 }

@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -463,8 +464,12 @@ internal fun UserBubble(
                         }
                     },
                     anchor = {
+                        // indication = null：长按不画涟漪。锚点为了定位占满整行宽度，
+                        // 默认涟漪会铺满整条横排，看着像整行被选中（2026-12-06 用户报）
                         Box(
                             Modifier.combinedClickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
                                 hapticFeedbackEnabled = false,
                                 onClick = {},
                                 onLongClick = { menu = true },

@@ -36,6 +36,15 @@ import androidx.compose.ui.text.style.TextOverflow
  */
 
 /** 一条对话内容：mine=true 走实底气泡，false 平铺正文。 */
+/**
+ * 用户消息气泡：宽度跟着内容走，短句就一小块，长句最宽到可用宽度的 88% 后换行。
+ *
+ * 自己**不撑满**整行，由调用的列（`Alignment.End`）把它推到右边：
+ * 长按菜单的锚点、涟漪都按这个框量，撑满整行会连带整条横排一起被点亮
+ * （2026-12-06 用户报「长按时整个横排有选中状态」）。
+ * 不用玻璃：气泡是"我自己说的话"，该是一块实的卡面；玻璃在小面积上只剩发白的雾，
+ * 看着像气泡自己在发光而不是透出下层（2026-11-22 用户定）。
+ */
 @Composable
 fun MessageBubble(text: String, mine: Boolean, modifier: Modifier = Modifier) {
     if (!mine) {
@@ -47,21 +56,14 @@ fun MessageBubble(text: String, mine: Boolean, modifier: Modifier = Modifier) {
         )
         return
     }
-    // 气泡宽度跟着内容走：短句就一小块，长句最宽到可用宽度的 88% 后换行。
-    // 旧版是固定 fillMaxWidth(0.88f)，发两个字也撑成一整条（2026-11-14 用户指出）。
-    // 不用玻璃：气泡是"我自己说的话"，该是一块实的卡面；玻璃在小面积上只剩发白的雾，
-    // 看着像气泡自己在发光而不是透出下层（2026-11-22 用户定）。
-    BoxWithConstraints(modifier.fillMaxWidth()) {
-        val maxBubbleWidth = maxWidth * 0.88f
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            Box(
-                Modifier
-                    .widthIn(max = maxBubbleWidth)
-                    .background(FathomColors.Card, RoundedCornerShape(FathomRadius.card))
-                    .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md),
-            ) {
-                Text(text, style = MaterialTheme.typography.bodyMedium, color = FathomColors.White)
-            }
+    BoxWithConstraints(modifier) {
+        Box(
+            Modifier
+                .widthIn(max = maxWidth * 0.88f)
+                .background(FathomColors.Card, RoundedCornerShape(FathomRadius.card))
+                .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md),
+        ) {
+            Text(text, style = MaterialTheme.typography.bodyMedium, color = FathomColors.White)
         }
     }
 }

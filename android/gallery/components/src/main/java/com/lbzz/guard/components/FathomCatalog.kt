@@ -692,6 +692,7 @@ object FathomCatalog {
                 "用户消息才走实底气泡，AI 正文平铺，不要反过来",
                 "AI 正文不要再套一层卡片或描边",
                 "气泡最宽 88%，长句自己换行，不需要页面裁宽度",
+                "气泡自己贴着内容宽度、不撑满整行；靠右由调用列的 Alignment.End 负责（长按菜单与涟漪都按这个框量，撑满会把整条横排点亮）",
             ),
         ),
         FathomComponentEntry(
@@ -1367,7 +1368,7 @@ object FathomCatalog {
         FathomComponentEntry(
             name = "FathomPopupActions",
             zh = "弹出按钮",
-            purpose = "点一个按钮，从它边上竖着冒出一列图标按钮（浏览器地址栏下拉、方寸左侧展开这类）：方向可控、进出都有动画，浮层不占布局",
+            purpose = "点一个按钮，从它边上横向冒出一排图标按钮（气泡长按操作条、浏览器地址栏这类）：方向可控、进出都有动画，浮层不占布局",
             params = "open、onDismiss、actions、side（Below/Above）、gap、openHaptic、anchor",
             source = "$SOURCE_ROOT/FathomPopupActions.kt",
             usage = listOf(
@@ -1388,7 +1389,7 @@ object FathomCatalog {
             arguments = listOf(
                 FathomParam("open", "Boolean", note = "浮层是否展开，由宿主持有"),
                 FathomParam("onDismiss", "() -> Unit", note = "点外部、点任意一颗按钮时回调，宿主把 open 置 false"),
-                FathomParam("actions", "List<FathomPopupAction>", note = "每项 iconRes + label + onClick，按顺序从上往下排"),
+                FathomParam("actions", "List<FathomPopupAction>", note = "每项 iconRes + label + onClick，按顺序从右往左排"),
                 FathomParam("side", "FathomPopupSide", "Below", "Below 往锚点下方排 / Above 往上方排，按锚点在屏幕上的位置选"),
                 FathomParam("gap", "Dp", "FathomSpace.xs", "浮层与锚点之间的间距"),
                 FathomParam("openHaptic", "Boolean", "true", "展开那一下震不震；纯程序化弹出时传 false"),
@@ -1396,11 +1397,11 @@ object FathomCatalog {
                 FathomParam("modifier", "Modifier", "Modifier", "只管锚点外部布局"),
             ),
             notes = listOf(
-                "竖排、不加整块底板：每颗按钮自带 34dp 触区、PanelDark 底、FathomRadius.row 圆角与 6dp 投影",
+                "横排、不加整块底板：每颗按钮自带 34dp 触区、FathomRadius.row 圆角与 6dp 投影，整串贴住锚点右沿",
                 "方向由 side 决定，不靠锚点自动猜；锚点离顶边近就 Below、离底边近就 Above",
                 "展开和收起都走 Motion.spatial，收起沿原路缩回，动画跑完才摘浮层，不会瞬没",
                 "浮层不参与布局、不推挤正文，点外面收起；按钮按下先收起再执行动作",
-                "按钮周围用投影分层，不做 RenderEffect 真模糊：整层模糊会糊掉图标，Android 12 以下也不生效",
+                "浮层是独立窗口：一律 `blurBackground = false` 靠 Sheet 底 + 边光成板；同窗 backdrop 在 Popup 里采不到宿主，只会剩一块发白的空底（2026-12-06 用户报）",
                 "图标传 drawable 资源（painterResource），label 只做无障碍描述，不出文字",
                 "展开那一下的触觉由浮层自己发（openHaptic）：页面不要再在触发按钮上写 Haptics.tap，否则一次点击震两下；常驻打开或程序化弹出传 false（2026-11-28 用户定）",
             ),
