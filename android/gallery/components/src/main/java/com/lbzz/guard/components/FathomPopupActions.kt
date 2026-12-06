@@ -2,7 +2,9 @@ package com.lbzz.guard.components
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -19,7 +21,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -65,8 +66,9 @@ data class FathomPopupAction(
  * - 一排横向排，间距 [FathomSpace.xs]，不套整块底板；
  * - [side] 决定往上还是往下冒：锚点靠屏幕顶部就用 [FathomPopupSide.Below]，靠底部用
  *   [FathomPopupSide.Above]，整串与锚点右沿对齐；
- * - 每颗是一小块**透明玻璃**：极淡主题着色 + 断光边 + 6dp 投影，底下的画面透得上来；
- *   浮层是独立窗口，同窗 backdrop 糊不出东西，所以不糊，也绝不铺实色（那就是白玻璃）；
+ * - 每颗背板**完全透明**：不铺底色、不下雾、不出涟漪，只有 1dp 边线 + 投影定形；
+ *   浮层是独立窗口，同窗 backdrop 糊不出东西，任何色块都会摊成一团白
+ *   （2026-12-06 用户连报三次「中间一团白」）；
  * - 展开和收起都用 [Motion] 的 `spatial`：收起沿展开原路缩回，动画跑完才把浮层摘掉，不会瞬没；
  * - 浮层不参与布局、不推挤正文，点外面收起。
  *
@@ -151,37 +153,40 @@ fun FathomPopupActions(
     }
 }
 
-/** 浮层里的一颗图标按钮：34dp 触区、20dp 图标，与工具栏同位按钮一致。 */
+/**
+ * 浮层里的一颗图标按钮：34dp 触区、20dp 图标，与工具栏同位按钮一致。
+ *
+ * 背板是完全透明的：不铺任何底色、不下雾、不出涟漪，只有一圈细边和一道投影定形。
+ * 之前的写法（[FathomGlassSurface] 叠 Sheet 着色 / 白雾）在独立窗口里既糊不出背景，
+ * 又留下一块白——浅色档 Sheet 本身就是近白色，0.7 和 0.18 都看得出是一团白
+ * （2026-12-06 用户连报三次「中间一团白」）。
+ */
 @Composable
 private fun FathomPopupActionButton(action: FathomPopupAction, onClick: () -> Unit) {
-    FathomGlassSurface(
+    val shape = RoundedCornerShape(FathomRadius.row)
+    // 涟漪是白色的实心圆，压在这块小面正中也是一坨白，所以按压反馈只用缩放
+    val interaction = remember { MutableInteractionSource() }
+    Box(
         modifier = Modifier
             .size(34.dp)
-            // 投影让按钮从页面上"浮"起来，别用描边找存在感
-            .shadow(6.dp, RoundedCornerShape(FathomRadius.row)),
-        shape = RoundedCornerShape(FathomRadius.row),
-        blurRadius = FathomGlass.iconBlurRadius,
-        // 浮层是独立窗口：同窗 backdrop 采不到窗口外那层画面，糊出来只剩一块空底
-        // （2026-11-26 用户连报两次），所以这里不糊。
-        // 窗口本身是透明的：不铺实底、不下雾，只留极淡的 Sheet 着色 + 断光边 + 投影，
-        // 背板要能透出气泡下面的画面才是玻璃。tintAlpha 一大就成了白玻璃（2026-12-06 用户报）。
-        blurBackground = false,
-        mistAlpha = 0f,
-        tint = FathomColors.Sheet,
-        tintAlpha = 0.18f,
-        fallback = Color.Transparent,
+            .shadow(4.dp, shape)
+            .clip(shape)
+            .border(1.dp, FathomColors.Border, shape)
+            .pressFeedback(interaction)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(
-            Modifier.matchParentSize().clickable(role = Role.Button) { onClick() },
-            contentAlignment = Alignment.Center,
-        ) {
-            Image(
-                painter = painterResource(action.iconRes),
-                contentDescription = action.label,
-                colorFilter = ColorFilter.tint(FathomColors.FgSoft),
-                modifier = Modifier.size(20.dp),
-            )
-        }
+        Image(
+            painter = painterResource(action.iconRes),
+            contentDescription = action.label,
+            colorFilter = ColorFilter.tint(FathomColors.FgSoft),
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 

@@ -1397,11 +1397,11 @@ object FathomCatalog {
                 FathomParam("modifier", "Modifier", "Modifier", "只管锚点外部布局"),
             ),
             notes = listOf(
-                "横排一条操作条：每颗 34dp 触区、FathomRadius.row 圆角、6dp 投影，整串贴住锚点右沿",
+                "横排一条操作条：每颗 34dp 触区、FathomRadius.row 圆角、4dp 投影，整串贴住锚点右沿",
                 "方向由 side 决定，不靠锚点自动猜；锚点离顶边近就 Below、离底边近就 Above",
                 "展开和收起都走 Motion.spatial，收起沿原路缩回，动画跑完才摘浮层，不会瞬没",
                 "浮层不参与布局、不推挤正文，点外面收起；按钮按下先收起再执行动作",
-                "背板是透明玻璃：`blurBackground = false` + `mistAlpha = 0f` + 极淡 `tint`（Sheet，不超过 0.2）+ `fallback = Color.Transparent`，让下面那层画面透上来。浮层是独立窗口，同窗 backdrop 糊不出东西；**别拿 Sheet 当 0.7 这类实底 tint 或 fallback**，那就是一块白玻璃（2026-12-06 用户连报三次）",
+                "背板**完全透明**：不铺底色、不下雾、不出涟漪，只有 1dp 边线 + 投影定形，按压反馈用缩放。浮层是独立窗口，同窗 backdrop 糊不出东西，任何色块都会摊成「中间一团白」——Sheet 在浅色档就是近白色，0.7 和 0.18 一样看得见，雾同理（2026-12-06 用户连报三次）",
                 "图标传 drawable 资源（painterResource），label 只做无障碍描述，不出文字",
                 "展开那一下的触觉由浮层自己发（openHaptic）：页面不要再在触发按钮上写 Haptics.tap，否则一次点击震两下；常驻打开或程序化弹出传 false（2026-11-28 用户定）",
             ),
