@@ -483,7 +483,7 @@ private fun RetireBadge(retireDate: String) {
             }
             Spacer(Modifier.width(FathomSpace.xs))
             Text(
-                text = "$short 自毁",
+                text = short,
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = FathomColors.Amber,
                 maxLines = 1,

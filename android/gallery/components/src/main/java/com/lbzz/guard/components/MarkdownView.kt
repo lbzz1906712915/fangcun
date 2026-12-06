@@ -714,15 +714,23 @@ private val FILE_SUFFIXES = setOf(
 /**
  * 正文里没有 Markdown 语法的链接：`https://…`、`file:///…`、`~/AI/…`、`/Users/…`。
  *
- * 只在词首认（前面是空白或左括号），遇到空白或右引号/句读就截断，末尾的句点冒号不算网址。
+ * 只在词首认（前面不是西文词的一部分），遇到空白或右引号/句读就截断，末尾的句点冒号不算网址。
  * 回答里大量链接是裸写的；不补这一条，用户点了只会看到"没反应"（2026-11-19 报聊天页链接不可点）。
+ * 词首按「不是西文词」判：中文与标点都算分界，正文常写「草稿：/Users/…」「访问http://…」，
+ * 中间没有空格，只放行空白的话整条路径被当成纯文本。
  */
+/**
+ * 链接前面那个字符是否把链接算成西文词的一部分：只有西文字母数字、`_`、`.`、`-` 才连词。
+ * 中文、标点、空白、括号都算分界——正文写「草稿：/Users/…」时冒号后面就该能点。
+ */
+private fun joinsWord(c: Char): Boolean = c.isLetterOrDigit() && c.code < 0x2E80 || c == '_' || c == '.' || c == '-'
+
 private fun bareTargetAt(text: String, i: Int): String? {
     if (text[i] !in "hf~/") return null
     val head = text.startsWith("http://", i, true) || text.startsWith("https://", i, true) ||
         text.startsWith("file://", i, true) || text.startsWith("~/", i) || text.startsWith("/Users/", i)
     if (!head) return null
-    if (i > 0 && !text[i - 1].isWhitespace() && text[i - 1] !in "([<{（「【'\"*>_|") return null
+    if (i > 0 && joinsWord(text[i - 1])) return null
     var end = i
     while (end < text.length && !text[end].isWhitespace() && text[end] !in ")]}）>」】,，。；;！!？?\"'") end++
     while (end > i && text[end - 1] in ".,:：") end--
