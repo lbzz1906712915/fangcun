@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -20,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -60,13 +60,13 @@ data class FathomPopupAction(
 )
 
 /**
- * 弹出按钮组（组件库唯一口径，2026-11-18 用户定）：点锚点后从它边上冒出一列图标按钮。
+ * 弹出按钮组（组件库唯一口径，2026-11-18 用户定）：点锚点后从它边上横向冒出一排图标按钮。
  *
- * - 竖着一颗颗排，间距 [FathomSpace.xs]，不套外层容器、不加整块底板；
+ * - 一排横向排，间距 [FathomSpace.xs]，不套整块底板；
  * - [side] 决定往上还是往下冒：锚点靠屏幕顶部就用 [FathomPopupSide.Below]，靠底部用
- *   [FathomPopupSide.Above]，与锚点同一条右沿（镜像到左边时宿主自己镜像锚点即可）；
- * - 每颗自带按钮底色、圆角与 6dp 投影，跟背景分得开；投影是组件库统一分层手段，
- *   不做 RenderEffect 真模糊（会把图标一起糊掉，Android 12 以下还不生效）；
+ *   [FathomPopupSide.Above]，整串与锚点右沿对齐；
+ * - 每颗是一小块**透明玻璃**：极淡主题着色 + 断光边 + 6dp 投影，底下的画面透得上来；
+ *   浮层是独立窗口，同窗 backdrop 糊不出东西，所以不糊，也绝不铺实色（那就是白玻璃）；
  * - 展开和收起都用 [Motion] 的 `spatial`：收起沿展开原路缩回，动画跑完才把浮层摘掉，不会瞬没；
  * - 浮层不参与布局、不推挤正文，点外面收起。
  *
@@ -121,45 +121,28 @@ fun FathomPopupActions(
                 onDismissRequest = onDismiss,
                 properties = PopupProperties(focusable = true),
             ) {
-                // 浮层是独立窗口：同窗 backdrop 采不到窗口外那层画面，只有窗口级模糊
-                // 能真透出背景（同 FathomMenu）。糊不上就铺本来的实底，别给一块空板。
-                val blurred = FathomPopupWindowBlur(FathomGlass.blurRadius) { reveal.value }
                 // 出现＝从锚点那一角长出来：位移 + 缩放 + 淡入共用同一个进度，收起沿原路缩回
-                FathomGlassSurface(
-                    modifier = Modifier
-                        .graphicsLayer {
-                            alpha = reveal.value
-                            val grow = 0.92f + 0.08f * reveal.value
-                            scaleX = grow
-                            scaleY = grow
-                            translationY = (1f - reveal.value) * when (side) {
-                                FathomPopupSide.Below -> -8.dp.toPx()
-                                FathomPopupSide.Above -> 8.dp.toPx()
-                            }
-                            transformOrigin = TransformOrigin(
-                                0.5f,
-                                if (side == FathomPopupSide.Below) 0f else 1f,
-                            )
+                Row(
+                    Modifier.graphicsLayer {
+                        alpha = reveal.value
+                        val grow = 0.92f + 0.08f * reveal.value
+                        scaleX = grow
+                        scaleY = grow
+                        translationY = (1f - reveal.value) * when (side) {
+                            FathomPopupSide.Below -> -8.dp.toPx()
+                            FathomPopupSide.Above -> 8.dp.toPx()
                         }
-                        .shadow(6.dp, RoundedCornerShape(FathomRadius.card)),
-                    shape = RoundedCornerShape(FathomRadius.card),
-                    blurRadius = FathomGlass.blurRadius,
-                    // 糊底交给窗口级模糊；它没糊上时同窗 backdrop 也采不到宿主，只能靠实底托字
-                    blurBackground = !blurred,
-                    mistAlpha = if (blurred) FathomGlass.panelMistAlpha() else 0f,
-                    tint = FathomColors.Sheet,
-                    tintAlpha = if (blurred) 0f else 0.72f,
-                    fallback = FathomColors.Sheet,
+                        transformOrigin = TransformOrigin(
+                            0.5f,
+                            if (side == FathomPopupSide.Below) 0f else 1f,
+                        )
+                    },
+                    horizontalArrangement = Arrangement.spacedBy(FathomSpace.xs),
                 ) {
-                    Row(
-                        Modifier.padding(FathomSpace.xs),
-                        horizontalArrangement = Arrangement.spacedBy(FathomSpace.xxs),
-                    ) {
-                        actions.forEach { action ->
-                            FathomPopupActionButton(action) {
-                                onDismiss()
-                                action.onClick()
-                            }
+                    actions.forEach { action ->
+                        FathomPopupActionButton(action) {
+                            onDismiss()
+                            action.onClick()
                         }
                     }
                 }
@@ -168,22 +151,37 @@ fun FathomPopupActions(
     }
 }
 
-/** 操作条里的一颗图标按钮：触区撑满整条高度，图标 20dp；底与边光由整条玻璃负责，这里不再各垫一层。 */
+/** 浮层里的一颗图标按钮：34dp 触区、20dp 图标，与工具栏同位按钮一致。 */
 @Composable
 private fun FathomPopupActionButton(action: FathomPopupAction, onClick: () -> Unit) {
-    Box(
-        Modifier
+    FathomGlassSurface(
+        modifier = Modifier
             .size(34.dp)
-            .clip(RoundedCornerShape(FathomRadius.row))
-            .clickable(role = Role.Button) { onClick() },
-        contentAlignment = Alignment.Center,
+            // 投影让按钮从页面上"浮"起来，别用描边找存在感
+            .shadow(6.dp, RoundedCornerShape(FathomRadius.row)),
+        shape = RoundedCornerShape(FathomRadius.row),
+        blurRadius = FathomGlass.iconBlurRadius,
+        // 浮层是独立窗口：同窗 backdrop 采不到窗口外那层画面，糊出来只剩一块空底
+        // （2026-11-26 用户连报两次），所以这里不糊。
+        // 窗口本身是透明的：不铺实底、不下雾，只留极淡的 Sheet 着色 + 断光边 + 投影，
+        // 背板要能透出气泡下面的画面才是玻璃。tintAlpha 一大就成了白玻璃（2026-12-06 用户报）。
+        blurBackground = false,
+        mistAlpha = 0f,
+        tint = FathomColors.Sheet,
+        tintAlpha = 0.18f,
+        fallback = Color.Transparent,
     ) {
-        Image(
-            painter = painterResource(action.iconRes),
-            contentDescription = action.label,
-            colorFilter = ColorFilter.tint(FathomColors.FgSoft),
-            modifier = Modifier.size(20.dp),
-        )
+        Box(
+            Modifier.matchParentSize().clickable(role = Role.Button) { onClick() },
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(
+                painter = painterResource(action.iconRes),
+                contentDescription = action.label,
+                colorFilter = ColorFilter.tint(FathomColors.FgSoft),
+                modifier = Modifier.size(20.dp),
+            )
+        }
     }
 }
 
