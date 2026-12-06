@@ -2,12 +2,12 @@ package com.lbzz.guard.components
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -117,31 +117,49 @@ fun FathomPopupActions(
             Popup(
                 popupPositionProvider = remember(side, gapPx) {
                     PopupActionsPositionProvider(side = side, gapPx = gapPx)
-                },                onDismissRequest = onDismiss,
+                },
+                onDismissRequest = onDismiss,
                 properties = PopupProperties(focusable = true),
             ) {
+                // 浮层是独立窗口：同窗 backdrop 采不到窗口外那层画面，只有窗口级模糊
+                // 能真透出背景（同 FathomMenu）。糊不上就铺本来的实底，别给一块空板。
+                val blurred = FathomPopupWindowBlur(FathomGlass.blurRadius) { reveal.value }
                 // 出现＝从锚点那一角长出来：位移 + 缩放 + 淡入共用同一个进度，收起沿原路缩回
-                Row(
-                    Modifier.graphicsLayer {
-                        alpha = reveal.value
-                        val grow = 0.92f + 0.08f * reveal.value
-                        scaleX = grow
-                        scaleY = grow
-                        translationY = (1f - reveal.value) * when (side) {
-                            FathomPopupSide.Below -> -8.dp.toPx()
-                            FathomPopupSide.Above -> 8.dp.toPx()
+                FathomGlassSurface(
+                    modifier = Modifier
+                        .graphicsLayer {
+                            alpha = reveal.value
+                            val grow = 0.92f + 0.08f * reveal.value
+                            scaleX = grow
+                            scaleY = grow
+                            translationY = (1f - reveal.value) * when (side) {
+                                FathomPopupSide.Below -> -8.dp.toPx()
+                                FathomPopupSide.Above -> 8.dp.toPx()
+                            }
+                            transformOrigin = TransformOrigin(
+                                0.5f,
+                                if (side == FathomPopupSide.Below) 0f else 1f,
+                            )
                         }
-                        transformOrigin = TransformOrigin(
-                            0.5f,
-                            if (side == FathomPopupSide.Below) 0f else 1f,
-                        )
-                    },
-                    horizontalArrangement = Arrangement.spacedBy(FathomSpace.xs),
+                        .shadow(6.dp, RoundedCornerShape(FathomRadius.card)),
+                    shape = RoundedCornerShape(FathomRadius.card),
+                    blurRadius = FathomGlass.blurRadius,
+                    // 糊底交给窗口级模糊；它没糊上时同窗 backdrop 也采不到宿主，只能靠实底托字
+                    blurBackground = !blurred,
+                    mistAlpha = if (blurred) FathomGlass.panelMistAlpha() else 0f,
+                    tint = FathomColors.Sheet,
+                    tintAlpha = if (blurred) 0f else 0.72f,
+                    fallback = FathomColors.Sheet,
                 ) {
-                    actions.forEach { action ->
-                        FathomPopupActionButton(action) {
-                            onDismiss()
-                            action.onClick()
+                    Row(
+                        Modifier.padding(FathomSpace.xs),
+                        horizontalArrangement = Arrangement.spacedBy(FathomSpace.xxs),
+                    ) {
+                        actions.forEach { action ->
+                            FathomPopupActionButton(action) {
+                                onDismiss()
+                                action.onClick()
+                            }
                         }
                     }
                 }
@@ -150,35 +168,22 @@ fun FathomPopupActions(
     }
 }
 
-/** 浮层里的一颗图标按钮：34dp 触区、20dp 图标，与工具栏同位按钮一致。 */
+/** 操作条里的一颗图标按钮：触区撑满整条高度，图标 20dp；底与边光由整条玻璃负责，这里不再各垫一层。 */
 @Composable
 private fun FathomPopupActionButton(action: FathomPopupAction, onClick: () -> Unit) {
-    FathomGlassSurface(
-        modifier = Modifier
+    Box(
+        Modifier
             .size(34.dp)
-            // 投影让按钮从页面上"浮"起来，别用描边找存在感
-            .shadow(6.dp, RoundedCornerShape(FathomRadius.row)),
-        shape = RoundedCornerShape(FathomRadius.row),
-        blurRadius = FathomGlass.iconBlurRadius,
-        // 浮层是独立窗口：同窗 backdrop 采不到窗口外那层画面，只会剩一块发白的空底
-        // （同 FathomMenu，2026-11-26 用户连报两次）。这里一律不糊，靠 Sheet 底 + 边光成板。
-        blurBackground = false,
-        mistAlpha = 0f,
-        tint = FathomColors.Sheet,
-        tintAlpha = 0.7f,
-        fallback = FathomColors.Sheet,
+            .clip(RoundedCornerShape(FathomRadius.row))
+            .clickable(role = Role.Button) { onClick() },
+        contentAlignment = Alignment.Center,
     ) {
-        Box(
-            Modifier.matchParentSize().clickable(role = Role.Button) { onClick() },
-            contentAlignment = Alignment.Center,
-        ) {
-            Image(
-                painter = painterResource(action.iconRes),
-                contentDescription = action.label,
-                colorFilter = ColorFilter.tint(FathomColors.FgSoft),
-                modifier = Modifier.size(20.dp),
-            )
-        }
+        Image(
+            painter = painterResource(action.iconRes),
+            contentDescription = action.label,
+            colorFilter = ColorFilter.tint(FathomColors.FgSoft),
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 
