@@ -303,17 +303,78 @@ internal fun FuseMark(reason: String) {
 }
 
 /**
- * 正文末尾的「复制」：正常收尾的那一轮下面靠左摆一枚小图标，点一下把整段回答写进剪贴板。
+ * 每一轮正文底下那枚「复制」挂在哪一项：返回「本轮收尾那一项的 key → 该轮所有正文行」。
+ *
+ * 每轮都挂（2026-12-06 用户定：往上翻历史时也想把任意一轮拿走），只在轮次正常收尾时给；
+ * 打断、出错、熔断的那一轮没有可复制的完整回答。
+ *
+ * 锚点取「本轮最后一个渲染项」而不是最后一段正文：一轮常常是「正文 → 工具面板 → 正文」，
+ * 图标要贴在本轮最末，不能插在正文和过程面板中间。
+ *
+ * 一轮里可能有好几段正文，按出现顺序拼起来才是整段回答（[joinAnswer]）。
+ *
+ * 最后一轮还在跑（[live]）时不给：正文还在长，复制到的是半截。
+ *
+ * 只认角色、不读正文（note 那两行例外）：流式增量每 90ms 一次，正文一读进来，
+ * 本函数就会跟着整段历史重算；拼正文留到绘图那一行自己做。
+ */
+internal fun copyableTurns(items: List<ChatItem>, live: Boolean): Map<String, List<Line>> {
+    val out = HashMap<String, List<Line>>()
+    val parts = ArrayList<Line>()
+    var broken = false
+    var anchor: String? = null
+    fun flush(skip: Boolean) {
+        val key = anchor
+        if (!skip && !broken && key != null && parts.isNotEmpty()) out[key] = parts.toList()
+        parts.clear()
+        anchor = null
+        broken = false
+    }
+    for (item in items) {
+        val line = (item as? ChatItem.One)?.line
+        if (line != null && line.role == "user") {
+            flush(skip = false)
+            continue
+        }
+        // 「加载更早」是列表头的动作行，不属于任何一轮，别让它当锚点
+        if (line != null && line.role == "loadmore") continue
+        if (line != null) {
+            when (line.role) {
+                "abort", "fuse", "error" -> broken = true
+                "note" -> if (line.text.contains("已打断") || line.text.contains("熔断")) broken = true
+                "assistant" -> parts.add(line)
+            }
+        }
+        anchor = when (item) {
+            is ChatItem.One -> item.line.key
+            is ChatItem.Proc -> item.key
+        }
+    }
+    flush(skip = live)
+    return out
+}
+
+/** 把一轮里的几段正文拼成整段回答（段落之间空一行，和正文原样一致）。 */
+internal fun joinAnswer(parts: List<Line>): String =
+    parts.map { it.text.trim() }.filter { it.isNotEmpty() }.joinToString("\n\n")
+
+/**
+ * 正文下面的「复制」：靠左摆一枚小图标，点一下把这一轮的整段回答写进剪贴板。
  *
  * 取代原来的「—— 已结束 ——」标记行（2026-12-06 用户定）：终态本身没什么可看的，
- * 有用的动作是「把这段话拿走」。只给最近一轮挂，历史各轮不各摆一枚。
- * 形态是一枚裸图标（无底板、无边框）：它不是主要动作，摆成按钮会抢正文的注意力。
+ * 有用的动作是「把这段话拿走」。形态是一枚裸图标（无底板、无边框）：
+ * 它不是主要动作，摆成按钮会抢正文的注意力。
  */
 @Composable
 internal fun CopyAnswerRow(text: String, onCopied: () -> Unit) {
     val context = LocalContext.current
     val view = LocalView.current
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = FathomSpace.xxs),
+        contentAlignment = Alignment.CenterStart,
+    ) {
         Icon(
             painter = painterResource(R.drawable.ic_copy),
             contentDescription = "复制这段回答",
