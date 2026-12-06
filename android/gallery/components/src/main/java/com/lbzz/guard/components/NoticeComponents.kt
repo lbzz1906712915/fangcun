@@ -1,11 +1,6 @@
 package com.lbzz.guard.components
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.background
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,16 +14,24 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val NoticeShape = RoundedCornerShape(FathomRadius.pill)
 
 /** 一条提示停留多久：够读完一句短话，又不挡着人干下一件事。 */
 private const val NOTICE_MILLIS = 2600L
+
+/**
+ * 提示条进出场的那一段位移（相对自身高度的一半）：上滑出现、下滑退场。
+ * 位移与透明度各自独立，不合成一个弹簧，避免透明度跟着回弹。
+ */
+private const val NOTICE_SLIDE_FRACTION = 0.5f
 
 /**
  * 提示条距屏幕底部的基准距离（不含页面自己的常驻底栏）。
@@ -113,7 +116,18 @@ fun FathomNoticeHost(
     NoticeShell(text = text, isError = isError, modifier = modifier, extraBottom = extraBottom)
 }
 
-/** 提示条本体：底部居中、距底 [FathomNoticeBottomGap]（加页面自己的底栏高度）、淡入淡出带轻微上滑。 */
+/**
+ * 提示条本体：底部居中、距底 [FathomNoticeBottomGap]（加页面自己的底栏高度）、淡入淡出带轻微上滑。
+ *
+ * 进出场**不能套 `AnimatedVisibility` / 整层 `alpha`**：那会给整块玻璃（含系统合成器画的
+ * backdrop 糊底）建一个离屏图层，图层透明度管不到糊底、图层裁剪也会被丢掉，退场那几帧
+ * 就剩一块方角玻璃板再消失（2026-12-06 用户报「消失时变成正方形的玻璃面板」）。
+ * 所以自己记挂起状态：淡与位移分别走 [Motion.fade] 与 [Motion.spatial]，
+ * 玻璃只收模糊强度（[FathomGlassSurface.blurStrength]）和 [FathomGlassSurface.fade]，
+ * 文字那层单独压 alpha——糊底在玻璃自己的绘制里，不在文字图层里，裁不到。
+ *
+ * 退场时文字已经清空，得留着最后一次的文案与色档，否则最后 160ms 会先变成空白胶囊。
+ */
 @Composable
 private fun NoticeShell(
     text: String?,
@@ -121,26 +135,61 @@ private fun NoticeShell(
     modifier: Modifier,
     extraBottom: Dp,
 ) {
-    AnimatedVisibility(
-        visible = text != null,
-        enter = fadeIn() + slideInVertically { it / 2 },
-        exit = fadeOut() + slideOutVertically { it / 2 },
-        modifier = modifier.padding(bottom = FathomNoticeBottomGap + extraBottom),
+    var mounted by remember { mutableStateOf(text != null) }
+    var shownText by remember { mutableStateOf(text.orEmpty()) }
+    var shownError by remember { mutableStateOf(isError) }
+    val fade = remember { Animatable(if (text != null) 1f else 0f) }
+    val slide = remember { Animatable(if (text != null) 0f else 1f) }
+
+    LaunchedEffect(text) {
+        if (text != null) {
+            shownText = text
+            shownError = isError
+            mounted = true
+            coroutineScope {
+                launch { fade.animateTo(1f, Motion.fade) }
+                launch { slide.animateTo(0f, Motion.spatial) }
+            }
+        } else if (mounted) {
+            coroutineScope {
+                launch { fade.animateTo(0f, Motion.fade) }
+                launch { slide.animateTo(1f, Motion.spatial) }
+            }
+            mounted = false
+        }
+    }
+
+    if (!mounted) return
+
+    Box(
+        modifier
+            .padding(bottom = FathomNoticeBottomGap + extraBottom)
+            .padding(horizontal = FathomSpace.pageEdge)
+            // 位移只动位置，不压透明度：整块套 alpha 会把糊底裁成方角
+            .graphicsLayer { translationY = slide.value * size.height * NOTICE_SLIDE_FRACTION },
     ) {
+        // 玻璃和文字分成两层兄弟：玻璃这层不带层透明度，只收模糊强度与自带 fade
         FathomGlassSurface(
-            modifier = Modifier.padding(horizontal = FathomSpace.pageEdge),
+            modifier = Modifier.matchParentSize(),
             shape = NoticeShape,
+            blurStrength = { fade.value },
+            fade = { fade.value },
             // 系统支持原生 backdrop 时是真玻璃；不支持（老设备、独立窗口）就退回原来的实心底
             fallback = FathomColors.Panel,
+            content = {},
+        )
+        // 文字那层可以放心压 alpha：它不在玻璃那层的绘制里，裁不到糊底
+        Box(
+            Modifier
+                .graphicsLayer { alpha = fade.value }
+                .padding(horizontal = FathomSpace.xl, vertical = FathomSpace.md),
         ) {
-            Box(Modifier.padding(horizontal = FathomSpace.xl, vertical = FathomSpace.md)) {
-                Text(
-                    text = text.orEmpty(),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (isError) FathomColors.Red else FathomColors.FgSoft,
-                    textAlign = TextAlign.Center,
-                )
-            }
+            Text(
+                text = shownText,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (shownError) FathomColors.Red else FathomColors.FgSoft,
+                textAlign = TextAlign.Center,
+            )
         }
     }
 }

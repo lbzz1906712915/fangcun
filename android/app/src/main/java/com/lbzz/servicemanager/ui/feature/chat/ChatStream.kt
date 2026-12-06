@@ -442,8 +442,10 @@ internal class ChatSession {
     }
 
     /**
-     * 轮次收尾的唯一出口：剪掉空正文，没有回复就说一句，最后落一条「已结束」；
-     * 出错/用户打断不叠「已结束」，错误行本身就是终态。
+     * 轮次收尾的唯一出口：剪掉空正文，没有回复就说一句。
+     *
+     * 正常收尾不再落「—— 已结束 ——」（2026-12-06 用户定）：这条标记没有信息量，
+     * 换成正文末尾那枚「复制」按钮；旧记录里残留的标记仍由 [dropTrailingEndNote] 收拾。
      */
     fun finishTurn(errored: Boolean = false) {
         if (!inTurn) {
@@ -477,9 +479,6 @@ internal class ChatSession {
         val replied = lines.any { it.role == "assistant" && it.text.isNotBlank() }
         if (!replied && !bad) {
             lines.add(Line("note:${System.nanoTime()}", "note", "（本轮没有回复）"))
-        }
-        if (!bad) {
-            lines.add(Line("note:${System.nanoTime()}", "note", "—— 已结束 ——"))
         }
     }
 }

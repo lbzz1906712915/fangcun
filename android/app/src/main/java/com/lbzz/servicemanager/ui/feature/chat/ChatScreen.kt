@@ -212,6 +212,29 @@ fun ChatScreen(
     // 流式 delta 落盘不会带着整张列表重建。
     val chatItems by remember { derivedStateOf { groupChatItems(chat.lines) } }
 
+    // 最近一轮正常收尾后，末尾那枚「复制」跟着走：打断、出错、熔断都不给，
+    // 本轮还在跑也不给（正文还在长）。判据从行里现算，重开历史会话照样出。
+    // 倒着扫、碰到本轮那条 user 就停：只读这一轮的正文，不跟着整段历史重算。
+    // 打断/熔断在历史回放里是 note 行（不是 abort/fuse 角色），所以按文案也认一次。
+    val copyableAnswer by remember {
+        derivedStateOf {
+            if (chat.busy || chat.inTurn) return@derivedStateOf null
+            var body: String? = null
+            for (index in chat.lines.lastIndex downTo 0) {
+                val line = chat.lines[index]
+                when (line.role) {
+                    "user" -> return@derivedStateOf body
+                    "abort", "fuse", "error" -> return@derivedStateOf null
+                    "note" -> if (line.text.contains("已打断") || line.text.contains("熔断")) {
+                        return@derivedStateOf null
+                    }
+                    "assistant" -> if (body == null && line.text.isNotBlank()) body = line.text
+                }
+            }
+            null
+        }
+    }
+
     // 逐字流式时正文每帧都在变长：只靠 90ms 一次的整段位移，末尾会一直挂在视口外，
     // 逐字就白做了。跟随状态下每帧补一点，只补超出视口的那一截（不打断手势）。
     // 只在「最后一条是助手正文」时起帧循环：跑工具/思考时不空转，省掉整轮无谓唤醒。
@@ -1824,6 +1847,12 @@ fun ChatScreen(
                                         },
                                     )
                                 }
+                            }
+                        }
+                        // 末尾那枚「复制」：取代原来的「—— 已结束 ——」，靠左贴着正文末行
+                        copyableAnswer?.let { answer ->
+                            item(key = "copy-answer", contentType = "copy") {
+                                CopyAnswerRow(answer) { notice = "已复制" }
                             }
                         }
                     }

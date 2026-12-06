@@ -1071,6 +1071,7 @@ object FathomCatalog {
                 "提示本身不占布局：别把它放在 Column 的固定位置，否则消失时下面的内容会跳一下",
                 "结果统一用屏下一句提示（正在检查／已是最新／失败原因／已下载），停留 2.6 秒由组件管，页面不叠自己的状态条",
                 "进页面不重复弹旧状态；android.widget.Toast 一律不再新增，也不自拼 clip + background + 定时器",
+                "退场由组件自己收模糊强度与 fade 完成，外面不要再包 AnimatedVisibility 或整层 alpha：那会把玻璃的圆角裁掉，先露出一块方板再消失",
             ),
         ),
         FathomComponentEntry(

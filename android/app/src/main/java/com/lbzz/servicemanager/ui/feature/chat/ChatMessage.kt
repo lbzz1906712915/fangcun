@@ -1,5 +1,8 @@
 package com.lbzz.servicemanager.ui.feature.chat
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,12 +30,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.lbzz.guard.components.EmptyHint
 import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.Haptics
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.MarkdownView
@@ -292,6 +299,38 @@ internal fun FuseMark(reason: String) {
                 textAlign = TextAlign.Center,
             )
         }
+    }
+}
+
+/**
+ * 正文末尾的「复制」：正常收尾的那一轮下面靠左摆一枚小图标，点一下把整段回答写进剪贴板。
+ *
+ * 取代原来的「—— 已结束 ——」标记行（2026-12-06 用户定）：终态本身没什么可看的，
+ * 有用的动作是「把这段话拿走」。只给最近一轮挂，历史各轮不各摆一枚。
+ * 形态是一枚裸图标（无底板、无边框）：它不是主要动作，摆成按钮会抢正文的注意力。
+ */
+@Composable
+internal fun CopyAnswerRow(text: String, onCopied: () -> Unit) {
+    val context = LocalContext.current
+    val view = LocalView.current
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+        Icon(
+            painter = painterResource(R.drawable.ic_copy),
+            contentDescription = "复制这段回答",
+            tint = FathomColors.MutedDim,
+            modifier = Modifier
+                .size(FathomSpace.xl)
+                .clip(RoundedCornerShape(FathomRadius.row))
+                .clickable {
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    if (cm != null && text.isNotBlank()) {
+                        cm.setPrimaryClip(ClipData.newPlainText("回答", text))
+                        Haptics.softTap(view)
+                        onCopied()
+                    }
+                }
+                .padding(FathomSpace.xxs),
+        )
     }
 }
 
