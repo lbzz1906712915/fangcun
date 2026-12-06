@@ -53,7 +53,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -125,6 +124,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -138,6 +138,7 @@ import com.lbzz.guard.components.FathomBreakpoint
 import com.lbzz.guard.components.FathomButton
 import com.lbzz.guard.components.FathomButtonSize
 import com.lbzz.guard.components.FathomButtonTone
+import com.lbzz.guard.components.FathomCard
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomDrawer
 import com.lbzz.guard.components.FathomDrawerHandleWidth
@@ -1680,7 +1681,7 @@ private fun GlyphButton(iconRes: Int, desc: String, onClick: () -> Unit) {
     }
 }
 
-/** 书签表：手机整行列表，平板（≥600dp）按 220dp 门槛铺成小卡片，最多 4 列（照抄 flowColumns 口径）。
+/** 书签表：每张书签是一块以图标为主的小卡，按最小卡宽铺列（手机 3~5 列、平板最多 8 列）。
  *  书签本身折成一条栏，之后接一条「应用」折叠栏（方寸的 H5 扩展，2026-11-18 用户定）。 */
 @Composable
 private fun BookmarkList(
@@ -1727,8 +1728,8 @@ private fun BookmarkList(
     onReloadApps: () -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val wide = maxWidth.value >= 600f
-        val cols = if (wide) (maxWidth.value / 220f).toInt().coerceIn(2, 4) else 1
+        // 小卡只靠图标认站：按最小卡宽铺列，手机上也有 3~4 列，不再一条书签占一整行
+        val cols = (maxWidth.value / 76f).toInt().coerceIn(3, 8)
         val hint = when {
             loading -> null
             error != null -> "书签读取失败：$error"
@@ -1739,13 +1740,13 @@ private fun BookmarkList(
             columns = GridCells.Fixed(cols),
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                start = if (wide) FathomSpace.lg + FathomSpace.xs else FathomSpace.lg,
+                start = FathomSpace.pageEdge,
                 top = FathomSpace.md,
-                end = if (wide) FathomSpace.lg + FathomSpace.xs else FathomSpace.lg,
-                bottom = FathomSpace.lg,
+                end = FathomSpace.pageEdge,
+                bottom = FathomSpace.xxl,
             ),
-            verticalArrangement = Arrangement.spacedBy(if (wide) FathomSpace.xs else FathomSpace.sm),
-            horizontalArrangement = Arrangement.spacedBy(if (wide) FathomSpace.xs else FathomSpace.sm),
+            verticalArrangement = Arrangement.spacedBy(FathomSpace.groupGap),
+            horizontalArrangement = Arrangement.spacedBy(FathomSpace.groupGap),
         ) {
             // 书签栏本身也是折叠栏：标题一行带数量，收起后书签整块不见，下面的「应用」栏照样在
             item(span = { GridItemSpan(maxLineSpan) }) {
@@ -1776,7 +1777,6 @@ private fun BookmarkList(
                     BookmarkCell(
                         bookmark = bookmark,
                         icon = icons[siteRootOf(bookmark.url)],
-                        wide = wide,
                         onClick = { onOpen(bookmark.url) },
                         onLongClick = { onLongPress(bookmark) },
                     )
@@ -2084,21 +2084,20 @@ private fun AppRow(
     }
 }
 
-/** 一条书签：手机整行（两行文字），平板定高小卡片。长按编辑/删除。 */
+/** 一块书签小卡：以站点图标为主，下面一行名字。长按编辑/删除。 */
 @Composable
 private fun BookmarkCell(
     bookmark: BrowserBookmark,
     icon: Bitmap?,
-    wide: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
     val view = LocalView.current
-    Row(
-        Modifier
+    val name = bookmark.title.ifBlank { bookmark.host }
+    FathomCard(
+        modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(FathomRadius.pill))
-            .background(FathomColors.Card)
+            .semantics { contentDescription = name }
             .combinedClickable(
                 onClick = {
                     Haptics.tap(view)
@@ -2108,32 +2107,21 @@ private fun BookmarkCell(
                     Haptics.longPress(view)
                     onLongClick()
                 },
-            )
-            .then(
-                if (wide) Modifier.heightIn(min = 64.dp) else Modifier,
-            )
-            .padding(
-                horizontal = if (wide) FathomSpace.lg else FathomSpace.lg + FathomSpace.xs,
-                vertical = if (wide) FathomSpace.md else FathomSpace.sm + FathomSpace.xxs,
             ),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        BookmarkMark(icon = icon, title = bookmark.title.ifBlank { bookmark.host })
-        Column(Modifier.weight(1f).padding(start = FathomSpace.md)) {
+        Column(
+            Modifier.padding(horizontal = FathomSpace.sm, vertical = FathomSpace.md),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            BookmarkMark(icon = icon, title = name, edge = 40.dp, iconEdge = 26.dp)
             Text(
-                text = bookmark.title,
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                color = FathomColors.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = bookmark.host,
+                text = name,
                 style = MaterialTheme.typography.labelSmall,
-                color = FathomColors.MutedDim,
+                color = FathomColors.FgSoft,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = FathomSpace.xxs),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = FathomSpace.sm),
             )
         }
     }
@@ -2144,11 +2132,11 @@ private fun BookmarkCell(
  * 不画空白方块：没有图时文字标识一眼能认，也和抽屉里的标签行区分开。
  */
 @Composable
-private fun BookmarkMark(icon: Bitmap?, title: String) {
+private fun BookmarkMark(icon: Bitmap?, title: String, edge: Dp = 26.dp, iconEdge: Dp = 18.dp) {
     val image = remember(icon) { icon?.asImageBitmap() }
     Box(
         Modifier
-            .size(26.dp)
+            .size(edge)
             .clip(RoundedCornerShape(FathomRadius.row))
             .background(FathomColors.PanelDark),
         contentAlignment = Alignment.Center,
@@ -2158,12 +2146,12 @@ private fun BookmarkMark(icon: Bitmap?, title: String) {
                 bitmap = image,
                 contentDescription = null,
                 contentScale = ContentScale.Fit,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(iconEdge),
             )
         } else {
             Text(
                 text = title.trim().take(1).uppercase(),
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = FathomColors.FgSoft,
             )
         }
