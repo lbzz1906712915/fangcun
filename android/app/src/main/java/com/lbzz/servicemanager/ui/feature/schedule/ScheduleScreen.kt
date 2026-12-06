@@ -1,10 +1,13 @@
 package com.lbzz.servicemanager.ui.feature.schedule
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,6 +21,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,6 +35,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -44,6 +53,7 @@ import com.lbzz.guard.components.FathomIconButtonSlot
 import com.lbzz.guard.components.FathomListCard
 import com.lbzz.guard.components.FathomNoticeHost
 import com.lbzz.guard.components.FathomFonts
+import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.LoadingBlock
 import com.lbzz.servicemanager.ui.components.GuardSubPage
@@ -246,6 +256,8 @@ private data class ScheduleTask(
     val nextRunAt: Long?,
     val lastRunAt: Long,
     val lastOk: Boolean,
+    /** 自毁日期 YYYY-MM-DD：非空表示这班到那天播完就自动摘掉排班。 */
+    val retireDate: String?,
 )
 
 private data class ScheduleRun(val line: String, val result: String, val ok: Boolean)
@@ -279,6 +291,7 @@ private fun JSONObject.toTask(): ScheduleTask {
         nextRunAt = if (isNull("nextRunAt")) null else optLong("nextRunAt"),
         lastRunAt = if (isNull("lastRunAt")) 0L else optLong("lastRunAt"),
         lastOk = optBoolean("lastOk"),
+        retireDate = if (isNull("retireDate")) null else optString("retireDate").ifBlank { null },
     )
 }
 
@@ -366,16 +379,24 @@ private fun ScheduleCard(
         subtitleColor = if (failed) FathomColors.Amber else FathomColors.Muted,
         description = task.purpose.ifBlank { null },
         // AI 角标贴标题右侧（2026-11-22 用户定）：不再跟右端的立即运行挤成一排
-        titleTrailing = if (task.ai) {
+        titleTrailing = if (task.ai || task.retireDate != null) {
             {
-                FathomChip(
-                    text = "AI",
-                    color = FathomColors.Accent,
-                    background = FathomColors.GreenSoft,
-                    textStyle = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.SemiBold,
-                    ),
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (task.ai) {
+                        FathomChip(
+                            text = "AI",
+                            color = FathomColors.Accent,
+                            background = FathomColors.GreenSoft,
+                            textStyle = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                        )
+                    }
+                    if (task.retireDate != null) {
+                        if (task.ai) Spacer(Modifier.width(FathomSpace.sm))
+                        RetireBadge(task.retireDate)
+                    }
+                }
             }
         } else null,
         onClick = onOpenDetail,
@@ -413,6 +434,61 @@ private fun GlyphChip(
             style = MaterialTheme.typography.labelMedium,
             color = tint,
         )
+    }
+}
+
+/**
+ * 自毁标：定了结束日的排班，标题右边挂一枚到期时钟 + 日期。
+ *
+ * 图标是一圈开口的钟面加一根指针：缺口表示"停"、指针表示"到点即止"，
+ * 比画炸弹或沙漏更容易在 9dp 内读出来。底色走 AmberSoft，和「上次失败」同一套警示语义，
+ * 但不会跟它混——那张卡只有一个是 Amber 字，这里的 Amber 只出现在这颗小标里。
+ */
+@Composable
+private fun RetireBadge(retireDate: String) {
+    val short = retireDate.takeLast(5).replace('-', '.')
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(FathomRadius.pill))
+            .background(FathomColors.AmberSoft)
+            .padding(horizontal = FathomSpace.sm, vertical = FathomSpace.xxs)
+            .semantics { contentDescription = "这班排到 $retireDate，播完自动摘除" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Canvas(Modifier.size(9.dp)) {
+                val w = size.width
+                val h = size.height
+                drawArc(
+                    color = FathomColors.Amber,
+                    startAngle = 300f,
+                    sweepAngle = 300f,
+                    useCenter = false,
+                    style = Stroke(width = w * 0.16f, cap = StrokeCap.Round),
+                )
+                drawLine(
+                    color = FathomColors.Amber,
+                    start = Offset(w / 2f, h / 2f),
+                    end = Offset(w / 2f, h * 0.24f),
+                    strokeWidth = w * 0.16f,
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
+                    color = FathomColors.Amber,
+                    start = Offset(w / 2f, h / 2f),
+                    end = Offset(w * 0.72f, h * 0.66f),
+                    strokeWidth = w * 0.16f,
+                    cap = StrokeCap.Round,
+                )
+            }
+            Spacer(Modifier.width(FathomSpace.xs))
+            Text(
+                text = "$short 自毁",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = FathomColors.Amber,
+                maxLines = 1,
+            )
+        }
     }
 }
 
