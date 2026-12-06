@@ -29,7 +29,12 @@ object ControlLink {
     fun deviceId(context: Context): String =
         Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown"
 
-    /** 探活：轻量的 /help（约 1ms），局域网成功时绝不被更快的隧道抢走。 */
+    /** 探活：轻量的 /help（约 1ms），局域网成功时绝不被更快的隧道抢走。
+     *
+     *  只要拿到一个 HTTP 响应就算这个地址是通的：探活回答的是「连不连得上」，不是
+     *  「这个接口对不对」。以前只认 2xx，接口自身抛 500（或设备不在白名单回 401）就会被
+     *  判成整个 App 掉线，播放页直接说「未连接守护程序」，把真正的原因埋掉。
+     */
     private fun probeBase(context: Context): String? {
         for (base in controlUrls(context)) {
             try {
@@ -37,12 +42,11 @@ object ControlLink {
                 c.connectTimeout = 1500
                 c.readTimeout = 2500
                 c.setRequestProperty("X-Android-ID", deviceId(context))
-                if (c.responseCode in 200..299) {
-                    c.inputStream.use { it.readBytes() }
-                    // 局域网一探通就顺手把当前公网隧道地址刷进缓存（后台线程，失败静默）。
-                    if (DynamicTunnel.isLan(base)) DynamicTunnel.refreshAsync(context, base)
-                    return base
-                }
+                // 响应码只用来把连接走完（不读会占着连接）；不参与可达判断
+                runCatching { (if (c.responseCode in 200..299) c.inputStream else c.errorStream)?.use { it.readBytes() } }
+                // 局域网一探通就顺手把当前公网隧道地址刷进缓存（后台线程，失败静默）。
+                if (DynamicTunnel.isLan(base)) DynamicTunnel.refreshAsync(context, base)
+                return base
             } catch (_: Exception) {
                 // 局域网失败继续试隧道；失败不缓存成全局选择。
             }
