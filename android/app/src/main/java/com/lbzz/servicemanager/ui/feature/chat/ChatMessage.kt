@@ -55,6 +55,7 @@ import com.lbzz.servicemanager.ui.components.ProcessPanelView
 import com.lbzz.servicemanager.ui.data.body
 import com.lbzz.servicemanager.ui.shell.LocalGuardNav
 import com.lbzz.servicemanager.ui.shell.Route
+import com.lbzz.servicemanager.ui.shell.inlinePaths
 import com.lbzz.servicemanager.ui.shell.rememberLinkOpener
 
 /**
@@ -184,9 +185,9 @@ internal fun ChatLine(
     onQuote: (() -> Unit)? = null,
 ) {
     // 正文里的文件链接要能点开：落点规则见 rememberLinkOpener（文件进阅读页、站外进浏览器）。
-    // 回答常把同目录下的一串产物按裸文件名列出，识别到的只是名字——目录从同段正文里取。
-    val baseDir = remember(line.text) { inlineBaseDir(line.text) }
-    val openLink = rememberLinkOpener(baseDir)
+    // 回答常把同目录下的一串产物按裸文件名列出，识别到的只是名字——落点按同段正文里的路径补全。
+    val names = remember(line.text) { inlinePaths(line.text) }
+    val openLink = rememberLinkOpener(names)
     when (line.role) {
         "user" -> UserBubble(line.text, onRevert = onRevert, onQuote = onQuote)
         "assistant" -> StreamingBody(line.text, live = live, onLink = openLink)
@@ -371,38 +372,6 @@ internal fun copyableTurns(items: List<ChatItem>, live: Boolean): Map<String, Li
 /** 把一轮里的几段正文拼成整段回答（段落之间空一行，和正文原样一致）。 */
 internal fun joinAnswer(parts: List<Line>): String =
     parts.map { it.text.trim() }.filter { it.isNotEmpty() }.joinToString("\n\n")
-
-/**
- * 正文里提到的目录：裸文件名（`zh_male_x.mp3`）只有名字，点了要落到哪个目录得从同一段正文里取。
- *
- * 取法：先找第一个带后缀的裸文件名，再取它**前面最近**的那处路径（目录直接用、文件取上一层）；
- * 前面一个路径都没有（名字写在目录之前）才取全文第一处。
- * 同一段里出现两个目录时（输出目录 + 素材目录），必须跟名字挨着的那个。
- * 接口路径（`/v1/`、`/api/`）不是文件，跳过。
- */
-internal fun inlineBaseDir(text: String): String? {
-    val nameAt = BARE_FILE.find(text)?.range?.first
-    var before: String? = null
-    var first: String? = null
-    for (match in PATH_TOKEN.findAll(text)) {
-        val clean = match.value.trimEnd('.', ',', ':', ';', '，', '。', '；', '：', ')', '）', '>', '」', '】', '*', '`')
-        if (clean.length < 4) continue
-        if (clean.startsWith("/v1/") || clean.startsWith("/api/")) continue
-        if ('?' in clean || '#' in clean) continue
-        val dir = if (clean.endsWith("/")) clean else clean.substringBeforeLast('/', "")
-        if (dir.isEmpty()) continue
-        if (first == null) first = dir
-        if (nameAt != null && match.range.first > nameAt) break
-        before = dir
-    }
-    return before ?: first
-}
-
-/** 路径词：`/a/b`、`~/a/b`、`./a/b`。 */
-private val PATH_TOKEN = Regex("(?:~|\\.{0,2})?/\\S+")
-
-/** 带后缀的裸文件名（不带目录）：`zh_male_x.mp3`、`报告.md`。 */
-private val BARE_FILE = Regex("(?<![\\w/.~-])[\\w-]+(?:\\.[\\w-]+)*\\.(?:mp3|wav|m4a|aac|flac|ogg|opus|amr|wma|png|jpg|jpeg|webp|gif|svg|pdf|xlsx|xls|csv|tsv|md|txt|json|html|kt|py|sh|zip|apk|docx)(?![\\w])", RegexOption.IGNORE_CASE)
 
 /**
  * 正文下面的「复制」：靠左摆一枚小图标，点一下把这一轮的整段回答写进剪贴板。

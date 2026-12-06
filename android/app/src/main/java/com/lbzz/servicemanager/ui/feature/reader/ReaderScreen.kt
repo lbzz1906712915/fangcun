@@ -90,7 +90,7 @@ import com.lbzz.servicemanager.ControlLink
 import com.lbzz.servicemanager.PdfPageView
 import com.lbzz.servicemanager.R
 import com.lbzz.servicemanager.ui.components.GuardSubPage
-import com.lbzz.servicemanager.ui.feature.chat.inlineBaseDir
+import com.lbzz.servicemanager.ui.shell.inlinePaths
 import com.lbzz.servicemanager.ui.shell.LocalGuardNav
 import com.lbzz.servicemanager.ui.shell.Route
 import com.lbzz.servicemanager.ui.shell.rememberLinkOpener
@@ -455,9 +455,9 @@ private suspend fun loadDocument(context: Context, path: String, sheet: String? 
 @Composable
 private fun ReadingPane(body: DocState.Body, scroll: ScrollState, modifier: Modifier) {
     // 文档里的链接同样可点：跳到另一份文档、或退出去打开站外链接。
-    // 文里按裸文件名列的产物，目录取自同一份正文。
-    val baseDir = remember(body.text) { inlineBaseDir(body.text) }
-    val openLink = rememberLinkOpener(baseDir)
+    // 文里按裸文件名列的产物，落点按同一份正文里的路径补全
+    val names = remember(body.text) { inlinePaths(body.text) }
+    val openLink = rememberLinkOpener(names)
     when {
         body.html -> WebPane(
             mime = "text/html",
@@ -700,7 +700,15 @@ private fun AudioPane(path: String, name: String, modifier: Modifier) {
             }
             player.setOnErrorListener { _, what, extra ->
                 playing = false
-                status = "播放失败（解码器错误 $what/$extra）"
+                duration = 0
+                // MediaPlayer 把「取不到文件」也报成解码器错误（what=1）；只有 what=100 才是真的解不了
+                status = when {
+                    what == MediaPlayer.MEDIA_ERROR_UNSUPPORTED || what == MediaPlayer.MEDIA_ERROR_MALFORMED ->
+                        "这个音频解不了（格式不支持）"
+                    extra == -1004 || extra == -110 ->
+                        "文件取不到（可能已删除，或守护没连上）"
+                    else -> "播放失败（错误 $what/$extra）"
+                }
                 true
             }
             player.prepareAsync()

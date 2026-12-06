@@ -696,6 +696,12 @@ private fun looksLikeFileName(code: String): Boolean {
     return code.substring(dot + 1).lowercase() in FILE_SUFFIXES
 }
 
+/**
+ * 判断一个词是不是「带后缀的裸文件名」（`zh_male_x.mp3`、`早听.mp3`）。
+ * 组件库按它决定要不要把反引号里的词做成链接，宿主按它把这些词补成绝对路径，两边必须同一套判据。
+ */
+fun isBareFileName(word: String): Boolean = looksLikeFileName(word)
+
 /** 可当文件打开的后缀，与阅读页分流/文件页识别的口径一致。 */
 private val FILE_SUFFIXES = setOf(
     "mp3", "wav", "m4a", "aac", "flac", "ogg", "opus", "amr", "wma",
