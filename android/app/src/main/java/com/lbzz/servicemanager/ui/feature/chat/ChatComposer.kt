@@ -403,6 +403,9 @@ internal fun ChatComposerCard(
             } else {
                 FathomInput(
                     state = state,
+                    // 点阵在走的时候整框不接输入：挡在前面的手势层在 Main 阶段才收到事件，
+                    // 那时输入框已经把焦点拿走、键盘也弹起来了。禁用它才真的点不动
+                    enabled = !transcribing,
                     // 转写中不摆任何字：这一屏交给点阵，占位提示也不留（2026-12-02 用户定）
                     placeholder = if (transcribing) "" else placeholder,
                     // 卡片已经是底色了，输入框自己再铺一层实底就成了「卡中卡」

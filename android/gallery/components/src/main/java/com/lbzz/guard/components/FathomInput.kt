@@ -113,6 +113,10 @@ private fun Modifier.inputOverflowDissolve(
  * [glass] 是否做成玻璃面。输入框面积小、压在正文上，玻璃在那上面只剩一层白雾，
  * 看着像"框自己发亮"而不是透出下层，所以方寸聊天输入框明确不要这层玻璃，
  * 退回与卡面同色的实底（[FathomColors.Card]）；需要玻璃的页面仍然传 true。
+ *
+ * [enabled] 传 false 时整框不接输入：不拿焦点、不弹输入法、不吃点击。
+ * 挡在框外面的手势层拦不住输入框——指针事件按 Initial 递给子节点，
+ * 父层在 Main 阶段才收到、那时框已经把焦点拿走了（2026-12-06 用户报：转写点阵还在走时点一下照样弹键盘）。
  */
 @Composable
 fun FathomInput(
@@ -123,6 +127,7 @@ fun FathomInput(
     fade: Boolean = true,
     glass: Boolean = true,
     fill: Color? = null,
+    enabled: Boolean = true,
     /** 上下内边距。默认 12dp（单行输入框的高度参考）；装进外框卡片、上下需要收紧时传小一档。 */
     verticalPadding: Dp = FathomSpace.lg,
     onImeSend: (() -> Unit)? = null,
@@ -169,6 +174,7 @@ fun FathomInput(
                 }
                 BasicTextField(
                     state = state,
+                    enabled = enabled,
                     textStyle = textStyle.copy(color = FathomColors.White),
                     cursorBrush = SolidColor(FathomColors.Accent),
                     keyboardOptions = KeyboardOptions(
