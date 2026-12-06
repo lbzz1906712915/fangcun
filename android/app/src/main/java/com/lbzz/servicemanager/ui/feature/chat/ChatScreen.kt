@@ -687,7 +687,7 @@ fun ChatScreen(
                         ),
                     )
                 }
-                page.lines.forEach { line -> chat.addHistoryLine(line.role, line.text) }
+                page.lines.forEach { line -> chat.addHistoryLine(line.role, line.text, line.id) }
                 chat.pending = page.pending
                 if (page.title.isNotBlank()) chat.title = page.title
                 // 历史回包也带会话模型：清单还没刷新时先点进来，按它把顶栏对齐
@@ -762,7 +762,9 @@ fun ChatScreen(
                             ),
                         )
                     }
-                    sliced.take(cut).forEach { head.add(Line("hist:${chat.nextHistKey()}", it.role, it.text)) }
+                    sliced.take(cut).forEach {
+                        head.add(Line("hist:${chat.nextHistKey()}", it.role, it.text, msgId = it.id))
+                    }
                     if (head.isNotEmpty()) chat.lines.addAll(0, head)
                     histPages = next + 1
                 }
@@ -807,10 +809,10 @@ fun ChatScreen(
             } else {
                 page.lines
             }
-            rows.forEach { merged.add(Line("hist:${chat.nextHistKey()}", it.role, it.text)) }
+            rows.forEach { merged.add(Line("hist:${chat.nextHistKey()}", it.role, it.text, msgId = it.id)) }
         }
         val signature: (List<Line>) -> String = { list ->
-            list.joinToString("\u0001") { "${it.role}\u0002${it.text}" }
+            list.joinToString("\u0001") { "${it.role}\u0002${it.text}\u0002${it.msgId}" }
         }
         if (signature(chat.lines) == signature(merged)) return
         // 整段换成守护原文：key 索引与半截缓冲一并丢掉，别让增量写到已不在列表里的旧行上
@@ -1120,6 +1122,57 @@ fun ChatScreen(
                 .onFailure { error ->
                     notice = "打断失败：${error.message ?: "守护没回应"}"
                 }
+        }
+    }
+
+    /**
+     * 撤回一条自己发的消息：从这条起（含）整段对话从引擎上下文里一起清掉。
+     *
+     * 引擎做不到"只抽走中间一条"：对话是链条，后面每条都在它的上下文里长出来，
+     * 所以从这条往后整段撤（2026-12-06 用户定）。会话还在跑时守护回 409，
+     * 端上先拦一次，别让用户按了才发现撤不掉。
+     */
+    fun revertFrom(line: Line) {
+        val sid = chat.sessionId ?: return
+        val mid = line.msgId
+        if (mid.isBlank()) {
+            notice = "这条消息没有消息 id，撤不了"
+            return
+        }
+        if (chat.busy) {
+            notice = "这一轮还在跑，等它收尾再撤回"
+            return
+        }
+        scope.launch {
+            runCatching { ChatExtras.revert(sid, mid) }
+                .onSuccess {
+                    // 本地立刻截断：这条及其之后的行先退场，再拿守护原文对齐一次
+                    if (chat.sessionId == sid) {
+                        chat.truncateFrom(line.key)
+                        chat.dropTrailingEndNote()
+                    }
+                    notice = "已撤回"
+                    refreshHistoryQuiet()
+                    scrollToBottom()
+                }
+                .onFailure { error ->
+                    // 守护把 busy 翻成了人话再回，端上不再拿状态码猜
+                    val why = error.message.orEmpty()
+                    val busy = why.contains("还在跑")
+                    notice = if (busy) "这一轮还在跑，等它收尾再撤回" else "撤回失败：${why.ifBlank { "守护没回应" }}"
+                }
+        }
+    }
+
+    /** 把一条自己发的消息挂成附件引用：下一句话说出去时一起带上，模型能看到原文。 */
+    fun quoteToInput(line: Line) {
+        val body = ChatExtras.splitAttachTags(line.text).first
+        scope.launch {
+            runCatching { ChatExtras.quoteMessage(context, body) }
+                .onSuccess { problem ->
+                    notice = problem ?: "已引用，随下一条消息一起发出"
+                }
+                .onFailure { notice = "引用失败：${it.message ?: "守护没回应"}" }
         }
     }
 
@@ -1811,6 +1864,22 @@ fun ChatScreen(
                                         live = chat.busy &&
                                             item === chatItems.lastOrNull() &&
                                             item.line.role == "assistant",
+                                        // 长按自己发的用户消息：带引擎消息 id 的才给撤回；
+                                        // 实时流刚发出去那条还没有 id，只能先引用
+                                        onRevert = if (item.line.role == "user" &&
+                                            item.line.msgId.isNotBlank()
+                                        ) {
+                                            { revertFrom(item.line) }
+                                        } else {
+                                            null
+                                        },
+                                        onQuote = if (item.line.role == "user" &&
+                                            ChatExtras.splitAttachTags(item.line.text).first.isNotBlank()
+                                        ) {
+                                            { quoteToInput(item.line) }
+                                        } else {
+                                            null
+                                        },
                                     )
                                     // 这一轮收尾正常就地在正文底下补一枚「复制」，跟着行一起复用
                                     copies[item.line.key]?.let { parts ->

@@ -5,6 +5,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -38,6 +41,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.lbzz.guard.components.EmptyHint
 import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomPopupAction
+import com.lbzz.guard.components.FathomPopupActions
+import com.lbzz.guard.components.FathomPopupSide
 import com.lbzz.guard.components.Haptics
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
@@ -170,11 +176,19 @@ internal fun ProcessPanel(
 }
 
 @Composable
-internal fun ChatLine(line: Line, live: Boolean = false) {
-    // 正文里的文件链接要能点开：落点规则见 rememberLinkOpener（文件进阅读页、站外进浏览器）
-    val openLink = rememberLinkOpener()
+internal fun ChatLine(
+    line: Line,
+    live: Boolean = false,
+    /** 撤回：这一行是历史正文、带着引擎消息 id 时给；实时流出来的行没有 id 就不给。 */
+    onRevert: (() -> Unit)? = null,
+    onQuote: (() -> Unit)? = null,
+) {
+    // 正文里的文件链接要能点开：落点规则见 rememberLinkOpener（文件进阅读页、站外进浏览器）。
+    // 回答常把同目录下的一串产物按裸文件名列出，识别到的只是名字——目录从同段正文里取。
+    val baseDir = remember(line.text) { inlineBaseDir(line.text) }
+    val openLink = rememberLinkOpener(baseDir)
     when (line.role) {
-        "user" -> UserBubble(line.text)
+        "user" -> UserBubble(line.text, onRevert = onRevert, onQuote = onQuote)
         "assistant" -> StreamingBody(line.text, live = live, onLink = openLink)
         "tool" -> if (line.title.isBlank()) {
             // 历史里的工具行已由守护拼好（⚙ 动作：目标 · 完成/出错），直接照原文显示
@@ -359,6 +373,38 @@ internal fun joinAnswer(parts: List<Line>): String =
     parts.map { it.text.trim() }.filter { it.isNotEmpty() }.joinToString("\n\n")
 
 /**
+ * 正文里提到的目录：裸文件名（`zh_male_x.mp3`）只有名字，点了要落到哪个目录得从同一段正文里取。
+ *
+ * 取法：先找第一个带后缀的裸文件名，再取它**前面最近**的那处路径（目录直接用、文件取上一层）；
+ * 前面一个路径都没有（名字写在目录之前）才取全文第一处。
+ * 同一段里出现两个目录时（输出目录 + 素材目录），必须跟名字挨着的那个。
+ * 接口路径（`/v1/`、`/api/`）不是文件，跳过。
+ */
+internal fun inlineBaseDir(text: String): String? {
+    val nameAt = BARE_FILE.find(text)?.range?.first
+    var before: String? = null
+    var first: String? = null
+    for (match in PATH_TOKEN.findAll(text)) {
+        val clean = match.value.trimEnd('.', ',', ':', ';', '，', '。', '；', '：', ')', '）', '>', '」', '】', '*', '`')
+        if (clean.length < 4) continue
+        if (clean.startsWith("/v1/") || clean.startsWith("/api/")) continue
+        if ('?' in clean || '#' in clean) continue
+        val dir = if (clean.endsWith("/")) clean else clean.substringBeforeLast('/', "")
+        if (dir.isEmpty()) continue
+        if (first == null) first = dir
+        if (nameAt != null && match.range.first > nameAt) break
+        before = dir
+    }
+    return before ?: first
+}
+
+/** 路径词：`/a/b`、`~/a/b`、`./a/b`。 */
+private val PATH_TOKEN = Regex("(?:~|\\.{0,2})?/\\S+")
+
+/** 带后缀的裸文件名（不带目录）：`zh_male_x.mp3`、`报告.md`。 */
+private val BARE_FILE = Regex("(?<![\\w/.~-])[\\w-]+(?:\\.[\\w-]+)*\\.(?:mp3|wav|m4a|aac|flac|ogg|opus|amr|wma|png|jpg|jpeg|webp|gif|svg|pdf|xlsx|xls|csv|tsv|md|txt|json|html|kt|py|sh|zip|apk|docx)(?![\\w])", RegexOption.IGNORE_CASE)
+
+/**
  * 正文下面的「复制」：靠左摆一枚小图标，点一下把这一轮的整段回答写进剪贴板。
  *
  * 取代原来的「—— 已结束 ——」标记行（2026-12-06 用户定）：终态本身没什么可看的，
@@ -414,8 +460,15 @@ internal fun LoadMoreRow(text: String, onClick: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun UserBubble(text: String) {
+internal fun UserBubble(
+    text: String,
+    /** 撤回这一条及其之后（null=不可撤回：实时流刚发出去的行还没有引擎消息 id）。 */
+    onRevert: (() -> Unit)? = null,
+    /** 把这一条当附件引用进下一轮。 */
+    onQuote: (() -> Unit)? = null,
+) {
     val nav = LocalGuardNav.current
     val (body, marks) = remember(text) { ChatExtras.splitAttachTags(text) }
     Column(
@@ -423,7 +476,39 @@ internal fun UserBubble(text: String) {
         horizontalAlignment = Alignment.End,
         verticalArrangement = Arrangement.spacedBy(FathomSpace.xs),
     ) {
-        if (body.isNotBlank()) MessageBubble(body, mine = true)
+        if (body.isNotBlank()) {
+            if (onRevert != null || onQuote != null) {
+                // 长按气泡冒出一列玻璃按钮（往上展开）。长按的触觉由组件自己发，
+                // 这里关掉 combinedClickable 那次，否则会连震两下。
+                var menu by remember { mutableStateOf(false) }
+                FathomPopupActions(
+                    open = menu,
+                    onDismiss = { menu = false },
+                    side = FathomPopupSide.Above,
+                    actions = buildList {
+                        if (onRevert != null) {
+                            add(FathomPopupAction(R.drawable.ic_undo, "撤回", onRevert))
+                        }
+                        if (onQuote != null) {
+                            add(FathomPopupAction(R.drawable.ic_quote, "引用", onQuote))
+                        }
+                    },
+                    anchor = {
+                        Box(
+                            Modifier.combinedClickable(
+                                hapticFeedbackEnabled = false,
+                                onClick = {},
+                                onLongClick = { menu = true },
+                            ),
+                        ) {
+                            MessageBubble(body, mine = true)
+                        }
+                    },
+                )
+            } else {
+                MessageBubble(body, mine = true)
+            }
+        }
         marks.forEach { mark ->
             SentAttachmentChip(
                 name = mark.name,

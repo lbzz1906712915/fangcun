@@ -676,12 +676,34 @@ private fun looksLikePath(code: String): Boolean {
     return code.startsWith("/") || code.startsWith("~/")
 }
 
-/** 反引号里整段就是链接（网址或绝对路径）时也算可点。 */
+/** 反引号里整段就是链接（网址、绝对路径、或带后缀的裸文件名）时也算可点。 */
 private fun looksLikeLink(code: String): Boolean {
     if (code.length !in 3..300) return false
     if (code.any { it.isWhitespace() }) return false
-    return bareTargetAt(code, 0) == code || looksLikePath(code)
+    return bareTargetAt(code, 0) == code || looksLikePath(code) || looksLikeFileName(code)
 }
+
+/**
+ * 裸文件名（`zh_male_x.mp3`、`报告.md`）：回答常把同一目录下的产物按名字列一串，
+ * 名字本身不带目录，端上要靠同段正文里的目录补全（ChatMessage.resolveInlineTarget）。
+ * 只认 [FILE_SUFFIXES] 里的后缀——不认的后缀按普通文字处理，免得把单词点成文件。
+ */
+private fun looksLikeFileName(code: String): Boolean {
+    if (code.length !in 3..120) return false
+    if (code.any { it.isWhitespace() } || '/' in code || '\\' in code) return false
+    val dot = code.lastIndexOf('.')
+    if (dot <= 0 || dot == code.lastIndex) return false
+    return code.substring(dot + 1).lowercase() in FILE_SUFFIXES
+}
+
+/** 可当文件打开的后缀，与阅读页分流/文件页识别的口径一致。 */
+private val FILE_SUFFIXES = setOf(
+    "mp3", "wav", "m4a", "aac", "flac", "ogg", "opus", "amr", "wma",
+    "jpg", "jpeg", "png", "bmp", "gif", "webp", "ico", "heic", "heif", "avif", "tif", "tiff",
+    "svg", "pdf", "xlsx", "xls", "csv", "tsv",
+    "md", "markdown", "txt", "json", "jsonl", "yaml", "yml", "toml", "ini", "log",
+    "html", "htm", "kt", "py", "js", "ts", "sh", "zip", "apk", "docx", "doc",
+)
 
 /**
  * 正文里没有 Markdown 语法的链接：`https://…`、`file:///…`、`~/AI/…`、`/Users/…`。

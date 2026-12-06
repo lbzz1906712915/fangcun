@@ -73,12 +73,15 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.fathomOverflowFade
+import com.lbzz.guard.components.FathomButton
+import com.lbzz.guard.components.FathomButtonSize
+import com.lbzz.guard.components.FathomButtonTone
 import com.lbzz.guard.components.FathomFonts
+import com.lbzz.guard.components.FathomListCard
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.FathomText
 import com.lbzz.guard.components.LoadingBlock
-import com.lbzz.guard.components.FathomButtonSize
 import com.lbzz.guard.components.FathomIconButtonSlot
 import com.lbzz.guard.components.FathomIconToggleButton
 import com.lbzz.guard.components.FathomNoticeHost
@@ -87,6 +90,9 @@ import com.lbzz.servicemanager.ControlLink
 import com.lbzz.servicemanager.PdfPageView
 import com.lbzz.servicemanager.R
 import com.lbzz.servicemanager.ui.components.GuardSubPage
+import com.lbzz.servicemanager.ui.feature.chat.inlineBaseDir
+import com.lbzz.servicemanager.ui.shell.LocalGuardNav
+import com.lbzz.servicemanager.ui.shell.Route
 import com.lbzz.servicemanager.ui.shell.rememberLinkOpener
 import com.lbzz.guard.components.MarkdownView
 import com.lbzz.guard.components.SheetTable
@@ -128,10 +134,15 @@ fun ReaderScreen(
     insetTop: Boolean = true,
 ) {
     val context = LocalContext.current
-    val name = remember(path) { path.substringAfterLast('/').ifBlank { path } }
+    val nav = LocalGuardNav.current
+    val name = remember(path) {
+        path.trimEnd('/').substringAfterLast('/').ifBlank { path }
+    }
     val ext = remember(name) { name.substringAfterLast('.', "").lowercase() }
-    val mode = remember(ext) {
+    val mode = remember(ext, path) {
         when {
+            // 目录（正文里的目录链接都带尾斜杠）：列文件，点一个再进对应的阅读/播放页
+            path.endsWith("/") -> ReaderMode.Directory
             ext in AUDIO_EXTS -> ReaderMode.Audio
             ext in IMAGE_EXTS -> ReaderMode.Image
             ext in SVG_EXTS -> ReaderMode.Svg
@@ -153,8 +164,9 @@ fun ReaderScreen(
     val body = doc as? DocState.Body
 
     LaunchedEffect(path, mode, sheet) {
-        if (mode != ReaderMode.Document) return@LaunchedEffect
-        val result = loadDocument(context, path, sheet)
+        if (mode != ReaderMode.Document && mode != ReaderMode.Directory) return@LaunchedEffect
+        val result = if (mode == ReaderMode.Directory) loadDirectory(context, path)
+        else loadDocument(context, path, sheet)
         pdfCache?.let { old -> if (old !== result.cache) runCatching { old.delete() } }
         pdfCache = result.cache
         doc = result.state
@@ -217,6 +229,20 @@ fun ReaderScreen(
         Column(Modifier.fillMaxWidth().weight(1f).imePadding()) {
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 when (mode) {
+                    // 目录链接（正文里点开 `…/voice-try/` 这种）：列出来，点哪个进哪个
+                    ReaderMode.Directory -> when (val state = doc) {
+                        is DocState.Loading -> LoadingBlock("正在读取目录…")
+                        is DocState.Failed -> FailureHint(state.message)
+                        is DocState.Dir -> DirPane(
+                            state = state,
+                            onOpen = { entry ->
+                                val target = entry.path + if (entry.dir) "/" else ""
+                                nav.push(Route("reader:$target", entry.name))
+                            },
+                            modifier = Modifier.fillMaxSize().padding(top = FathomSpace.md),
+                        )
+                        else -> FailureHint("这个目录读不出来")
+                    }
                     ReaderMode.Audio -> AudioPane(
                         path = path,
                         name = name,
@@ -268,6 +294,15 @@ fun ReaderScreen(
                                 .fillMaxSize()
                                 .padding(top = FathomSpace.md),
                         )
+                        // 正文里的目录链接没带尾斜杠时走这里：内容接口回 not-a-file，改列目录
+                        is DocState.Dir -> DirPane(
+                            state = state,
+                            onOpen = { entry ->
+                                val target = entry.path + if (entry.dir) "/" else ""
+                                nav.push(Route("reader:$target", entry.name))
+                            },
+                            modifier = Modifier.fillMaxSize().padding(top = FathomSpace.md),
+                        )
                     }
                 }
                 // 悬浮提示：组件库统一出口，贴屏幕下方居中，出现消失都不占布局、不推动正文
@@ -280,12 +315,15 @@ fun ReaderScreen(
     }
 }
 
-private enum class ReaderMode { Document, Audio, Image, Svg }
+private enum class ReaderMode { Document, Directory, Audio, Image, Svg }
 
 private sealed interface DocState {
     data object Loading : DocState
 
     data class Failed(val message: String) : DocState
+
+    /** 目录：正文里点开的目录链接落到这里，列出来后点哪个再进对应的阅读/播放页。 */
+    data class Dir(val entries: List<DirEntry>, val path: String) : DocState
 
     data class Body(val text: String, val html: Boolean, val markdown: Boolean) : DocState
 
@@ -311,6 +349,45 @@ private sealed interface DocState {
 
 private data class DocResult(val state: DocState, val cache: File? = null)
 
+/** 目录里的一项：列出来给用户点，目录带尾斜杠进下一层。 */
+private data class DirEntry(
+    val name: String,
+    val path: String,
+    val dir: Boolean,
+    val sizeText: String,
+    val mtime: String,
+)
+
+/**
+ * 目录走 `/api/v1/files?path=…`（列清单）：正文里的目录链接以前落进阅读页，
+ * 落到 `/files/content` 上回「这是一个目录」，点了就是一句报错（2026-12-06 用户报点 MP3 没反应）。
+ */
+private suspend fun loadDirectory(context: Context, path: String): DocResult {
+    val query = "/api/v1/files?path=" + URLEncoder.encode(path, "UTF-8")
+    val root = withContext(Dispatchers.IO) {
+        runCatching { ControlLink.get(context, query) }
+    }.getOrElse { return DocResult(DocState.Failed("读取目录失败：${it.message ?: "未知错误"}")) }
+    if (!root.optBoolean("ok")) {
+        return DocResult(DocState.Failed(root.optString("message").ifBlank { "读取目录失败" }))
+    }
+    val array = root.optJSONArray("entries")
+    val entries = buildList {
+        for (i in 0 until (array?.length() ?: 0)) {
+            val item = array?.optJSONObject(i) ?: continue
+            add(
+                DirEntry(
+                    name = item.optString("name"),
+                    path = item.optString("path"),
+                    dir = item.optBoolean("dir"),
+                    sizeText = item.optString("sizeText"),
+                    mtime = item.optString("mtime"),
+                ),
+            )
+        }
+    }
+    return DocResult(DocState.Dir(entries, root.optString("path", path)))
+}
+
 /** 文本 / 表格 / HTML / PDF 走内容接口；音频、图片、SVG 不走它（旧页同样在 openFile 里提前分流）。 */
 private suspend fun loadDocument(context: Context, path: String, sheet: String? = null): DocResult {
     val query = "/api/v1/files/content?path=" + URLEncoder.encode(path, "UTF-8") +
@@ -320,6 +397,8 @@ private suspend fun loadDocument(context: Context, path: String, sheet: String? 
     }.getOrElse { return DocResult(DocState.Failed("读取失败：${it.message ?: "未知错误"}")) }
 
     if (!root.optBoolean("ok")) {
+        // 目录被当成文件读：正文里老写法可能没带尾斜杠，落回目录清单而不是一句「这是一个目录」
+        if (root.optString("error") == "not-a-file") return loadDirectory(context, path.trimEnd('/') + "/")
         return DocResult(DocState.Failed(root.optString("message").ifBlank { "读取失败" }))
     }
     return when (root.optString("kind")) {
@@ -375,8 +454,10 @@ private suspend fun loadDocument(context: Context, path: String, sheet: String? 
 /** 文本/网页正文区：等宽、可选中、1.8 倍行距（旧 reader_text 是 10.5sp mono + 1.75 行距）。 */
 @Composable
 private fun ReadingPane(body: DocState.Body, scroll: ScrollState, modifier: Modifier) {
-    // 文档里的链接同样可点：跳到另一份文档、或退出去打开站外链接
-    val openLink = rememberLinkOpener()
+    // 文档里的链接同样可点：跳到另一份文档、或退出去打开站外链接。
+    // 文里按裸文件名列的产物，目录取自同一份正文。
+    val baseDir = remember(body.text) { inlineBaseDir(body.text) }
+    val openLink = rememberLinkOpener(baseDir)
     when {
         body.html -> WebPane(
             mime = "text/html",
@@ -578,6 +659,11 @@ private fun AudioPane(path: String, name: String, modifier: Modifier) {
     var position by remember(path) { mutableIntStateOf(0) }
     var status by remember(path) { mutableStateOf("正在准备…") }
     var scrubbing by remember(path) { mutableStateOf(false) }
+    // 失败后能重来一次：解码器报错时 MediaPlayer 已进错误态，同一实例 start 不回来
+    var attempt by remember(path) { mutableIntStateOf(0) }
+    val trouble = remember(status, playing, duration) {
+        status.isNotBlank() && status != "正在准备…" && !playing && duration == 0
+    }
 
     DisposableEffect(player) {
         onDispose {
@@ -586,7 +672,9 @@ private fun AudioPane(path: String, name: String, modifier: Modifier) {
         }
     }
 
-    LaunchedEffect(player) {
+    LaunchedEffect(player, attempt) {
+        status = "正在准备…"
+        runCatching { player.reset() }
         // base() 里含探活请求（局域网 1.5s + 隧道 2.5s 超时），必须离开主线程再取
         val base = withContext(Dispatchers.IO) { ControlLink.base(context) }
         if (base == null) {
@@ -610,9 +698,9 @@ private fun AudioPane(path: String, name: String, modifier: Modifier) {
                 position = 0
                 runCatching { mp.seekTo(0) }
             }
-            player.setOnErrorListener { _, what, _ ->
+            player.setOnErrorListener { _, what, extra ->
                 playing = false
-                status = "播放失败（解码器错误 $what）"
+                status = "播放失败（解码器错误 $what/$extra）"
                 true
             }
             player.prepareAsync()
@@ -662,13 +750,18 @@ private fun AudioPane(path: String, name: String, modifier: Modifier) {
                 FathomIconButtonSlot(
                     contentDescription = if (playing) "暂停" else "播放",
                     onClick = {
-                        runCatching {
-                            if (player.isPlaying) {
-                                player.pause()
-                                playing = false
-                            } else {
-                                player.start()
-                                playing = true
+                        // 失败态下 MediaPlayer 已进错误态，start 回不来：点播放等同重来一次
+                        if (trouble) {
+                            attempt++
+                        } else {
+                            runCatching {
+                                if (player.isPlaying) {
+                                    player.pause()
+                                    playing = false
+                                } else {
+                                    player.start()
+                                    playing = true
+                                }
                             }
                         }
                     },
@@ -687,6 +780,15 @@ private fun AudioPane(path: String, name: String, modifier: Modifier) {
                     color = FathomColors.Muted,
                     modifier = Modifier.padding(start = FathomSpace.lg),
                 )
+                if (trouble) {
+                    FathomButton(
+                        text = "重试",
+                        onClick = { attempt++ },
+                        tone = FathomButtonTone.Secondary,
+                        size = FathomButtonSize.Small,
+                        modifier = Modifier.padding(start = FathomSpace.md),
+                    )
+                }
             }
             Slider(
                 value = position.coerceIn(0, duration.coerceAtLeast(1)).toFloat(),
@@ -864,6 +966,35 @@ private fun FailureHint(message: String, modifier: Modifier = Modifier) {
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(horizontal = FathomSpace.pageEdge),
         )
+    }
+}
+
+/** 目录清单：一行一项，点一下进对应文件（音频直接播、图片直接看、文本进阅读）。 */
+@Composable
+private fun DirPane(state: DocState.Dir, onOpen: (DirEntry) -> Unit, modifier: Modifier) {
+    if (state.entries.isEmpty()) {
+        Box(modifier, contentAlignment = Alignment.Center) {
+            Text(
+                text = "这个目录是空的",
+                style = MaterialTheme.typography.bodySmall,
+                color = FathomColors.Muted,
+            )
+        }
+        return
+    }
+    Column(modifier.verticalScroll(rememberScrollState())) {
+        state.entries.forEach { entry ->
+            FathomListCard(
+                title = entry.name + if (entry.dir) "/" else "",
+                subtitle = when {
+                    entry.dir -> "目录"
+                    entry.mtime.isNotBlank() -> "${entry.sizeText} · ${entry.mtime}"
+                    else -> entry.sizeText
+                },
+                onClick = { onOpen(entry) },
+                modifier = Modifier.padding(bottom = FathomSpace.sm),
+            )
+        }
     }
 }
 

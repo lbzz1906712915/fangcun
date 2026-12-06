@@ -235,6 +235,26 @@ object ChatExtras {
         )
     }
 
+    /**
+     * 撤回一条消息及其之后的整段对话：引擎侧一起从上下文里清掉，不只是本地不显示。
+     *
+     * 会话还在跑时守护回 409（这一轮正在用这段上下文），错误原样上抛，端上提示等收尾。
+     */
+    suspend fun revert(sessionId: String, messageId: String) {
+        GuardApi.json(
+            "/api/v1/bridge/revert", "POST",
+            JSONObject().put("sessionId", sessionId).put("messageId", messageId).toString(), 20000,
+        )
+    }
+
+    /**
+     * 把一条历史消息当附件引用进下一轮：走附件条，与图片/文件同一条路。
+     *
+     * 不新造协议：正文写成本地 .txt 传上去拿到电脑侧路径，挂进待发附件条，
+     * 用户下一条消息带着它发出，模型看到的就是 `[附件 引用-…]` 里的那段原文。
+     */
+    suspend fun quoteMessage(context: Context, text: String): String? =
+        ChatAttachments.enqueueText(context, text)
     suspend fun deleteSession(id: String) {
         GuardApi.json(
             "/api/v1/bridge/session/delete", "POST",

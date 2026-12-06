@@ -46,6 +46,8 @@ internal class Line(
     text: String,
     val title: String = "",    // 工具行：中文动作名
     val raw: String = "",      // 工具行：引擎原名（read / bash / guard_*），图标按它分类
+    /** 引擎消息 id：只有历史回填的正文行带，撤回按它定位；实时流出来的行没有。 */
+    val msgId: String = "",
 ) {
     var text by mutableStateOf(text)
     var state by mutableStateOf("done")   // 工具行：running | done | error
@@ -116,7 +118,7 @@ internal class ChatSession {
         return null
     }
 
-    fun addHistoryLine(role: String, text: String) {
+    fun addHistoryLine(role: String, text: String, id: String = "") {
         // 回放把一轮里的工具调用合并成一条文本（每行「⚙ 动作：目标 · 完成」），
         // 原样当一行渲染会全用同一个兜底图标，这里拆回逐条工具行各配自己的图标。
         if (role == "tool" && text.contains('⚙')) {
@@ -124,7 +126,7 @@ internal class ChatSession {
                 val row = block.trim()
                 if (row.isEmpty()) continue
                 if (!row.startsWith("⚙")) {
-                    lines.add(Line("hist:${histSeq++}", role, row))
+                    lines.add(Line("hist:${histSeq++}", role, row, msgId = id))
                     continue
                 }
                 val body = row.removePrefix("⚙").trim()
@@ -132,13 +134,13 @@ internal class ChatSession {
                 val cut = body.indexOf('：')
                 val title = if (cut >= 0) body.substring(0, cut).trim() else body
                 val detail = if (cut >= 0) body.substring(cut + 1).trim() else ""
-                lines.add(Line("hist:${histSeq++}", role, detail, title = title))
+                lines.add(Line("hist:${histSeq++}", role, detail, title = title, msgId = id))
             }
             return
         }
         // 同一段正文本轮已经站着（流式刚写完／上一页刚回填过），别再落第二行
         if (role == "assistant" && duplicateAssistantLine(text) != null) return
-        lines.add(Line("hist:${histSeq++}", role, text))
+        lines.add(Line("hist:${histSeq++}", role, text, msgId = id))
     }
 
     fun nextHistKey(): Long = histSeq++
@@ -264,6 +266,21 @@ internal class ChatSession {
     fun resetLines() {
         lines.clear()
         byKey.clear()
+        dropStreamBuffers()
+    }
+
+    /**
+     * 从 [key] 那一行起（含）整段截掉，连 key 索引一起清。
+     *
+     * 撤回成功后本地先截断，不等回填：守护原文稍后到，期间列表里不能还挂着已撤回的问答。
+     */
+    fun truncateFrom(key: String) {
+        val at = lines.indexOfFirst { it.key == key }
+        if (at < 0) return
+        while (lines.size > at) {
+            val gone = lines.removeAt(lines.size - 1)
+            byKey.remove(gone.key)
+        }
         dropStreamBuffers()
     }
 

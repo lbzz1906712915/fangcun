@@ -8,6 +8,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.lbzz.servicemanager.ui.data.GuardApi
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * 待发送附件（进程内单例）。
@@ -126,6 +129,43 @@ object ChatAttachments {
         )
     }
 
+    /**
+     * 聊天里长按「引用」一条消息：把原文写成本地 .txt 走同一条上传路，挂进待发附件条。
+     *
+     * 复用附件条而不是另开一条引用通道：用户下一句话带着它发出去，模型看到的就是
+     * 这段原文；发送前后、上传进度、失败重选的整套行为都不用重写一遍。
+     */
+    suspend fun enqueueText(context: Context, text: String): String? {
+        if (text.isBlank()) return "这条消息没有可引用的正文"
+        if (items.size >= MAX) return "最多 $MAX 个附件"
+        val name = "引用-" + SimpleDateFormat("MMdd-HHmmss", Locale.US).format(Date())
+        val file = File(context.cacheDir, "quote-${System.currentTimeMillis()}.txt")
+        try {
+            file.writeText(text)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return "引用失败：${e.message ?: "写不出临时文件"}"
+        }
+        // 走同一条上传路：附件名用「引用-时间戳.txt」，落进消息就是 `[附件 引用-…]`
+        val item = ChatAttachment(name = name, image = false, macPath = null)
+        item.uploading = true
+        items.add(item)
+        return try {
+            val path = GuardApi.upload(ChatExtras.uploadName(name), file)
+            item.macPath = path
+            item.err = null
+            null
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            item.err = e.message ?: "上传失败"
+            "「${item.name}」引用失败：${item.err}"
+        } finally {
+            item.uploading = false
+            file.delete()
+        }
+    }
     private fun looksImagePath(path: String): Boolean =
         path.substringAfterLast('.', "").lowercase() in
             setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif", "avif", "ico", "tif", "tiff")

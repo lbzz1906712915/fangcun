@@ -205,7 +205,12 @@ fun parseChatSnapshot(data: JSONObject): ChatSnapshot {
 }
 
 /** 历史行：role 只有 user/assistant/thought/tool/error/note 这几种（守护侧已归一）。 */
-data class ChatHistoryLine(val role: String, val text: String)
+data class ChatHistoryLine(
+    val role: String,
+    val text: String,
+    /** 引擎消息 id（撤回按它定位）；老记录/守护没带时为空。 */
+    val id: String = "",
+)
 
 data class ChatHistory(
     val lines: List<ChatHistoryLine>,
@@ -224,7 +229,7 @@ fun parseHistory(data: JSONObject): ChatHistory {
             val m = arr.optJSONObject(i) ?: continue
             val text = m.optString("text")
             if (text.isBlank()) continue
-            lines.add(ChatHistoryLine(m.optString("role"), text))
+            lines.add(ChatHistoryLine(m.optString("role"), text, m.optString("id")))
         }
     }
     val pending = ArrayList<ChatQuestion>()
