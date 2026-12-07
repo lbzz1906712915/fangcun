@@ -85,6 +85,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -120,6 +121,7 @@ import com.lbzz.guard.components.RocketField
 import com.lbzz.guard.components.fathomBackdropSource
 import com.lbzz.guard.components.prewarmMarkdown
 import com.lbzz.guard.components.rememberFathomBackdrop
+import com.lbzz.guard.components.springIn
 import com.lbzz.servicemanager.R
 import com.lbzz.servicemanager.ui.components.ChatEmptyState
 import com.lbzz.servicemanager.ui.data.ChatApi
@@ -571,6 +573,7 @@ fun ChatScreen(
             }
             if (added.isNotEmpty()) {
                 chat.lines.addAll(at, added)
+                chat.freshKeys += added.map { it.key }
                 queuedShown = queuedShown + added.map { it.key.removePrefix("queued:") }.toSet()
             }
             // 投递后引擎用的是它自己的原文（可能带附件标记），收尾时按历史对齐一次
@@ -1020,7 +1023,7 @@ fun ChatScreen(
             else -> "$text\n$tags"
         }
         val mine = Line("user:${System.nanoTime()}", "user", bubble)
-        chat.lines.add(mine)
+        chat.addLive(mine)
         // 发出去就把工具区收起：展开态是给「选附件／切模式」用的，不是常驻状态
         toolsOpen = false
         // 发出去就落底：用户刚发的这条必须看得见，哪怕此前停在历史里
@@ -1130,7 +1133,7 @@ fun ChatScreen(
                         it.role == "abort" || (it.role == "note" && it.text == "—— 已打断 ——")
                     } == true
                     if (!shown) {
-                        chat.lines.add(Line("abort:${System.nanoTime()}", "abort", "—— 已打断 ——"))
+                        chat.addLive(Line("abort:${System.nanoTime()}", "abort", "—— 已打断 ——"))
                     }
                     chat.finishTurn(errored = true)
                     scope.launch { loadSessions() }
@@ -1901,6 +1904,8 @@ fun ChatScreen(
                                         live = chat.busy &&
                                             item === chatItems.lastOrNull() &&
                                             item.line.role == "assistant",
+                                        // 现场长出来的那条弹进来；历史回填照旧直接摆
+                                        enter = item.line.key in chat.freshKeys,
                                         // 长按自己发的用户消息：气泡报位置，页面层弹玻璃面板（撤回 / 引用）
                                         onLongPress = if (item.line.role == "user" &&
                                             (item.line.msgId.isNotBlank() ||
@@ -1930,7 +1935,14 @@ fun ChatScreen(
                                     ProcessPanel(
                                         lines = item.lines,
                                         running = chat.busy && item === chatItems.lastOrNull(),
-                                        modifier = Modifier.bringIntoViewRequester(requester),
+                                        modifier = Modifier
+                                            .bringIntoViewRequester(requester)
+                                            // 过程容器现场长出来时弹一下；历史里的照旧直接摆
+                                            .springIn(
+                                                enabled = item.key in chat.freshKeys,
+                                                key = item.key,
+                                                origin = TransformOrigin(0f, 1f),
+                                            ),
                                         onExpand = {
                                             scope.launch {
                                                 repeat(6) { index ->

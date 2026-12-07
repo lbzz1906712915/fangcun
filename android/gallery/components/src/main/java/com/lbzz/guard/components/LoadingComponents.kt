@@ -14,17 +14,23 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 
 /**
  * 加载态组件（全 App 唯一口径）。
  *
- * 分工只有两种，页面不许再自己拼转圈 + 灰字：
+ * 按"占多大版面"分三档，页面不许再自己拼转圈 + 灰字：
  * - [LoadingHint]：行内。提示跟着被加载的那一行/那一段走，不抢整块版面；
- * - [LoadingBlock]：整块。内容区还没有东西可显示时占住版面，居中。
+ * - [LoadingBlock]：整块。内容区还没有东西可显示时占住版面，居中；
+ * - [FathomFullScreenLoading]：整屏遮罩。内容区整块从无到有（切换会话、拉整页历史）时铺满，
+ *   加载完成整屏一起淡掉、内容同时露脸。
  *
- * 两者都只描述"正在读"，不负责超时与失败文案——超时要把状态如实改成错误，
+ * 三者都只描述"正在读"，不负责超时与失败文案——超时要把状态如实改成错误，
  * 不能一直挂着转圈（约定见 guard-app-interaction-contract「动态词典与诚实状态」）。
  */
 
@@ -68,4 +74,27 @@ fun LoadingBlock(text: String = "正在读取…", modifier: Modifier = Modifier
             )
         }
     }
+}
+
+/**
+ * 整屏加载遮罩：铺满内容区，火箭点阵从下往上射；[loading] 变 false 时整屏一起淡掉。
+ *
+ * 生命周期自己管：淡完自己从树上撤掉，页面不用再拿一个 shown 状态吊着它。
+ * [onRevealed] 在开始淡掉的那一刻回调——内容要跟着一起露脸就接这个。
+ * 想换遮罩样式（别的点阵、别的节奏）改 [RocketField]，页面只认这一个入口。
+ */
+@Composable
+fun FathomFullScreenLoading(
+    loading: Boolean,
+    modifier: Modifier = Modifier,
+    onRevealed: () -> Unit = {},
+) {
+    var present by remember { mutableStateOf(true) }
+    if (!present) return
+    RocketField(
+        loading = loading,
+        modifier = modifier,
+        onFading = onRevealed,
+        onGone = { present = false },
+    )
 }

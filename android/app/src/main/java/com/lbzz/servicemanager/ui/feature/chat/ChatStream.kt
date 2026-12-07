@@ -74,6 +74,19 @@ internal class ChatSession {
     val permissions = mutableStateListOf<ChatPermission>()
     val lines = mutableStateListOf<Line>()
 
+    /**
+     * 现场长出来的行 key：只有这些进场带弹簧，历史回填、翻页前插、整表替换都不算。
+     *
+     * 不进状态：行加进 [lines] 时本来就会重组，读它不需要额外触发一次。
+     */
+    val freshKeys = mutableSetOf<String>()
+
+    /** 现场落一行（事件流或本机操作），同时记进 [freshKeys]。 */
+    fun addLive(line: Line) {
+        lines.add(line)
+        freshKeys += line.key
+    }
+
     /** key → 行索引：流式增量按 partId 找行，不能每来一个 delta 就扫全表。 */
     private val byKey = HashMap<String, Line>()
 
@@ -182,6 +195,7 @@ internal class ChatSession {
         }
         lines.add(line)
         byKey[line.key] = line
+        freshKeys += line.key
     }
 
     private fun drop(line: Line) {
@@ -270,6 +284,7 @@ internal class ChatSession {
     fun resetLines() {
         lines.clear()
         byKey.clear()
+        freshKeys.clear()
         dropStreamBuffers()
     }
 
@@ -307,6 +322,7 @@ internal class ChatSession {
         title = if (newId == null) "新会话" else newId
         lines.clear()
         byKey.clear()
+        freshKeys.clear()
         dropStreamBuffers()
         pending = emptyList()
         permissions.clear()
@@ -320,7 +336,7 @@ internal class ChatSession {
     }
 
     fun addError(text: String) {
-        lines.add(Line("error:${System.nanoTime()}", "error", text))
+        addLive(Line("error:${System.nanoTime()}", "error", text))
     }
 
     /** 上一轮的「已结束/已打断/熔断续跑」不能压在新发言下面继续杵着。 */
@@ -376,7 +392,7 @@ internal class ChatSession {
                         dropTrailingEndNote()
                         val shown = lines.lastOrNull()?.role == "fuse"
                         if (!shown) {
-                            lines.add(
+                            addLive(
                                 Line(
                                     "fuse:${System.nanoTime()}",
                                     "fuse",
@@ -392,7 +408,7 @@ internal class ChatSession {
                             it.role == "abort" || (it.role == "note" && it.text == "—— 已打断 ——")
                         } == true
                         if (!shown) {
-                            lines.add(Line("abort:${System.nanoTime()}", "abort", "—— 已打断 ——"))
+                            addLive(Line("abort:${System.nanoTime()}", "abort", "—— 已打断 ——"))
                         }
                     } else if (event.error.isNotBlank()) {
                         addError(ChatExtras.errorText(event.error))
@@ -405,7 +421,7 @@ internal class ChatSession {
                 // 正文里插一行「熔断续跑」+ 原因，busy/inTurn 一律不动，不能当终态收尾。
                 inTurn = true
                 turnFused = true
-                lines.add(Line("fuse:${System.nanoTime()}", "fuse", event.reason))
+                addLive(Line("fuse:${System.nanoTime()}", "fuse", event.reason))
             }
             "tool" -> {
                 inTurn = true
@@ -455,7 +471,7 @@ internal class ChatSession {
                     permissions.removeAll { it.requestId == event.requestId }
                     if (had) {
                         // 终态文案与旧版一致；具体放行方式契约没透出，只记结果
-                        lines.add(Line("note:${System.nanoTime()}", "note", "权限确认已处理"))
+                        addLive(Line("note:${System.nanoTime()}", "note", "权限确认已处理"))
                     }
                 }
             }
@@ -499,7 +515,7 @@ internal class ChatSession {
         repeated.forEach { drop(it) }
         val replied = lines.any { it.role == "assistant" && it.text.isNotBlank() }
         if (!replied && !bad) {
-            lines.add(Line("note:${System.nanoTime()}", "note", "（本轮没有回复）"))
+            addLive(Line("note:${System.nanoTime()}", "note", "（本轮没有回复）"))
         }
     }
 }

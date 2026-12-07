@@ -26,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -109,8 +111,10 @@ import com.lbzz.guard.components.R
 import com.lbzz.guard.components.SectionLabel
 import com.lbzz.guard.components.ToolLine
 import com.lbzz.guard.components.WorkingOrb
-import com.lbzz.guard.components.VortexOrb
 import com.lbzz.guard.components.RocketField
+import com.lbzz.guard.components.FathomFade
+import com.lbzz.guard.components.FathomFullScreenLoading
+import com.lbzz.guard.components.springIn
 import com.lbzz.guard.components.rememberFathomNotice
 
 /**
@@ -138,8 +142,10 @@ val FathomSamples: Map<String, @Composable () -> Unit> = mapOf(
     "FathomPageLayer" to { FathomPageLayerSample() },
     "AnimatedHeightLayout" to { AnimatedHeightLayoutSample() },
     "WorkingOrb" to { WorkingOrbSample() },
-    "VortexOrb" to { VortexOrbSample() },
     "RocketField" to { RocketFieldSample() },
+    "FathomFullScreenLoading" to { FullScreenLoadingSample() },
+    "FathomFade" to { FathomFadeSample() },
+    "springIn" to { SpringInSample() },
     "MessageBubble" to { MessageBubbleSample() },
     "ToolLine" to { ToolLineSample() },
     "Composer" to { ComposerSample() },
@@ -518,30 +524,6 @@ private fun WorkingOrbSample() {
     }
 }
 
-/** 漩涡加载球：加载中一直转，点「加载完成」看它收进中心再淡掉。 */
-@Composable
-private fun VortexOrbSample() {
-    var loading by remember { mutableStateOf(true) }
-    var shown by remember { mutableStateOf(true) }
-    Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.md)) {
-        Box(Modifier.size(104.dp), contentAlignment = Alignment.Center) {
-            if (shown) VortexOrb(loading = loading, onGone = { shown = false })
-        }
-        FathomButton(
-            text = if (loading) "加载完成" else "重新加载",
-            onClick = {
-                if (loading) {
-                    loading = false
-                } else {
-                    shown = true
-                    loading = true
-                }
-            },
-            size = FathomButtonSize.Small,
-        )
-    }
-}
-
 /** 火箭升空整屏点阵：加载中一直从下往上射，点「加载完成」看它整屏淡掉。 */
 @Composable
 private fun RocketFieldSample() {
@@ -571,8 +553,76 @@ private fun RocketFieldSample() {
     }
 }
 
-/** 对话内容：用户气泡靠右，AI 正文平铺。 */
+/** 整屏加载遮罩：加载中火箭一直升，点「加载完成」看它整屏淡掉并自己撤掉。 */
 @Composable
+private fun FullScreenLoadingSample() {
+    var loading by remember { mutableStateOf(true) }
+    var round by remember { mutableStateOf(0) }
+    Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.md)) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(260.dp)
+                .background(FathomColors.Bg),
+        ) {
+            key(round) { FathomFullScreenLoading(loading = loading) }
+        }
+        FathomButton(
+            text = if (loading) "加载完成" else "重新加载",
+            onClick = {
+                if (loading) {
+                    loading = false
+                } else {
+                    round++
+                    loading = true
+                }
+            },
+            size = FathomButtonSize.Small,
+        )
+    }
+}
+
+/** 淡入淡出容器：点按钮看一段文字淡出再淡入。 */
+@Composable
+private fun FathomFadeSample() {
+    var visible by remember { mutableStateOf(true) }
+    Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.md)) {
+        Box(Modifier.height(40.dp), contentAlignment = Alignment.CenterStart) {
+            FathomFade(visible = visible) {
+                Text("已保存", style = MaterialTheme.typography.bodyMedium, color = FathomColors.White)
+            }
+        }
+        FathomButton(
+            text = if (visible) "藏起来" else "露出来",
+            onClick = { visible = !visible },
+            size = FathomButtonSize.Small,
+        )
+    }
+}
+
+/** 弹进来：点按钮重播一次，看气泡从偏下、小一号弹到位。 */
+@Composable
+private fun SpringInSample() {
+    var round by remember { mutableIntStateOf(0) }
+    Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.md)) {
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+            key(round) {
+                MessageBubble(
+                    text = "刚发出去的一条",
+                    mine = true,
+                    modifier = Modifier.springIn(key = round, origin = TransformOrigin(1f, 1f)),
+                )
+            }
+        }
+        FathomButton(
+            text = "再弹一次",
+            onClick = { round++ },
+            size = FathomButtonSize.Small,
+        )
+    }
+}
+
+/** 对话内容：用户气泡靠右，AI 正文平铺。 */@Composable
 private fun MessageBubbleSample() {
     Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.md)) {
         // 气泡自己贴合宽度，靠右由调用列的 Alignment.End 负责（长按菜单按这个框量）

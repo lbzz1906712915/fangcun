@@ -19,6 +19,9 @@ TOKENS = COMP / 'FathomTokens.kt'
 # 逐行是 Kotlin 字符串字面量，按转义还原成多行代码。
 ENTRY_BLOCK = re.compile(r'FathomComponentEntry\((.*?)\n\s{8}\),', re.S)
 ENTRY_NAME = re.compile(r'name\s*=\s*"([^"]+)"')
+ENTRY_GROUP = re.compile(r'group\s*=\s*FathomGroup\.(\w+)')
+# 分组枚举：`Action("按钮与操作"),` —— 声明顺序就是组件页从上到下的顺序
+GROUP_ENUM = re.compile(r'^\s{4}(\w+)\("([^"]+)"\),$', re.M)
 STRING = r'"((?:[^"\\]|\\.)*)"'
 
 
@@ -91,8 +94,15 @@ def _notes(block):
     return [_unescape(part) for part in re.findall(STRING, match.group(1))]
 
 
+def load_groups(text=None):
+    """分组表：[(key, 中文名)]，顺序取枚举声明顺序。"""
+    text = text if text is not None else CATALOG.read_text(encoding='utf-8')
+    return GROUP_ENUM.findall(text)
+
+
 def load_entries():
     text = CATALOG.read_text(encoding='utf-8')
+    groups = dict(load_groups(text))
     out = []
     usages = load_usages(text)
     for block in ENTRY_BLOCK.findall(text):
@@ -103,9 +113,12 @@ def load_entries():
         rel = source.replace('$SOURCE_ROOT/', '').lstrip('/')
         if not rel.startswith('gallery/components/'):
             rel = f'gallery/components/src/main/java/com/lbzz/guard/components/{rel}'
+        group = ENTRY_GROUP.search(block)
+        group = group.group(1) if group else ''
         out.append({'name': name, 'zh': _field(block, 'zh'), 'purpose': _field(block, 'purpose'),
                     'params': _field(block, 'params'), 'usage': usages.get(name, []),
                     'arguments': _params(block), 'notes': _notes(block),
+                    'group': group, 'groupZh': groups.get(group, ''),
                     'rel': rel, 'source': ROOT / rel})
     return out
 
@@ -222,6 +235,8 @@ def render_index():
         items.append({
             'name': e['name'],
             'zh': e['zh'],
+            'group': e['group'],
+            'groupZh': e['groupZh'],
             'purpose': e['purpose'],
             'params': e['params'],
             'usage': '\n'.join(e['usage']),
@@ -231,4 +246,10 @@ def render_index():
             'summary': kdoc_summary(kdoc) if hit else '',
             'source': e['rel'],
         })
-    return {'ok': True, 'components': items}
+    # 分组总览：先看有哪些组、每组几个，再按组取组件
+    groups = []
+    for key, zh in load_groups():
+        names = [i['name'] for i in items if i['group'] == key]
+        if names:
+            groups.append({'key': key, 'zh': zh, 'count': len(names), 'names': names})
+    return {'ok': True, 'groups': groups, 'components': items}

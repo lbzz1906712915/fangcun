@@ -10,9 +10,14 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 
 /**
@@ -127,5 +132,41 @@ fun Modifier.pressFeedback(
     graphicsLayer {
         scaleX = pressed.value
         scaleY = pressed.value
+    }
+}
+
+/**
+ * 新出现的东西弹进来：从偏下一点、小一号、半透明，弹簧到位（[Motion.spatial]，末尾带一点回弹）。
+ *
+ * 给"现场长出来的东西"用：刚发出的消息气泡、刚冒出来的过程容器与助手正文、刚加的一项。
+ * 历史回填、翻页前插、整表替换不要套——那些是"本来就在那儿"，弹一下反而假。
+ *
+ * 只改 graphicsLayer（GPU 层），不触发重新布局；[key] 变了才重播。
+ * 播过一次就记住：列表里滚出屏幕被回收、再滚回来不会重播。
+ *
+ * @param enabled false 时完全不挂动画（同一处代码既能播也能不播）
+ * @param origin 缩放原点：靠右贴底的气泡传右下角，看起来像从发送键那里弹出来
+ */
+fun Modifier.springIn(
+    enabled: Boolean = true,
+    key: Any? = null,
+    origin: TransformOrigin = TransformOrigin.Center,
+): Modifier = composed {
+    if (!enabled) return@composed this
+    // 播过一次就记住：列表里滚出屏幕被回收、再滚回来不重播
+    var played by rememberSaveable(key) { mutableStateOf(false) }
+    val progress = remember(key) { Animatable(if (played) 1f else 0f) }
+    LaunchedEffect(key) {
+        played = true
+        progress.animateTo(1f, Motion.spatial)
+    }
+    graphicsLayer {
+        val p = progress.value
+        alpha = p.coerceIn(0f, 1f)
+        val scale = 0.82f + 0.18f * p
+        scaleX = scale
+        scaleY = scale
+        translationY = (1f - p) * FathomSpace.xl.toPx()
+        transformOrigin = origin
     }
 }

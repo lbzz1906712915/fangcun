@@ -81,7 +81,7 @@ private var quotaCreds: JSONObject? = null
 /**
  * 模型浮层里各分组右端那枚额度（2026-11-25 用户定；原来摆在聊天页顶栏，同日撤下）：
  * 口径随分组走——b.ai 是余额（¥），OpenCode Go 与 Command Code 是总额度（本月）已用百分比，
- * Free 分组没有额度卡。点这枚数字进余额页。
+ * TokenHub 是套餐余额百分比（剩余 ÷ 总额度），Free 分组没有额度卡。点这枚数字进余额页。
  * 百分比只摆数字、前面不带字（2026-11-25 用户定：看总额度，不要周额度）。
  * 与余额页同一份密钥缓存、同一折算口径（[baiRmb]）：读不到就摆「--」，不拿 0 冒充。
  * 额度是即时量，只在聊天页起来、从余额页返回时各取一次，不轮询。
@@ -104,6 +104,7 @@ internal object TopQuota {
         "bai" -> "bai"
         "cmd" -> "cmd"
         "opengo-deepseek" -> "opencode-go"
+        "tokenhub" -> "tokenhub"
         else -> null
     }
 
@@ -136,9 +137,16 @@ internal object TopQuota {
                         val credits = if (id == "bai" && provider.optBoolean("ok")) {
                             provider.optLong("credits", -1L).takeIf { it >= 0 }
                         } else null
-                        // 顶栏只看总额度：先取本月，本月没有数再退回本周，两条都没有就是读不到
-                        val percent = percentOf(provider.optJSONObject("monthly"))
-                            ?: percentOf(provider.optJSONObject("weekly"))
+                        // TokenHub 摆余额百分比（剩余额度 ÷ 总额度）；其余订阅制看总额度已用：
+                        // 先取本月，本月没有数再退回本周，两条都没有就是读不到
+                        val percent = if (id == "tokenhub") {
+                            if (provider.has("remainingPercent") && !provider.isNull("remainingPercent")) {
+                                provider.optInt("remainingPercent").coerceIn(0, 100)
+                            } else null
+                        } else {
+                            percentOf(provider.optJSONObject("monthly"))
+                                ?: percentOf(provider.optJSONObject("weekly"))
+                        }
                         main.post {
                             if (credits != null) baiCredits = credits
                             if (percent != null) percents = percents + (id to percent)
@@ -182,7 +190,8 @@ fun BalanceScreen(
     /** 单家回包：只替换那一张卡，其它卡继续骨架；时间锚定在第一家回来那一刻。 */
     val onArrive: (JSONObject) -> Unit = { provider ->
         val id = provider.optString("id")
-        if (id.isNotBlank()) {
+        // 模型浮层专用的那家（TokenHub）不在本页卡序里：回包只喂 TopQuota，不改这里的计数与时间
+        if (id.isNotBlank() && rows.any { it.id == id }) {
             val name = configuredProviderName(id, provider.optString("name", id))
             rows = rows.map { if (it.id == id) toQuotaRow(id, provider, name) else it }
             arrived += 1

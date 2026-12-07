@@ -33,6 +33,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
@@ -50,6 +51,7 @@ import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.MarkdownView
 import com.lbzz.guard.components.MessageBubble
 import com.lbzz.guard.components.ToolLine
+import com.lbzz.guard.components.springIn
 import com.lbzz.servicemanager.R
 import com.lbzz.servicemanager.ui.components.ProcessPanelView
 import com.lbzz.servicemanager.ui.data.body
@@ -180,6 +182,8 @@ internal fun ProcessPanel(
 internal fun ChatLine(
     line: Line,
     live: Boolean = false,
+    /** 这一条是现场长出来的（刚发的气泡、现场落下的 AI 内容）：弹进来，而不是硬邦邦摆在那儿。 */
+    enter: Boolean = false,
     /** 长按用户气泡：报出它自己的位置，玻璃操作面板由页面统一摆（撤回 / 引用）。 */
     onLongPress: ((BubbleAnchor) -> Unit)? = null,
 ) {
@@ -187,37 +191,46 @@ internal fun ChatLine(
     // 回答常把同目录下的一串产物按裸文件名列出，识别到的只是名字——落点按同段正文里的路径补全。
     val names = remember(line.text) { inlinePaths(line.text) }
     val openLink = rememberLinkOpener(names)
-    when (line.role) {
-        "user" -> UserBubble(line.text, onLongPress = onLongPress)
-        "assistant" -> StreamingBody(line.text, live = live, onLink = openLink)
-        "tool" -> if (line.title.isBlank()) {
-            // 历史里的工具行已由守护拼好（⚙ 动作：目标 · 完成/出错），直接照原文显示
-            Text(
+    // 用户气泡自己带弹簧（原点右下，像从发送键弹出来）；AI 这边的行在这里统一套一层，
+    // 原点左下：内容是从助手那一侧长出来的。历史回填的行走 [enter] = false，照旧直接摆。
+    if (line.role == "user") {
+        UserBubble(line.text, enter = enter, onLongPress = onLongPress)
+        return
+    }
+    Box(
+        Modifier.springIn(enabled = enter, key = line.key, origin = TransformOrigin(0f, 1f)),
+    ) {
+        when (line.role) {
+            "assistant" -> StreamingBody(line.text, live = live, onLink = openLink)
+            "tool" -> if (line.title.isBlank()) {
+                // 历史里的工具行已由守护拼好（⚙ 动作：目标 · 完成/出错），直接照原文显示
+                Text(
+                    line.text,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FathomColors.Muted,
+                )
+            } else {
+                ToolLine(
+                    title = ChatDictionary.toolTitle(line.title),
+                    detail = line.text,
+                    state = line.state,
+                )
+            }
+            "thought" -> Text(
                 line.text,
                 style = MaterialTheme.typography.bodySmall,
-                color = FathomColors.Muted,
+                color = FathomColors.MutedDim,
             )
-        } else {
-            ToolLine(
-                title = ChatDictionary.toolTitle(line.title),
-                detail = line.text,
-                state = line.state,
+            "error" -> Text(
+                line.text,
+                style = MaterialTheme.typography.bodySmall,
+                color = FathomColors.Red,
             )
+            "abort" -> AbortMark()
+            "fuse" -> FuseMark(line.text)
+            "note" -> if (line.text == "—— 已打断 ——") AbortMark() else EmptyHint(line.text)
+            else -> EmptyHint(line.text)
         }
-        "thought" -> Text(
-            line.text,
-            style = MaterialTheme.typography.bodySmall,
-            color = FathomColors.MutedDim,
-        )
-        "error" -> Text(
-            line.text,
-            style = MaterialTheme.typography.bodySmall,
-            color = FathomColors.Red,
-        )
-        "abort" -> AbortMark()
-        "fuse" -> FuseMark(line.text)
-        "note" -> if (line.text == "—— 已打断 ——") AbortMark() else EmptyHint(line.text)
-        else -> EmptyHint(line.text)
     }
 }
 
@@ -432,6 +445,8 @@ internal fun LoadMoreRow(text: String, onClick: () -> Unit) {
 @Composable
 internal fun UserBubble(
     text: String,
+    /** 刚发出来的这一条：从右下角（发送键那一侧）弹进来。 */
+    enter: Boolean = false,
     /** 长按气泡：报出自己在根坐标系里的矩形，由页面层把玻璃操作面板摆到它上方。 */
     onLongPress: ((BubbleAnchor) -> Unit)? = null,
 ) {
@@ -439,7 +454,9 @@ internal fun UserBubble(
     val (body, marks) = remember(text) { ChatExtras.splitAttachTags(text) }
     var bounds by remember { mutableStateOf(BubbleAnchor(0, 0, 0, 0)) }
     Column(
-        Modifier.fillMaxWidth(),
+        Modifier
+            .fillMaxWidth()
+            .springIn(enabled = enter, key = text, origin = TransformOrigin(1f, 1f)),
         horizontalAlignment = Alignment.End,
         verticalArrangement = Arrangement.spacedBy(FathomSpace.xs),
     ) {

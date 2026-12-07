@@ -69,11 +69,12 @@ object QuotaDirect {
      */
     fun fetchEach(creds: JSONObject, onOne: (JSONObject) -> Unit, onAll: (Boolean) -> Unit = {}) {
         val providers = creds.optJSONObject("providers") ?: JSONObject()
-        val ids = arrayOf("bai", "opencode-go", "cmd")
+        val ids = arrayOf("bai", "opencode-go", "cmd", "tokenhub")
         val jobs = arrayOf(
             { bai(providers.optJSONObject("bai")) },
             { openCodeGo(providers.optJSONObject("opencode-go")) },
-            { commandCode(providers.optJSONObject("cmd")) })
+            { commandCode(providers.optJSONObject("cmd")) },
+            { tokenHub(providers.optJSONObject("tokenhub")) })
         val latch = CountDownLatch(ids.size)
         for (i in ids.indices) {
             val id = ids[i]
@@ -111,6 +112,30 @@ object QuotaDirect {
     private const val BAI_RMB_PER_USD = 75.10 / 10.0
 
     // ---- 各家一次调用 -------------------------------------------------
+
+    /**
+     * TokenHub：套餐额度在控制台站（tokenhub.cash），GET /api/me/packages 用同一把 master key 鉴权。
+     * 只取回包第一张卡（用户 2026-12-07 定）：total_quota / remaining_quota 算余额百分比。
+     */
+    private fun tokenHub(cfg: JSONObject?): JSONObject {
+        val id = "tokenhub"; val name = "TokenHub"
+        val key = cfg?.optString("apiKey").orEmpty()
+        if (key.isBlank()) return failure(id, name, "未配置 API Token")
+        val base = cfg?.optString("base")?.ifBlank { null } ?: "https://tokenhub.cash"
+        val d = getJson("$base/api/me/packages", mapOf("Authorization" to "Bearer $key"))
+            ?: return failure(id, name, "TokenHub 套餐读取超时或失败")
+        val pkg = d.optJSONArray("packages")?.optJSONObject(0)
+            ?: return failure(id, name, "TokenHub 没有套餐")
+        val total = numOrNull(pkg.opt("total_quota"))
+        val remaining = numOrNull(pkg.opt("remaining_quota"))
+        val percent = if (total != null && total > 0 && remaining != null)
+            round(remaining / total * 100, 0).toInt().coerceIn(0, 100) else null
+        return ok(id, name)
+            .put("planName", pkg.optString("plan_display_name"))
+            .put("totalQuota", total ?: JSONObject.NULL)
+            .put("remainingQuota", remaining ?: JSONObject.NULL)
+            .put("remainingPercent", percent ?: JSONObject.NULL)
+    }
 
     private fun openCodeGo(cfg: JSONObject?): JSONObject {
         val id = "opencode-go"

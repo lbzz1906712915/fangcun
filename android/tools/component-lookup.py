@@ -20,6 +20,8 @@ def show(entry):
     text = cd.read_source(entry['source'])
     hit = cd.locate(text, entry['name'])
     print(f"### {entry['name']}")
+    if entry.get('groupZh'):
+        print(f"- 分组：{entry['groupZh']}")
     print(f"- 用途：{entry['purpose']}")
     print(f"- 参数：{entry['params']}")
     if not hit:
@@ -69,9 +71,15 @@ def main(argv):
 
     words = [a for a in argv if not a.startswith('-')]
     if not words:
-        for e in entries:
-            print(f"- **{e['name']}** — {e['purpose']}")
-        print(f'\n共 {len(entries)} 个。取某个的完整口径：`--name <组件名>`。')
+        for key, zh in cd.load_groups():
+            members = [e for e in entries if e['group'] == key]
+            if not members:
+                continue
+            print(f'## {zh}（{len(members)}）')
+            for e in members:
+                print(f"- **{e['name']}** — {e['purpose']}")
+            print()
+        print(f'共 {len(entries)} 个。取某个的完整口径：`--name <组件名>`。')
         return 0
 
     hits = [e for e in entries

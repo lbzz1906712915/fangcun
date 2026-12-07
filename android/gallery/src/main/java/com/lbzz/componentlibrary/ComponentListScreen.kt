@@ -23,10 +23,12 @@ import com.lbzz.guard.components.FathomCard
 import com.lbzz.guard.components.FathomCatalog
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomComponentEntry
+import com.lbzz.guard.components.FathomGroup
 import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.components.SectionLabel
 
 /**
- * 组件库清单：全部组件平铺，顺序与 [FathomCatalog.entries] 一致，不另排。
+ * 组件库清单：按 [FathomGroup] 分组，组内顺序与 [FathomCatalog.entries] 一致，不另排。
  *
  * 清单里不放搜索框：找组件就顺着这份清单翻，App 不再提供全局搜索（2026-11-26 用户定）。
  */
@@ -47,8 +49,15 @@ fun ComponentListScreen(
             state = listState,
             verticalArrangement = Arrangement.spacedBy(FathomSpace.sm),
         ) {
-            items(FathomCatalog.entries, key = { it.name }) { entry ->
-                CandidateRow(entry = entry, onClick = { onPick(entry.name) })
+            FathomGroup.values().forEach { group ->
+                val members = FathomCatalog.entries.filter { it.group == group }
+                if (members.isEmpty()) return@forEach
+                item(key = "group-${group.name}") {
+                    SectionLabel(text = group.zh, modifier = Modifier.padding(top = FathomSpace.md))
+                }
+                items(members, key = { it.name }) { entry ->
+                    CandidateRow(entry = entry, onClick = { onPick(entry.name) })
+                }
             }
         }
     }

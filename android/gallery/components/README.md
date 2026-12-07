@@ -12,10 +12,35 @@ gallery/components/src/main/java/com/lbzz/guard/components/
 ├── FathomFonts.kt           # Inter / IBM Plex Mono（字体资源在本模块 res/font）
 ├── FathomMotion.kt          # 弹簧、按压反馈、触觉
 ├── FathomComponents.kt      # 基础组件：卡片/行/按钮/开关/展开卡/进度条
+├── FathomFade.kt            # 通用淡入淡出容器（显隐只改透明度）
+├── LoadingComponents.kt     # 加载三档：行内 LoadingHint / 整块 LoadingBlock / 整屏 FathomFullScreenLoading
 ├── FathomCatalog.kt         # 组件登记表（机械闸门与文档生成的数据源）
 ├── gallery/FathomSamples.kt # 组件样品，改完先在这里看
-└── 其余 *.kt                # 按场景分包：Chat / Doc / Drawer / Loading / Markdown / Notice / Number / Refresh / Orb
+└── 其余 *.kt                # 按场景分包：Chat / Doc / Drawer / Markdown / Notice / Number / Refresh
 ```
+
+## 分组
+
+登记表每条都要填 `group = FathomGroup.X`，组件页按组分段，`assets/components.json` 里另有 `groups` 总览。
+组是固定的九个，新组件挑一个现成的组，不要新造：
+
+| 组 | 装什么 |
+| --- | --- |
+| 按钮与操作 `Action` | 按钮、图标钮、开关、分段、滑条、进度条、芯片 |
+| 容器与排版 `Container` | 卡片、列表行、分隔线、展开卡、页面层、表格、宫格排序 |
+| 输入 `Input` | 输入框、聊天输入栏 |
+| 导航与抽屉 `Navigation` | 抽屉、侧栏、回到顶部、横滑侧滑、拖拽调宽 |
+| 浮层与菜单 `Overlay` | 对话框、菜单、气泡菜单、通知条 |
+| 玻璃与背景 `Glass` | 玻璃面、玻璃图标钮、背景模糊源 |
+| 加载与状态 `Feedback` | 加载三档、整屏点阵、进行中球、空态、下拉刷新 |
+| 动效与过渡 `Motion` | 淡入淡出容器、溢出渐隐 |
+| 内容展示 `Content` | 消息气泡、工具步骤行、Markdown、文档正文、数字滚动 |
+
+两条成体系的口径：
+
+- **加载态三档**：行内 `LoadingHint`、整块 `LoadingBlock`、整屏 `FathomFullScreenLoading`（画面本体是 `RocketField`，
+  加载完成整屏淡掉、内容同时露脸）。页面不许自己拼转圈 + 灰字。
+- **淡入淡出**：显隐一律套 `FathomFade`；整块内容从无到有传 `reveal = true` 走长一档，页面不要自己写 alpha 动画。
 
 ## 机械闸门
 
