@@ -459,7 +459,10 @@ object DocsApi {
         sink: java.io.OutputStream,
         timeoutMs: Int = 120_000,
     ): Unit = withContext(Dispatchers.IO) {
-        val list = bases(path)
+        // [path] 是电脑上的绝对路径，不能当请求路径拼到基址后面——那会打到
+        // GET /Users/xxx/文件.pdf 这种根本不存在的路由（实测 404）；真正取字节的是 files/raw。
+        val route = "/api/v1/files/raw?path=" + Uri.encode(path)
+        val list = bases("/api/v1/files/raw")
         val order = if (configured != null || list.size == 1) listOf(0) else {
             val begin = preferred.coerceIn(0, list.lastIndex)
             listOf(begin, (begin + 1) % list.size)
@@ -467,7 +470,7 @@ object DocsApi {
         var lastError: Exception? = null
         for (index in order) {
             try {
-                val c = URL("${list[index]}$path").openConnection() as java.net.HttpURLConnection
+                val c = URL("${list[index]}$route").openConnection() as java.net.HttpURLConnection
                 c.requestMethod = "GET"
                 c.connectTimeout = 2500
                 c.readTimeout = timeoutMs

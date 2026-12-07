@@ -154,7 +154,6 @@ import com.lbzz.guard.components.FathomPopupSide
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomPullRefresh
 import com.lbzz.guard.components.FathomSpace
-import com.lbzz.guard.components.fathomHorizontalSwipe
 import com.lbzz.guard.components.Haptics
 import com.lbzz.guard.components.LoadingHint
 import com.lbzz.guard.components.R as GuardR
@@ -863,18 +862,9 @@ fun BrowserScreen(
         )
     }
 
-    Box(
-        modifier
-            .fillMaxSize()
-            // 网页左右滑动＝前进/后退（2026-11-27 用户定）：往右划退一页，往左划前进一页，
-            // 与系统/Chrome 的手势口径一致。侧边栏不再挂滑动手势——开合只走外沿把手与跟手拖动。
-            // 首页、设置页、扫码页、全屏不认这个手势；侧栏开着时也不认，避免在面板上划动就跳页。
-            .fathomHorizontalSwipe(
-                onSwipeRight = { session.goBack() },
-                onSwipeLeft = { session.goForward() },
-                enabled = showingWeb && !drawerOpen && !settingsOpen && !scanOpen && !immersive,
-            ),
-    ) {
+    // 不挂左右滑动换页（2026-12-07 用户定）：网页里的横滑模块（轮播、表格、代码块）会被抢成
+    // 前进/后退，前进后退只走地址条与系统返回。
+    Box(modifier.fillMaxSize()) {
         Row(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize()) {
                 when {

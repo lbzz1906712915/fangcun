@@ -443,6 +443,10 @@ fun ChatScreen(
     var pageLeftPx by remember { mutableIntStateOf(0) }
     var pageTopPx by remember { mutableIntStateOf(0) }
     var pageWidthPx by remember { mutableIntStateOf(0) }
+    // 气泡长按弹出的玻璃操作面板：记住被长按的那一行与它在根坐标系里的矩形
+    var bubbleMenuOpen by remember { mutableStateOf(false) }
+    var bubbleMenuLine by remember { mutableStateOf<Line?>(null) }
+    var bubbleMenuAnchor by remember { mutableStateOf<BubbleAnchor?>(null) }
     val density = LocalDensity.current
     val lastEventAt = remember { mutableLongStateOf(System.currentTimeMillis()) }
 
@@ -1869,19 +1873,16 @@ fun ChatScreen(
                                         live = chat.busy &&
                                             item === chatItems.lastOrNull() &&
                                             item.line.role == "assistant",
-                                        // 长按自己发的用户消息：带引擎消息 id 的才给撤回；
-                                        // 实时流刚发出去那条还没有 id，只能先引用
-                                        onRevert = if (item.line.role == "user" &&
-                                            item.line.msgId.isNotBlank()
+                                        // 长按自己发的用户消息：气泡报位置，页面层弹玻璃面板（撤回 / 引用）
+                                        onLongPress = if (item.line.role == "user" &&
+                                            (item.line.msgId.isNotBlank() ||
+                                                ChatExtras.splitAttachTags(item.line.text).first.isNotBlank())
                                         ) {
-                                            { revertFrom(item.line) }
-                                        } else {
-                                            null
-                                        },
-                                        onQuote = if (item.line.role == "user" &&
-                                            ChatExtras.splitAttachTags(item.line.text).first.isNotBlank()
-                                        ) {
-                                            { quoteToInput(item.line) }
+                                            { at ->
+                                                bubbleMenuLine = item.line
+                                                bubbleMenuAnchor = at
+                                                bubbleMenuOpen = true
+                                            }
                                         } else {
                                             null
                                         },
@@ -2106,6 +2107,30 @@ fun ChatScreen(
             onFile = {
                 toolsOpen = false
                 filePicker.launch("*/*")
+            },
+        )
+
+        // 气泡长按的玻璃操作面板：画在页面层才能采到页面画面（列表里那一行只有行高那么一小块）
+        BubbleActionOverlay(
+            open = bubbleMenuOpen,
+            line = bubbleMenuLine,
+            anchor = bubbleMenuAnchor,
+            pageLeftPx = pageLeftPx,
+            pageTopPx = pageTopPx,
+            pageWidthPx = pageWidthPx,
+            onDismiss = {
+                bubbleMenuOpen = false
+                bubbleMenuLine = null
+                bubbleMenuAnchor = null
+            },
+            // 收起动画还要用到内容：先只关，行与坐标留着，下次长按直接覆盖
+            onRevert = {
+                bubbleMenuOpen = false
+                revertFrom(it)
+            },
+            onQuote = {
+                bubbleMenuOpen = false
+                quoteToInput(it)
             },
         )
 

@@ -70,8 +70,9 @@ object GuardSettings {
      * 聊天模式：OpenCode 的 build / plan 两档，端上叫「执行 / 规划」。
      * 模式是**会话级**的（存在 OpenCode 会话的 agent 字段里）：切会话按会话自己的值刷，
      * 改档立即生效不用重建；逐条消息随请求带给守护（`agent` 字段）落盘。
+     * 默认规划（2026-12-07 用户定：先给方案再动手）。
      */
-    var agentMode by mutableStateOf(AgentMode.Build)
+    var agentMode by mutableStateOf(AgentMode.Plan)
         private set
 
     /** 会话级草稿：sessionId → 在该会话里选过的模式。点了还没发送就切走，回来仍按这档显示。 */
@@ -94,9 +95,10 @@ object GuardSettings {
                 ?: if (store.getBoolean(KEY_DARK_LEGACY, true)) ThemeMode.Dark else ThemeMode.Light
             autoCompact = (store.getInt(KEY_AUTO_COMPACT, DEFAULT_AUTO_COMPACT))
                 .coerceIn(MIN_AUTO_COMPACT, MAX_AUTO_COMPACT)
+            // 没存过偏好（新装）才落默认；老用户存过的照旧，不强行切档
             agentMode = store.getString(KEY_AGENT, null)
                 ?.let { key -> AgentMode.entries.firstOrNull { it.key == key } }
-                ?: AgentMode.Build
+                ?: AgentMode.Plan
         }
         // 外壳与原生 View 都靠 FathomThemeState 取色，必须在 setContent 之前同步好。
         // 每次重建都要重新落一次：跟随档下系统换深浅，配置会变但 prefs 不动。

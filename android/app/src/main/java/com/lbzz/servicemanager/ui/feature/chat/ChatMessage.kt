@@ -33,6 +33,8 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -42,9 +44,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.lbzz.guard.components.EmptyHint
 import com.lbzz.guard.components.FathomColors
-import com.lbzz.guard.components.FathomPopupAction
-import com.lbzz.guard.components.FathomPopupActions
-import com.lbzz.guard.components.FathomPopupSide
 import com.lbzz.guard.components.Haptics
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
@@ -181,16 +180,15 @@ internal fun ProcessPanel(
 internal fun ChatLine(
     line: Line,
     live: Boolean = false,
-    /** 撤回：这一行是历史正文、带着引擎消息 id 时给；实时流出来的行没有 id 就不给。 */
-    onRevert: (() -> Unit)? = null,
-    onQuote: (() -> Unit)? = null,
+    /** 长按用户气泡：报出它自己的位置，玻璃操作面板由页面统一摆（撤回 / 引用）。 */
+    onLongPress: ((BubbleAnchor) -> Unit)? = null,
 ) {
     // 正文里的文件链接要能点开：落点规则见 rememberLinkOpener（文件进阅读页、站外进浏览器）。
     // 回答常把同目录下的一串产物按裸文件名列出，识别到的只是名字——落点按同段正文里的路径补全。
     val names = remember(line.text) { inlinePaths(line.text) }
     val openLink = rememberLinkOpener(names)
     when (line.role) {
-        "user" -> UserBubble(line.text, onRevert = onRevert, onQuote = onQuote)
+        "user" -> UserBubble(line.text, onLongPress = onLongPress)
         "assistant" -> StreamingBody(line.text, live = live, onLink = openLink)
         "tool" -> if (line.title.isBlank()) {
             // 历史里的工具行已由守护拼好（⚙ 动作：目标 · 完成/出错），直接照原文显示
@@ -434,51 +432,42 @@ internal fun LoadMoreRow(text: String, onClick: () -> Unit) {
 @Composable
 internal fun UserBubble(
     text: String,
-    /** 撤回这一条及其之后（null=不可撤回：实时流刚发出去的行还没有引擎消息 id）。 */
-    onRevert: (() -> Unit)? = null,
-    /** 把这一条当附件引用进下一轮。 */
-    onQuote: (() -> Unit)? = null,
+    /** 长按气泡：报出自己在根坐标系里的矩形，由页面层把玻璃操作面板摆到它上方。 */
+    onLongPress: ((BubbleAnchor) -> Unit)? = null,
 ) {
     val nav = LocalGuardNav.current
     val (body, marks) = remember(text) { ChatExtras.splitAttachTags(text) }
+    var bounds by remember { mutableStateOf(BubbleAnchor(0, 0, 0, 0)) }
     Column(
         Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.End,
         verticalArrangement = Arrangement.spacedBy(FathomSpace.xs),
     ) {
         if (body.isNotBlank()) {
-            if (onRevert != null || onQuote != null) {
-                // 长按气泡冒出一列玻璃按钮（往上展开）。长按的触觉由组件自己发，
-                // 这里关掉 combinedClickable 那次，否则会连震两下。
-                var menu by remember { mutableStateOf(false) }
-                FathomPopupActions(
-                    open = menu,
-                    onDismiss = { menu = false },
-                    side = FathomPopupSide.Above,
-                    actions = buildList {
-                        if (onRevert != null) {
-                            add(FathomPopupAction(R.drawable.ic_undo, "撤回", onRevert))
+            if (onLongPress != null) {
+                // 长按只点亮气泡本体：热区包在气泡外面，指示不铺涟漪（长条涟漪像整行被选中）。
+                // 长按的触觉由组件自己发，这里关掉 combinedClickable 那次，否则会连震两下。
+                Box(
+                    Modifier
+                        .onGloballyPositioned { coords ->
+                            val at = coords.positionInRoot()
+                            bounds = BubbleAnchor(
+                                left = at.x.toInt(),
+                                top = at.y.toInt(),
+                                right = (at.x + coords.size.width).toInt(),
+                                bottom = (at.y + coords.size.height).toInt(),
+                            )
                         }
-                        if (onQuote != null) {
-                            add(FathomPopupAction(R.drawable.ic_quote, "引用", onQuote))
-                        }
-                    },
-                    anchor = {
-                        // indication = null：长按不画涟漪。锚点为了定位占满整行宽度，
-                        // 默认涟漪会铺满整条横排，看着像整行被选中（2026-12-06 用户报）
-                        Box(
-                            Modifier.combinedClickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                hapticFeedbackEnabled = false,
-                                onClick = {},
-                                onLongClick = { menu = true },
-                            ),
-                        ) {
-                            MessageBubble(body, mine = true)
-                        }
-                    },
-                )
+                        .combinedClickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            hapticFeedbackEnabled = false,
+                            onClick = {},
+                            onLongClick = { onLongPress(bounds) },
+                        ),
+                ) {
+                    MessageBubble(body, mine = true)
+                }
             } else {
                 MessageBubble(body, mine = true)
             }

@@ -148,6 +148,7 @@ fun ReaderScreen(
     val readingScroll = rememberScrollState()
     val scope = rememberCoroutineScope()
     val body = doc as? DocState.Body
+    val pdf = doc as? DocState.Pdf
 
     LaunchedEffect(path, mode) {
         if (mode != ReaderMode.Document) return@LaunchedEffect
@@ -182,6 +183,38 @@ fun ReaderScreen(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
+            if (mode == ReaderMode.Document && ext == "pdf") {
+                // 打印走系统打印服务（PrintManager）：目的地由系统对话框选，App 只递一份 PDF 快照。
+                // 快照必须在点击时拷，阅读页退场会删预览缓存，直接印原文件会印出空纸。
+                FathomIconButton(
+                    icon = painterResource(R.drawable.ic_print),
+                    contentDescription = "打印",
+                    enabled = pdf != null,
+                    onClick = {
+                        val ready = pdf ?: return@FathomIconButton
+                        scope.launch {
+                            val snapshot = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    File(context.cacheDir, "print-${System.currentTimeMillis()}.pdf")
+                                        .also { ready.file.copyTo(it, overwrite = true) }
+                                }
+                            }
+                            snapshot.onSuccess { file ->
+                                val started = printPdf(context, file, name, ready.pageCount)
+                                if (!started) {
+                                    runCatching { file.delete() }
+                                    notice.show("无法启动系统打印", isError = true)
+                                }
+                            }.onFailure {
+                                notice.show("准备打印失败", isError = true)
+                            }
+                        }
+                    },
+                    size = FathomButtonSize.Small,
+                    shape = FathomButtonShape.Square,
+                )
+                Spacer(Modifier.width(FathomSpace.sm))
+            }
             if (mode == ReaderMode.Document && body != null) {
                 // 编辑与保存是同一颗钮：未进编辑态显示铅笔，进去显示对勾；保存中置灰点不动。
                 // 切换时旧图标缩小淡出、新图标放大淡入，按钮本体与主题灰底不动（2026-11-18 用户定）。

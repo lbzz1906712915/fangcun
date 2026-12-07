@@ -45,7 +45,7 @@ const 模式说明: Record<模式, string> = {
 };
 
 function 读存的模式(): 模式 {
-  return localStorage.getItem("fangcun-agent") === "plan" ? "plan" : "build";
+  return localStorage.getItem("fangcun-agent") === "build" ? "build" : "plan";
 }
 
 /** 消息里像文件路径的行内代码：可以点进代码面板。只认带目录的路径，避免把普通词当文件。 */
