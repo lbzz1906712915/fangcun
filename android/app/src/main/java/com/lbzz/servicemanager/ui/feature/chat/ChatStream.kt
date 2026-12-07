@@ -46,10 +46,11 @@ internal class Line(
     text: String,
     val title: String = "",    // 工具行：中文动作名
     val raw: String = "",      // 工具行：引擎原名（read / bash / guard_*），图标按它分类
-    /** 引擎消息 id：只有历史回填的正文行带，撤回按它定位；实时流出来的行没有。 */
-    val msgId: String = "",
+    /** 引擎消息 id：撤回按它定位；实时流刚发出的行在受理回包里回填，历史回填行直接带。 */
+    msgId: String = "",
 ) {
     var text by mutableStateOf(text)
+    var msgId by mutableStateOf(msgId)
     var state by mutableStateOf("done")   // 工具行：running | done | error
 }
 

@@ -75,6 +75,12 @@ data class PreparedAttachment(
     val looksImage: Boolean,
 )
 
+/** 一条消息受理回来的定位：会话 id + 这条用户消息在引擎里的 id（撤回按它定位）。 */
+data class PromptReceipt(
+    val sessionId: String,
+    val messageId: String = "",
+)
+
 /** 收件箱里一条排队消息：任务在跑时发的后续消息，轮次跑完才投递。 */
 data class QueuedMessage(
     val id: String,
@@ -167,7 +173,7 @@ object ChatExtras {
         agent: String? = null,
         variant: String? = null,
         delivery: String? = null,
-    ): String {
+    ): PromptReceipt {
         val body = JSONObject().put("text", text)
         // 投递时机：省略=steer（本轮中途插入），"queue"=排到本轮之后（任务在跑时再发一条）
         if (!delivery.isNullOrBlank()) body.put("delivery", delivery)
@@ -189,7 +195,10 @@ object ChatExtras {
         }
         if (!agent.isNullOrBlank()) body.put("agent", agent)
         val data = GuardApi.json("/api/v1/bridge/prompt", "POST", body.toString(), 15000).body()
-        return data.optString("sessionId")
+        return PromptReceipt(
+            sessionId = data.optString("sessionId"),
+            messageId = data.optString("messageId"),
+        )
     }
 
     /**

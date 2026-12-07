@@ -556,7 +556,7 @@ fun ChatScreen(
                     else -> "${item.text}\n$tags"
                 }
                 if (body.isBlank()) return@forEach
-                added.add(Line("queued:${item.id}", "user", body))
+                added.add(Line("queued:${item.id}", "user", body, msgId = item.id))
             }
             if (added.isNotEmpty()) {
                 chat.lines.addAll(at, added)
@@ -1008,7 +1008,8 @@ fun ChatScreen(
             text.isEmpty() -> tags
             else -> "$text\n$tags"
         }
-        chat.lines.add(Line("user:${System.nanoTime()}", "user", bubble))
+        val mine = Line("user:${System.nanoTime()}", "user", bubble)
+        chat.lines.add(mine)
         // 发出去就把工具区收起：展开态是给「选附件／切模式」用的，不是常驻状态
         toolsOpen = false
         // 发出去就落底：用户刚发的这条必须看得见，哪怕此前停在历史里
@@ -1035,7 +1036,11 @@ fun ChatScreen(
                     agent = GuardSettings.agentMode.key,
                     variant = selectedVariant,
                 )
-            }.onSuccess { newId ->
+            }.onSuccess { receipt ->
+                val newId = receipt.sessionId
+                // 受理回包就带这条用户消息的 id：长按撤回不用等历史回填（被打断的轮次
+                // 以前永远等不到，最近几条气泡因此没有撤回）。
+                if (receipt.messageId.isNotBlank()) mine.msgId = receipt.messageId
                 if (ready.isNotEmpty()) ChatAttachments.removeAll(ready)
                 if (wasNew && newId.isNotBlank()) {
                     chat.sessionId = newId
