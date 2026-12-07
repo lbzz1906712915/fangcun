@@ -115,7 +115,7 @@ object QuotaDirect {
 
     /**
      * TokenHub：套餐额度在控制台站（tokenhub.cash），GET /api/me/packages 用同一把 master key 鉴权。
-     * 只取回包第一张卡（用户 2026-12-07 定）：total_quota / remaining_quota 算余额百分比。
+     * 只取回包第一张卡（用户 2026-12-07 定）：total_quota / remaining_quota 算已用百分比。
      */
     private fun tokenHub(cfg: JSONObject?): JSONObject {
         val id = "tokenhub"; val name = "TokenHub"
@@ -129,12 +129,12 @@ object QuotaDirect {
         val total = numOrNull(pkg.opt("total_quota"))
         val remaining = numOrNull(pkg.opt("remaining_quota"))
         val percent = if (total != null && total > 0 && remaining != null)
-            round(remaining / total * 100, 0).toInt().coerceIn(0, 100) else null
+            round((total - remaining) / total * 100, 0).toInt().coerceIn(0, 100) else null
         return ok(id, name)
             .put("planName", pkg.optString("plan_display_name"))
             .put("totalQuota", total ?: JSONObject.NULL)
             .put("remainingQuota", remaining ?: JSONObject.NULL)
-            .put("remainingPercent", percent ?: JSONObject.NULL)
+            .put("usedPercent", percent ?: JSONObject.NULL)
     }
 
     private fun openCodeGo(cfg: JSONObject?): JSONObject {

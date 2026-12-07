@@ -451,6 +451,7 @@ internal fun UserBubble(
     onLongPress: ((BubbleAnchor) -> Unit)? = null,
 ) {
     val nav = LocalGuardNav.current
+    val view = LocalView.current
     val (body, marks) = remember(text) { ChatExtras.splitAttachTags(text) }
     var bounds by remember { mutableStateOf(BubbleAnchor(0, 0, 0, 0)) }
     Column(
@@ -480,7 +481,11 @@ internal fun UserBubble(
                             indication = null,
                             hapticFeedbackEnabled = false,
                             onClick = {},
-                            onLongClick = { onLongPress(bounds) },
+                            onLongClick = {
+                                // 玻璃按钮弹出来那一下震一次（浮层展开的触觉归触发处，与 FathomMenu 同一口径）
+                                Haptics.tap(view)
+                                onLongPress(bounds)
+                            },
                         ),
                 ) {
                     MessageBubble(body, mine = true)

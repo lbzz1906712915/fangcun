@@ -81,7 +81,7 @@ private var quotaCreds: JSONObject? = null
 /**
  * 模型浮层里各分组右端那枚额度（2026-11-25 用户定；原来摆在聊天页顶栏，同日撤下）：
  * 口径随分组走——b.ai 是余额（¥），OpenCode Go 与 Command Code 是总额度（本月）已用百分比，
- * TokenHub 是套餐余额百分比（剩余 ÷ 总额度），Free 分组没有额度卡。点这枚数字进余额页。
+ * TokenHub 是套餐已用百分比（(总额度 − 剩余) ÷ 总额度），Free 分组没有额度卡。点这枚数字进余额页。
  * 百分比只摆数字、前面不带字（2026-11-25 用户定：看总额度，不要周额度）。
  * 与余额页同一份密钥缓存、同一折算口径（[baiRmb]）：读不到就摆「--」，不拿 0 冒充。
  * 额度是即时量，只在聊天页起来、从余额页返回时各取一次，不轮询。
@@ -137,11 +137,11 @@ internal object TopQuota {
                         val credits = if (id == "bai" && provider.optBoolean("ok")) {
                             provider.optLong("credits", -1L).takeIf { it >= 0 }
                         } else null
-                        // TokenHub 摆余额百分比（剩余额度 ÷ 总额度）；其余订阅制看总额度已用：
+                        // TokenHub 摆套餐已用百分比（(总额度 − 剩余) ÷ 总额度）；其余订阅制看总额度已用：
                         // 先取本月，本月没有数再退回本周，两条都没有就是读不到
                         val percent = if (id == "tokenhub") {
-                            if (provider.has("remainingPercent") && !provider.isNull("remainingPercent")) {
-                                provider.optInt("remainingPercent").coerceIn(0, 100)
+                            if (provider.has("usedPercent") && !provider.isNull("usedPercent")) {
+                                provider.optInt("usedPercent").coerceIn(0, 100)
                             } else null
                         } else {
                             percentOf(provider.optJSONObject("monthly"))
