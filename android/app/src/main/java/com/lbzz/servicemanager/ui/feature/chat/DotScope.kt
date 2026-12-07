@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
+import com.lbzz.guard.components.FathomColors
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.exp
@@ -84,19 +85,19 @@ private fun DrawScope.drawDotScope(scope: DotScope, color: Color, @Suppress("UNU
 }
 
 /**
- * 转写中的点阵（2026-12-02 用户定：松手后不再写「正在转写…」，改成用点阵说这件事）。
+ * 转写中的点阵（2026-12-07 用户定：松手后不再写「正在转写…」，改成用点阵说这件事）。
  *
  * 和「在听」的 [DotWave] 刻意长得不一样，一眼就能分出现在是哪种状态：
  * - 在听：两条被声音推着走的乱波，幅度跟着音量抖；
- * - 转写：**一团圆光扫过**，扫过的位置冒小星星，像机器在逐段解码刚录的音频。
- * 没有声音也不假装在听——就是"机器正在读你刚说的话"。
+ * - 转写：一颗接一颗的小火球从左划到右，各自走各自的弯路，划过的尘埃先像星星闪几下再掉下去；
+ *   扫过的地方还留一层灰，浓淡不一，慢慢淡掉（2026-12-07 用户定）。
  *
- * 2026-12-04 用户定：原来的匀速扫 + 9Hz 整组闪点是「一跳一跳的进度光」，不够流畅。
- * 现在改成圆团缓入缓出、尾部淡出，星星各闪各的、只长在光团身后一条带子里。
+ * 点钉在格点上不挪位，点径只跟亮度走——和在听共用同一套画法（[drawDotField]）。
+ * 草稿：`/Users/mac/.opencode/plan/fangcun-meteor-draft.html`。
  */
 @Composable
-internal fun DotScan(color: Color, modifier: Modifier = Modifier) {
-    val scope = remember { ScanScope() }
+internal fun DotMeteor(color: Color, modifier: Modifier = Modifier) {
+    val scope = remember { MeteorScope() }
     var frame by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) {
         var last = 0L
@@ -112,17 +113,24 @@ internal fun DotScan(color: Color, modifier: Modifier = Modifier) {
         }
     }
     val tick = frame
-    Canvas(modifier) { drawDotScan(scope, color, tick) }
+    Canvas(modifier) { drawMeteor(scope, color, tick) }
 }
 
 /** 画一次转写点阵：格距与在听时同一套算法，保证切换时点的密度不变。 */
-private fun DrawScope.drawDotScan(scope: ScanScope, color: Color, @Suppress("UNUSED_PARAMETER") tick: Int) {
+private fun DrawScope.drawMeteor(scope: MeteorScope, color: Color, @Suppress("UNUSED_PARAMETER") tick: Int) {
     val pitch = fitPitch(size.width, size.height, DOT_PITCH.toPx())
     if (pitch <= 0f || size.width <= 0f || size.height <= 0f) return
     val cols = (size.width / pitch).toInt().coerceAtLeast(8)
     val rows = (size.height / pitch).toInt().coerceAtLeast(3)
     scope.resize(cols, rows)
-    with(scope) { draw(color, pitch) }
+    with(scope) {
+        draw(
+            color = color,
+            pitch = pitch,
+            ashDim = FathomColors.MutedDim,
+            ashBright = FathomColors.Muted,
+        )
+    }
 }
 
 
@@ -339,7 +347,7 @@ private class DotScope {
 /**
  * 画一遍点阵屏：底光 + 每点的亮度（数组里每点两个浮点：亮度、新鲜度）。
  *
- * 在听（[DotScope]）和转写（[ScanScope]）共用这一套像素级的手感——
+ * 在听（[DotScope]）和转写（[MeteorScope]）共用这一套像素级的手感——
  * 点大小、白芯、上下边渐暗都一样，只有「哪里亮」的算法不同，切换时才像同一块屏。
  */
 private fun DrawScope.drawDotField(
@@ -407,16 +415,60 @@ private fun DrawScope.drawDotField(
     }
 }
 
+/** 一颗火球：自己的轨道参数 + 它撒下的尘埃。 */
+private class Fireball(
+    val t0: Float,
+    val fly: Float,
+    val y0: Float,
+    val slope: Float,
+    val a1: Float,
+    val k1: Float,
+    val p1: Float,
+    val a2: Float,
+    val k2: Float,
+    val p2: Float,
+    val head: Float,
+    val tail: Float,
+    val tailFall: Float,
+    val wid: Float,
+    /** 这颗火球留下的灰有多重：每颗不一样。 */
+    val ash: Float,
+) {
+    val grains = ArrayList<Grain>()
+}
+
+/** 一粒尘埃：先原地闪，闪够自己的时长才往下掉。 */
+private class Grain(
+    val i: Float,
+    val off: Float,
+    val birth: Float,
+    val amp: Float,
+    val w: Float,
+    val ph: Float,
+    val tw: Float,
+    val grav: Float,
+    val drift: Float,
+    val big: Boolean,
+)
+
+/** 草稿里的线性同余发生器：同一个种子给出同一串火球。 */
+private class Lcg(seed: Int) {
+    private var s = seed
+    fun next(): Float {
+        s = s * 1664525 + 1013904223
+        return (s.toLong() and 0xFFFFFFFFL).toFloat() / 4294967296f
+    }
+}
+
 /**
- * 转写扫描的仿真（[DotScan]）：没有声音进来，只推进一团扫过点阵的光。
+ * 转写中的小火球（[DotMeteor]）：没有声音进来，只有火球一颗接一颗划过点阵。
  *
- * 2026-12-04 用户定（草稿 `/Users/mac/AI/.tmp/fangcun-voice-dot-draft.html`）：
- * - 光团是椭圆高斯，横竖同一尺度，圆润、边界柔和，不再是细月牙；
- * - 缓入缓出，走到尾部整道光淡出，再从左侧淡入，取代原来 1.4 秒匀速后的硬切重启；
- * - 星星各点各有频率、相位、余辉，只长在光团身后一条带子里，越往尾越暗，
- *   取代原来 9Hz 整组同时明灭——那看着是一跳一跳的进度光。
+ * 2026-12-07 用户定（草稿 `/Users/mac/.opencode/plan/fangcun-meteor-draft.html`）：
+ * - 出发时刻、快慢、入射角、起点高度、头尾大小、撒尘疏密每颗都不一样，场上数量不固定；
+ * - 轨道是带小抖动的斜线，碰到上壁或下壁就反弹，撞壁那一下头会亮开并崩出一簇碎屑；
+ * - 尘埃先原地闪烁，闪完才往下掉，掉落有快有慢、横向微飘，越掉越暗。
  */
-private class ScanScope {
+private class MeteorScope {
     var cols = 0
         private set
     var rows = 0
@@ -424,16 +476,24 @@ private class ScanScope {
 
     /** 每点的（亮度, 新鲜度），按行优先展开，与 [DotScope] 同一套画法。 */
     private var dots = FloatArray(0)
+    private var tgt = FloatArray(0)
+    private var fresh = FloatArray(0)
 
-    /** 每点三个随机量：成不成星、闪烁频率、相位，另有余辉倍率与亮度上限。 */
-    private var starPick = FloatArray(0)
-    private var starFreq = FloatArray(0)
-    private var starPhase = FloatArray(0)
-    private var lifeK = FloatArray(0)
-    private var amp = FloatArray(0)
+    /** 灰层：火球扫过的地方留下一层灰，慢慢淡掉；[ashNoise] 让有的地方重、有的地方轻。 */
+    private var ash = FloatArray(0)
+    private var ashTgt = FloatArray(0)
+    private var ashNoise = FloatArray(0)
 
     private var time = 0f
     private var enter = 0f
+    private var nextN = 0
+    private var nextT = 0f
+    private val balls = ArrayList<Fireball>()
+
+    /** 上下壁：各留出最外一行，火球不会贴到卡的边上。 */
+    private val lo = 1f
+    private val hi: Float get() = (rows - 2).toFloat()
+    private val hh: Float get() = hi - lo
 
     fun resize(c: Int, r: Int) {
         if (c == cols && r == rows) return
@@ -441,85 +501,247 @@ private class ScanScope {
         rows = r
         val n = c * r
         dots = FloatArray(n * 2)
-        starPick = FloatArray(n)
-        starFreq = FloatArray(n)
-        starPhase = FloatArray(n)
-        lifeK = FloatArray(n)
-        amp = FloatArray(n)
-        val random = java.util.Random(20261204L)
-        for (i in 0 until n) {
-            starPick[i] = random.nextFloat()
-            starFreq[i] = 0.45f + 0.9f * random.nextFloat()
-            starPhase[i] = random.nextFloat()
-            lifeK[i] = 0.65f + 0.7f * random.nextFloat()
-            amp[i] = 0.55f + 0.45f * random.nextFloat()
+        tgt = FloatArray(n)
+        fresh = FloatArray(n)
+        ash = FloatArray(n)
+        ashTgt = FloatArray(n)
+        // 灰的浓淡：大片起伏 + 逐点抖动，所以不是一整片均匀的灰
+        val noise = FloatArray(n)
+        val rnd = Lcg(c * 131 + r * 17 + 7)
+        for (j in 0 until r) {
+            for (i in 0 until c) {
+                val k = j * c + i
+                val blotch = 0.55f +
+                    0.26f * sin(i * 0.21f + j * 0.13f) +
+                    0.2f * sin(i * 0.07f - j * 0.31f + 1.7f)
+                noise[k] = (blotch + (rnd.next() - 0.5f) * 0.36f).coerceIn(0.15f, 1f)
+            }
         }
+        ashNoise = noise
     }
 
-    /**
-     * 每一帧都推进（2026-12-02 用户报「一点都不流畅」）：
-     * 120Hz 屏上按固定 1/60 步进会让画面只更新一半帧，看着就是一跳一跳的；
-     * 这里改成拿真实帧间隔直接积分，屏幕多少帧就更新多少帧。
-     */
+    /** 每一帧都按真实帧间隔推进（2026-12-02 用户报「一点都不流畅」：固定步长会让 120Hz 屏只更新一半帧）。 */
     fun advance(dt: Float) {
         if (cols == 0) return
         step(dt.coerceIn(0f, 0.05f))
     }
 
+    /** 轨道：一条带小抖动的斜线，碰到上下壁就反弹。 */
+    private fun pathY(b: Fireball, i: Float): Float {
+        val period = 2f * hh
+        var m = (
+            b.y0 + b.slope * (i - METEOR_X0) +
+                b.a1 * sin(i * b.k1 + b.p1) + b.a2 * sin(i * b.k2 + b.p2) - lo
+            ) % period
+        if (m < 0f) m += period
+        return lo + if (m <= hh) m else period - m
+    }
+
+    private fun grain(b: Fireball, r: Lcg, i: Float, off: Float, span: Float, amp: Float) {
+        b.grains.add(
+            Grain(
+                i = i + (r.next() - 0.5f) * 0.5f,
+                off = off,
+                birth = b.t0 + b.fly * (i - METEOR_X0) / span + r.next() * 0.06f,
+                amp = amp,
+                w = 13f + r.next() * 15f,
+                ph = r.next() * TAU,
+                tw = METEOR_TW * (0.6f + r.next() * 1.5f),
+                grav = METEOR_GRAV * (0.55f + r.next() * 0.8f),
+                drift = -2.6f + r.next() * 4.2f,
+                big = amp > 0.9f,
+            ),
+        )
+    }
+
+    /** 每颗火球一套自己的参数：入射角、高低、快慢、头尾大小、撒尘疏密都不同。 */
+    private fun spawn(n: Int, t0: Float): Fireball {
+        val r = Lcg(n * 7717 + 3)
+        val b = Fireball(
+            t0 = t0,
+            fly = 0.85f + r.next() * 0.75f,
+            y0 = lo + 0.5f + r.next() * (hh - 1f),
+            slope = (if (r.next() < 0.5f) -1f else 1f) * (0.1f + r.next() * 0.22f),
+            a1 = 0.2f + r.next() * 0.7f,
+            k1 = TAU / (22f + r.next() * 60f),
+            p1 = r.next() * TAU,
+            a2 = 0.15f + r.next() * 0.4f,
+            k2 = TAU / (11f + r.next() * 14f),
+            p2 = r.next() * TAU,
+            head = 0.7f + r.next() * 0.45f,
+            tail = 9f + r.next() * 9f,
+            tailFall = 3f + r.next() * 2.5f,
+            wid = 0.55f + r.next() * 0.25f,
+            ash = 0.55f + r.next() * 0.45f,
+        )
+        val dust = 0.35f + r.next() * 0.35f
+        val dust2 = 0.1f + r.next() * 0.2f
+        val span = cols + METEOR_SPAN_PAD
+        var dir = 0
+        for (i in -3 until cols + 3) {
+            val count = (if (r.next() < dust) 1 else 0) + (if (r.next() < dust2) 1 else 0)
+            for (c in 0 until count) {
+                grain(
+                    b, r, i.toFloat(), (r.next() - 0.5f) * 2.2f, span,
+                    if (r.next() < 0.16f) 0.95f + r.next() * 0.05f else 0.5f + r.next() * 0.4f,
+                )
+            }
+            // 撞壁：方向一变就崩出一小簇更亮的碎屑
+            val d = pathY(b, i + 0.5f) - pathY(b, i - 0.5f)
+            val sgn = if (d > 0.02f) 1 else if (d < -0.02f) -1 else 0
+            if (sgn != 0 && dir != 0 && sgn != dir) {
+                val burst = 5 + floor(r.next() * 4f).toInt()
+                for (c in 0 until burst) {
+                    grain(b, r, i.toFloat(), (r.next() - 0.5f) * 5f, span, 0.7f + r.next() * 0.3f)
+                }
+            }
+            if (sgn != 0) dir = sgn
+        }
+        return b
+    }
+
     private fun step(dt: Float) {
         if (dt <= 0f) return
         time += dt
-        // 一进来先淡入，别让光团凭空砸在屏上
         enter = smoothstep(0f, 0.3f, time)
-        val ph = (time % SCAN_PERIOD) / SCAN_PERIOD
-        // 中段快、两端慢：一路摸着走，不是匀速传送带
-        val eased = 0.5f * ph + 0.5f * smoothstep(0f, 1f, ph)
-        val headNorm = -0.02f + 1.04f * eased
-        // 尾部整道光淡出再从左边淡入，接缝处没有亮度突变
-        val gain = smoothstep(0f, 0.1f, ph) * (1f - smoothstep(0.88f, 1f, ph))
-
-        val span = (cols - 1).coerceAtLeast(1).toFloat()
-        val head = headNorm * span
-        // 光团半径横竖同一个尺度，铺在点阵上才是一团圆的光；至少 2 格，
-        // 否则点阵离散会让光团碎成几个亮点
-        val sigma = max(rows * 0.30f, 2f)
-        val tailSpan = max(span * 0.05f, 2.5f)
-        // 星星只长在光团身后这一条带子里：跟着光走，越往尾越暗
-        val starBand = span * 0.26f
-        val oy = (rows - 1) / 2f
-        val speed = time * SCAN_SPARK_SPEED * TAU
-        for (j in 0 until rows) {
-            val dy = (j - oy) / sigma
-            val gy = exp(-0.5f * dy * dy)
-            for (i in 0 until cols) {
-                val d = i - head
-                val n = j * cols + i
-                // 椭圆高斯 + 外圈柔光：有体积感，边界不硬
-                val core = gy * exp(-0.5f * (d / sigma) * (d / sigma)) * gain
-                val halo = gy * exp(-abs(d) / (sigma * 2.2f)) * 0.38f * gain
-                val tail = if (d < 0f) gy * exp(d / tailSpan) * 0.3f * gain else 0f
-
-                // 星星：sin 取 6 次方，亮一下很快就安静；频率、相位、余辉各不相同，
-                // 所以是稀稀拉拉各处闪，不是一批点同时明灭
-                val gate = if (d < 0f) exp(d / starBand) * gy else 0f
-                val star = if (gate > 0.01f && starPick[n] < SCAN_SPARK_DENSITY) {
-                    val s = 0.5f + 0.5f * sin(speed * starFreq[n] + starPhase[n] * TAU)
-                    val b = s * s * s
-                    b * b * gate * 0.95f * amp[n]
-                } else {
-                    0f
-                }
-
-                val inst = min(core + halo + tail + star, 1f)
-                val keep = exp(-dt / (SCAN_PHOSPHOR * lifeK[n]))
-                dots[n * 2] = max(dots[n * 2] * keep, inst)
-                dots[n * 2 + 1] = max(dots[n * 2 + 1] * keep, max(core, star))
+        // 出发时刻完全随机：间隔忽长忽短，偶尔连着射两颗，场上数量不固定
+        while (nextT <= time) {
+            balls.add(spawn(nextN, nextT))
+            val r = Lcg(nextN * 9173 + 11)
+            nextT += if (r.next() < 0.25f) {
+                METEOR_GAP * (0.12f + r.next() * 0.2f)
+            } else {
+                METEOR_GAP * (0.35f + r.next() * 1.6f)
             }
+            nextN++
+        }
+        var keep = 0
+        for (k in balls.indices) {
+            val b = balls[k]
+            if (time - b.t0 < b.fly * 1.3f + METEOR_TW * 2.1f + METEOR_FALL) balls[keep++] = b
+        }
+        while (balls.size > keep) balls.removeAt(balls.size - 1)
+
+        val columns = cols
+        val rowCount = rows
+        val mid = (rowCount - 1) / 2f
+        val midSafe = max(mid, 1f)
+        val span = columns + METEOR_SPAN_PAD
+        for (j in 0 until rowCount) {
+            val edge = 1f - 0.55f * smoothstep(0.45f, 1f, abs(j - mid) / midSafe)
+            for (i in 0 until columns) {
+                var v = 0.045f * edge
+                var fr = 0f
+                var soot = 0f
+                for (b in balls) {
+                    val u = (time - b.t0) / b.fly
+                    if (u < -0.05f || u > 1.25f) continue
+                    val headX = METEOR_X0 + span * u
+                    val s = headX - i
+                    val lat = j - pathY(b, i.toFloat())
+                    val hs = b.head
+                    val d2 = s * s + lat * lat
+                    val core = exp(-d2 / (2f * hs * hs))
+                    v += 1.35f * core
+                    // 十字星芒：横竖各一道细光
+                    v += 0.7f * exp(-lat * lat / (2.6f * hs * hs)) * exp(-s * s / 0.5f)
+                    v += 0.6f * exp(-s * s / (2.6f * hs * hs)) * exp(-lat * lat / 0.5f)
+                    // 撞壁那一下头会亮开一点
+                    val hy = pathY(b, headX)
+                    val dw = min(hy - lo, hi - hy)
+                    v += 0.6f * exp(-dw * dw / 1.5f) * exp(-d2 / (2f * hs * hs * 3f))
+                    // 尾：贴着轨道的一条细线，越往后越暗、越细，略带抖动
+                    if (s > 0f && s < b.tail) {
+                        val k = s / b.tail
+                        val shim = 0.86f + 0.14f * sin(s * 0.9f - time * 26f)
+                        val wdt = b.wid * (1f - 0.55f * k)
+                        v += 0.92f * exp(-s / b.tailFall) * (1f - k) * shim *
+                            exp(-lat * lat / (2f * wdt * wdt))
+                    }
+                    // 灰：头扫过的地方烧得最重，尾巴那条带子也熏一层
+                    val ashW = hs * 1.9f
+                    var deposit = exp(-d2 / (2f * ashW * ashW))
+                    if (s > 0f && s < b.tail * 1.6f) {
+                        val bw = b.wid * 2.2f
+                        deposit = max(deposit, 0.62f * exp(-lat * lat / (2f * bw * bw)) * (1f - s / (b.tail * 1.6f)))
+                    }
+                    val d = deposit * b.ash
+                    if (d > soot) soot = d
+                    if (core > fr) fr = core
+                }
+                val n = j * columns + i
+                tgt[n] = min(1f, v) * edge
+                fresh[n] = fr
+                ashTgt[n] = soot * ashNoise[n] * edge
+            }
+        }
+
+        // 尘埃：先闪，再落
+        for (b in balls) {
+            for (g in b.grains) {
+                val a = time - g.birth
+                if (a < 0f || a > g.tw + METEOR_FALL) continue
+                val twinkling = a < g.tw
+                val fa = if (twinkling) 0f else a - g.tw
+                val v = if (twinkling) {
+                    val tw1 = 0.5f + 0.5f * sin(a * g.w + g.ph)
+                    val tw2 = 0.5f + 0.5f * sin(a * g.w * 2.3f + g.ph * 1.7f)
+                    g.amp * (0.22f + 0.78f * tw1.pow(2.2f) * (0.6f + 0.4f * tw2)) *
+                        smoothstep(0f, 0.12f, a / g.tw)
+                } else {
+                    // 落的时候还带一点明灭，像灰烬翻面
+                    val flick = 0.8f + 0.2f * sin(fa * g.w * 1.4f + g.ph)
+                    g.amp * 0.5f * flick * (1f - 0.9f * smoothstep(0f, 1f, fa / METEOR_FALL))
+                }
+                val gx = g.i + g.drift * fa
+                val gy = pathY(b, g.i) + g.off + 0.5f * g.grav * fa * fa
+                if (gy > rowCount - 0.5f) continue
+                val fade = 1f - smoothstep(rowCount - 3.5f, rowCount - 0.5f, gy)
+                val gi = floor(gx + 0.5f).toInt()
+                val gj = floor(gy + 0.5f).toInt()
+                val ex = gx - gi
+                val ey = gy - gj
+                put(gi, gj, v * exp(-(ex * ex + ey * ey) / (2f * 0.42f * 0.42f)) * fade)
+                // 少数大颗的闪一下十字星芒
+                if (g.big && twinkling && v > 0.7f) {
+                    val k = (v - 0.7f) * 1.1f * 0.55f * fade
+                    put(gi - 1, gj, k)
+                    put(gi + 1, gj, k)
+                    put(gi, gj - 1, k)
+                    put(gi, gj + 1, k)
+                }
+            }
+        }
+
+        val rise = 1f - exp(-dt / METEOR_RISE)
+        val fall = 1f - exp(-dt / METEOR_GLOW_FALL)
+        val freshKeep = exp(-dt / 0.2f)
+        val ashRise = 1f - exp(-dt / METEOR_ASH_RISE)
+        val ashFall = 1f - exp(-dt / METEOR_ASH_FALL)
+        for (n in 0 until columns * rowCount) {
+            val tg = tgt[n]
+            val c = dots[n * 2]
+            dots[n * 2] = c + (tg - c) * (if (tg > c) rise else fall)
+            val f = dots[n * 2 + 1] * freshKeep
+            dots[n * 2 + 1] = if (fresh[n] > f) fresh[n] else f
+            // 灰：熏上去慢慢显出来（淡入），火球过去后拖一阵才散（淡出）
+            val at = ashTgt[n]
+            val a = ash[n]
+            ash[n] = a + (at - a) * (if (at > a) ashRise else ashFall)
         }
     }
 
-    fun DrawScope.draw(color: Color, pitch: Float) {
+    private fun put(i: Int, j: Int, v: Float) {
+        if (i < 0 || i >= cols || j < 0 || j >= rows) return
+        val n = j * cols + i
+        val t = tgt[n] + v
+        tgt[n] = if (t > 1f) 1f else t
+        if (v > fresh[n]) fresh[n] = v
+    }
+
+    fun DrawScope.draw(color: Color, pitch: Float, ashDim: Color, ashBright: Color) {
         if (cols == 0) return
+        drawAsh(ash, ashDim, ashBright, pitch)
         drawDotField(
             cols = cols,
             rows = rows,
@@ -528,8 +750,33 @@ private class ScanScope {
             color = color,
             presence = 0.55f + 0.45f * enter,
             glow = 0f,
-            grow = SCAN_GROW,
+            grow = METEOR_GROW,
         )
+    }
+
+    /**
+     * 灰层：火球扫过的地方留下一层灰点，钉在同一个格点上。
+     *
+     * 浓的地方往 [ashBright] 靠、淡的地方停在 [ashDim]，再加一层很淡的外扩，
+     * 所以看上去是一片有轻有重的灰，不是一整块同色的底。
+     */
+    private fun DrawScope.drawAsh(ash: FloatArray, ashDim: Color, ashBright: Color, pitch: Float) {
+        val columns = cols
+        val rowCount = rows
+        val ox = (columns - 1) / 2f
+        val oy = (rowCount - 1) / 2f
+        for (j in 0 until rowCount) {
+            for (i in 0 until columns) {
+                val a = ash[j * columns + i]
+                if (a < 0.02f) continue
+                val cx = center.x + (i - ox) * pitch
+                val cy = center.y + (j - oy) * pitch
+                val col = lerp(ashDim, ashBright, a)
+                val r = (0.25f + 0.17f * a.pow(0.6f)) * pitch
+                drawCircle(col.copy(alpha = 0.1f * a), r * 2.1f, Offset(cx, cy))
+                drawCircle(col.copy(alpha = (0.16f + 0.5f * a) * enter), r, Offset(cx, cy))
+            }
+        }
     }
 }
 
@@ -637,20 +884,36 @@ private const val BREATH_PERIOD = 5.5f
 /** 历史波的读取速度（格/秒）：越大，同一个尾迹越短、跟着声音越紧。 */
 private const val HISTORY_SPEED = 58f
 
-/** 转写扫描：一趟走完的时间（2026-12-04 用户定 2 秒）。 */
-private const val SCAN_PERIOD = 2.0f
+/** 转写小火球：两颗出发的平均间隔（秒），实际忽长忽短。 */
+private const val METEOR_GAP = 1.0f
 
-/** 扫过之后每点余辉的衰减时间（秒）：用户定 0.8 秒，星星灭得慢一点。 */
-private const val SCAN_PHOSPHOR = 0.8f
+/** 尘埃原地闪烁的基准时长（秒），每粒 0.6～2.1 倍，落下的先后就错开。 */
+private const val METEOR_TW = 0.5f
 
-/** 星星密度：约 7.5% 的点会闪（2026-12-04 用户定）。 */
-private const val SCAN_SPARK_DENSITY = 0.075f
+/** 尘埃闪完后的下落时长（秒）。 */
+private const val METEOR_FALL = 0.7f
 
-/** 星星闪烁速度倍率：0.9 倍时一颗星约一盏茶的功夫亮一次，太慢像卡住。 */
-private const val SCAN_SPARK_SPEED = 0.9f
+/** 下落加速度（格/秒²），每粒 0.55～1.35 倍：轻重不一，掉得快的慢的都有。 */
+private const val METEOR_GRAV = 20f
 
-/** 点被光扫亮时额外放大的比例：0 回到只变色不胀大（2026-12-04 用户定 0.2）。 */
-private const val SCAN_GROW = 0.2f
+/** 轨道横向跨度比点阵多出的格数：火球从左侧屏外进、右侧屏外出。 */
+private const val METEOR_SPAN_PAD = 14f
+
+/** 轨道起点（列，格）：负数表示在屏外。 */
+private const val METEOR_X0 = -7f
+
+/** 亮度上升 / 下降的时间常数（秒）：亮得快、灭得稍慢，像荧光余辉。 */
+private const val METEOR_RISE = 0.03f
+private const val METEOR_GLOW_FALL = 0.06f
+
+/** 点被火球扫亮时额外放大的比例：与在听同一套点径，只多一层体积感。 */
+private const val METEOR_GROW = 0.2f
+
+/** 灰层：熏上去多久显出来（秒，2026-12-07 用户定「要有淡入淡出」）。 */
+private const val METEOR_ASH_RISE = 0.12f
+
+/** 灰层：火球过去后拖多久才散干净（秒）。 */
+private const val METEOR_ASH_FALL = 0.9f
 
 private fun smoothstep(a: Float, b: Float, x: Float): Float {
     val t = ((x - a) / (b - a)).coerceIn(0f, 1f)

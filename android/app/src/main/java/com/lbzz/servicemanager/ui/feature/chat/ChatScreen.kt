@@ -116,6 +116,7 @@ import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.Motion
 import com.lbzz.guard.components.ScrollPause
+import com.lbzz.guard.components.RocketField
 import com.lbzz.guard.components.fathomBackdropSource
 import com.lbzz.guard.components.prewarmMarkdown
 import com.lbzz.guard.components.rememberFathomBackdrop
@@ -274,12 +275,18 @@ fun ChatScreen(
     var queuedShown by remember { mutableStateOf<Set<String>>(emptySet()) }
     var reconnecting by remember { mutableStateOf(false) }
     // 首屏加载：快照 + 会话清单 + 最近一页正文取齐之前不画消息区。
-    // 这样打开时不会先空一帧、再随着回包逐块跳出来，只留顶栏一行「加载中…」。
+    // 这样打开时不会先空一帧、再随着回包逐块跳出来，加载中由消息区的整屏点阵顶着。
     var booting by remember { mutableStateOf(true) }
     // 换会话落底遮罩：历史是按「最旧→最新」装进列表的，第一帧必然停在顶部，
     // 再补一次滚到底，就成了「先看到最旧的消息、一闪又跳到最新」。
     // 落底完成前先把列表藏着，装好并落到底再露出来（2026-12-02 用户报）。
     var landing by remember { mutableStateOf(false) }
+    // 换会话加载遮罩：整屏点阵里火箭从下往上射，落底完成（landing 变 false）才整屏淡掉。
+    // orbShown 一直留到淡出播完，不然点阵会在半空被撤掉。
+    var orbShown by remember { mutableStateOf(false) }
+    var orbLoading by remember { mutableStateOf(false) }
+    // 开始淡掉了：内容可以在这时露脸，不必等点阵完全消失
+    var orbCollapsed by remember { mutableStateOf(false) }
     // 事件流的重建键：值一变，LaunchedEffect(streamGen) 整条重连（回前台补数时用）
     var streamGen by remember { mutableStateOf(0) }
     // 回前台补数正在跑：避免 resume 连发两次拉两份历史
@@ -1546,6 +1553,22 @@ fun ChatScreen(
         landing = false
     }
 
+    // 整屏点阵：冷启动（booting）与换会话（landing）走同一条路——先等一小会儿，真需要等才铺开
+    // （几十毫秒就装完的，不闪这一下）；装完落底才触发整屏淡掉
+    val orbWant = booting || landing
+    LaunchedEffect(orbWant) {
+        if (orbWant) {
+            delay(ORB_DELAY_MS)
+            if (orbWant) {
+                orbCollapsed = false
+                orbShown = true
+                orbLoading = true
+            }
+        } else if (orbShown) {
+            orbLoading = false
+        }
+    }
+
     // 键盘抬起时视口高度是逐帧变的：列表还停在原偏移上，末尾会被顶到输入区下面。
     // 所以盯视口高度，停稳后落一次底（跟随中才落），接住键盘动画的最终高度。
     LaunchedEffect(listState) {
@@ -1584,6 +1607,13 @@ fun ChatScreen(
         targetValue = if (reflowing) 0.55f else 1f,
         animationSpec = tween(if (reflowing) 120 else 200),
         label = "chatReflow",
+    )
+    // 点阵在场上时消息区整块空着：开始淡掉时才让内容淡进来
+    val blank = orbWant || (orbShown && !orbCollapsed)
+    val revealAlpha by animateFloatAsState(
+        targetValue = if (blank) 0f else 1f,
+        animationSpec = Motion.reveal,
+        label = "chatReveal",
     )
 
     // 抽屉读会话清单：聊天页每帧同步一份，菜单动作再回到这里执行
@@ -1778,15 +1808,12 @@ fun ChatScreen(
                 AgentModeButton(sessionId = chat.sessionId, running = chat.busy)
             }
 
-            // 顶栏状态行：只在「加载中 / 正在重连」时占位，回到常态就把这一行的高度收掉。
+            // 顶栏状态行：只在「正在重连」时占位，回到常态就把这一行的高度收掉。
+            // 加载中不再摆这一行：整屏点阵已经在消息区说清楚了（2026-12-07 用户定）。
             // 2026-11-15 用户报「重连成功后占位没撤，上方留一条空白」——常驻留白不合格。
             // 收起走弹簧而不是硬消失：列表已经在底部时视口从上方长出来、正在看的消息不动，
             // 只有短会话/空态会跟着上移一点，弹簧收比硬跳干净。
-            val statusText = when {
-                booting -> "加载中…"
-                reconnecting -> "连接断开，正在重连…"
-                else -> null
-            }
+            val statusText = if (reconnecting) "连接断开，正在重连…" else null
             // 退出动画期间 statusText 已经是 null，留住最后一次非空的那句，别在淡出时闪成空行。
             val lastStatus = remember { mutableStateOf("") }
             SideEffect { if (statusText != null) lastStatus.value = statusText }
@@ -1800,7 +1827,7 @@ fun ChatScreen(
                 Text(
                     text = lastStatus.value,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (booting) FathomColors.MutedDim else FathomColors.Amber,
+                    color = FathomColors.Amber,
                     maxLines = 1,
                     modifier = Modifier.padding(
                         horizontal = FathomSpace.pageEdge,
@@ -1831,8 +1858,8 @@ fun ChatScreen(
                     }
                 }
                 FathomOverflowFade(
-                    moreAbove = chatHasContent && chatHiddenAbove,
-                    moreBelow = chatHasContent && chatHiddenBelow,
+                    moreAbove = chatHasContent && !blank && chatHiddenAbove,
+                    moreBelow = chatHasContent && !blank && chatHiddenBelow,
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     LazyColumn(
@@ -1842,8 +1869,9 @@ fun ChatScreen(
                         // 渐隐是黑底上的一层遮罩，录进去会把玻璃压成一片黑
                         modifier = Modifier
                             .fillMaxSize()
-                            // 换会话装历史期间先藏着：等落到底再露，不去闪最旧那几条
-                            .graphicsLayer { alpha = if (landing) 0f else reflowAlpha }
+                            // 换会话装历史期间先藏着：等落到底再露，不去闪最旧那几条；
+                            // 漩涡球在场上时整块空着，球收成一点才淡进来
+                            .graphicsLayer { alpha = if (blank) 0f else reflowAlpha * revealAlpha }
                             .fathomBackdropSource(glassBackdrop),
                         contentPadding = PaddingValues(
                             horizontal = FathomSpace.pageEdge,
@@ -1927,18 +1955,33 @@ fun ChatScreen(
                 }
                 // 空态不进 LazyColumn：撑满视口的占位会被内容内边距顶成"可滚动"，
                 // 收起/展开输入法时视口逐帧变化，canScrollForward 跟着抖、「↓」按钮闪成一片。
-                if (chat.lines.isEmpty() && !booting && !landing) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                if (chat.lines.isEmpty() && !booting && !blank) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = revealAlpha },
+                        contentAlignment = Alignment.Center,
+                    ) {
                         ChatEmptyState()
                     }
                 }
-                if (chatHasContent && chatHiddenBelow) {
+                // 换会话加载遮罩：整屏点阵铺满消息区，火箭从下往上射；淡出播完自己撤掉
+                if (orbShown) {
+                    RocketField(
+                        loading = orbLoading,
+                        modifier = Modifier.fillMaxSize(),
+                        onFading = { orbCollapsed = true },
+                        onGone = { orbShown = false },
+                    )
+                }
+                if (chatHasContent && chatHiddenBelow && !blank) {
                     FathomBackToBottom(
                         state = listState,
                         onClick = { scope.launch { scrollToBottom() } },
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(FathomSpace.lg),
+                            .padding(FathomSpace.lg)
+                            .graphicsLayer { alpha = revealAlpha },
                         backdrop = glassBackdrop,
                     )
                 }

@@ -272,9 +272,10 @@ internal fun ChatComposerCard(
                 modifier = Modifier.matchParentSize(),
             )
         } else if (transcribing) {
-            // 松手之后不再写「正在转写…」：同一块屏换成扫描点阵，
-            // 一眼能看出还在跑，又不用一行字压住整块波形（2026-12-02 用户定）
-            DotScan(
+            // 松手之后不再写「正在转写…」：同一块屏换成小火球点阵，
+            // 一眼能看出还在跑，又不用一行字压住整块波形（2026-12-02 用户定；
+            // 2026-12-07 用户定：小火球一颗接一颗从左划到右，尘埃闪完再落）
+            DotMeteor(
                 color = FathomColors.White,
                 modifier = Modifier.matchParentSize(),
             )

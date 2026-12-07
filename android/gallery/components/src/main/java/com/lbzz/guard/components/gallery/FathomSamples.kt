@@ -109,6 +109,8 @@ import com.lbzz.guard.components.R
 import com.lbzz.guard.components.SectionLabel
 import com.lbzz.guard.components.ToolLine
 import com.lbzz.guard.components.WorkingOrb
+import com.lbzz.guard.components.VortexOrb
+import com.lbzz.guard.components.RocketField
 import com.lbzz.guard.components.rememberFathomNotice
 
 /**
@@ -136,6 +138,8 @@ val FathomSamples: Map<String, @Composable () -> Unit> = mapOf(
     "FathomPageLayer" to { FathomPageLayerSample() },
     "AnimatedHeightLayout" to { AnimatedHeightLayoutSample() },
     "WorkingOrb" to { WorkingOrbSample() },
+    "VortexOrb" to { VortexOrbSample() },
+    "RocketField" to { RocketFieldSample() },
     "MessageBubble" to { MessageBubbleSample() },
     "ToolLine" to { ToolLineSample() },
     "Composer" to { ComposerSample() },
@@ -511,6 +515,59 @@ private fun WorkingOrbSample() {
             WorkingOrb(Modifier.size(18.dp), running = false)
             Text("停住的样子", style = MaterialTheme.typography.bodySmall, color = FathomColors.MutedDim)
         }
+    }
+}
+
+/** 漩涡加载球：加载中一直转，点「加载完成」看它收进中心再淡掉。 */
+@Composable
+private fun VortexOrbSample() {
+    var loading by remember { mutableStateOf(true) }
+    var shown by remember { mutableStateOf(true) }
+    Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.md)) {
+        Box(Modifier.size(104.dp), contentAlignment = Alignment.Center) {
+            if (shown) VortexOrb(loading = loading, onGone = { shown = false })
+        }
+        FathomButton(
+            text = if (loading) "加载完成" else "重新加载",
+            onClick = {
+                if (loading) {
+                    loading = false
+                } else {
+                    shown = true
+                    loading = true
+                }
+            },
+            size = FathomButtonSize.Small,
+        )
+    }
+}
+
+/** 火箭升空整屏点阵：加载中一直从下往上射，点「加载完成」看它整屏淡掉。 */
+@Composable
+private fun RocketFieldSample() {
+    var loading by remember { mutableStateOf(true) }
+    var shown by remember { mutableStateOf(true) }
+    Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.md)) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(260.dp)
+                .background(FathomColors.Bg),
+        ) {
+            if (shown) RocketField(loading = loading, onGone = { shown = false })
+        }
+        FathomButton(
+            text = if (loading) "加载完成" else "重新加载",
+            onClick = {
+                if (loading) {
+                    loading = false
+                } else {
+                    shown = true
+                    loading = true
+                }
+            },
+            size = FathomButtonSize.Small,
+        )
     }
 }
 

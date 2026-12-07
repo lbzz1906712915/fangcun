@@ -4,6 +4,7 @@ import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.InteractionSource
@@ -46,6 +47,12 @@ object Motion {
 
     /** 透明度/颜色这类没有"路径"的变化。 */
     val fade = tween<Float>(durationMillis = 160)
+
+    /**
+     * 加载遮罩撤掉后内容露脸：比 [fade] 长一档，160ms 那种几乎看不出是淡进来的。
+     * 只用在"整块内容从无到有"的地方，别拿它做普通显隐。
+     */
+    val reveal = tween<Float>(durationMillis = 320, easing = FastOutSlowInEasing)
 
     /** 页面进退场：横向位移 + 淡入，时长与内容弹簧对齐。 */
     const val PAGE_MS = 260

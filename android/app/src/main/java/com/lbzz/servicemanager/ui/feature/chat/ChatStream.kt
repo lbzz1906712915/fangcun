@@ -28,6 +28,9 @@ import kotlinx.coroutines.channels.Channel
 /** 消息流底边渐隐的触发余量：只剩这点（内容内边距级别）不算溢出，别挂遮罩。 */
 internal val CHAT_FADE_SLACK = 12.dp
 
+/** 换会话多久没装完才铺开整屏点阵：几十毫秒就出来的（缓存命中之类）不闪这一下。 */
+internal const val ORB_DELAY_MS = 50L
+
 internal class ScrollGate {
     @Volatile private var scrolling = false
     @Volatile private var lastScrollAt = 0L
