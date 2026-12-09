@@ -10,12 +10,15 @@
         android:label="AI资产"
         android:usesCleartextTraffic="true"
         android:icon="@drawable/ic_launcher">
+        <!-- 横竖屏自己扛（configChanges，设计闸门 R7）：旋转只重排、不重建 Activity，
+             否则页面状态（当前板块、阅读位置、搜索词）全丢，用户被弹回首页。 -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:label="AI资产"
             android:launchMode="singleTop"
-            android:windowSoftInputMode="adjustResize">
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

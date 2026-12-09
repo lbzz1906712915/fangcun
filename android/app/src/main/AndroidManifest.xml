@@ -14,11 +14,14 @@
     <!-- 预测性返回（2026-12-02 用户定）：返回手势按住不放时，整页缩成圆角卡片、露出后面一屏，
          松手才真的退；自家 App 全部打开这个特效（红果短剧那套是系统自带的，targetSdk 36 强制开启）。 -->
     <application android:theme="@style/AppTheme" android:allowBackup="false" android:usesCleartextTraffic="true" android:label="方寸" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:enableOnBackInvokedCallback="true">
+        <!-- 横竖屏自己扛（configChanges，设计闸门 R7）：旋转只重排、不重建 Activity，
+             否则页面状态（remember 里的页码、输入、浮层）全丢，用户被弹回首页。 -->
         <activity
             android:name=".ui.GuardComposeActivity"
             android:exported="true"
             android:launchMode="singleTop"
-            android:windowSoftInputMode="adjustResize">
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

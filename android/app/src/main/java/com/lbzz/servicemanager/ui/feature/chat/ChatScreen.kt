@@ -123,7 +123,7 @@ import com.lbzz.guard.components.prewarmMarkdown
 import com.lbzz.guard.components.rememberFathomBackdrop
 import com.lbzz.guard.components.springIn
 import com.lbzz.servicemanager.R
-import com.lbzz.servicemanager.ui.components.ChatEmptyState
+import com.lbzz.servicemanager.ui.components.AppMark
 import com.lbzz.servicemanager.ui.data.ChatApi
 import com.lbzz.servicemanager.ui.data.ChatEvent
 import com.lbzz.servicemanager.ui.data.GuardApi
@@ -143,6 +143,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -350,8 +351,8 @@ fun ChatScreen(
     // 按住说话松手后要立刻发出去，但 send() 定义在下面：
     // 本地函数必须先声明后使用，这里留一个引用，等 send 定义处回填。
     // LaunchedEffect/事件回调都在组合结束后才跑，那时引用已经填好了。
-    // 参数是这次要发的文本：语音结果直接进发送，不先落进输入框。
-    var sendNow: (String?) -> Unit = {}
+    // 参数：这次要发的文本 + 开录时那条会话的 id（转写期间切走也发回原来那条）。
+    var sendNow: (String, String?) -> Unit = { _, _ -> }
     // 点了麦克风就走一遍：权限 → 边录边识别 → 逐字回填。整段在 LaunchedEffect 里，
     // 离开页面它被取消，listen 的 finally 会 stop + release，不会留着 AudioRecord 占住麦克风。
     LaunchedEffect(voiceArm, micGranted) {
@@ -383,6 +384,8 @@ fun ChatScreen(
         voiceMs = 0
         voiceLevel = 0f
         voiceText = ""
+        // 这一段话认开录时停着的那条会话：转写要一两秒，期间切走了也不能改口
+        val voiceSessionId = chat.sessionId
         voiceBase = input.text.toString()
         voiceOn = true
         val prefix = if (voiceBase.isBlank() || voiceBase.last().isWhitespace()) {
@@ -418,7 +421,7 @@ fun ChatScreen(
                 val finalText = (prefix + voiceText).trim()
                 if (finalText.isNotBlank()) {
                     // 直接把这段识别结果交给 send()，不经过输入框
-                    sendNow(finalText)
+                    sendNow(finalText, voiceSessionId)
                 } else {
                     // 一个字都没识别出来：给一句准话，别让人对着空框猜
                     notice = voiceProblem ?: "没听清，再说一遍"
@@ -1087,8 +1090,40 @@ fun ChatScreen(
             }
         }
     }
+    /**
+     * 语音结果发回开录时那条会话（2026-12-09 用户报：转写期间切了会话，字落进了新切到的那条）。
+     *
+     * 还停在那条会话上就走正常发送（气泡、忙闲、清草稿都在当前页）；
+     * 已经切走就只往原来那条补一条，不碰现在这页的正文、输入框和草稿。
+     */
+    fun sendVoice(text: String, sid: String?) {
+        if (sid == chat.sessionId) {
+            send(text)
+            return
+        }
+        val target = sid
+        scope.launch {
+            runCatching {
+                ChatExtras.prompt(
+                    text = text,
+                    sessionId = target,
+                    files = emptyList(),
+                    provider = null,
+                    model = null,
+                    // 原来那条还在跑就排到这一轮后面，别把它正在跑的轮次打断
+                    delivery = if (target != null && target in running) "queue" else null,
+                )
+            }.onSuccess { receipt ->
+                if (receipt.sessionId.isNotBlank()) running = running + receipt.sessionId
+                notice = if (target == null) "语音已发到新对话" else "语音已发到刚才那个对话"
+                loadSessions()
+            }.onFailure { error ->
+                notice = "语音没发出去：${error.message ?: "守护没回应"}"
+            }
+        }
+    }
     // send 定义完了，把引用接上：按住说话的松手自动发送走这里
-    sendNow = { textOverride -> send(textOverride) }
+    sendNow = { textOverride, sid -> sendVoice(textOverride, sid) }
 
     /**
      * 兜底收尾：事件流没把终态送到时（守护重启后序号错位、连接静默但心跳还在），
@@ -1537,7 +1572,8 @@ fun ChatScreen(
     }
 
     // 换会话露脸：列表真落到底那一帧再撤遮罩。一直等不到（空会话/落底失败）
-    // 也要有个兜底，不能把消息区永远藏着。
+    // 也要有个兜底，不能把消息区永远藏着；但历史还在路上时不能撤——遮罩一撤，
+    // 还没装上正文的空屏会先露出「新会话」空态（2026-12-09 用户报）。
     LaunchedEffect(landing) {
         if (!landing) return@LaunchedEffect
         withTimeoutOrNull(500) {
@@ -1553,6 +1589,8 @@ fun ChatScreen(
                     if (last.offset + last.size <= info.viewportEndOffset + 1) landing = false
                 }
         }
+        // 兜底只管落底失败；正文没回来就接着等它回来（读失败那条路自己会撤遮罩）
+        if (chat.loading) snapshotFlow { chat.loading }.first { !it }
         landing = false
     }
 
@@ -1967,14 +2005,16 @@ fun ChatScreen(
                 }
                 // 空态不进 LazyColumn：撑满视口的占位会被内容内边距顶成"可滚动"，
                 // 收起/展开输入法时视口逐帧变化，canScrollForward 跟着抖、「↓」按钮闪成一片。
-                if (chat.lines.isEmpty() && !booting && !blank) {
+                if (!chatHasContent && !booting && !blank) {
                     Box(
                         Modifier
                             .fillMaxSize()
                             .graphicsLayer { alpha = revealAlpha },
                         contentAlignment = Alignment.Center,
                     ) {
-                        ChatEmptyState()
+                        AppMark(
+                            modifier = Modifier.size(width = 120.dp, height = 101.dp),
+                        )
                     }
                 }
                 // 换会话加载遮罩：整屏点阵铺满消息区，火箭从下往上射；淡出播完自己撤掉
@@ -2099,6 +2139,7 @@ fun ChatScreen(
                     }
                 },
                 onHoldEnd = { cancelled ->
+                    android.util.Log.i("VoiceGesture", "hold end cancelled=$cancelled voiceOn=$voiceOn")
                     holding = false
                     // 上滑取消：这一次说的话整段丢掉，既不发送，也把框里的字撤回。
                     // 同时让录音循环立刻收尾、跳过上传，界面马上能接下一次按压。

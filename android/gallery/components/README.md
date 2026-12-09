@@ -1,9 +1,11 @@
 # components · 组件库公共模块
 
-Android library 模块（`:gallery:components`），挂在这个工程里由「组件库 App」**拥有**，放设计系统与共享组件；
-方寸和浏览器只是消费者（2026-11-18 用户定：公共模块放组件库，方寸只承担调试宿主）。
-**取值、规则、入库流程都不在这里写**——权威口径是 `FathomCatalog.kt` 本体（AI资产 App 的组件页与 AI 的
-`assets/components.json` 都从它来），查组件用 `python3 tools/component-lookup.py <关键词>`。
+Android library 模块（`:gallery:components`），挂在这个工程里由「AI资产」App（`gallery` 模块，包名
+`com.lbzz.componentlibrary`）**拥有**，放设计系统与共享组件，展示也在它的「组件库」板块里——没有独立的
+「组件库 App」；方寸和浏览器只是消费者（2026-11-18 用户定：公共模块放组件库，方寸只承担调试宿主）。
+**取值、规则、入库流程都不在这里写**——规则只留有闸门的那几条（`tools/check-design-rules.py` 的 R1–R8），
+组件本体的口径是 `FathomCatalog.kt`（AI资产 App 的组件页与 AI 的 `assets/components.json` 都从它来），
+查组件用 `python3 tools/component-lookup.py <关键词>`。
 
 ```
 gallery/components/src/main/java/com/lbzz/guard/components/

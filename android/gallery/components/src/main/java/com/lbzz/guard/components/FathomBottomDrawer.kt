@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -31,6 +32,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.Dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
@@ -73,6 +76,18 @@ fun FathomBottomDrawer(
     modifier: Modifier = Modifier,
     heightFraction: Float = FathomBottomDrawerHeight.fraction,
     predictiveBack: (() -> Unit)? = null,
+    /** 宿主底面：普通页面跟主题；封面光晕/近黑底传 [FathomGlassHost.Aura]（整块改白雾）。 */
+    host: FathomGlassHost = FathomGlassHost.Themed,
+    /** 面板模糊半径；默认 [FathomGlass.sheetBlurRadius]，[FathomGlassHost.Aura] 传 [FathomGlass.auraSheetBlurRadius]。 */
+    blurRadius: Dp = FathomGlass.sheetBlurRadius,
+    /** 面板宽度占屏宽的比例；null 铺满。平板上收窄居中时传 0.5f 这类值。 */
+    widthFraction: Float? = null,
+    /** 整屏压暗浓度；默认 0（不压暗，只铺外沿渐变阴影）。 */
+    scrimAlpha: Float = 0f,
+    /** 面板外沿那片竖向渐变阴影；默认开。宿主自己压暗时传 false，免得叠两层。 */
+    edgeShadow: Boolean = true,
+    /** 面板上没放控件的地方是否吃掉手势（否则会漏给下层页面，横向一划就把底下的页翻走）。 */
+    blockGestures: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val scrimSource = remember { MutableInteractionSource() }
@@ -111,7 +126,14 @@ fun FathomBottomDrawer(
                 Modifier
                     .fillMaxSize()
                     // 这一层只管点击：不压暗整屏（侧栏也不压），面板在它上面先吃到手势
-                    .clickable(interactionSource = scrimSource, indication = null, onClick = onDismiss),
+                    .clickable(interactionSource = scrimSource, indication = null, onClick = onDismiss)
+                    .then(
+                        if (scrimAlpha > 0f) {
+                            Modifier.background(Color.Black.copy(alpha = scrimAlpha))
+                        } else {
+                            Modifier
+                        }
+                    ),
             )
         }
         // 面板上方的过渡：从面板顶边往上，越往屏幕顶端越深（边缘那一侧浓度为 0，
@@ -122,7 +144,7 @@ fun FathomBottomDrawer(
                 .fillMaxSize()
                 .drawBehind {
                     // 预览期间阴影跟着淡掉：面板已经往下让开，影子不该还压在原位
-                    val open = shadow.value.coerceIn(0f, 1f) * (1f - backProgress.value)
+                    val open = if (edgeShadow) shadow.value.coerceIn(0f, 1f) * (1f - backProgress.value) else 0f
                     if (open <= 0.01f) return@drawBehind
                     val panelTop = size.height * (1f - heightFraction)
                     if (panelTop < 1f) return@drawBehind
@@ -151,16 +173,31 @@ fun FathomBottomDrawer(
         ) {
             FathomGlassSurface(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .fillMaxHeight(heightFraction),
+                    .then(
+                        if (widthFraction != null) Modifier.fillMaxWidth(widthFraction)
+                        else Modifier.fillMaxWidth()
+                    )
+                    .fillMaxHeight(heightFraction)
+                    .then(
+                        if (blockGestures) {
+                            // 手势挡板：面板里没放控件的地方不再把手势漏给下层
+                            Modifier.pointerInput(Unit) {
+                                awaitPointerEventScope {
+                                    while (true) { awaitPointerEvent() }
+                                }
+                            }
+                        } else {
+                            Modifier
+                        }
+                    ),
                 shape = RoundedCornerShape(
                     topStart = FathomRadius.sheet,
                     topEnd = FathomRadius.sheet,
                 ),
-                blurRadius = FathomGlass.sheetBlurRadius,
-                // 雾面跟主题走：浅色白雾、深色黑雾（与组件库 FathomGlassMist.Auto 同一口径）
-                mist = FathomGlassMist.Auto,
-                mistAlpha = FathomGlass.panelMistAlpha(),
+                blurRadius = blurRadius,
+                // 雾面跟宿主底面走：普通页面按主题（浅色白雾、深色黑雾），封面光晕底一律白雾
+                mist = FathomGlass.mistFor(host),
+                mistAlpha = FathomGlass.panelMistAlphaFor(host),
                 // 背板：里层的卡片、幽灵按钮自动切玻璃，雾沿用面板这一档
                 panel = true,
                 fallback = FathomColors.Panel,

@@ -362,15 +362,22 @@ internal fun ChatComposerCard(
                         // 取消范围量在这一刻（还是带输入法的布局）就定死：一开录音法盘收起，
                         // 整张卡往下挪，如果每帧拿新位置去比，手指没动也会瞬间落到卡外被判取消
                         val cancelBox = cardBounds.inflate(leaveSlack)
+                        android.util.Log.i(
+                            "VoiceGesture",
+                            "hold start origin=$gestureOrigin down=${down.position} " +
+                                "finger=${gestureOrigin + down.position} box=$cancelBox",
+                        )
                         Haptics.longPress(view)
                         keyboard?.hide()
                         focusManager.clearFocus()
                         onHoldStart()
                         var cancelled = false
+                        var events = 0
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             val change = event.changes.firstOrNull { it.id == down.id }
                             if (change == null) {
+                                android.util.Log.i("VoiceGesture", "pointer gone events=$events armed=$armed")
                                 cancelled = armed
                                 break
                             }
@@ -378,15 +385,26 @@ internal fun ChatComposerCard(
                             val finger = gestureOrigin + change.position
                             val nowArmed = !cancelBox.contains(finger)
                             if (nowArmed != armed) {
+                                android.util.Log.i(
+                                    "VoiceGesture",
+                                    "arm=$nowArmed events=$events finger=$finger " +
+                                        "origin=$gestureOrigin local=${change.position} box=$cancelBox",
+                                )
                                 armed = nowArmed
                                 if (nowArmed) Haptics.longPress(view) else Haptics.softTap(view)
                             }
                             if (!change.pressed) {
+                                android.util.Log.i(
+                                    "VoiceGesture",
+                                    "up events=$events armed=$armed finger=$finger " +
+                                        "origin=$gestureOrigin local=${change.position}",
+                                )
                                 cancelled = armed
                                 change.consume()
                                 break
                             }
                             change.consume()
+                            events++
                         }
                         holding = false
                         armed = false

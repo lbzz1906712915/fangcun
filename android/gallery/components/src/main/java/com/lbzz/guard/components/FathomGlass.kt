@@ -54,6 +54,15 @@ import androidx.compose.ui.unit.dp
 enum class FathomGlassMist { Auto, Black, White }
 
 /**
+ * 玻璃压着的宿主底面：决定雾怎么取（唯一口径，页面不要自己写死 [FathomGlassMist]）。
+ *
+ * - [Themed] 普通页面：雾跟主题走（深色黑雾、浅色白雾），组件库默认档。
+ * - [Aura] 封面光晕/近黑底（聆这类透明档页面）：黑雾压在近黑底上等于没做玻璃，
+ *   整块面板会变成一块黑板，所以这一档整块改用白雾（2026-11-23 用户报「所有抽屉透明效果都没了」）。
+ */
+enum class FathomGlassHost { Themed, Aura }
+
+/**
  * 玻璃边光画在哪几条边。
  *
  * 默认四条都描——卡片、浮层、圆钮这类完整断面本来就要一整圈。
@@ -109,6 +118,27 @@ object FathomGlass {
 
     /** 抽屉这类整块大面板：底下的内容离得远，要更厚的磨砂才压得住白字。 */
     val sheetBlurRadius: Dp = 22.dp
+
+    /**
+     * 压在封面光晕上的大面板（[FathomGlassHost.Aura]）：底下的画面是整片色块，
+     * 22dp 糊不成块，聆的抽屉一直用 40dp 这一档。
+     */
+    val auraSheetBlurRadius: Dp = 40.dp
+
+    /** 宿主底面落到具体雾形态：普通页面跟主题，封面光晕底一律白雾。 */
+    fun mistFor(host: FathomGlassHost): FathomGlassMist = when (host) {
+        FathomGlassHost.Aura -> FathomGlassMist.White
+        FathomGlassHost.Themed -> FathomGlassMist.Auto
+    }
+
+    /**
+     * 宿主底面的大面板雾浓度：普通页面走 [panelMistAlpha]；
+     * 封面光晕底在深色档用薄白雾（[drawerMistAlpha]，别把封面压成白板），浅色档用默认白雾。
+     */
+    fun panelMistAlphaFor(host: FathomGlassHost): Float = when (host) {
+        FathomGlassHost.Aura -> if (FathomThemeState.dark) drawerMistAlpha else defaultMistAlpha(FathomGlassMist.White)
+        FathomGlassHost.Themed -> panelMistAlpha()
+    }
 
     /**
      * 这台机器给不给真模糊：系统要支持原生 backdrop（Android 16 / API 36 起），
@@ -280,6 +310,11 @@ fun FathomGlassSurface(
     shape: Shape = RoundedCornerShape(FathomRadius.card),
     mist: FathomGlassMist? = null,
     mistAlpha: Float? = null,
+    /**
+     * 宿主底面（唯一口径，页面别写死 [FathomGlassMist]）：传 [FathomGlassHost.Aura] 时
+     * 这块玻璃按封面光晕底取雾（整块白雾 + 大面板浓度）。不传就按老口径：继承外层玻璃或跟主题。
+     */
+    host: FathomGlassHost? = null,
     panel: Boolean = false,
     tint: Color = Color.Transparent,
     tintAlpha: Float = 0f,
@@ -291,17 +326,18 @@ fun FathomGlassSurface(
     val context = LocalContext.current
     val blurAllowed = remember(context) { FathomGlass.canBlur(context) }
     // 雾：自己点名了用自己那档；没点名就沿用它外面那层玻璃（面板里的卡片跟面板同一套材质），
-    // 外面也没有玻璃时才按主题自动取。
+    // 外面也没有玻璃时按宿主底面取（没指定宿主才按主题自动）。
     val inheritedMist = LocalFathomGlassMist.current
-    val surfaceMist = mist ?: inheritedMist ?: FathomGlassMist.Auto
+    val surfaceMist = mist ?: inheritedMist ?: host?.let { FathomGlass.mistFor(it) } ?: FathomGlassMist.Auto
     val mistColor = FathomGlass.mistColor(surfaceMist)
     // 不支持模糊时没有可压的"下层画面"，雾只会把 fallback 实底再糊一层，所以直接关掉。
     // 继承来的雾按大面板浓度算：卡片面积比面板小，用面板那档薄雾、靠边光成板，不会糊成白板。
     val mistStrength = if (blurAllowed) {
-        mistAlpha ?: if (mist == null && inheritedMist != null) {
-            FathomGlass.panelMistAlpha(surfaceMist)
-        } else {
-            FathomGlass.defaultMistAlpha(surfaceMist)
+        mistAlpha ?: when {
+            mist == null && inheritedMist != null -> FathomGlass.panelMistAlpha(surfaceMist)
+            // 点名了宿主底面：按大面板浓度算（封面光晕底深色档用薄白雾，浅色档用默认白雾）
+            host != null -> FathomGlass.panelMistAlphaFor(host)
+            else -> FathomGlass.defaultMistAlpha(surfaceMist)
         }
     } else 0f
     val fadeAmount = fade().coerceIn(0f, 1f)

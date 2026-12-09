@@ -22,11 +22,15 @@
         android:label="浏览器"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round">
+        <!-- 横竖屏自己扛（configChanges，设计闸门 R7）：页面状态（当前网页、WebView、标签页）全是 remember，
+             交给系统重建 Activity 就全丢，旋转一次直接被弹回书签首页。
+             命中这些项只走 onConfigurationChanged，Compose 按新宽度重排，网页原地留着。 -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
-            android:windowSoftInputMode="adjustResize">
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

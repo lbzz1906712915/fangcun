@@ -12,6 +12,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -23,6 +24,9 @@ import androidx.compose.ui.text.style.TextAlign
  * 等宽、选中态与点按语义，页面不再各写一遍 `weight(1f) + clip + background(if active)`。
  *
  * [label] 默认取 `toString()`；值域是枚举时直接传 `ThemeMode.entries` 即可。
+ *
+ * [track] 给了就整排铺一层胶囊底（未选中格不再铺实底、底面由这层透上来），
+ * 用来跟同一块区域里的输入框/卡片用同一种半透底，不做成玻璃。
  */
 @Composable
 fun <T> FathomSegmented(
@@ -31,25 +35,48 @@ fun <T> FathomSegmented(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
     label: (T) -> String = { it.toString() },
+    track: Color? = null,
 ) {
-    Row(
-        modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm),
-    ) {
-        items.forEach { item ->
-            val active = item == selected
-            Text(
-                text = label(item),
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = if (active) FathomColors.AccentHi else FathomColors.FgSoft,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(FathomRadius.row))
-                    .background(if (active) FathomColors.AccentSoft else FathomColors.CardInner)
-                    .clickable(role = Role.Tab) { onSelect(item) }
-                    .padding(vertical = FathomSpace.sm),
-            )
+    val cells: @Composable (Modifier) -> Unit = { rowModifier ->
+        Row(
+            rowModifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm),
+        ) {
+            items.forEach { item ->
+                val active = item == selected
+                Text(
+                    text = label(item),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (active) FathomColors.AccentHi else FathomColors.FgSoft,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(if (track != null) FathomRadius.pill else FathomRadius.row))
+                        .background(
+                            when {
+                                active -> FathomColors.AccentSoft
+                                // 整排已经有底：未选中的格子不再铺实底
+                                track != null -> Color.Transparent
+                                else -> FathomColors.CardInner
+                            }
+                        )
+                        .clickable(role = Role.Tab) { onSelect(item) }
+                        .padding(vertical = FathomSpace.sm),
+                )
+            }
         }
+    }
+    if (track != null) {
+        Row(
+            modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(FathomRadius.pill))
+                .background(track)
+                .padding(FathomSpace.xxs),
+        ) {
+            cells(Modifier)
+        }
+    } else {
+        cells(modifier)
     }
 }

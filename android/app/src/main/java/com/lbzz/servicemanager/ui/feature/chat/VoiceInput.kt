@@ -21,8 +21,8 @@ import kotlinx.coroutines.withContext
  *
  * 代价是得连着守护，和聊天本身的要求一致；断网时如实提示连不上，不静默失败。
  *
- * 录音期间持有「短暂可压低」的音频焦点（[listen] 开头申请、finally 里归还）：
- * 别的播放被压低音量但不停、不跳进度，抬手自动恢复原声。
+ * 只在录音期间持有「短暂可压低」的音频焦点（[listen] 开头申请、录完立刻归还）：
+ * 别的播放被压低音量但不停、不跳进度；松手就恢复原声，上传转写那几秒不再压低（2026-12-09 用户定）。
  */
 internal object VoiceInput {
     /** 一段最长 60 秒：输入框的语音条没那么长，再长基本是误触。 */
@@ -108,7 +108,7 @@ internal object VoiceInput {
         // 只对遵守焦点的播放器有效（主流音乐、视频 App 都遵守）；外放扬声器漏进麦克风的声音
         // 也因此小了很多，本来就该这样——说话时别让背景把人声盖住。
         val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-        val focus = audio?.let {
+        var focus = audio?.let {
             runCatching {
                 it.requestAudioFocus(
                     null,
@@ -117,6 +117,14 @@ internal object VoiceInput {
                 ) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
             }.getOrDefault(false)
         } ?: false
+
+        // 只压住「还在录音」这一段，抬手立刻还焦点：上传与转写那几秒不该继续压低别人
+        // （2026-12-09 用户定）。finally 里再还一次，覆盖开录失败、取消、异常这些出口。
+        fun releaseFocus() {
+            if (!focus) return
+            focus = false
+            runCatching { audio?.abandonAudioFocus(null) }
+        }
 
         // 开录失败（被别的应用占着 / 设备没准备好）必须说出来：这时 read 会一直返错，
         // 循环空转到松手，最后只得到一句空文本，界面上就是「按了没反应」。
@@ -148,6 +156,8 @@ internal object VoiceInput {
                 }
             }
             val pcm = pcmBytes(chunks)
+            // 麦克风已经停了，声音不用再让路（2026-12-09 用户定）
+            releaseFocus()
             // 上滑取消：整段丢掉，连上传都不做（用户已经反悔，没必要再花一秒转写）
             if (mic.discard) return@withContext ""
             // 不足 0.1 秒基本是误触，传上去也只会得到空文本
@@ -164,8 +174,8 @@ internal object VoiceInput {
         } finally {
             runCatching { mic.record.stop() }
             runCatching { mic.record.release() }
-            // 抬手就还回去：被压低的其他播放恢复原音量，进度和播放状态一直没动过
-            if (focus) runCatching { audio?.abandonAudioFocus(null) }
+            // 兜底：异常、取消、开录失败这些没走到上面的出口，也把焦点还回去
+            releaseFocus()
         }
     }
 

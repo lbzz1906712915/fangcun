@@ -127,6 +127,13 @@ fun FathomMenu(
      * （2026-11-28 用户定）。纯程序化打开时传 false。
      */
     openHaptic: Boolean = true,
+    /**
+     * 弹出来时要不要把菜单窗口后面的画面糊掉。
+     *
+     * 默认糊（真玻璃）。列表行的三点菜单这类场景传 false：菜单只是小小一条，
+     * 糊掉周围一整片会让用户看不清自己正在操作哪一行（聆 2026-12-09 用户报）。
+     */
+    blurBehind: Boolean = true,
     /** 锚点：触发菜单的那一行/那个按钮，尺寸随意。 */
     anchor: @Composable BoxScope.() -> Unit,
 ) {
@@ -140,7 +147,7 @@ fun FathomMenu(
     // 这台机器给不给窗口级模糊：给就把窗口后面的真实画面糊掉，玻璃只负责雾与边光；
     // 不给（Android 12 以下、厂商关了跨窗口模糊）就退回原来那块不透明 Sheet 面。
     val context = LocalContext.current
-    val windowBlur = remember(context) { FathomWindowBlur.canBlur(context) }
+    val windowBlur = remember(context, blurBehind) { blurBehind && FathomWindowBlur.canBlur(context) }
     val view = LocalView.current
     // 只在"由收起到展开"这一下震；首次组合就是开的（常驻菜单）不震
     var announced by remember { mutableStateOf(open) }

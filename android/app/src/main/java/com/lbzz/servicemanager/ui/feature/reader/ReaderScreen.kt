@@ -146,6 +146,7 @@ fun ReaderScreen(
             ext in AUDIO_EXTS -> ReaderMode.Audio
             ext in IMAGE_EXTS -> ReaderMode.Image
             ext in SVG_EXTS -> ReaderMode.Svg
+            ext in XML_EXTS -> ReaderMode.Xml
             else -> ReaderMode.Document
         }
     }
@@ -255,6 +256,12 @@ fun ReaderScreen(
                         modifier = Modifier.fillMaxSize(),
                         svg = true,
                     )
+                    // 安卓矢量图（<vector>）直接渲成位图看形状，其余 XML 照文本读
+                    ReaderMode.Xml -> XmlPane(
+                        path = path,
+                        scroll = readingScroll,
+                        modifier = Modifier.fillMaxSize().padding(top = FathomSpace.md),
+                    )
                     ReaderMode.Document -> when (val state = doc) {
                         is DocState.Loading -> LoadingBlock("正在读取文档…")
                         is DocState.Failed -> FailureHint(state.message)
@@ -315,7 +322,7 @@ fun ReaderScreen(
     }
 }
 
-private enum class ReaderMode { Document, Directory, Audio, Image, Svg }
+private enum class ReaderMode { Document, Directory, Audio, Image, Svg, Xml }
 
 private sealed interface DocState {
     data object Loading : DocState
@@ -867,6 +874,76 @@ private fun ImagePane(path: String, modifier: Modifier, svg: Boolean = false) {
     }
 }
 
+/**
+ * XML 预览：根标签是 `<vector>` 的安卓矢量图自己解析、自己画（见 VectorXml.kt），
+ * 其余 XML（布局、清单、配置）照文本读，不为它们单开一条腿。
+ */
+@Composable
+private fun XmlPane(path: String, scroll: ScrollState, modifier: Modifier) {
+    val context = LocalContext.current
+    var doc by remember(path) { mutableStateOf<DocState>(DocState.Loading) }
+    var bitmap by remember(path) { mutableStateOf<Bitmap?>(null) }
+    var reason by remember(path) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(path) {
+        val result = loadDocument(context, path)
+        doc = result.state
+        val body = result.state as? DocState.Body
+        if (body == null) return@LaunchedEffect
+        when (val parsed = withContext(Dispatchers.Default) { parseVectorXml(body.text) }) {
+            is VectorParse.Ok -> {
+                reason = null
+                bitmap = withContext(Dispatchers.Default) { renderVectorBitmap(parsed.spec, VECTOR_PREVIEW_PX) }
+            }
+            is VectorParse.Failed -> {
+                bitmap = null
+                reason = parsed.reason
+            }
+            VectorParse.NotVector -> {
+                bitmap = null
+                reason = null
+            }
+        }
+    }
+
+    DisposableEffect(path) {
+        onDispose { bitmap?.let { if (!it.isRecycled) it.recycle() } }
+    }
+
+    when (val state = doc) {
+        is DocState.Loading -> LoadingBlock("正在读取文件…")
+        is DocState.Failed -> FailureHint(state.message, modifier)
+        else -> {
+            val image = bitmap
+            if (image != null) {
+                ZoomableImage(bitmap = image, modifier = modifier)
+            } else if (state is DocState.Body) {
+                // 是矢量图但没画出来：把原因摆在正文上面，别让人以为「本来就该是文本」
+                Column(modifier) {
+                    reason?.let { hint ->
+                        Text(
+                            text = "矢量图没画出来：$hint",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = FathomColors.Muted,
+                            modifier = Modifier.padding(
+                                horizontal = FathomSpace.pageEdge,
+                                vertical = FathomSpace.sm,
+                            ),
+                        )
+                    }
+                    ReadingPane(
+                        body = state,
+                        scroll = scroll,
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                    )
+                }
+            } else {
+                FailureHint("这个 XML 读不出来", modifier)
+            }
+        }
+    }
+}
+
 /** 缩放边界按旧 ImageZoomView 的口径放开：可略缩、可放大 12 倍，拖拽只要求图心不出屏。 */
 @Composable
 private fun ZoomableImage(bitmap: Bitmap, modifier: Modifier) {
@@ -1140,4 +1217,6 @@ private fun fmtMs(ms: Int): String {
 private val AUDIO_EXTS = setOf("mp3", "wav", "m4a", "aac", "flac", "ogg", "opus", "amr", "wma")
 private val IMAGE_EXTS = setOf("jpg", "jpeg", "png", "bmp", "gif", "webp", "ico", "heic", "heif", "avif", "tif", "tiff")
 private val SVG_EXTS = setOf("svg")
+private val XML_EXTS = setOf("xml")
 private const val PREVIEW_MAX_PX = 2048
+private const val VECTOR_PREVIEW_PX = 1024
