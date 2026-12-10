@@ -65,11 +65,9 @@ import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSegmented
 import com.lbzz.guard.components.FathomSlider
 import com.lbzz.guard.components.FathomSpace
-import com.lbzz.guard.components.LoadingHint
 import com.lbzz.guard.components.rememberFathomNotice
 import com.lbzz.servicemanager.ui.components.GuardSubPage
 import com.lbzz.servicemanager.ui.components.findActivity
-import com.lbzz.servicemanager.ui.data.AsrEngine
 import com.lbzz.servicemanager.ui.data.GuardApi
 import com.lbzz.servicemanager.ui.shell.GuardSettings
 import com.lbzz.servicemanager.ui.shell.ThemeMode
@@ -146,8 +144,6 @@ fun SettingsScreen(
                     )
                     AutoCompactRow()
                 }
-                Spacer(Modifier.height(FathomSpace.md))
-                AsrEngineCard(notice)
                 Spacer(Modifier.height(FathomSpace.md))
                 HotwordsCard(notice)
                 Spacer(Modifier.height(FathomSpace.md))
@@ -349,89 +345,6 @@ private fun HotwordsCard(notice: FathomNoticeState) {
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-}
-
-/**
- * 语音识别引擎（2026-12-05 用户定）：模型都在电脑上，现在只有 Fun-ASR 一档。
- *
- * 只剩一档时不画切换器，只显示「名称 · 参数量 · 一句话」；以后守护多回一档，
- * 分段控件会自动出现，手机端不用改。
- */
-@Composable
-private fun AsrEngineCard(notice: FathomNoticeState) {
-    // null = 还在读；空列表 = 守护没回清单（旧版或接口失败）
-    var engines by remember { mutableStateOf<List<AsrEngine>?>(null) }
-    var switching by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-
-    LaunchedEffect(Unit) {
-        runCatching { GuardApi.asrEngines() }
-            .onSuccess { engines = it }
-            .onFailure { notice.show("连不上电脑，识别引擎读不出来", true) }
-    }
-
-    fun pick(id: String) {
-        val list = engines.orEmpty()
-        val target = list.firstOrNull { it.id == id }
-        if (target == null || target.active || switching) return
-        switching = true
-        scope.launch {
-            runCatching { GuardApi.setAsrEngine(id) }
-                .onSuccess {
-                    engines = it
-                    notice.show("已切到 ${it.firstOrNull { e -> e.active }?.label ?: id}，下一句识别按新模型跑")
-                }
-                .onFailure { notice.show(it.message ?: "切换失败", true) }
-            switching = false
-        }
-    }
-
-    FathomCard {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md),
-        ) {
-            Text(
-                "语音识别引擎",
-                style = MaterialTheme.typography.bodyMedium,
-                color = FathomColors.White,
-            )
-            Spacer(Modifier.height(FathomSpace.sm))
-            val list = engines
-            when {
-                list == null -> LoadingHint("正在读取引擎…")
-                list.isEmpty() -> Text(
-                    "没有可用的引擎",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = FathomColors.MutedDim,
-                )
-                else -> {
-                    val active = list.firstOrNull { it.active } ?: list.first()
-                    // 只剩一档时不给切换器：没有第二个可选项，摆个单选控件只会让人反复点。
-                    if (list.size > 1) {
-                        FathomSegmented(
-                            items = list,
-                            selected = active,
-                            onSelect = { pick(it.id) },
-                            label = { it.label },
-                        )
-                        Spacer(Modifier.height(FathomSpace.sm))
-                    }
-                    Text(
-                        if (switching) "正在切换，电脑在重载模型…"
-                        else listOfNotNull(
-                            active.label.takeIf { list.size == 1 },
-                            active.size,
-                            active.hint,
-                        ).filter { it.isNotBlank() }.joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = FathomColors.Muted,
-                    )
                 }
             }
         }

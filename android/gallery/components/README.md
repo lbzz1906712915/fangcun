@@ -40,7 +40,7 @@ gallery/components/src/main/java/com/lbzz/guard/components/
 
 两条成体系的口径：
 
-- **加载态三档**：行内 `LoadingHint`、整块 `LoadingBlock`、整屏 `FathomFullScreenLoading`（画面本体是 `RocketField`，
+- **加载态三档**：行内 `LoadingHint`、整块 `LoadingBlock`、整屏 `FathomFullScreenLoading`（画面本体是 `FireworkField`，
   加载完成整屏淡掉、内容同时露脸）。页面不许自己拼转圈 + 灰字。
 - **淡入淡出**：显隐一律套 `FathomFade`；整块内容从无到有传 `reveal = true` 走长一档，页面不要自己写 alpha 动画。
 

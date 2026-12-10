@@ -117,13 +117,12 @@ import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.Motion
 import com.lbzz.guard.components.ScrollPause
-import com.lbzz.guard.components.RocketField
+import com.lbzz.guard.components.FireworkField
 import com.lbzz.guard.components.fathomBackdropSource
 import com.lbzz.guard.components.prewarmMarkdown
 import com.lbzz.guard.components.rememberFathomBackdrop
 import com.lbzz.guard.components.springIn
 import com.lbzz.servicemanager.R
-import com.lbzz.servicemanager.ui.components.AppMark
 import com.lbzz.servicemanager.ui.data.ChatApi
 import com.lbzz.servicemanager.ui.data.ChatEvent
 import com.lbzz.servicemanager.ui.data.GuardApi
@@ -1719,6 +1718,15 @@ fun ChatScreen(
                 pageWidthPx = coords.size.width
             },
     ) {
+        // 空态整屏烟花：铺在页面最底层，顶栏和输入卡都压在它上面（behind 走 TextureView 才落得到它们后面）
+        if (chat.lines.isEmpty() && !booting && !blank) {
+            FireworkField(
+                loading = true,
+                sparse = true,
+                behind = true,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
         Column(
             Modifier
                 .fillMaxSize()
@@ -2005,21 +2013,10 @@ fun ChatScreen(
                 }
                 // 空态不进 LazyColumn：撑满视口的占位会被内容内边距顶成"可滚动"，
                 // 收起/展开输入法时视口逐帧变化，canScrollForward 跟着抖、「↓」按钮闪成一片。
-                if (!chatHasContent && !booting && !blank) {
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .graphicsLayer { alpha = revealAlpha },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        AppMark(
-                            modifier = Modifier.size(width = 120.dp, height = 101.dp),
-                        )
-                    }
-                }
-                // 换会话加载遮罩：整屏点阵铺满消息区，火箭从下往上射；淡出播完自己撤掉
+                // 空态的点阵铺在页面最底层（见本函数开头），这里不再铺第二张
+                // 换会话加载遮罩：整屏点阵铺满消息区，烟花从下往上打；淡出播完自己撤掉
                 if (orbShown) {
-                    RocketField(
+                    FireworkField(
                         loading = orbLoading,
                         modifier = Modifier.fillMaxSize(),
                         onFading = { orbCollapsed = true },

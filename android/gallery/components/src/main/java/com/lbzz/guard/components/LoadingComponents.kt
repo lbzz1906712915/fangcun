@@ -81,7 +81,7 @@ fun LoadingBlock(text: String = "正在读取…", modifier: Modifier = Modifier
  *
  * 生命周期自己管：淡完自己从树上撤掉，页面不用再拿一个 shown 状态吊着它。
  * [onRevealed] 在开始淡掉的那一刻回调——内容要跟着一起露脸就接这个。
- * 想换遮罩样式（别的点阵、别的节奏）改 [RocketField]，页面只认这一个入口。
+ * 想换遮罩样式（别的点阵、别的节奏）改 [FireworkField]，页面只认这一个入口。
  */
 @Composable
 fun FathomFullScreenLoading(
@@ -91,7 +91,7 @@ fun FathomFullScreenLoading(
 ) {
     var present by remember { mutableStateOf(true) }
     if (!present) return
-    RocketField(
+    FireworkField(
         loading = loading,
         modifier = modifier,
         onFading = onRevealed,

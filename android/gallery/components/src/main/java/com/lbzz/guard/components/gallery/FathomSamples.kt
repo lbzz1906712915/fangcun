@@ -111,7 +111,7 @@ import com.lbzz.guard.components.R
 import com.lbzz.guard.components.SectionLabel
 import com.lbzz.guard.components.ToolLine
 import com.lbzz.guard.components.WorkingOrb
-import com.lbzz.guard.components.RocketField
+import com.lbzz.guard.components.FireworkField
 import com.lbzz.guard.components.FathomFade
 import com.lbzz.guard.components.FathomFullScreenLoading
 import com.lbzz.guard.components.springIn
@@ -142,7 +142,7 @@ val FathomSamples: Map<String, @Composable () -> Unit> = mapOf(
     "FathomPageLayer" to { FathomPageLayerSample() },
     "AnimatedHeightLayout" to { AnimatedHeightLayoutSample() },
     "WorkingOrb" to { WorkingOrbSample() },
-    "RocketField" to { RocketFieldSample() },
+    "FireworkField" to { FireworkFieldSample() },
     "FathomFullScreenLoading" to { FullScreenLoadingSample() },
     "FathomFade" to { FathomFadeSample() },
     "springIn" to { SpringInSample() },
@@ -526,7 +526,7 @@ private fun WorkingOrbSample() {
 
 /** 火箭升空整屏点阵：加载中一直从下往上射，点「加载完成」看它整屏淡掉。 */
 @Composable
-private fun RocketFieldSample() {
+private fun FireworkFieldSample() {
     var loading by remember { mutableStateOf(true) }
     var shown by remember { mutableStateOf(true) }
     Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.md)) {
@@ -536,7 +536,7 @@ private fun RocketFieldSample() {
                 .height(260.dp)
                 .background(FathomColors.Bg),
         ) {
-            if (shown) RocketField(loading = loading, onGone = { shown = false })
+            if (shown) FireworkField(loading = loading, onGone = { shown = false })
         }
         FathomButton(
             text = if (loading) "加载完成" else "重新加载",

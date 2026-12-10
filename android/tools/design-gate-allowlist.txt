@@ -5,7 +5,6 @@
 # 格式：`路径:组件名  # 原因`
 
 # 方寸：App 自己的外壳与空态，还没入库
-app/src/main/java/com/lbzz/servicemanager/ui/components/AppMark.kt:AppMark  # 方寸图标，App 专用
 app/src/main/java/com/lbzz/servicemanager/ui/components/SubPage.kt:SubPageHint  # 子页提示，App 专用
 app/src/main/java/com/lbzz/servicemanager/ui/shell/GuardNav.kt:GuardNavHost  # 导航宿主，不是通用组件
 app/src/main/java/com/lbzz/servicemanager/ui/shell/SessionDrawer.kt:SessionDrawer  # 会话抽屉，方寸专用

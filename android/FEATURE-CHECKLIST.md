@@ -1311,3 +1311,10 @@
   `DocsPageColumn` 加 `topInset` 开关，这类页面传 `false` 不再重复让位；仪表盘内层刷新拆掉，
   列表直接 `.weight(1f)`。文件页同步。中枢/记忆/整篇记忆本来就是整页刷新，未动。
   版本 0.7.26 / 68，构建 exit 0，已安装到 Redmi K80 Ultra（installExitCode 0）。
+
+- 2026-12-10 语音识别引擎选择整块删掉（用户：现在不需要语音引擎选择了）。
+  **App**：设置页 `AsrEngineCard`、`GuardApi.asrEngines/setAsrEngine`、`AsrEngine` 数据类全删，
+  局域网探活改打 `/api/v1/asr/hotwords`。**守护**：`/api/v1/asr/engines`、`/api/v1/asr/engine`
+  下线，`dictation` 只留 `ENGINE` 一档（Qwen3-ASR-1.7B-8bit；Fun-ASR 档、`asr-engine.json`
+  与切换逻辑删除），`/asr/warm` 只回 ready/starting/error。版本 1.3.18 / 79，构建 exit 0，
+  已安装到 2 台在线设备。

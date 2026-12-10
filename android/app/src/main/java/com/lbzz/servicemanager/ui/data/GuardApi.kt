@@ -62,7 +62,7 @@ object GuardApi {
         if (now - lastLanProbeAt < LAN_PROBE_INTERVAL_MS) return
         lastLanProbeAt = now
         thread(name = "lan-probe") {
-            val ok = runCatching { call("$lan/api/v1/asr/engines", "GET", null, 2500) }.isSuccess
+            val ok = runCatching { call("$lan/api/v1/asr/hotwords", "GET", null, 2500) }.isSuccess
             if (!ok) return@thread
             preferred = 0
             appContext?.let { DynamicTunnel.refreshAsync(it, lan) }
@@ -279,40 +279,6 @@ object GuardApi {
         return json("/api/v1/asr/hotwords", "POST", body).optJSONArray("hotwords").toWords()
     }
 
-    /** 识别引擎清单（GET /api/v1/asr/engines）：设置页列出可选档位与当前生效项。 */
-    suspend fun asrEngines(): List<AsrEngine> {
-        val arr = json("/api/v1/asr/engines").optJSONArray("engines") ?: return emptyList()
-        return (0 until arr.length()).mapNotNull { i ->
-            arr.optJSONObject(i)?.let { o ->
-                AsrEngine(
-                    id = o.optString("id"),
-                    label = o.optString("label").ifBlank { o.optString("id") },
-                    size = o.optString("size"),
-                    hint = o.optString("hint"),
-                    active = o.optBoolean("active"),
-                )
-            }
-        }
-    }
-
-    /** 切换识别引擎：守护落盘后立刻换模型重起，返回换过的整份清单。 */
-    suspend fun setAsrEngine(id: String): List<AsrEngine> {
-        val body = JSONObject().put("engine", id).toString()
-        val arr = json("/api/v1/asr/engine", "POST", body, readTimeoutMs = 30000)
-            .optJSONArray("engines") ?: return emptyList()
-        return (0 until arr.length()).mapNotNull { i ->
-            arr.optJSONObject(i)?.let { o ->
-                AsrEngine(
-                    id = o.optString("id"),
-                    label = o.optString("label").ifBlank { o.optString("id") },
-                    size = o.optString("size"),
-                    hint = o.optString("hint"),
-                    active = o.optBoolean("active"),
-                )
-            }
-        }
-    }
-
     private fun JSONArray?.toWords(): List<String> {
         if (this == null) return emptyList()
         return (0 until length()).map { optString(it) }.filter { it.isNotBlank() }
@@ -430,17 +396,6 @@ object GuardApi {
     }.flowOn(Dispatchers.IO)
 
 }
-
-/** /api/v1/asr/engines 的一档识别引擎（模型在电脑上，切换后由守护重起子进程）。 */
-data class AsrEngine(
-    val id: String,
-    val label: String,
-    /** 参数量，如 0.8B；守护没给就空。 */
-    val size: String,
-    /** 一句话取向说明。 */
-    val hint: String,
-    val active: Boolean,
-)
 
 /**
  * /api/v1/tools 的一条清单项。
