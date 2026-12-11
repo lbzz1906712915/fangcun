@@ -34,8 +34,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -79,6 +77,7 @@ import com.lbzz.guard.components.FathomButtonTone
 import com.lbzz.guard.components.FathomFonts
 import com.lbzz.guard.components.FathomListCard
 import com.lbzz.guard.components.FathomRadius
+import com.lbzz.guard.components.FathomSlider
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.FathomText
 import com.lbzz.guard.components.LoadingBlock
@@ -805,7 +804,7 @@ private fun AudioPane(path: String, name: String, modifier: Modifier) {
                     )
                 }
             }
-            Slider(
+            FathomSlider(
                 value = position.coerceIn(0, duration.coerceAtLeast(1)).toFloat(),
                 onValueChange = { next ->
                     scrubbing = true
@@ -814,11 +813,6 @@ private fun AudioPane(path: String, name: String, modifier: Modifier) {
                 },
                 onValueChangeFinished = { scrubbing = false },
                 valueRange = 0f..duration.coerceAtLeast(1).toFloat(),
-                colors = SliderDefaults.colors(
-                    thumbColor = FathomColors.Accent,
-                    activeTrackColor = FathomColors.Accent,
-                    inactiveTrackColor = FathomColors.Track,
-                ),
                 modifier = Modifier.fillMaxWidth().padding(top = FathomSpace.sm),
             )
         }

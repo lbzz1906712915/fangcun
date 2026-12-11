@@ -58,6 +58,7 @@ private const val DialogScrimLight = 0.28f
  * 版式统一：标题 `titleLarge`（路径、接口 key 这类内容传 [titleMono] 走等宽）、
  * 正文 `bodyMedium`、按钮走 [FathomButton]——确认 Primary、破坏性 Danger、
  * 取消 Transparent（面板上只留字）。页面不再各写一份字号与 TextButton 配色。
+ * 需要第三个动作（编辑面板里的"删除"）传 [leading]，它单独贴左边，不与取消/确认挤在一起。
  *
  * 只在这一屏要弹的时候组合它（`if (target != null) FathomDialog(...)`），
  * 关掉就是离开组合，宿主不用再管开合状态。
@@ -79,6 +80,8 @@ fun FathomDialog(
     message: String? = null,
     confirm: FathomDialogAction? = null,
     cancel: FathomDialogAction? = null,
+    /** 第三个动作，贴左边单独放：编辑面板里的「删除」这类与取消/确认不同性质的动作。 */
+    leading: FathomDialogAction? = null,
     content: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     val scrimSource = remember { MutableInteractionSource() }
@@ -160,7 +163,7 @@ fun FathomDialog(
                         Spacer(Modifier.height(FathomSpace.lg))
                         content()
                     }
-                    if (confirm != null || cancel != null) {
+                    if (confirm != null || cancel != null || leading != null) {
                         Spacer(Modifier.height(FathomSpace.xl))
                         Row(
                             Modifier.fillMaxWidth(),
@@ -170,6 +173,10 @@ fun FathomDialog(
                             ),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            if (leading != null) {
+                                DialogActionButton(leading)
+                                Spacer(Modifier.weight(1f))
+                            }
                             if (cancel != null) DialogActionButton(cancel)
                             if (confirm != null) DialogActionButton(confirm)
                         }

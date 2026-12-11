@@ -57,7 +57,7 @@ import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.LoadingBlock
 import com.lbzz.servicemanager.ui.components.GuardSubPage
-import com.lbzz.servicemanager.ui.components.SubPageHint
+import com.lbzz.guard.components.FathomSubPageHint
 import com.lbzz.servicemanager.ui.data.GuardApi
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -175,7 +175,7 @@ fun ScheduleScreen(
                 if (error == null) {
                     LoadingBlock("正在读取排班…")
                 } else {
-                    SubPageHint("定时任务加载失败：$error")
+                    FathomSubPageHint("定时任务加载失败：$error")
                 }
             } else {
                 BoxWithConstraints(Modifier.fillMaxSize()) {

@@ -17,6 +17,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 
@@ -114,6 +115,9 @@ object Haptics {
  *
  * 只改 graphicsLayer（GPU 层），不触发重新布局；列表滚动时不会因为缩放掉帧。
  * 用 pointerInput 自己的 press 判定而不是 clickable 的，是为了让"滑动经过"不算按下。
+ *
+ * 只给按钮、圆钮这类小控件用。整幅大面（卡片）别用：缩下去四周会露出一圈面板底，
+ * 浅色档看着就是一条白边，改用 [pressWash]。
  */
 fun Modifier.pressFeedback(
     interactionSource: InteractionSource,
@@ -132,6 +136,35 @@ fun Modifier.pressFeedback(
     graphicsLayer {
         scaleX = pressed.value
         scaleY = pressed.value
+    }
+}
+
+/**
+ * 按压缩暗/提亮：大面板（卡片）的按压反馈，轮廓整块不动，只把卡面压一层前景色。
+ *
+ * 卡片换成缩放会缩出一圈底下露出来的页面底（浅色档是一条白边），所以这里不改几何，
+ * 只改明暗——弹簧还在，手感是"压下去"而不是"缩下去"。画在内容底下，字和图标不跟着变。
+ *
+ * @param strength 按住到底时的浓度，0.08 ≈ 一档可见的按压反馈
+ */
+fun Modifier.pressWash(
+    interactionSource: InteractionSource,
+    strength: Float = 0.08f,
+): Modifier = composed {
+    val pressed = remember { Animatable(0f) }
+    LaunchedEffect(interactionSource) {
+        interactionSource.interactions.collect { interaction ->
+            when (interaction) {
+                is PressInteraction.Press -> pressed.animateTo(1f, Motion.spatialFast)
+                is PressInteraction.Release, is PressInteraction.Cancel ->
+                    pressed.animateTo(0f, Motion.spatial)
+            }
+        }
+    }
+    drawBehind {
+        val alpha = pressed.value * strength
+        // 前景色跟主题反着走：浅色档压暗、深色档提亮，两档都看得见按压
+        if (alpha > 0f) drawRect(FathomColors.White.copy(alpha = alpha))
     }
 }
 

@@ -65,6 +65,7 @@ import com.lbzz.guard.components.FathomDialogAction
 import com.lbzz.guard.components.FathomGridSlot
 import com.lbzz.guard.components.FathomListCard
 import com.lbzz.guard.components.FathomNoticeHost
+import com.lbzz.guard.components.FathomPageLayer
 import com.lbzz.guard.components.FathomPullRefresh
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomReorderGrid
@@ -532,26 +533,11 @@ internal fun DashboardScreen(
 
     val services = snapshot?.services.orEmpty()
 
-    // 从服务抽屉点进去的两层：先隧道明细、再服务日志；系统返回键按同一顺序退。
-    BackHandler(enabled = tunnelOpen || logService != null) {
-        if (logService != null) logService = null else tunnelOpen = false
-    }
+    // 从服务抽屉点进去的两层：先隧道明细、再服务日志；两层都是叠在仪表盘上的子页面，
+    // 返回走同一套页面转场（按住能看纸卡预览）。退场期间日志页的 service 不能清空，留一份。
+    var keptLog by remember { mutableStateOf<DashService?>(null) }
+    LaunchedEffect(logService) { if (logService != null) keptLog = logService }
     val logTarget = logService
-    if (tunnelOpen) {
-        TunnelScreen(onBack = { tunnelOpen = false }, modifier = modifier)
-        return
-    }
-    if (logTarget != null) {
-        LogsScreen(
-            serviceId = logTarget.id,
-            serviceName = logTarget.name,
-            port = logTarget.port,
-            running = logTarget.running,
-            onBack = { logService = null },
-            modifier = modifier,
-        )
-        return
-    }
 
     Box(modifier.fillMaxSize()) {
         // 下拉刷新包住整页（含页头）：指示器从 App 最上方滑出，不从卡片区顶部冒出来。
@@ -699,7 +685,11 @@ internal fun DashboardScreen(
             }
         }
 
-        FathomBottomDrawer(visible = sheet != null, onDismiss = { sheet = null }) {
+        FathomBottomDrawer(
+            visible = sheet != null,
+            onDismiss = { sheet = null },
+            predictiveBack = { sheet = null },
+        ) {
             when (sheet ?: keptSheet) {
                 "mac" -> MacSheet(
                     procs = procs,
@@ -735,6 +725,29 @@ internal fun DashboardScreen(
             state = notice,
             modifier = Modifier.align(Alignment.BottomCenter),
         )
+
+        FathomPageLayer(
+            visible = tunnelOpen,
+            predictiveBack = if (tunnelOpen) ({ tunnelOpen = false }) else null,
+        ) {
+            TunnelScreen(onBack = { tunnelOpen = false }, modifier = Modifier)
+        }
+
+        FathomPageLayer(
+            visible = logTarget != null,
+            predictiveBack = if (logTarget != null) ({ logService = null }) else null,
+        ) {
+            keptLog?.let { log ->
+                LogsScreen(
+                    serviceId = log.id,
+                    serviceName = log.name,
+                    port = log.port,
+                    running = log.running,
+                    onBack = { logService = null },
+                    modifier = Modifier,
+                )
+            }
+        }
     }
 
     // 关进程先问一句（与方寸原来的 Mac 进程页同一句话、同一个确认按钮）

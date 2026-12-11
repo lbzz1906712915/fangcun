@@ -182,13 +182,10 @@ fun ScanPage(
         }
     }
 
-    BackHandler {
-        if (result != null) {
-            result = null
-            copied = false
-        } else {
-            onClose()
-        }
+    // 结果卡开着时系统返回先收结果卡；没结果就走外层页面层（按住能看返回预览）
+    BackHandler(enabled = result != null) {
+        result = null
+        copied = false
     }
 
     // 扫码页整屏是黑的：状态栏/导航栏图标强制走浅色，浅色主题下也不会黑配黑看不见。

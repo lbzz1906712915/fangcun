@@ -1724,6 +1724,8 @@ fun ChatScreen(
                 loading = true,
                 sparse = true,
                 behind = true,
+                // 空态只打中间三分之一高度（2026-12-11 用户定）
+                centerBand = true,
                 modifier = Modifier.fillMaxSize(),
             )
         }

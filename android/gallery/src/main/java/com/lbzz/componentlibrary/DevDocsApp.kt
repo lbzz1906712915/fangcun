@@ -25,21 +25,6 @@ import com.lbzz.componentlibrary.files.FilesScreen
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomPageLayer
 
-/** 页面：首页（仪表盘）/ 中枢 / 文件 / 组件库 / 记忆。 */
-private sealed interface DevSection {
-    /** 首页：仪表盘（Mac 指标 + 服务 + 环境 + 中枢 / 组件库 / 文件 / 记忆卡）。 */
-    data object Home : DevSection
-    /** 文件页：电脑侧文件浏览、预览与批量操作。 */
-    data object Files : DevSection
-    data object Library : DevSection
-    /** 「记忆」板块：只读列表（按类型分组），点一条进整篇。 */
-    data object Memory : DevSection
-    /** 一篇记忆的整篇。 */
-    data class MemoryDoc(val file: String, val name: String) : DevSection
-    /** 中枢（功能模块接口）。 */
-    data object Api : DevSection
-}
-
 private const val PICK_LIBRARY = "library"
 private const val PICK_API = "api"
 private const val PICK_FILES = "files"
@@ -66,14 +51,14 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
     var configured by remember { mutableStateOf(DocsApi.configuredBase(context)) }
     var base by remember { mutableStateOf(DocsApi.displayBase(context)) }
 
-    val section: DevSection = if (memoryFile.isNotBlank()) {
-        DevSection.MemoryDoc(memoryFile, memoryName.ifBlank { memoryFile.removeSuffix(".md") })
-    } else when (picked) {
-        PICK_FILES -> DevSection.Files
-        PICK_LIBRARY -> DevSection.Library
-        PICK_API -> DevSection.Api
-        PICK_MEMORY -> DevSection.Memory
-        else -> DevSection.Home
+    val sectionOpen = picked.isNotEmpty()
+    val docOpen = memoryFile.isNotBlank()
+    // 退场动画期间数据不能立刻清空：留一份最后打开的记忆整篇
+    var keptDoc by remember { mutableStateOf<Pair<String, String>?>(null) }
+    LaunchedEffect(memoryFile, memoryName) {
+        if (memoryFile.isNotBlank()) {
+            keptDoc = memoryFile to memoryName.ifBlank { memoryFile.removeSuffix(".md") }
+        }
     }
 
     // 别的 App 点文件/链接、在「打开方式」里选了 AI资产：外壳切到文件页，由文件页取这条路径定位并打开
@@ -85,20 +70,7 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
         }
     }
 
-    // 子页返回：回首页。记忆整篇按返回退回记忆列表。
-    BackHandler(
-        enabled = picked.isNotEmpty() && !settingsOpen && !addressOpen,
-    ) {
-        memoryFile = ""
-        memoryName = ""
-        picked = ""
-    }
-    BackHandler(
-        enabled = memoryFile.isNotBlank() && !settingsOpen && !addressOpen,
-    ) {
-        memoryFile = ""
-        memoryName = ""
-    }
+    // 地址页/设置页的返回也走页面层；这两条是外层兜底（页面层会先接住手势）
     BackHandler(enabled = addressOpen) { addressOpen = false }
     BackHandler(enabled = settingsOpen && !addressOpen) { settingsOpen = false }
 
@@ -114,50 +86,65 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
         }
 
         Box(Modifier.fillMaxSize()) {
-            when (val now = section) {
-                DevSection.Home -> DashboardScreen(
-                    onOpenSettings = openSettings,
-                    onOpenHub = { picked = PICK_API },
-                    onOpenLibrary = { picked = PICK_LIBRARY },
-                    // 文件卡落在临时区（卡上的数就是那里的），记忆卡进记忆列表
-                    onOpenFiles = {
-                        filesStart = "~/AI/.tmp"
-                        picked = PICK_FILES
-                    },
-                    onOpenMemory = { picked = PICK_MEMORY },
-                )
+            // 首页常驻最底层：进板块是盖上去的一层，退回来时仪表盘的滚动位置和已取的数据都还在
+            DashboardScreen(
+                onOpenSettings = openSettings,
+                onOpenHub = { picked = PICK_API },
+                onOpenLibrary = { picked = PICK_LIBRARY },
+                // 文件卡落在临时区（卡上的数就是那里的），记忆卡进记忆列表
+                onOpenFiles = {
+                    filesStart = "~/AI/.tmp"
+                    picked = PICK_FILES
+                },
+                onOpenMemory = { picked = PICK_MEMORY },
+            )
 
-                DevSection.Files -> FilesScreen(
-                    initialPath = filesStart,
-                    onBack = home,
-                    // 别的 App「打开方式」选的 AI资产：外壳先把它落到文件页，页内打开后清掉
-                    openPath = AppIntents.pendingOpenFile,
-                    onOpenHandled = { AppIntents.consumeOpenFile() },
-                )
+            // 板块层：返回时按住能看到它缩成纸卡、露出首页；退场滑完才真正移出组合
+            FathomPageLayer(
+                visible = sectionOpen,
+                predictiveBack = if (sectionOpen && !docOpen) ({ home() }) else null,
+            ) {
+                when (picked) {
+                    PICK_FILES -> FilesScreen(
+                        initialPath = filesStart,
+                        onBack = home,
+                        // 别的 App「打开方式」选的 AI资产：外壳先把它落到文件页，页内打开后清掉
+                        openPath = AppIntents.pendingOpenFile,
+                        onOpenHandled = { AppIntents.consumeOpenFile() },
+                    )
 
-                DevSection.Library -> ComponentLibraryApp(onBack = home)
+                    PICK_LIBRARY -> ComponentLibraryApp(onBack = home)
 
-                DevSection.Memory -> MemoryScreen(
-                    base = base,
-                    onBack = home,
-                    onOpen = { entry ->
-                        memoryFile = entry.file
-                        memoryName = entry.name
-                    },
-                )
+                    PICK_MEMORY -> MemoryScreen(
+                        base = base,
+                        onBack = home,
+                        onOpen = { entry ->
+                            memoryFile = entry.file
+                            memoryName = entry.name
+                        },
+                    )
 
-                is DevSection.MemoryDoc -> MdDocScreen(
-                    id = now.file,
-                    title = now.name,
-                    base = base,
-                    onBack = { memoryFile = ""; memoryName = "" },
-                    loader = { DocsApi.memoryDoc(now.file) },
-                )
+                    PICK_API -> ApiDocsScreen(
+                        base = base,
+                        onBack = home,
+                    )
+                }
+            }
 
-                DevSection.Api -> ApiDocsScreen(
-                    base = base,
-                    onBack = home,
-                )
+            // 记忆整篇再叠一层：底下继续画记忆列表，返回只退这一层
+            FathomPageLayer(
+                visible = docOpen,
+                predictiveBack = if (docOpen) ({ memoryFile = ""; memoryName = "" }) else null,
+            ) {
+                keptDoc?.let { (file, name) ->
+                    MdDocScreen(
+                        id = file,
+                        title = name,
+                        base = base,
+                        onBack = { memoryFile = ""; memoryName = "" },
+                        loader = { DocsApi.memoryDoc(file) },
+                    )
+                }
             }
 
             // 设置两页都走同一套页面转场：设置页盖在内容上，地址页再盖在设置页上；

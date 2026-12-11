@@ -78,7 +78,7 @@ fun FathomBottomDrawer(
     predictiveBack: (() -> Unit)? = null,
     /** 宿主底面：普通页面跟主题；封面光晕/近黑底传 [FathomGlassHost.Aura]（整块改白雾）。 */
     host: FathomGlassHost = FathomGlassHost.Themed,
-    /** 面板模糊半径；默认 [FathomGlass.sheetBlurRadius]，[FathomGlassHost.Aura] 传 [FathomGlass.auraSheetBlurRadius]。 */
+    /** 面板模糊半径；一般不用传，[FathomGlassHost.Aura] 自动用厚一档。 */
     blurRadius: Dp = FathomGlass.sheetBlurRadius,
     /** 面板宽度占屏宽的比例；null 铺满。平板上收窄居中时传 0.5f 这类值。 */
     widthFraction: Float? = null,
@@ -194,12 +194,14 @@ fun FathomBottomDrawer(
                     topStart = FathomRadius.sheet,
                     topEnd = FathomRadius.sheet,
                 ),
-                blurRadius = blurRadius,
+                blurRadius = if (host == FathomGlassHost.Aura) FathomGlass.auraSheetBlurRadius else blurRadius,
                 // 雾面跟宿主底面走：普通页面按主题（浅色白雾、深色黑雾），封面光晕底一律白雾
                 mist = FathomGlass.mistFor(host),
                 mistAlpha = FathomGlass.panelMistAlphaFor(host),
                 // 背板：里层的卡片、幽灵按钮自动切玻璃，雾沿用面板这一档
                 panel = true,
+                // 面板贴着屏幕左、右、下三边，只描上沿：描一整圈等于在面板里再套一个框
+                rim = FathomRim.Top,
                 fallback = FathomColors.Panel,
             ) {
                 Column(Modifier.fillMaxSize()) {

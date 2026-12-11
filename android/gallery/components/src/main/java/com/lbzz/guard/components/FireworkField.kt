@@ -1,7 +1,6 @@
 package com.lbzz.guard.components
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -50,12 +49,13 @@ internal class FireworkEngine(
     private val density: Float,
     /** 当背景长期挂着时用：发射间隔拉长，屏幕上同时炸着的烟花少一些。 */
     private val sparse: Boolean,
+    /** 只在中间三分之一高度里打：空态背景用，烟花不铺满整屏。 */
+    private val centerBand: Boolean = false,
 ) {
 
     private enum class Phase { Enter, Hold, Fade, Done }
 
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val main = Handler(Looper.getMainLooper())
 
     private var phase = Phase.Enter
@@ -90,15 +90,6 @@ internal class FireworkEngine(
     private var ashNoise = FloatArray(0)
     private var edge = FloatArray(0)
 
-    /**
-     * 底光那层暗点：整屏几万颗、长得都一样，尺寸定下来就画进这张图里，
-     * 每帧只贴一次。点再密也不掉帧（逐点画几万颗会把软件画布拖垮）。
-     */
-    private var baseBitmap: Bitmap? = null
-
-    /** 底图要重画：尺寸变了或主题换了。 */
-    private var baseDirty = true
-
     private val bursts = ArrayList<Firework>()
     private var nextN = 0
     private var nextT = 0f
@@ -108,8 +99,12 @@ internal class FireworkEngine(
     private val hi: Float get() = (cols - 2).toFloat()
     private val hw: Float get() = hi - lo
 
-    /** 发射点在屏幕下方外侧。 */
-    private val launchY: Float get() = rows + 6f
+    /** 发射点在屏幕下方外侧；中段带子里就从带子的下沿起。 */
+    private val launchY: Float get() = if (centerBand) bandHi else rows + 6f
+
+    /** 中段带子的上下界（行）：空态只在这条带子里亮，带子外一个点都不画。 */
+    private val bandLo: Float get() = rows * 0.34f
+    private val bandHi: Float get() = rows * 0.66f
 
     /** 加载中传 true（烟花一直打）；加载完成传 false（停止发射，整屏淡掉）。 */
     fun setLoading(value: Boolean) {
@@ -124,7 +119,6 @@ internal class FireworkEngine(
         core = Color.WHITE
         ashDim = FathomColors.MutedDim.toArgb()
         ashBright = FathomColors.Muted.toArgb()
-        baseDirty = true
     }
 
     fun resize(w: Float, h: Float) {
@@ -178,23 +172,32 @@ internal class FireworkEngine(
     private fun spawn(n: Int, t0: Float): Firework {
         // 种子必须打散：按序号线性去种，相邻两颗会排出一条固定的节奏（看着像往一个方向挪）
         val r = Rnd(seedOf(n))
-        val rise = 0.52f + r.next() * 0.44f
+        val rise = (0.52f + r.next() * 0.44f) * (if (centerBand) 0.45f else 1f)
         // 爆点横向、纵向都是三角分布（两次取样求平均）：中间的权重大，两端偶尔到一次。
         // 纵向两端放开——最高的能贴到顶栏下面、最低的落到输入卡上方，只是概率很低
         val ux = (r.next() + r.next()) * 0.5f
-        val bx = (lo + 5f + (hw - 10f) * (0.10f + 0.80f * ux) + (r.next() - 0.5f) * 3.5f)
+        // 空态略微抬高两侧权重：三角分布掺一点均匀分布，落点范围也放宽一档
+        val uxSide = if (centerBand) ux + (r.next() - ux) * 0.35f else ux
+        val spanLo = if (centerBand) 0.06f else 0.10f
+        val spanHi = if (centerBand) 0.94f else 0.90f
+        val bx = (lo + 5f + (hw - 10f) * (spanLo + (spanHi - spanLo) * uxSide) + (r.next() - 0.5f) * 3.5f)
             .coerceIn(lo + 4.5f, hi - 4.5f)
         val uy = (r.next() + r.next()) * 0.5f
-        val by = (rows * (0.03f + 0.71f * uy) + (r.next() - 0.5f) * 3.5f)
-            .coerceIn(rows * 0.02f, rows * 0.74f)
-        // 升空方向：从爆点斜下方射进来，偏多少随机；弧线中途偏出去、到爆点收回正位。
-        // 发射点嵌在爆点正下方（扣掉这次偏多少），不然头一路升到这儿、炸开却挪到别处，
-        // 看着就像飞上去没了
-        val lean = (r.next() - 0.5f) * 22f
-        val arc = (r.next() - 0.5f) * 7f
+        val by = if (centerBand) {
+            (bandLo + (bandHi - bandLo) * (0.12f + 0.76f * uy) + (r.next() - 0.5f) * 3.5f)
+                .coerceIn(bandLo + 2f, bandHi - 2f)
+        } else {
+            (rows * (0.03f + 0.71f * uy) + (r.next() - 0.5f) * 3.5f)
+                .coerceIn(rows * 0.02f, rows * 0.74f)
+        }
+        // 升空方向：从爆点斜下方直线射进来，倾斜量随机；整条轨迹是一条直线，不做弧线。
+        // 发射点按这次的倾斜量反推，不然一路上升到这儿、炸开却挪到别处，看着像飞上去没了
+        val riseDist = launchY - by
+        val lean = (r.next() - 0.5f) * 0.72f * riseDist
         val launchX = (bx - lean).coerceIn(lo + 0.5f, hi - 0.5f)
         val kind = (r.next() * 7f).toInt()
-        val base = 12f + r.next() * 14f
+        // 带子里收一点半径：炸开不顶到带子上下沿，火星不会被裁成一条直线
+        val base = (12f + r.next() * 14f) * (if (centerBand) 0.78f else 1f)
         val shells = ArrayList<Shell>(2)
         when (kind) {
             // 牡丹：球状炸开，快、齐、亮
@@ -313,7 +316,6 @@ internal class FireworkEngine(
             t0 = t0,
             rise = rise,
             riseX = launchX,
-            arc = arc,
             bx = bx,
             by = by,
             ash = 0.45f + r.next() * 0.5f,
@@ -382,7 +384,7 @@ internal class FireworkEngine(
             while (nextT <= time) {
                 bursts.add(spawn(nextN, nextT))
                 val r = Rnd(seedOf(nextN) xor 0x5BF03635)
-                val gap = if (sparse) GAP_SPARSE else GAP_BUSY
+                val gap = (if (sparse) GAP_SPARSE else GAP_BUSY) * if (centerBand) 0.62f else 1f
                 nextT += gap * (0.35f + r.next() * 1.9f)
                 nextN++
             }
@@ -407,15 +409,16 @@ internal class FireworkEngine(
             if (age < f.rise) {
                 // ---- 升空：一颗带尾巴的亮点，尾巴往回挂三四个采样点 ----
                 val u = age / f.rise
-                val hx = f.riseX + (f.bx - f.riseX) * u + f.arc * sin(u * PI.toFloat())
+                // 直线升空：横向只按同一个斜率往前走，不拐弯
+                val hx = f.riseX + (f.bx - f.riseX) * u
                 val hy = launchY + (f.by - launchY) * u
-                val flick = 0.88f + 0.12f * sin(time * 34f + f.arc)
+                val flick = 0.88f + 0.12f * sin(time * 34f + f.riseX)
                 splat(hx, hy, 1.25f * flick, 0.72f)
                 splat(hx, hy, 0.32f * flick, 1.7f)
                 for (k in 1..TAIL_DOTS) {
                     val uk = u - k * 0.022f
                     if (uk < 0f) break
-                    val tx = f.riseX + (f.bx - f.riseX) * uk + f.arc * sin(uk * PI.toFloat())
+                    val tx = f.riseX + (f.bx - f.riseX) * uk
                     val ty = launchY + (f.by - launchY) * uk
                     val kv = (1f - k.toFloat() / (TAIL_DOTS + 1)) * 0.75f
                     splat(tx, ty, kv * flick, 0.45f)
@@ -587,36 +590,6 @@ internal class FireworkEngine(
         }
         bursts.clear()
         snap = true
-        baseDirty = true
-    }
-
-    /** 把底光那层暗点一次性画进 [baseBitmap]：只在尺寸或主题变了的时候重画。 */
-    private fun bakeBase(w: Float, h: Float) {
-        val bw = w.toInt()
-        val bh = h.toInt()
-        if (bw <= 0 || bh <= 0) return
-        val bmp = baseBitmap?.takeIf { it.width == bw && it.height == bh && !it.isRecycled }
-            ?: Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
-        baseBitmap = bmp
-        val c = Canvas(bmp)
-        c.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
-        val cx = w / 2f
-        val cy = h / 2f
-        val ox = (cols - 1) / 2f
-        val oy = (rows - 1) / 2f
-        val baseR = (0.25f + 0.17f * BASE.pow(0.6f)) * pitch * (if (light) 1.15f else 1f)
-        val r = (ink shr 16) and 0xFF
-        val g = (ink shr 8) and 0xFF
-        val b = ink and 0xFF
-        for (j in 0 until rows) {
-            val y = cy + (j - oy) * pitch
-            for (i in 0 until cols) {
-                val al = if (light) 0.19f * edge[j * cols + i] + 0.012f
-                else 0.25f * edge[j * cols + i] + 0.015f
-                dotPaint.color = Color.argb((255 * al).toInt().coerceIn(0, 255), r, g, b)
-                c.drawCircle(cx + (i - ox) * pitch, y, baseR, dotPaint)
-            }
-        }
     }
 
     fun draw(canvas: Canvas, w: Float, h: Float) {
@@ -638,17 +611,9 @@ internal class FireworkEngine(
         val a = alpha
         // 浅色下点径略放大：纸面上小点没劲；只放一点，放多了每帧光栅化的面积翻倍
         val dotScale = if (light) 1.12f else 1f
-        if (baseDirty) {
-            bakeBase(w, h)
-            baseDirty = false
-        }
-        // 底光那层整屏暗点：贴一张预先画好的图
-        baseBitmap?.let { bmp ->
-            bitmapPaint.alpha = (255 * presence * a).toInt().coerceIn(0, 255)
-            canvas.drawBitmap(bmp, 0f, 0f, bitmapPaint)
-        }
-
         for (j in 0 until rowCount) {
+            // 空态带子外不画：升空、火星、灰、烟都收在中间三分之一里
+            if (centerBand && (j < bandLo || j > bandHi)) continue
             val y = cy + (j - oy) * pitch
             for (i in 0 until columns) {
                 val n = j * columns + i
@@ -729,8 +694,6 @@ internal class FireworkEngine(
         val rise: Float,
         /** 发射点的列。 */
         val riseX: Float,
-        /** 上升途中向外拱出去多少（点）：中段偏得多、到爆点收回正位。 */
-        val arc: Float,
         /** 爆点列、爆点行（点）。 */
         val bx: Float,
         val by: Float,
@@ -827,13 +790,13 @@ internal class FireworkEngine(
         /** 升空尾巴往回挂几个采样点。 */
         private const val TAIL_DOTS = 5
 
-        /** 两颗烟花的平均间隔（秒），实际忽长忽短。 */
-        private const val GAP_BUSY = 0.42f
-        private const val GAP_SPARSE = 1.15f
+        /** 两颗烟花的平均间隔（秒），实际忽长忽短；空态也要密，别让中间带子断档。 */
+        private const val GAP_BUSY = 0.26f
+        private const val GAP_SPARSE = 0.62f
 
         /** 一开场先补几颗已经在半路的烟花，屏幕一露面就不是空的。 */
-        private const val PREWARM = 3
-        private const val PREWARM_SPARSE = 2
+        private const val PREWARM = 4
+        private const val PREWARM_SPARSE = 3
         private const val PREWARM_SEED = 4242
 
         private const val RISE = 0.03f
@@ -907,9 +870,10 @@ class FireworkFieldView @JvmOverloads constructor(
     attrs: AttributeSet? = null,
     defStyleAttr: Int = 0,
     sparse: Boolean = false,
+    centerBand: Boolean = false,
 ) : SurfaceView(context, attrs, defStyleAttr), SurfaceHolder.Callback {
 
-    private val engine = FireworkEngine(context.resources.displayMetrics.density, sparse)
+    private val engine = FireworkEngine(context.resources.displayMetrics.density, sparse, centerBand)
     private val driver = FieldDriver(
         step = { dt -> synchronized(engine) { engine.step(dt) } },
         paint = { paintFrame() },
@@ -989,9 +953,10 @@ class FireworkBackdropView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
     sparse: Boolean = false,
+    centerBand: Boolean = false,
 ) : TextureView(context, attrs), TextureView.SurfaceTextureListener {
 
-    private val engine = FireworkEngine(context.resources.displayMetrics.density, sparse)
+    private val engine = FireworkEngine(context.resources.displayMetrics.density, sparse, centerBand)
     private val driver = FieldDriver(
         step = { dt -> synchronized(engine) { engine.step(dt) } },
         paint = { paintFrame() },
@@ -1076,6 +1041,8 @@ fun FireworkField(
     sparse: Boolean = false,
     /** 铺在页面最底层当整页背景（能落在顶栏、输入卡后面）时传 true。 */
     behind: Boolean = false,
+    /** 空态背景用：烟花只打中间三分之一高度，带子外不画。 */
+    centerBand: Boolean = false,
 ) {
     var present by remember { mutableStateOf(true) }
     if (!present) return
@@ -1085,7 +1052,7 @@ fun FireworkField(
         AndroidView(
             modifier = modifier,
             factory = { context ->
-                FireworkBackdropView(context, sparse = sparse).also { v ->
+                FireworkBackdropView(context, sparse = sparse, centerBand = centerBand).also { v ->
                     v.onFading = { fading() }
                     v.onGone = { present = false; gone() }
                 }
@@ -1096,7 +1063,7 @@ fun FireworkField(
         AndroidView(
             modifier = modifier,
             factory = { context ->
-                FireworkFieldView(context, sparse = sparse).also { v ->
+                FireworkFieldView(context, sparse = sparse, centerBand = centerBand).also { v ->
                     v.onFading = { fading() }
                     v.onGone = { present = false; gone() }
                 }

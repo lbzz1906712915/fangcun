@@ -70,6 +70,7 @@ import com.lbzz.guard.components.FathomChipShape
 import com.lbzz.guard.components.FathomChipTone
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomDuration
+import com.lbzz.guard.components.FathomSubPageHint
 import com.lbzz.guard.components.FathomFonts
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
@@ -325,7 +326,7 @@ fun LogsScreen(
             val wide = maxWidth >= FathomBreakpoint.tablet
             when {
                 total == 0 && !loadedOnce -> LoadingBlock("正在读取日志…")
-                total == 0 -> SubPageHint("这里还没有日志")
+                total == 0 -> FathomSubPageHint("这里还没有日志")
                 else -> Box(Modifier.fillMaxSize()) {
                     val list: @Composable (Modifier) -> Unit = { listModifier ->
                         LogList(
@@ -384,14 +385,6 @@ fun LogsScreen(
             }
         }
         }
-    }
-}
-
-/** 居中的一行灰字：读不到时只说一句，不铺空卡片。 */
-@Composable
-private fun SubPageHint(text: String) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(text = text, style = MaterialTheme.typography.bodySmall, color = FathomColors.Muted)
     }
 }
 

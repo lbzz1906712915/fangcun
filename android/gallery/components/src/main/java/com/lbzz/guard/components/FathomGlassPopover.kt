@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.coroutineScope
@@ -57,6 +58,13 @@ fun FathomGlassPopover(
     offset: IntOffset,
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(FathomRadius.card),
+    /**
+     * 玻璃的模糊半径与雾浓度：不传就走玻璃默认档。
+     * 要和 [FathomMenu] 的菜单面板同一套材质时传 `FathomGlass.sheetBlurRadius` 与
+     * `FathomGlass.panelMistAlpha()`；只用来对齐两种浮层，别在调用点另调一个数当第三种玻璃。
+     */
+    blurRadius: Dp = FathomGlass.blurRadius,
+    mistAlpha: Float? = null,
     /**
      * 展开那一下要不要震。默认震：面板是被点开出来的，手里得有一点"开了"的回执
      * （2026-11-28 用户定）。对象是纯程序化弹出（首屏自动展开一类）时传 false。
@@ -119,6 +127,8 @@ fun FathomGlassPopover(
                 FathomGlassSurface(
                     modifier = Modifier.matchParentSize(),
                     shape = shape,
+                    blurRadius = blurRadius,
+                    mistAlpha = mistAlpha,
                     // 糊底不跟着层透明度走，只能靠半径一起收（见类注释）
                     blurStrength = { fade.value },
                     fade = { fade.value },

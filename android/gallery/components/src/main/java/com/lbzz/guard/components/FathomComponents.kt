@@ -1,13 +1,15 @@
 package com.lbzz.guard.components
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -92,8 +94,10 @@ fun FathomCard(
 ) {
     val view = LocalView.current
     val interaction = remember { MutableInteractionSource() }
+    // 卡片是整幅大面：整块缩小会在四周露出一圈页面底（浅色档是一条白边），
+    // 所以轮廓不动，按住只压暗/提亮卡面（弹簧照旧，见 [pressWash]）。
+    val press = if (onClick != null) Modifier.pressWash(interaction) else Modifier
     val clickable = Modifier
-        .then(if (onClick != null) Modifier.pressFeedback(interaction) else Modifier)
         .then(
             if (onClick != null) {
                 Modifier.clickable(
@@ -118,7 +122,8 @@ fun FathomCard(
                 FathomColors.GlassFallback
             },
         ) {
-            Column { content() }
+            // 洗在玻璃的雾之上、内容之下，压在玻璃容器上会被糊底盖掉
+            Column(press) { content() }
         }
         return
     }
@@ -126,6 +131,7 @@ fun FathomCard(
     val base = modifier
         .clip(CardShape)
         .background(if (solid) FathomColors.Sheet else FathomColors.Card)
+        .then(press)
         .then(
             if (solid) Modifier.border(1.dp, FathomColors.BorderSoft, CardShape)
             else Modifier
@@ -693,7 +699,12 @@ fun FathomToggleSwitch(
     }
 }
 
-/** 可展开卡片：高度走动画弹簧，展开区不重排外部布局之外的东西。 */
+/**
+ * 可展开卡片：点标头展开、再点收起。
+ *
+ * 展开区自己从标头底下长出来、收回标头里；不许改成"先撤内容、再让卡片高度缩回去"——
+ * 那样收起那一下卡片里先空出一整块卡面，浅色档看着就是一片白底在缩。
+ */
 @Composable
 fun ExpandableCard(
     title: String,
@@ -703,7 +714,7 @@ fun ExpandableCard(
     body: @Composable () -> Unit,
 ) {
     FathomCard(
-        modifier = modifier.animateContentSize(animationSpec = Motion.spatialSize),
+        modifier = modifier,
         onClick = onToggle,
     ) {
         Row(
@@ -722,7 +733,18 @@ fun ExpandableCard(
                 color = FathomColors.Accent,
             )
         }
-        if (expanded) {
+        AnimatedVisibility(
+            visible = expanded,
+            // 临界阻尼：回弹会把卡片撑得比内容高，底下同样会留一块空卡面
+            enter = expandVertically(
+                animationSpec = Motion.spatialSizeStrict,
+                expandFrom = Alignment.Top,
+            ),
+            exit = shrinkVertically(
+                animationSpec = Motion.spatialSizeStrict,
+                shrinkTowards = Alignment.Top,
+            ),
+        ) {
             Surface(color = FathomColors.CardInner, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) { body() }
             }

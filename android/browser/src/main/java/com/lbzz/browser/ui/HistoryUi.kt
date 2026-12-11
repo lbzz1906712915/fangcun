@@ -11,10 +11,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,7 +23,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lbzz.browser.data.BrowserHistory
 import com.lbzz.browser.data.HistoryEntry
+import com.lbzz.guard.components.FathomButtonTone
 import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomDialog
+import com.lbzz.guard.components.FathomDialogAction
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.Haptics
@@ -108,22 +109,12 @@ fun HistoryRow(
 /** 历史删除确认：说清只清首页记录，不碰网页与书签。 */
 @Composable
 fun HistoryDeleteDialog(count: Int, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = if (count == 1) "删掉这条记录？" else "删掉这 $count 条记录？",
-                color = FathomColors.White,
-            )
-        },
-        text = { Text("只清首页的历史列表，网页和书签不受影响。", color = FathomColors.Muted) },
-        confirmButton = {
-            TextButton(onClick = onConfirm) { Text("删除", color = FathomColors.Red) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消", color = FathomColors.Muted) }
-        },
-        containerColor = FathomColors.Card,
+    FathomDialog(
+        onDismiss = onDismiss,
+        title = if (count == 1) "删掉这条记录？" else "删掉这 $count 条记录？",
+        message = "只清首页的历史列表，网页和书签不受影响。",
+        confirm = FathomDialogAction("删除", tone = FathomButtonTone.Danger, onClick = onConfirm),
+        cancel = FathomDialogAction("取消", tone = FathomButtonTone.Transparent, onClick = onDismiss),
     )
 }
 

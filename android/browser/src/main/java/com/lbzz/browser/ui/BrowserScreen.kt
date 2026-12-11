@@ -69,11 +69,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -140,11 +139,14 @@ import com.lbzz.guard.components.FathomButtonSize
 import com.lbzz.guard.components.FathomButtonTone
 import com.lbzz.guard.components.FathomCard
 import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomDialog
+import com.lbzz.guard.components.FathomDialogAction
 import com.lbzz.guard.components.FathomDrawer
 import com.lbzz.guard.components.FathomDrawerHandleWidth
 import com.lbzz.guard.components.FathomDrawerSide
 import com.lbzz.guard.components.FathomDrawerToggle
 import com.lbzz.guard.components.FathomDrawerWidth
+import com.lbzz.guard.components.FathomInput
 import com.lbzz.guard.components.FathomNoticeHost
 import com.lbzz.guard.components.fathomOverflowFade
 import com.lbzz.guard.components.FathomPageLayer
@@ -1127,8 +1129,12 @@ fun BrowserScreen(
         }
 
         // 扫一扫：整页盖上来（桌面长按「扫一扫」与首页右上角那颗钮都走这里），
-        // 扫到链接就用同一套导航打开，返回键先出扫码页
-        FathomPageLayer(visible = scanOpen) {
+        // 扫到链接就用同一套导航打开；返回由页面层接管——结果卡存在时先收结果卡（ScanPage 自己拦），
+        // 否则按住返回直接看到整页缩成纸卡的预览，松手才退出。
+        FathomPageLayer(
+            visible = scanOpen,
+            predictiveBack = if (scanOpen) ({ scanOpen = false }) else null,
+        ) {
             ScanPage(
                 insetTop = insetTop,
                 onClose = { scanOpen = false },
@@ -1200,51 +1206,42 @@ fun BrowserScreen(
 
     val deletingBookmark = deleting
     if (deletingBookmark != null) {
-        AlertDialog(
-            onDismissRequest = { deleting = null },
-            title = { Text("删除书签「${deletingBookmark.title}」？", color = FathomColors.White) },
-            text = { Text(deletingBookmark.url, color = FathomColors.Muted) },
-            confirmButton = {
-                TextButton(onClick = {
-                    deleting = null
-                    scope.launch { deleteBookmark(deletingBookmark) }
-                }) { Text("删除", color = FathomColors.Red) }
+        FathomDialog(
+            onDismiss = { deleting = null },
+            title = "删除书签「${deletingBookmark.title}」？",
+            message = deletingBookmark.url,
+            confirm = FathomDialogAction("删除", tone = FathomButtonTone.Danger) {
+                deleting = null
+                scope.launch { deleteBookmark(deletingBookmark) }
             },
-            dismissButton = {
-                TextButton(onClick = { deleting = null }) { Text("取消", color = FathomColors.Muted) }
+            cancel = FathomDialogAction("取消", tone = FathomButtonTone.Transparent) {
+                deleting = null
             },
-            containerColor = FathomColors.Card,
         )
     }
 
     // 表单提交钩子抓到的账号密码：用户点「保存」才入密钥库（同站点覆盖更新）
     val login = loginFound
     if (login != null) {
-        AlertDialog(
-            onDismissRequest = {
+        FathomDialog(
+            onDismiss = {
                 loginFound = null
                 session.cancelSavePrompt()
             },
-            title = { Text("保存 ${login.host} 的登录密码？", color = FathomColors.White) },
-            text = {
-                Text(
-                    if (login.account.isNotBlank()) "账号：${login.account}" else "这条密码会存进密钥库，换设备也能用。",
-                    color = FathomColors.FgSoft,
-                )
+            title = "保存 ${login.host} 的登录密码？",
+            message = if (login.account.isNotBlank()) {
+                "账号：${login.account}"
+            } else {
+                "这条密码会存进密钥库，换设备也能用。"
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    loginFound = null
-                    session.saveLogin(login)
-                }) { Text("保存", color = FathomColors.Accent) }
+            confirm = FathomDialogAction("保存") {
+                loginFound = null
+                session.saveLogin(login)
             },
-            dismissButton = {
-                TextButton(onClick = {
-                    loginFound = null
-                    session.cancelSavePrompt()
-                }) { Text("不保存", color = FathomColors.Muted) }
+            cancel = FathomDialogAction("不保存", tone = FathomButtonTone.Transparent) {
+                loginFound = null
+                session.cancelSavePrompt()
             },
-            containerColor = FathomColors.Card,
         )
     }
 }
@@ -2156,61 +2153,33 @@ private fun BookmarkEditDialog(
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var title by remember(bookmark.id) { mutableStateOf(bookmark.title) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("编辑书签", color = FathomColors.White) },
-        text = {
-            Column {
-                BasicTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = FathomColors.White),
-                    cursorBrush = SolidColor(FathomColors.Accent),
-                    modifier = Modifier.fillMaxWidth(),
-                    decorationBox = { inner ->
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(FathomRadius.row))
-                                .background(FathomColors.PanelDark)
-                                .padding(horizontal = FathomSpace.md, vertical = FathomSpace.md),
-                        ) {
-                            if (title.isEmpty()) {
-                                Text(
-                                    text = "书签名称",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = FathomColors.MutedDim,
-                                )
-                            }
-                            inner()
-                        }
-                    },
-                )
-                Text(
-                    text = bookmark.url,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = FathomColors.MutedDim,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = FathomSpace.sm),
-                )
-            }
+    val title = rememberTextFieldState(bookmark.title)
+    FathomDialog(
+        onDismiss = onDismiss,
+        title = "编辑书签",
+        leading = FathomDialogAction("删除", tone = FathomButtonTone.Danger, onClick = onDelete),
+        confirm = FathomDialogAction("保存") {
+            onSave(title.text.toString().trim().ifBlank { bookmark.host })
         },
-        confirmButton = {
-            TextButton(onClick = { onSave(title.trim().ifBlank { bookmark.host }) }) {
-                Text("保存", color = FathomColors.Accent)
-            }
-        },
-        dismissButton = {
-            Row {
-                TextButton(onClick = onDelete) { Text("删除", color = FathomColors.Red) }
-                TextButton(onClick = onDismiss) { Text("取消", color = FathomColors.Muted) }
-            }
-        },
-        containerColor = FathomColors.Card,
-    )
+        cancel = FathomDialogAction("取消", tone = FathomButtonTone.Transparent, onClick = onDismiss),
+    ) {
+        FathomInput(
+            state = title,
+            placeholder = "书签名称",
+            maxLines = 1,
+            fade = false,
+            glass = false,
+            fill = FathomColors.PanelDark,
+        )
+        Text(
+            text = bookmark.url,
+            style = MaterialTheme.typography.labelSmall,
+            color = FathomColors.MutedDim,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = FathomSpace.sm),
+        )
+    }
 }
 
 // ---- 数据与口径 ----

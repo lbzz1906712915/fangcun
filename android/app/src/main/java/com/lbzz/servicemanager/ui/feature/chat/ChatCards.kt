@@ -2,6 +2,8 @@ package com.lbzz.servicemanager.ui.feature.chat
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -23,12 +24,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import com.lbzz.guard.components.FathomButton
 import com.lbzz.guard.components.FathomButtonTone
+import com.lbzz.guard.components.FathomInput
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
@@ -129,7 +130,8 @@ internal fun QuestionCard(
     }
     var submitted by remember(requestId) { mutableStateOf(false) }
     var selected by remember(requestId, index) { mutableStateOf<Set<String>>(emptySet()) }
-    var custom by remember(requestId, index) { mutableStateOf("") }
+    val customState = remember(requestId, index) { TextFieldState() }
+    val custom = customState.text.toString()
     val question = questions.getOrNull(index)
 
     /** 交掉当前这题：写进对应位置，清空本题的临时输入，再进下一题；最后一题答完整组提交。 */
@@ -139,7 +141,7 @@ internal fun QuestionCard(
         next[index] = answer
         answers = next
         selected = emptySet()
-        custom = ""
+        customState.setTextAndPlaceCursorAtEnd("")
         if (index + 1 < questions.size) {
             index += 1
         } else {
@@ -239,27 +241,15 @@ internal fun QuestionCard(
                 color = FathomColors.MutedDim,
             )
         }
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .background(FathomColors.PanelDark, RoundedCornerShape(FathomRadius.row))
-                .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md),
-        ) {
-            if (custom.isEmpty()) {
-                Text(
-                    "自定义回答…",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = FathomColors.MutedDim,
-                )
-            }
-            BasicTextField(
-                value = custom,
-                onValueChange = { custom = it },
-                textStyle = MaterialTheme.typography.bodySmall.copy(color = FathomColors.White),
-                cursorBrush = SolidColor(FathomColors.Accent),
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
+        FathomInput(
+            state = customState,
+            placeholder = "自定义回答…",
+            maxLines = 4,
+            fade = false,
+            glass = false,
+            fill = FathomColors.PanelDark,
+            verticalPadding = FathomSpace.md,
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm)) {
             // 多选：勾选项与自定义补充一起交（自定义只是追加一条，不顶掉已选项）
             if (question.multiple && (selected.isNotEmpty() || custom.isNotBlank())) {

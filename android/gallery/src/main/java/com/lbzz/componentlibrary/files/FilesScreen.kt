@@ -86,6 +86,7 @@ import com.lbzz.guard.components.FathomDialog
 import com.lbzz.guard.components.FathomDialogAction
 import com.lbzz.guard.components.FathomIconButtonSlot
 import com.lbzz.guard.components.FathomNoticeHost
+import com.lbzz.guard.components.FathomPageLayer
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomFonts
 import com.lbzz.guard.components.FathomGlassSurface
@@ -346,26 +347,15 @@ fun FilesScreen(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (loadedOnce) scope.launch { load(path) }
     }
-    // 系统返回先吃在页内（2026-11-23 用户定）：页内阅读器先关、目录先回上一级；
-    // 已经在最上级就不拦，交给系统退 App。
-    BackHandler(enabled = readerTarget != null || parent != null) {
-        val reader = readerTarget
-        val up = parent
-        when {
-            reader != null -> readerTarget = null
-            up != null -> scope.launch { load(up) }
-        }
+    // 目录返回上一级在页内处理；页内阅读器是叠在目录上的一层子页，
+    // 返回手势交给页面层（按住能看到纸卡预览），这里只在没有阅读页时接目录返回。
+    BackHandler(enabled = readerTarget == null && parent != null) {
+        parent?.let { up -> scope.launch { load(up) } }
     }
+    // 退场动画期间阅读页内容不能立刻清空，留一份最后打开的那条
+    var keptRow by remember { mutableStateOf<FileRow?>(null) }
+    LaunchedEffect(readerTarget) { if (readerTarget != null) keptRow = readerTarget }
     val row: FileRow? = readerTarget
-    if (row != null) {
-        // 页内二级页：阅读器铺满文件页（不走全局路由），返回落回当前目录，目录状态不丢
-        ReaderScreen(
-            path = row.path,
-            onBack = { readerTarget = null },
-            modifier = modifier,
-        )
-        return
-    }
 
     Box(modifier.fillMaxSize()) {
         // 下拉刷新包住整页（含页头）：指示器从 App 最上方滑出，不从目录列表顶部冒出来。
@@ -645,6 +635,20 @@ fun FilesScreen(
                     )
                     }
                 }
+            }
+        }
+
+        // 页内二级页（阅读器）：叠在目录上的一层，返回落回当前目录，目录状态不丢
+        FathomPageLayer(
+            visible = row != null,
+            predictiveBack = if (row != null) ({ readerTarget = null }) else null,
+        ) {
+            keptRow?.let { target ->
+                ReaderScreen(
+                    path = target.path,
+                    onBack = { readerTarget = null },
+                    modifier = Modifier,
+                )
             }
         }
     }

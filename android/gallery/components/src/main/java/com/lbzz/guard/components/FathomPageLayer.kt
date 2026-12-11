@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -52,6 +53,8 @@ fun FathomPageLayer(
     visible: Boolean,
     modifier: Modifier = Modifier,
     predictiveBack: (() -> Unit)? = null,
+    /** 页面垫底；传 null 给页面自己铺（整页玻璃要透出底下画面，不能垫实色）。 */
+    background: Color? = FathomColors.Bg,
     content: @Composable () -> Unit,
 ) {
     val backProgress = remember { Animatable(0f) }
@@ -84,7 +87,11 @@ fun FathomPageLayer(
         exit = slideOutHorizontally(animationSpec = tween(Motion.PAGE_EXIT_MS)) { it } +
             fadeOut(animationSpec = tween(Motion.PAGE_EXIT_MS)),
     ) {
-        Box(Modifier.fillMaxSize().background(FathomColors.Bg)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .then(if (background != null) Modifier.background(background) else Modifier)
+        ) {
             content()
         }
     }

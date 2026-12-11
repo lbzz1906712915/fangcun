@@ -1,6 +1,5 @@
 package com.lbzz.servicemanager.ui.feature.skills
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,8 +35,9 @@ import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.LoadingBlock
 import com.lbzz.guard.components.MarkdownView
+import com.lbzz.guard.components.FathomPageLayer
 import com.lbzz.servicemanager.ui.components.GuardSubPage
-import com.lbzz.servicemanager.ui.components.SubPageHint
+import com.lbzz.guard.components.FathomSubPageHint
 import com.lbzz.servicemanager.ui.data.GuardApi
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -84,70 +84,75 @@ fun SkillsScreen(
 
     LaunchedEffect(Unit) { load() }
 
-    // 正文页的返回先回列表：外层页面层只认「退出技能页」这一层，
-    // 这里拦一层不注册的话，系统返回会直接退回聊天页，正文得重进一次。
-    BackHandler(enabled = opened != null) { opened = null }
+    // 正文页是叠在列表上的一层：返回预览里列表还在底下，退场也走同一套页面转场。
+    // 退场期间正文数据不能立刻清空，所以留一份最后打开的那条。
+    var kept by remember { mutableStateOf<SkillEntry?>(null) }
+    LaunchedEffect(opened) { if (opened != null) kept = opened }
 
-    val target = opened
-    if (target != null) {
-        // 进正文：返回先回列表，再返回才退出技能页（与「点进去看、看完退回来」一致）。
-        SkillDetail(
-            skill = target,
-            onBack = { opened = null },
-            modifier = modifier,
+    Box(modifier.fillMaxSize()) {
+        GuardSubPage(
+            title = "技能",
+            onBack = onBack,
+            modifier = Modifier,
             insetTop = insetTop,
-        )
-        return
-    }
-
-    GuardSubPage(
-        title = "技能",
-        onBack = onBack,
-        modifier = modifier,
-        insetTop = insetTop,
-        refreshing = refreshing,
-        onRefresh = {
-            refreshing = true
-            scope.launch { load() }
-        },
-    ) {
-        Box(Modifier.fillMaxSize()) {
-            val data = groups
-            if (data == null) {
-                if (error == null) {
-                    LoadingBlock("正在读取技能…")
+            refreshing = refreshing,
+            onRefresh = {
+                refreshing = true
+                scope.launch { load() }
+            },
+        ) {
+            Box(Modifier.fillMaxSize()) {
+                val data = groups
+                if (data == null) {
+                    if (error == null) {
+                        LoadingBlock("正在读取技能…")
+                    } else {
+                        FathomSubPageHint("技能加载失败：$error")
+                    }
+                } else if (data.all { it.skills.isEmpty() }) {
+                    FathomSubPageHint("没有找到技能")
                 } else {
-                    SubPageHint("技能加载失败：$error")
-                }
-            } else if (data.all { it.skills.isEmpty() }) {
-                SubPageHint("没有找到技能")
-            } else {
-                LazyColumn(
-                    Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(
-                        start = FathomSpace.pageEdge,
-                        top = FathomSpace.xs,
-                        end = FathomSpace.pageEdge,
-                        bottom = FathomSpace.xxl,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(FathomSpace.groupGap),
-                ) {
-                    data.forEach { group ->
-                        if (group.skills.isEmpty()) return@forEach
-                        item(key = "header-${group.source}") {
-                            GroupLabel(group.label, group.skills.size)
-                        }
-                        items(group.skills, key = { "${group.source}-${it.name}" }) { skill ->
-                            SkillCard(skill = skill, onClick = { opened = skill })
+                    LazyColumn(
+                        Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = FathomSpace.pageEdge,
+                            top = FathomSpace.xs,
+                            end = FathomSpace.pageEdge,
+                            bottom = FathomSpace.xxl,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(FathomSpace.groupGap),
+                    ) {
+                        data.forEach { group ->
+                            if (group.skills.isEmpty()) return@forEach
+                            item(key = "header-${group.source}") {
+                                GroupLabel(group.label, group.skills.size)
+                            }
+                            items(group.skills, key = { "${group.source}-${it.name}" }) { skill ->
+                                SkillCard(skill = skill, onClick = { opened = skill })
+                            }
                         }
                     }
                 }
+                FathomNoticeHost(
+                    text = notice,
+                    onDismiss = { notice = null },
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
             }
-            FathomNoticeHost(
-                text = notice,
-                onDismiss = { notice = null },
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
+        }
+
+        FathomPageLayer(
+            visible = opened != null,
+            predictiveBack = { opened = null },
+        ) {
+            kept?.let { skill ->
+                SkillDetail(
+                    skill = skill,
+                    onBack = { opened = null },
+                    modifier = Modifier,
+                    insetTop = insetTop,
+                )
+            }
         }
     }
 }
@@ -233,7 +238,7 @@ private fun SkillDetail(
         val data = detail
         when {
             data == null && error == null -> LoadingBlock("正在读取正文…")
-            data == null -> SubPageHint("正文加载失败：$error")
+            data == null -> FathomSubPageHint("正文加载失败：$error")
             else -> Column(
                 Modifier
                     .fillMaxSize()

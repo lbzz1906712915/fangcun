@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,6 +16,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,6 +35,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,11 +44,13 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.lbzz.guard.components.AnimatedHeightLayout
@@ -116,6 +123,22 @@ import com.lbzz.guard.components.FathomFade
 import com.lbzz.guard.components.FathomFullScreenLoading
 import com.lbzz.guard.components.springIn
 import com.lbzz.guard.components.rememberFathomNotice
+import com.lbzz.guard.components.FathomBackToBottom
+import com.lbzz.guard.components.FathomBottomDrawer
+import com.lbzz.guard.components.FathomCardGroup
+import com.lbzz.guard.components.FathomGlassIconButton
+import com.lbzz.guard.components.FathomGlassPopover
+import com.lbzz.guard.components.FathomGlassSurface
+import com.lbzz.guard.components.FathomIconButtonSlot
+import com.lbzz.guard.components.FathomListCard
+import com.lbzz.guard.components.FathomSubPage
+import com.lbzz.guard.components.FathomSubPageHint
+import com.lbzz.guard.components.SheetTable
+import com.lbzz.guard.components.fathomHorizontalSwipe
+import com.lbzz.guard.components.fathomScrollEdgeFade
+import com.lbzz.guard.components.fathomSidebarSwipe
+import com.lbzz.guard.components.rememberFathomBackdrop
+import kotlinx.coroutines.launch
 
 /**
  * 文档里嵌真组件用的样品表：md 里写一行 `@@组件名`，渲染器就从这里取对应样品摆进去。
@@ -172,6 +195,21 @@ val FathomSamples: Map<String, @Composable () -> Unit> = mapOf(
     "FathomDrawerItem" to { FathomDrawerItemSample() },
     "FathomSideNav" to { FathomSideNavSample() },
     "FathomReorderGrid" to { FathomReorderGridSample() },
+    "FathomIconButtonSlot" to { FathomIconButtonSlotSample() },
+    "FathomCardGroup" to { FathomCardGroupSample() },
+    "FathomListCard" to { FathomListCardSample() },
+    "FathomSubPage" to { FathomSubPageSample() },
+    "FathomSubPageHint" to { FathomSubPageHintSample() },
+    "SheetTable" to { SheetTableSample() },
+    "FathomBackToBottom" to { FathomBackToBottomSample() },
+    "fathomHorizontalSwipe" to { FathomHorizontalSwipeSample() },
+    "fathomSidebarSwipe" to { FathomSidebarSwipeSample() },
+    "FathomBottomDrawer" to { FathomBottomDrawerSample() },
+    "FathomGlassPopover" to { FathomGlassPopoverSample() },
+    "FathomGlassIconButton" to { FathomGlassIconButtonSample() },
+    "rememberFathomBackdrop" to { FathomBackdropSample() },
+    "FathomGlassSurface" to { FathomGlassSurfaceSample() },
+    "fathomScrollEdgeFade" to { FathomScrollEdgeFadeSample() },
 )
 
 /** 按钮：三档尺寸 × 六种观感 × 三种形态（胶囊 / 圆角方 / 正圆）。 */
@@ -444,7 +482,7 @@ private fun FathomFontSizeRowSample() {
     FathomFontSizeRow(value = scale, onCommit = { scale = it })
 }
 
-/** 页面转场：点开滑入一层子页，点关闭向右滑出，底层不动。 */
+/** 页面转场：点开滑入一层子页，点关闭向右滑出，底层不动；按住返回可看到纸卡预览。 */
 @Composable
 private fun FathomPageLayerSample() {
     var open by remember { mutableStateOf(false) }
@@ -458,7 +496,7 @@ private fun FathomPageLayerSample() {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             FathomButton(text = "打开子页", onClick = { open = true })
         }
-        FathomPageLayer(visible = open) {
+        FathomPageLayer(visible = open, predictiveBack = { open = false }) {
             Column(
                 Modifier.fillMaxSize().padding(FathomSpace.lg),
                 verticalArrangement = Arrangement.spacedBy(FathomSpace.md),
@@ -1329,5 +1367,462 @@ private fun FathomReorderGridSample() {
                 modifier = Modifier.padding(FathomSpace.md),
             )
         }
+    }
+}
+
+/** 图标按钮（自定义内容）：按钮壳照组件库，图标自己画；三档尺寸与平涂/玻璃两档。 */
+@Composable
+private fun FathomIconButtonSlotSample() {
+    var count by remember { mutableIntStateOf(0) }
+    Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.md)) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(FathomSpace.md),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FathomIconButtonSlot(
+                contentDescription = "发送",
+                onClick = { count++ },
+                edge = 44.dp,
+                background = FathomColors.AccentSoft,
+                tint = FathomColors.Accent,
+            ) { tint, _ ->
+                Icon(
+                    painterResource(R.drawable.ic_settings),
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            FathomIconButtonSlot(
+                contentDescription = "平涂小钮",
+                onClick = { count++ },
+                edge = 32.dp,
+                glass = false,
+                background = FathomColors.CardInner,
+            ) { tint, _ ->
+                Icon(
+                    painterResource(R.drawable.ic_list),
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            Text(
+                text = "点了 $count 下",
+                style = MaterialTheme.typography.bodySmall,
+                color = FathomColors.MutedDim,
+            )
+        }
+    }
+}
+
+/** 卡片组：同分区多张卡时由组件定间距，不会两张贴在一起。 */
+@Composable
+private fun FathomCardGroupSample() {
+    FathomCardGroup {
+        FathomCard {
+            Text(
+                "第一张卡",
+                style = MaterialTheme.typography.bodyMedium,
+                color = FathomColors.White,
+                modifier = Modifier.padding(FathomSpace.lg),
+            )
+        }
+        FathomCard {
+            Text(
+                "第二张卡：组内间距由 FathomCardGroup 统一给",
+                style = MaterialTheme.typography.bodyMedium,
+                color = FathomColors.FgSoft,
+                modifier = Modifier.padding(FathomSpace.lg),
+            )
+        }
+    }
+}
+
+/** 列表项卡：一项一张卡，动作贴右端；整卡可点时动作不会串。 */
+@Composable
+private fun FathomListCardSample() {
+    Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.groupGap)) {
+        FathomListCard(
+            title = "文件传输",
+            subtitle = "端口 8080 · 刚刚",
+            titleTrailing = { FathomChip("运行中", tone = FathomChipTone.Green) },
+            trailing = { FathomToggleSwitch(checked = true, onCheckedChange = null) },
+            onClick = {},
+        )
+        FathomListCard(
+            title = "日志服务",
+            subtitle = "已停止",
+            subtitleColor = FathomColors.MutedDim,
+            onClick = {},
+        )
+    }
+}
+
+/** 表格文件预览：表头冻结、整块横滑、正文竖滚。 */
+@Composable
+private fun SheetTableSample() {
+    SheetTable(
+        header = listOf("名称", "大小", "修改时间"),
+        rows = listOf(
+            listOf("build.gradle.kts", "2.1 KB", "刚刚"),
+            listOf("settings.gradle.kts", "384 B", "昨天"),
+            listOf("开始", "1.2 GB", "12-08 14:20"),
+        ),
+        modifier = Modifier.fillMaxWidth().height(180.dp),
+    )
+}
+
+/** 回到最新：列表滑离底部时浮出，点一下回到底。 */
+@Composable
+private fun FathomBackToBottomSample() {
+    val state = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(180.dp)
+            .clip(RoundedCornerShape(FathomRadius.card))
+            .background(FathomColors.Card),
+    ) {
+        LazyColumn(
+            state = state,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(FathomSpace.md),
+            verticalArrangement = Arrangement.spacedBy(FathomSpace.sm),
+        ) {
+            items(30) { index ->
+                Text(
+                    "第 ${index + 1} 条消息",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FathomColors.FgSoft,
+                )
+            }
+        }
+        FathomBackToBottom(
+            state = state,
+            onClick = { scope.launch { state.animateScrollToItem(29) } },
+            modifier = Modifier.align(Alignment.BottomEnd).padding(FathomSpace.md),
+        )
+    }
+}
+
+/** 整页横滑：划出足够距离回调一次，不跟手、不改布局。 */
+@Composable
+private fun FathomHorizontalSwipeSample() {
+    var last by remember { mutableStateOf("左右划一下这块区域") }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(140.dp)
+            .clip(RoundedCornerShape(FathomRadius.card))
+            .background(FathomColors.Card)
+            .fathomHorizontalSwipe(
+                onSwipeLeft = { last = "向左划：切下一条" },
+                onSwipeRight = { last = "向右划：切上一条" },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = last,
+            style = MaterialTheme.typography.bodyMedium,
+            color = FathomColors.FgSoft,
+        )
+    }
+}
+
+/** 侧栏滑动开合：往右划开左栏、往左划开右栏，反方向收起。 */
+@Composable
+private fun FathomSidebarSwipeSample() {
+    var startOpen by remember { mutableStateOf(false) }
+    var endOpen by remember { mutableStateOf(false) }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(140.dp)
+            .clip(RoundedCornerShape(FathomRadius.card))
+            .background(FathomColors.Card)
+            .fathomSidebarSwipe(
+                startOpen = startOpen,
+                endOpen = endOpen,
+                onOpenStart = { startOpen = true },
+                onOpenEnd = { endOpen = true },
+                onClose = {
+                    if (startOpen) startOpen = false else endOpen = false
+                },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = "往右划展开左侧栏，往左划展开右侧栏",
+                style = MaterialTheme.typography.bodySmall,
+                color = FathomColors.Muted,
+            )
+            Text(
+                text = when {
+                    startOpen -> "左侧栏开着"
+                    endOpen -> "右侧栏开着"
+                    else -> "两侧都收着"
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = FathomColors.White,
+                modifier = Modifier.padding(top = FathomSpace.sm),
+            )
+        }
+    }
+}
+
+/** 底部抽屉：从底边滑上来的玻璃面板，点遮罩或返回退下。 */
+@Composable
+private fun FathomBottomDrawerSample() {
+    var open by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.md)) {
+        FathomButton(text = "打开底部抽屉", onClick = { open = true })
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(260.dp)
+                .clip(RoundedCornerShape(FathomRadius.card))
+                .background(FathomColors.Bg),
+        ) {
+            Text(
+                "底下的页面内容",
+                style = MaterialTheme.typography.bodyMedium,
+                color = FathomColors.Muted,
+                modifier = Modifier.align(Alignment.Center),
+            )
+            FathomBottomDrawer(
+                visible = open,
+                onDismiss = { open = false },
+                predictiveBack = { open = false },
+                heightFraction = 0.7f,
+                blockGestures = true,
+            ) {
+                Column(
+                    Modifier.padding(FathomSpace.lg),
+                    verticalArrangement = Arrangement.spacedBy(FathomSpace.groupGap),
+                ) {
+                    FathomListCard(title = "列表项一", subtitle = "抽屉里只放列表", onClick = {})
+                    FathomListCard(title = "列表项二", subtitle = "不带页头", onClick = {})
+                }
+            }
+        }
+    }
+}
+
+/** 就地浮层：位置由调用点算好，管进出场与点外收起。 */
+@Composable
+private fun FathomGlassPopoverSample() {
+    var open by remember { mutableStateOf(false) }
+    val offset = with(LocalDensity.current) { IntOffset(24.dp.roundToPx(), 72.dp.roundToPx()) }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(260.dp)
+            .clip(RoundedCornerShape(FathomRadius.card))
+            .background(FathomColors.Bg),
+    ) {
+        FathomButton(
+            text = if (open) "收起浮层" else "打开浮层",
+            onClick = { open = !open },
+            modifier = Modifier.padding(FathomSpace.md),
+        )
+        FathomGlassPopover(
+            open = open,
+            onDismiss = { open = false },
+            offset = offset,
+            modifier = Modifier.width(200.dp),
+        ) {
+            Column(
+                Modifier.padding(FathomSpace.lg),
+                verticalArrangement = Arrangement.spacedBy(FathomSpace.sm),
+            ) {
+                Text("内容自定义", style = MaterialTheme.typography.bodyMedium, color = FathomColors.White)
+                Text(
+                    "位置由 offset 给，点面板外收起",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FathomColors.FgSoft,
+                )
+            }
+        }
+    }
+}
+
+/** 玻璃图标按钮：压在彩色/会动的底上才看得出透光。 */
+@Composable
+private fun FathomGlassIconButtonSample() {
+    var count by remember { mutableIntStateOf(0) }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(120.dp)
+            .clip(RoundedCornerShape(FathomRadius.card))
+            .background(FathomColors.AccentSoft),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(FathomSpace.lg),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FathomGlassIconButton(
+                contentDescription = "设置",
+                onClick = { count++ },
+                tint = FathomColors.Accent,
+            ) { tint, _ ->
+                Icon(
+                    painterResource(R.drawable.ic_settings),
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            FathomGlassIconButton(
+                contentDescription = "列表",
+                onClick = { count++ },
+            ) { tint, _ ->
+                Icon(
+                    painterResource(R.drawable.ic_list),
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Text(
+                "点了 $count 下",
+                style = MaterialTheme.typography.bodySmall,
+                color = FathomColors.FgSoft,
+            )
+        }
+    }
+}
+
+/** 页面录区：原生 backdrop 已直接取下层画面，新代码不用挂。 */
+@Composable
+private fun FathomBackdropSample() {
+    // 旧调用点还在把它传给 LocalFathomBackdrop；新页面拿到也别再挂 fathomBackdropSource。
+    rememberFathomBackdrop()
+    Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.md)) {
+        Text(
+            text = "兼容入口：玻璃已经不依赖录区，新页面不用再挂；下面这块玻璃没有任何录区也有透光。",
+            style = MaterialTheme.typography.bodySmall,
+            color = FathomColors.Muted,
+        )
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(120.dp)
+                .clip(RoundedCornerShape(FathomRadius.card))
+                .background(FathomColors.GreenSoft),
+        ) {
+            FathomGlassSurface(
+                modifier = Modifier.fillMaxWidth().height(96.dp).align(Alignment.Center),
+                shape = RoundedCornerShape(FathomRadius.card),
+            ) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        "这块玻璃没有挂录区也有透光",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = FathomColors.White,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 玻璃面板：任意形状，压在页面背景上让底透上来。 */
+@Composable
+private fun FathomGlassSurfaceSample() {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(160.dp)
+            .clip(RoundedCornerShape(FathomRadius.card))
+            .background(FathomColors.AccentSoft),
+    ) {
+        FathomGlassSurface(
+            modifier = Modifier.fillMaxWidth().height(112.dp).align(Alignment.Center),
+            shape = RoundedCornerShape(FathomRadius.card),
+            fallback = FathomColors.PanelDark,
+        ) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    "面板形状、圆角与边光都归组件，页面只放内容",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = FathomColors.White,
+                )
+            }
+        }
+    }
+}
+
+/** 滚动边缘渐隐（透明版）：内容滚出边缘时本身淡掉，不填底色。 */
+@Composable
+private fun FathomScrollEdgeFadeSample() {
+    val state = rememberLazyListState()
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(180.dp)
+            .clip(RoundedCornerShape(FathomRadius.card))
+            .background(FathomColors.AccentSoft),
+    ) {
+        LazyColumn(
+            state = state,
+            modifier = Modifier.fillMaxSize().fathomScrollEdgeFade(state),
+            contentPadding = PaddingValues(vertical = FathomSpace.md),
+        ) {
+            items(24) { index ->
+                Text(
+                    text = "第 ${index + 1} 行滚出边缘时化开",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FathomColors.White,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = FathomSpace.lg, vertical = FathomSpace.xs),
+                )
+            }
+        }
+    }
+}
+
+/** 子页面骨架：所有子页共用一个底子，只换标题、动作与内容。 */
+@Composable
+private fun FathomSubPageSample() {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(300.dp)
+            .clip(RoundedCornerShape(FathomRadius.card))
+            .background(FathomColors.Bg),
+    ) {
+        FathomSubPage(
+            title = "子页面",
+            onBack = {},
+            insetTop = false,
+            actions = { FathomChip("3 项", tone = FathomChipTone.Accent) },
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Column(
+                Modifier.fillMaxSize().padding(FathomSpace.pageEdge),
+                verticalArrangement = Arrangement.spacedBy(FathomSpace.groupGap),
+            ) {
+                FathomListCard(title = "列表项一", subtitle = "同一底子，只换内容", onClick = {})
+                FathomListCard(title = "列表项二", subtitle = "页头与返回钮不用重写", onClick = {})
+            }
+        }
+    }
+}
+
+/** 子页空态：占满内容区、居中一句说明。 */
+@Composable
+private fun FathomSubPageHintSample() {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(96.dp)
+            .clip(RoundedCornerShape(FathomRadius.card))
+            .background(FathomColors.Bg),
+    ) {
+        FathomSubPageHint("这里还没有内容")
     }
 }

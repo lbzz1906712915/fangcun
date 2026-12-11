@@ -57,25 +57,25 @@ enum class FathomMenuSide { Below, Above }
 enum class FathomMenuAlign { Start, End }
 
 /** 菜单行高：紧凑档，只有常规按钮的一半出头。 */
-private val MenuItemHeight = 30.dp
+internal val MenuItemHeight = 30.dp
 
 /** 行内左右留白：文字加两侧 12dp 就是自然宽度，不写死整块宽度。 */
-private val MenuEdge = 12.dp
+internal val MenuEdge = 12.dp
 
 /** 圆角、投影与锚点间距：和「聆」的紧凑菜单同一档。 */
-private val MenuCorner = 8.dp
-private val MenuShadow = 4.dp
-private val MenuGap = 6.dp
+internal val MenuCorner = 8.dp
+internal val MenuShadow = 4.dp
+internal val MenuGap = 6.dp
 
 /** 菜单最长高度：超了就框内滚动，不把浮层顶出屏幕。 */
-private val MenuMaxHeight = 280.dp
+internal val MenuMaxHeight = 280.dp
 
 /** 进出场那一下的位移：8dp，多了就成了"飞进来"（与 FathomGlassPopover 同一档）。 */
 private val MenuSlide = 8.dp
 
 /** 自然宽度的上下限：太窄不好点，太宽长标签会顶到屏幕边。 */
-private val MenuMinWidth = 72.dp
-private val MenuMaxWidth = 240.dp
+internal val MenuMinWidth = 72.dp
+internal val MenuMaxWidth = 240.dp
 
 /**
  * 文字菜单里的一条。[selected] 用强调色标出当前项，[danger] 用于删除这类破坏性动作，
@@ -130,8 +130,8 @@ fun FathomMenu(
     /**
      * 弹出来时要不要把菜单窗口后面的画面糊掉。
      *
-     * 默认糊（真玻璃）。列表行的三点菜单这类场景传 false：菜单只是小小一条，
-     * 糊掉周围一整片会让用户看不清自己正在操作哪一行（聆 2026-12-09 用户报）。
+     * 默认糊（窗口级真玻璃）。要"面板本身是玻璃、周围画面完全不糊"时不要用这个开关，
+     * 改用 [FathomGlassMenuHost] 的页面层玻璃选项面板；这里传 false 只会退回一块不透明实底。
      */
     blurBehind: Boolean = true,
     /** 锚点：触发菜单的那一行/那个按钮，尺寸随意。 */
@@ -154,16 +154,7 @@ fun FathomMenu(
 
     // 宽度由内容决定：按同一套 12sp 样式量每一条文字，取最宽的一条加两侧留白，
     // 再夹进 [minWidth, maxWidth]。不写死整块宽度，也不跟随锚点宽度（锚点常常是整行）。
-    val labels = items.map { it.label }
-    val textStyle = MaterialTheme.typography.labelMedium
-    val measurer = rememberTextMeasurer()
-    val density = LocalDensity.current
-    val menuWidth = remember(labels, textStyle, measurer, density, minWidth, maxWidth) {
-        val widestPx = labels.maxOfOrNull { label ->
-            measurer.measure(text = AnnotatedString(label), style = textStyle).size.width
-        } ?: 0
-        with(density) { (widestPx.toDp() + MenuEdge * 2).coerceIn(minWidth, maxWidth) }
-    }
+    val menuWidth = fathomMenuWidth(items.map { it.label }, minWidth, maxWidth)
 
     LaunchedEffect(open) {
         if (open) {
@@ -240,7 +231,7 @@ fun FathomMenu(
 
 /** 菜单里的一条：行高 30dp、左右留白 12dp，12sp 文字，宽度跟着文字走。 */
 @Composable
-private fun MenuItemRow(item: FathomMenuItem, onClick: () -> Unit) {
+internal fun MenuItemRow(item: FathomMenuItem, onClick: () -> Unit) {
     Box(
         Modifier
             .height(MenuItemHeight)
@@ -265,7 +256,7 @@ private fun MenuItemRow(item: FathomMenuItem, onClick: () -> Unit) {
 
 /** 条目之间的分隔线：整宽一条细线，左右各缩 12dp，不贴到圆角上。 */
 @Composable
-private fun ColumnScope.MenuSeparator() {
+internal fun ColumnScope.MenuSeparator() {
     Box(
         Modifier
             .padding(horizontal = MenuEdge)
@@ -300,5 +291,27 @@ private class MenuPositionProvider(
         }
         val y = rawY.coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0))
         return IntOffset(x, y)
+    }
+}
+
+/**
+ * 菜单面板的宽度：按 12sp 文字实测最宽一条，加两侧留白后夹进 [minWidth]～[maxWidth]。
+ *
+ * 玻璃选项面板与独立窗口菜单共用这一把尺子，两处行宽、字号、留白才不会各走各的。
+ */
+@Composable
+internal fun fathomMenuWidth(
+    labels: List<String>,
+    minWidth: Dp = MenuMinWidth,
+    maxWidth: Dp = MenuMaxWidth,
+): Dp {
+    val textStyle = MaterialTheme.typography.labelMedium
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    return remember(labels, textStyle, measurer, density, minWidth, maxWidth) {
+        val widestPx = labels.maxOfOrNull { label ->
+            measurer.measure(text = AnnotatedString(label), style = textStyle).size.width
+        } ?: 0
+        with(density) { (widestPx.toDp() + MenuEdge * 2).coerceIn(minWidth, maxWidth) }
     }
 }

@@ -5,7 +5,6 @@
 # 格式：`路径:组件名  # 原因`
 
 # 方寸：App 自己的外壳与空态，还没入库
-app/src/main/java/com/lbzz/servicemanager/ui/components/SubPage.kt:SubPageHint  # 子页提示，App 专用
 app/src/main/java/com/lbzz/servicemanager/ui/shell/GuardNav.kt:GuardNavHost  # 导航宿主，不是通用组件
 app/src/main/java/com/lbzz/servicemanager/ui/shell/SessionDrawer.kt:SessionDrawer  # 会话抽屉，方寸专用
 app/src/main/java/com/lbzz/servicemanager/ui/shell/SessionDrawer.kt:SessionSidebar  # 会话侧栏，方寸专用
@@ -23,7 +22,6 @@ browser/src/main/java/com/lbzz/browser/ui/HistoryUi.kt:HistoryRow  # 历史行
 browser/src/main/java/com/lbzz/browser/ui/HistoryUi.kt:HistoryDeleteDialog  # 历史删除确认
 browser/src/main/java/com/lbzz/browser/ui/HistoryUi.kt:HistoryRetentionHint  # 保留期提示
 browser/src/main/java/com/lbzz/browser/ui/SubPage.kt:SubPageStrip  # 子页顶条
-browser/src/main/java/com/lbzz/browser/ui/SubPage.kt:SubPageHint  # 子页提示
 
 # ── 聆（2026-12-09 纳入闸门时冻结，只许减不许增）──
 # R1/R2 整文件豁免：这些文件里的裸色与裸字号是存量债（封面取色、图标品牌色、播放器字号档），

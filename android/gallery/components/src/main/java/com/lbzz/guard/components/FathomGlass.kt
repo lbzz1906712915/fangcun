@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,10 +26,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
@@ -66,8 +70,9 @@ enum class FathomGlassHost { Themed, Aura }
  * 玻璃边光画在哪几条边。
  *
  * 默认四条都描——卡片、浮层、圆钮这类完整断面本来就要一整圈。
- * 通高、贴屏幕边的侧栏只描朝正文那一侧：上、下和屏幕那一侧已经贴着画面外沿，
- * 再描一道线相当于给屏幕加了一圈内框，侧栏看着像嵌进去的一块板（2026-11-22 用户定）。
+ * 通高、贴屏幕边的侧栏只描朝正文那一侧；底部抽屉贴上、左、右三条屏幕边，只描上沿：
+ * 已经贴着画面外沿的那几边再描一道线，相当于给屏幕加了一圈内框，面板看着像嵌进去的一块板
+ * （2026-11-22 用户定侧栏、2026-12-11 用户定底部抽屉）。
  */
 data class FathomRim(
     val top: Boolean = true,
@@ -76,7 +81,7 @@ data class FathomRim(
     val left: Boolean = true,
 ) {
     companion object {
-        /** 四条边都描：默认口径，卡片、浮层、底部抽屉这些完整面板用。 */
+        /** 四条边都描：默认口径，卡片、浮层这些完整面板用。 */
         val All = FathomRim()
 
         /** 只描右沿：左侧栏（贴上、左、下三边）用。 */
@@ -84,6 +89,12 @@ data class FathomRim(
 
         /** 只描左沿：右侧栏（贴上、右、下三边）用。 */
         val OnlyLeft = FathomRim(top = false, right = false, bottom = false, left = true)
+
+        /** 只描上沿：底部抽屉（贴上、左、右三边）用，圆角顶肩的弧线一起描。 */
+        val Top = FathomRim(top = true, right = false, bottom = false, left = false)
+
+        /** 四边都不描：整页/整屏的子页面（返回预览时会缩成纸卡，描边会跟着露出来）。 */
+        val None = FathomRim(top = false, right = false, bottom = false, left = false)
     }
 }
 
@@ -394,30 +405,40 @@ fun FathomGlassSurface(
 /**
  * 面板的断光边：默认按 [shape] 描一整圈；[rim] 只选几边时按直线画。
  *
- * 只选几边专给贴屏幕边的方角侧栏（[shape] 是直角）用，所以不做圆角弧线——
- * 圆角面板要缺边时，得先把弧线补上再开放。
+ * 只描上沿要连顶角弧线一起留：整圈照描一遍、把上沿以下裁掉，而不是拿直线从弧线上切过去
+ * （底部抽屉的顶肩是圆的）。其余几档是贴屏幕边的方角侧栏用的，只走直线。
  */
 @Composable
 private fun GlassRim(modifier: Modifier, rim: FathomRim, color: Color, shape: Shape, fade: Float = 1f) {
+    val brush = Brush.verticalGradient(
+        0f to color.copy(alpha = FathomGlass.edgeAlphaTop * fade),
+        0.45f to color.copy(alpha = FathomGlass.edgeAlphaMid * fade),
+        1f to color.copy(alpha = FathomGlass.edgeAlphaBottom * fade),
+    )
     if (rim == FathomRim.All) {
+        Box(modifier.border(width = 1.dp, brush = brush, shape = shape))
+        return
+    }
+    if (rim.top && !rim.right && !rim.bottom && !rim.left) {
+        val stroke = with(LocalDensity.current) { 1.dp.toPx() }
         Box(
-            modifier.border(
-                width = 1.dp,
-                brush = Brush.verticalGradient(
-                    0f to color.copy(alpha = FathomGlass.edgeAlphaTop * fade),
-                    0.45f to color.copy(alpha = FathomGlass.edgeAlphaMid * fade),
-                    1f to color.copy(alpha = FathomGlass.edgeAlphaBottom * fade),
-                ),
-                shape = shape,
-            ),
-        )
+            modifier.drawWithContent {
+                val outline = shape.createOutline(size, layoutDirection, this)
+                val corner = (outline as? Outline.Rounded)?.roundRect?.let {
+                    maxOf(it.topLeftCornerRadius.y, it.topRightCornerRadius.y)
+                } ?: 0f
+                clipRect(bottom = corner + stroke) { this@drawWithContent.drawContent() }
+            },
+        ) {
+            Box(Modifier.fillMaxSize().border(width = 1.dp, brush = brush, shape = shape))
+        }
         return
     }
     val stroke = with(LocalDensity.current) { 1.dp.toPx() }
     Box(
         modifier.drawBehind {
             val inset = stroke / 2f
-            val brush = Brush.verticalGradient(
+            val lineBrush = Brush.verticalGradient(
                 0f to color.copy(alpha = FathomGlass.edgeAlphaTop * fade),
                 0.45f to color.copy(alpha = FathomGlass.edgeAlphaMid * fade),
                 1f to color.copy(alpha = FathomGlass.edgeAlphaBottom * fade),
@@ -425,22 +446,22 @@ private fun GlassRim(modifier: Modifier, rim: FathomRim, color: Color, shape: Sh
                 endY = size.height,
             )
             if (rim.top) {
-                drawLine(brush, Offset(inset, inset), Offset(size.width - inset, inset), stroke)
+                drawLine(lineBrush, Offset(inset, inset), Offset(size.width - inset, inset), stroke)
             }
             if (rim.bottom) {
                 drawLine(
-                    brush,
+                    lineBrush,
                     Offset(inset, size.height - inset),
                     Offset(size.width - inset, size.height - inset),
                     stroke,
                 )
             }
             if (rim.left) {
-                drawLine(brush, Offset(inset, inset), Offset(inset, size.height - inset), stroke)
+                drawLine(lineBrush, Offset(inset, inset), Offset(inset, size.height - inset), stroke)
             }
             if (rim.right) {
                 drawLine(
-                    brush,
+                    lineBrush,
                     Offset(size.width - inset, inset),
                     Offset(size.width - inset, size.height - inset),
                     stroke,

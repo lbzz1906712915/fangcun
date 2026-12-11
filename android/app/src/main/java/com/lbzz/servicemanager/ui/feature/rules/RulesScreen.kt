@@ -37,7 +37,7 @@ import com.lbzz.guard.components.FathomNoticeHost
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.LoadingBlock
 import com.lbzz.servicemanager.ui.components.GuardSubPage
-import com.lbzz.servicemanager.ui.components.SubPageHint
+import com.lbzz.guard.components.FathomSubPageHint
 import com.lbzz.servicemanager.ui.data.GuardApi
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -96,10 +96,10 @@ fun RulesScreen(
                 if (error == null) {
                     LoadingBlock("正在读取规则…")
                 } else {
-                    SubPageHint("规则加载失败：$error")
+                    FathomSubPageHint("规则加载失败：$error")
                 }
             } else if (list.isEmpty()) {
-                SubPageHint("没有找到 AGENTS.md，或文件里没有规则条目")
+                FathomSubPageHint("没有找到 AGENTS.md，或文件里没有规则条目")
             } else {
                 LazyColumn(
                     Modifier.fillMaxSize(),

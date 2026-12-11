@@ -12,11 +12,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,6 +33,8 @@ import com.lbzz.guard.components.FathomButton
 import com.lbzz.guard.components.FathomButtonSize
 import com.lbzz.guard.components.FathomButtonTone
 import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomDialog
+import com.lbzz.guard.components.FathomDialogAction
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.Haptics
@@ -260,17 +260,12 @@ fun DownloadSelectBar(
 /** 删除确认：说清是连手机里的文件一起删，不是只清列表。 */
 @Composable
 fun DownloadDeleteDialog(count: Int, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (count == 1) "删除这个文件？" else "删除这 $count 个文件？", color = FathomColors.White) },
-        text = { Text("手机「下载」目录里的文件会一起删掉，不能恢复。", color = FathomColors.Muted) },
-        confirmButton = {
-            TextButton(onClick = onConfirm) { Text("删除", color = FathomColors.Red) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消", color = FathomColors.Muted) }
-        },
-        containerColor = FathomColors.Card,
+    FathomDialog(
+        onDismiss = onDismiss,
+        title = if (count == 1) "删除这个文件？" else "删除这 $count 个文件？",
+        message = "手机「下载」目录里的文件会一起删掉，不能恢复。",
+        confirm = FathomDialogAction("删除", tone = FathomButtonTone.Danger, onClick = onConfirm),
+        cancel = FathomDialogAction("取消", tone = FathomButtonTone.Transparent, onClick = onDismiss),
     )
 }
 

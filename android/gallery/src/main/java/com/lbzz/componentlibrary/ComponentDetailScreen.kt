@@ -1,6 +1,8 @@
 package com.lbzz.componentlibrary
 
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -209,7 +211,7 @@ private fun FoldSection(
 ) {
     Spacer(Modifier.height(FathomSpace.xxl))
     FathomCard(
-        modifier = Modifier.animateContentSize(animationSpec = Motion.spatialSize),
+        modifier = Modifier,
         onClick = onToggle,
     ) {
         Row(
@@ -228,7 +230,17 @@ private fun FoldSection(
                 color = FathomColors.Accent,
             )
         }
-        if (expanded) {
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically(
+                animationSpec = Motion.spatialSizeStrict,
+                expandFrom = Alignment.Top,
+            ),
+            exit = shrinkVertically(
+                animationSpec = Motion.spatialSizeStrict,
+                shrinkTowards = Alignment.Top,
+            ),
+        ) {
             Column(
                 Modifier
                     .fillMaxWidth()
