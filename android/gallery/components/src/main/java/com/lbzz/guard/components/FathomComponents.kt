@@ -566,6 +566,8 @@ fun FathomRow(
     status: String? = null,
     statusColor: Color = FathomColors.Muted,
     onClick: (() -> Unit)? = null,
+    /** 行尾的动作位（三点菜单这类小钮）：贴在右沿，自己不撑行高。 */
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val view = LocalView.current
     val interaction = remember { MutableInteractionSource() }
@@ -599,6 +601,10 @@ fun FathomRow(
         if (status != null) {
             Spacer(Modifier.width(10.dp))
             Text(status, style = MaterialTheme.typography.labelMedium, color = statusColor, maxLines = 1)
+        }
+        if (trailing != null) {
+            Spacer(Modifier.width(6.dp))
+            trailing()
         }
     }
 }

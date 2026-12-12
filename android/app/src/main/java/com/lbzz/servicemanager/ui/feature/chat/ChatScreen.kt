@@ -283,7 +283,7 @@ fun ChatScreen(
     // 再补一次滚到底，就成了「先看到最旧的消息、一闪又跳到最新」。
     // 落底完成前先把列表藏着，装好并落到底再露出来（2026-12-02 用户报）。
     var landing by remember { mutableStateOf(false) }
-    // 换会话加载遮罩：整屏点阵里火箭从下往上射，落底完成（landing 变 false）才整屏淡掉。
+    // 换会话加载遮罩：点阵从下往上打，外观跟空态同一套（中间三分之一、稀疏）；落底完成才整屏淡掉。
     // orbShown 一直留到淡出播完，不然点阵会在半空被撤掉。
     var orbShown by remember { mutableStateOf(false) }
     var orbLoading by remember { mutableStateOf(false) }
@@ -2016,10 +2016,12 @@ fun ChatScreen(
                 // 空态不进 LazyColumn：撑满视口的占位会被内容内边距顶成"可滚动"，
                 // 收起/展开输入法时视口逐帧变化，canScrollForward 跟着抖、「↓」按钮闪成一片。
                 // 空态的点阵铺在页面最底层（见本函数开头），这里不再铺第二张
-                // 换会话加载遮罩：整屏点阵铺满消息区，烟花从下往上打；淡出播完自己撤掉
+                // 换会话加载遮罩：与空态同一套打法（只打中间三分之一、稀疏），淡出播完自己撤掉
                 if (orbShown) {
                     FireworkField(
                         loading = orbLoading,
+                        sparse = true,
+                        centerBand = true,
                         modifier = Modifier.fillMaxSize(),
                         onFading = { orbCollapsed = true },
                         onGone = { orbShown = false },

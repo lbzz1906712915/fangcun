@@ -1037,11 +1037,11 @@ fun FireworkField(
     modifier: Modifier = Modifier,
     onFading: () -> Unit = {},
     onGone: () -> Unit = {},
-    /** 长期当空态背景时传 true：烟花少一些，不会满屏一直在炸。 */
+    /** 长期当空态背景、或跟空态同一套的加载遮罩时传 true：烟花少一些，不会满屏一直在炸。 */
     sparse: Boolean = false,
     /** 铺在页面最底层当整页背景（能落在顶栏、输入卡后面）时传 true。 */
     behind: Boolean = false,
-    /** 空态背景用：烟花只打中间三分之一高度，带子外不画。 */
+    /** 空态背景与加载遮罩用：烟花只打中间三分之一高度，带子外不画。 */
     centerBand: Boolean = false,
 ) {
     var present by remember { mutableStateOf(true) }

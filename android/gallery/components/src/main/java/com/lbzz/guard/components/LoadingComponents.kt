@@ -78,6 +78,7 @@ fun LoadingBlock(text: String = "正在读取…", modifier: Modifier = Modifier
 
 /**
  * 整屏加载遮罩：铺满内容区，火箭点阵从下往上射；[loading] 变 false 时整屏一起淡掉。
+ * 打法与聊天空态同一套（稀疏、只打中间三分之一），切换会话时不至于比空态多出半屏特效。
  *
  * 生命周期自己管：淡完自己从树上撤掉，页面不用再拿一个 shown 状态吊着它。
  * [onRevealed] 在开始淡掉的那一刻回调——内容要跟着一起露脸就接这个。
@@ -93,6 +94,8 @@ fun FathomFullScreenLoading(
     if (!present) return
     FireworkField(
         loading = loading,
+        sparse = true,
+        centerBand = true,
         modifier = modifier,
         onFading = onRevealed,
         onGone = { present = false },
