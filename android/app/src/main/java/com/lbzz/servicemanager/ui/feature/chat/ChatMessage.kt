@@ -116,7 +116,6 @@ internal fun toolIconRes(raw: String, title: String): Int {
         hit("session") || zh("会话") -> R.drawable.ic_chat
         hit("doc") || zh("文档") -> R.drawable.ic_tools_docs
         hit("component") || zh("组件") -> R.drawable.ic_tools_folder
-        hit("practice", "exam") || zh("练习", "题库", "真题") -> R.drawable.ic_tools_chess
         hit("tts", "voice", "audio", "speech") || zh("语音", "朗读") -> R.drawable.ic_tools_voice
         hit("catalog") || zh("能力清单") -> R.drawable.ic_layout_grid
         hit("todo") || zh("任务清单") -> R.drawable.ic_check_square
