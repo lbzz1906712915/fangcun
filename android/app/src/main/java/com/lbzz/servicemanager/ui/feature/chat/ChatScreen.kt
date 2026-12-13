@@ -1757,17 +1757,17 @@ fun ChatScreen(
                 }
                 // 会话标题换成模型选择器（2026-11-25 用户定）：点开不再跳「模型」页，
                 // 就地在这行正下方弹悬浮面板挑（2026-11-25 用户定），挑完写 chat_model 偏好
-                // 并推守护，下一发聊天即生效。顶栏只摆供应商分组名，模型名在面板里看
-                //（2026-12-02 用户定：这儿不再显示模型名称，显示分组名称）。
+                // 并推守护，下一发聊天即生效。顶栏摆模型名，厂商看分组（2026-12-14 用户定：
+                // 名称精简成 Flash/Pro 这类后缀后，顶栏跟着显示模型名，不再显示分组名）。
                 // 2026-12-02 用户定：模型是会话自己的——有会话按会话的（ChatModelSelection
                 // 在 openSession 里已绑定），新对话才用落盘默认。
                 val shownModel = sendSelection()
-                // 会话模型可能是引擎口径（cmd/opencode-go），先翻回分组 id 再取分组名
-                val shownProvider = shownModel?.let { (provider, model) ->
-                    modelCatalog?.sessionSelection(provider, model)?.first ?: provider
+                // 会话模型可能是引擎口径（cmd/opencode-go），先翻回分组 id 才能查到显示名
+                val shownSelection = shownModel?.let { (provider, model) ->
+                    modelCatalog?.sessionSelection(provider, model) ?: (provider to model)
                 }
-                val modelLabel = shownProvider?.let { provider ->
-                    modelCatalog?.groupName(provider) ?: provider
+                val modelLabel = shownSelection?.let { (provider, model) ->
+                    modelCatalog?.modelName(provider, model) ?: model.substringAfterLast('/')
                 } ?: "选择模型"
                 // 当前模型支持的思考强度档位（OpenCode variant）；空=这枚模型不支持选，
                 // 顶栏不摆「思考」那颗（不拿不存在的档位骗人）。

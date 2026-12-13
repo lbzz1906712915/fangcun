@@ -40,9 +40,6 @@ dependencies {
     implementation(project(":gallery:components"))
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.activity:activity-ktx:1.9.3")
-    // 网页下拉刷新：WebView 不吐 Compose 的嵌套滚动事件，PullToRefreshBox 接不上，
-    // 只能用原生 SwipeRefreshLayout 包住网页宿主
-    implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.2.0")
 
     // 「应用」栏的相机桥：CameraX 出帧，页面侧只认 window.onNativeFrame
     implementation("androidx.camera:camera-core:1.4.2")

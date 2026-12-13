@@ -44,8 +44,8 @@ import com.lbzz.servicemanager.ui.feature.quota.TopQuota
  * - 分组只占一行字：组名靠左，这家的用量（b.ai 余额 / 订阅制百分比 / 免费）
  *   压在同一行右端、靠右对齐；点这枚数字进余额页（顶栏那枚额度已撤，2026-11-25 用户定）；
  * - 组里的模型全部平铺列出，不再有折叠栏；点一行即选中并收起面板；
- * - 面板只摆组名与模型名，不显示单价（2026-11-25 用户定）；最宽 220dp、最高 300dp，
- *   行距收到 2dp，一行一行贴着排（用户两次要求再收窄，2026-11-25）。
+ * - 面板只摆组名与模型名，不显示单价（2026-11-25 用户定）；最宽 180dp、最高 300dp，
+ *   行距收到 2dp，一行一行贴着排（用户两次要求再收窄，2026-11-25；2026-12-14 再收到 180dp）。
  *
  * 垫层只接点击、不着色（2026-11-25 用户定：不要黑色背景），点面板外任一位置即关；
  * 用户还定：OpenCode Go 分组名后面不缀厂商名。
@@ -66,8 +66,8 @@ internal fun ModelPickerOverlay(
         onDismiss = onDismiss,
         offset = offset,
         modifier = Modifier
-            // 紧凑：只占选择器到屏幕右边的一段，最长 220dp，超出自己滚
-            .width(width.coerceAtMost(220.dp))
+            // 紧凑：只占选择器到屏幕右边的一段，最长 180dp，超出自己滚
+            .width(width.coerceAtMost(180.dp))
             .heightIn(max = 300.dp),
         shape = RoundedCornerShape(FathomRadius.card),
     ) {
