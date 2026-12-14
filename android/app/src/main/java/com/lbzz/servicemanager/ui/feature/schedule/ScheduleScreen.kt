@@ -269,7 +269,7 @@ private fun parseTasks(root: JSONObject): List<ScheduleTask> {
     val out = ArrayList<ScheduleTask>(arr.length())
     for (i in 0 until arr.length()) {
         val unit = arr.optJSONObject(i) ?: continue
-        // 常驻能力型任务（无线设备保活）在服务卡里，已删除的排班也不进清单
+        // 常驻能力型任务（连接保活）在服务卡里，已删除的排班也不进清单
         if (unit.optBoolean("hidden") || unit.optBoolean("removed")) continue
         out.add((unit.optJSONObject("detail") ?: continue).toTask())
     }

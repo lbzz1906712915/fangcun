@@ -1317,3 +1317,10 @@
   下线，`dictation` 只留 `ENGINE` 一档（Qwen3-ASR-1.7B-8bit；Fun-ASR 档、`asr-engine.json`
   与切换逻辑删除），`/asr/warm` 只回 ready/starting/error。版本 1.3.18 / 79，构建 exit 0，
   已安装到 2 台在线设备。
+
+- 2026-12-14 定时任务有跑挂的，侧栏「定时任务」入口数字位换成红色感叹号（用户：
+  只要里面有失败的定时任务，就把侧边栏那个数字改成感叹号）。
+  **数据**：`SidebarDock` 随 `/api/v1/units?kind=task` 现算，口径同定时任务页
+  （跑过且 `lastOk=false`）；停用/删除/隐藏的不算，网络失败保留上一次结果不清标记。
+  **界面**：`DrawerShortcutTile` 加 `failed` 档，命中时不再画数量、改画红色「!」。
+  版本 1.3.18 / 79，构建 exit 0，已安装到手机与平板。

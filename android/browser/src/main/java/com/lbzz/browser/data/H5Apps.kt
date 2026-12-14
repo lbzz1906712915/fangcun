@@ -49,6 +49,13 @@ object H5Apps {
         }
     }
 
+    /** 上次成功拿到的清单缓存；从没成功过就空（页面据此决定要不要报错）。 */
+    fun cached(context: Context): List<H5App> {
+        val text = context.getSharedPreferences("browser_h5", Context.MODE_PRIVATE)
+            .getString("manifest", null) ?: return emptyList()
+        return runCatching { parse(JSONObject(text)) }.getOrDefault(emptyList())
+    }
+
     fun root(context: Context): File = File(context.filesDir, "h5")
 
     /** 认 index.html 在不在：缺它等于没下全，不能冒充"已离线"。 */

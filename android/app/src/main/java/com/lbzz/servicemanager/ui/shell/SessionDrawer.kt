@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -17,8 +16,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -41,10 +38,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,13 +48,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,6 +67,7 @@ import com.lbzz.guard.components.FathomMenuAlign
 import com.lbzz.guard.components.FathomMenuItem
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.components.FathomSwipeRow
 import com.lbzz.guard.components.Haptics
 import com.lbzz.guard.components.Motion
 import com.lbzz.guard.components.pressFeedback
@@ -84,10 +76,10 @@ import com.lbzz.servicemanager.ui.data.GuardApi
 import com.lbzz.servicemanager.ui.data.parseTools
 import com.lbzz.servicemanager.ui.feature.chat.ChatSessionMeta
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -187,6 +179,9 @@ fun SessionSidebar(
 internal object SidebarDock {
     var schedule by mutableStateOf<Int?>(null)
 
+    /** 有在排班的定时任务上次跑失败：定时任务入口的数字位换成感叹号。 */
+    var scheduleFailed by mutableStateOf(false)
+
     /** 规则条数：/api/v1/rules 现算（各层 AGENTS.md 的条目总数），不在端上重复解析。 */
     var rules by mutableStateOf<Int?>(null)
 
@@ -202,12 +197,33 @@ internal object SidebarDock {
             .onSuccess { tools ->
                 schedule = tools.firstOrNull { it.id == "schedule" }?.count
             }
+        runCatching { anyTaskFailed(GuardApi.json("/api/v1/units?kind=task")) }
+            .onSuccess { scheduleFailed = it }
         runCatching { GuardApi.json("/api/v1/rules").optInt("count") }
             .onSuccess { rules = it }
         runCatching { GuardApi.json("/api/v1/skills").optInt("count") }
             .onSuccess { skills = it }
         loading = false
     }
+}
+
+/**
+ * 是否有定时任务上次跑失败（口径同定时任务页：跑过、但没成）。
+ *
+ * 只看在排班、未删除、未停用的：停用的任务不会再有下一班，标着感叹号也没人来消。
+ * 网络失败时调用方保留上一次结果，不把已有的感叹号抹掉。
+ */
+private fun anyTaskFailed(root: JSONObject): Boolean {
+    val units = root.optJSONArray("units") ?: return false
+    for (i in 0 until units.length()) {
+        val unit = units.optJSONObject(i) ?: continue
+        if (unit.optBoolean("hidden") || unit.optBoolean("removed")) continue
+        val detail = unit.optJSONObject("detail") ?: continue
+        if (!detail.optBoolean("enabled")) continue
+        if (detail.isNull("lastRunAt")) continue
+        if (detail.optLong("lastRunAt") > 0L && !detail.optBoolean("lastOk")) return true
+    }
+    return false
 }
 
 /** 会话行右滑的距离档：跟手最多推这么远，松手一律弹回原位（行本身不留在右边）。 */
@@ -296,6 +312,7 @@ private fun SessionList(
                     icon = R.drawable.ic_tools_schedule,
                     label = "定时任务",
                     count = SidebarDock.schedule,
+                    failed = SidebarDock.scheduleFailed,
                     onClick = onSchedule,
                     modifier = Modifier.weight(1f),
                 )
@@ -450,6 +467,7 @@ private fun DrawerShortcutTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     expanded: Boolean = false,
+    failed: Boolean = false,
 ) {
     // 展开态给一层强调浅底：和 FathomSegmented 的选中项同一口径，
     // 颜色走 Motion.fade，收放的时候底色跟着淡出，不是硬切。
@@ -481,7 +499,15 @@ private fun DrawerShortcutTile(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        if (count != null) {
+        if (failed) {
+            // 入口右侧的数字位让给失败标记（2026-12-14 用户定）：这里只报"有任务跑挂"，
+            // 是哪一条、为什么挂的，点进定时任务页看。
+            Text(
+                text = "!",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = FathomColors.Red,
+            )
+        } else if (count != null) {
             // 数量用组件库的滚数字：归档条数变化时数字自己滚一格，不整行重排
             AnimatedNumber(
                 value = "$count",
@@ -492,7 +518,8 @@ private fun DrawerShortcutTile(
     }
 }
 
-/** 抽屉里的一行会话：标题一行省略，前面按运行/等待挂状态点，长按出压缩/分支/删除。
+/** 抽屉里的一行会话：标题一行省略，前面按运行/等待挂状态点；右滑切锁定、左滑删除，
+ *  长按出压缩/分支/删除（横滑走组件库 [FathomSwipeRow]，2026-12-14 用户定）。
  *
  * 归档里的行（[dimmed]）整体压淡：它们在展开后和今天的会话同处一列，
  * 不压淡就看不出哪条是翻出来的旧会话（2026-12-05 用户定：归档的灰一点，别和正常的抢眼）。 */@OptIn(ExperimentalFoundationApi::class)
@@ -512,48 +539,8 @@ private fun SessionDrawerRow(
     val canCompact = pct != null && pct >= GuardSettings.autoCompact && !compacting
     val title = (if (meta.sub) "SUB·" else "") + meta.title.ifBlank { meta.id }
 
-    // ---- 行内横滑（2026-11-30 用户定）----
-    // 向右：跟手推开，过线就切锁定/解锁，行首露一个锁图标（不写字），松手一律弹回原位；
-    // 向左：跟手推开，走过删除距离直接删；没走过就弹回，也算放弃。
-    // 往左原本留给侧栏收起，现在这一行自己吃（侧栏那层已经改成见到 isConsumed 就放手）。
-    // 纵向不吃（列表滚动），只有「横向为主」才算。
-    val density = LocalDensity.current
-    val travelPx = with(density) { SessionLockTravel.toPx() }
-    val triggerPx = with(density) { SessionLockTrigger.toPx() }
-    val slopPx = with(density) { SessionLockSlop.toPx() }
-    val flingPx = with(density) { SessionLockFling.toPx() }
-    val deleteTolerancePx = with(density) { SessionDeleteTolerance.toPx() }
-    val deleteMinPx = with(density) { SessionDeleteMinTravel.toPx() }
-    val deleteHintPx = with(density) { SessionDeleteHint.toPx() }
-    // 行宽布局后才知道：行首在面板里的横坐标就是它；手指换算到这个坐标系再判「到没到行首」。
-    var rowWidthPx by remember { mutableFloatStateOf(0f) }
-    // 拖动期间用普通状态跟手（手势块是受限挂起作用域，调不了 Animatable）；
-    // 松手动画交给这个 Animatable，回弹/回执都复用组件库的弹簧。
-    val shift = remember { Animatable(0f) }
-    var dragX by remember { mutableFloatStateOf(0f) }
-    var dragging by remember { mutableStateOf(false) }
-    val offsetX = if (dragging) dragX else shift.value
-    // 手指已经走到行首那一段（按在哪儿都算）：垃圾桶放大一点，给个"到位了"的确认。
-    // 起点在行内哪儿只有手势知道，所以这里用拖动时算好的标记，不在绘制期硬推。
-    var deleteArmed by remember { mutableStateOf(false) }
-    val atDelete = deleteArmed
-    val scope = rememberCoroutineScope()
-    // 上一次松手的回弹还在跑时又按下：先掐掉，别两个动画抢同一个位移
-    var settleJob by remember { mutableStateOf<Job?>(null) }
-    val view = LocalView.current
-    // 手势协程只建一次，回调从这里取最新那份，免得锁态变了还按旧值切
-    val onLock = rememberUpdatedState {
-        Haptics.tap(view)
-        ChatAgenda.lock(meta, !locked)
-    }
-    // 拖到底删除：先震一下再走删除，删完这一行会自己从清单里消失
-    val onDelete = rememberUpdatedState {
-        Haptics.tap(view)
-        ChatAgenda.remove(meta)
-    }
-    // 锁态给手势协程用最新那份：锁着的行照常能往左拖，只是到末尾不删（2026-12-03 用户定）
-    val lockedNow = rememberUpdatedState(locked)
-
+    // 行内横滑（右滑锁、左滑删）统一走组件库 FathomSwipeRow（2026-12-14 用户定），
+    // 页面里不再各写一份 pointerInput。
     // 长按行弹文字菜单：紧凑档由组件库统一（行高 30dp、宽度随文字、8dp 圆角），
     // 不再用 Material DropdownMenu 那套 48dp 行高、最小 112dp 宽的板
     val items = buildList {
@@ -579,195 +566,56 @@ private fun SessionDrawerRow(
         items = items,
         align = FathomMenuAlign.Start,
         anchor = {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .onSizeChanged { rowWidthPx = it.width.toFloat() },
+            FathomSwipeRow(
+                locked = locked,
+                onLockToggle = { ChatAgenda.lock(meta, !locked) },
+                onDelete = { ChatAgenda.remove(meta) },
+                active = active,
+                onClick = onOpen,
+                onLongClick = { menu = true },
             ) {
-                // 右滑时露出来的那一格：只有锁图标，不写字（2026-11-30 用户定）。
-                // 锁开时右滑是"锁上"，锁着时右滑是"解锁"，图标本身就是结果。
-                Row(
-                    Modifier
-                        .align(Alignment.CenterStart)
-                        .padding(start = FathomSpace.sm)
-                        .graphicsLayer {
-                            val p = (offsetX / travelPx).coerceIn(0f, 1f)
-                            alpha = p
-                            translationX = (1f - p) * -8.dp.toPx()
-                        },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+                // 锁标贴在行首：锁住的会话夜里提炼不会被删
+                if (locked) {
                     Image(
                         painter = painterResource(R.drawable.ic_lock),
-                        contentDescription = if (locked) "解锁" else "锁定",
-                        modifier = Modifier.size(14.dp),
-                        colorFilter = ColorFilter.tint(FathomColors.Accent),
+                        contentDescription = "已锁定",
+                        modifier = Modifier.size(12.dp),
+                        colorFilter = ColorFilter.tint(FathomColors.Muted),
                     )
+                    Spacer(Modifier.width(FathomSpace.xxs))
                 }
-                // 左滑时露出来的那一格：垃圾桶。行被推走后整条右端露出的就是它
-                Row(
-                    Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(end = FathomSpace.md)
-                        .graphicsLayer {
-                            // 往左只要推开一点点就显出来：它是"这一下能删"的提示，
-                            // 不像右滑那样要等推开一段（2026-11-30 用户定）
-                            val p = (-offsetX / (deleteHintPx * 0.6f)).coerceIn(0f, 1f)
-                            alpha = p
-                            translationX = (1f - p) * 8.dp.toPx()
-                            // 拖到底再放大一点：手不动也知道"到这儿就是删"
-                            val zoom = if (atDelete) 1.2f else 1f
-                            scaleX = zoom
-                            scaleY = zoom
-                        },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Image(
-                        painter = painterResource(R.drawable.ic_trash),
-                        contentDescription = "删除",
-                        modifier = Modifier.size(16.dp),
-                        // 用实色：RedSoft 是 12% 透明度的底色调，拿来当图形色会几乎看不见
-                        colorFilter = ColorFilter.tint(FathomColors.Red),
+                if (waiting || running) {
+                    SessionDot(
+                        color = if (waiting) FathomColors.Amber else FathomColors.Accent,
+                        breathing = running && !waiting,
                     )
+                    Spacer(Modifier.width(FathomSpace.xs))
                 }
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .graphicsLayer { translationX = offsetX }
-                        .clip(RoundedCornerShape(FathomRadius.row))
-                        // 往左推得越多，行本体越透（底下露出的那格才透得出来）
-                        .graphicsLayer {
-                            val gone = (-offsetX / deleteHintPx / 3f).coerceIn(0f, 1f)
-                            alpha = 1f - gone * 0.35f
-                        }
-                        .background(if (active) FathomColors.AccentSoft else Color.Transparent)
-                        // 横滑：右滑锁；左滑把**手指**拖到行首就删（按在哪儿都行）
-                        .pointerInput(travelPx, triggerPx, slopPx, flingPx) {
-                            awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = false)
-                                // 手指在行内的起点（行局部坐标），拖动中随行一起换算到面板坐标
-                                val startLocalX = down.position.x
-                                val tracker = VelocityTracker()
-                                tracker.addPosition(down.uptimeMillis, down.position)
-                                var totalX = 0f
-                                var totalY = 0f
-                                var claimed = false
-                                // 认成拖动那一刻的起始位移：上一次回弹可能还没归零，
-                                // 接着它的位置往下跟，才不会一按就跳回 0
-                                var base = 0f
-                                while (true) {
-                                    val event = awaitPointerEvent(PointerEventPass.Main)
-                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                    if (!change.pressed) break
-                                    // 子层（列表、文字选择）已经吃掉这次拖动：不抢
-                                    if (change.isConsumed) break
-                                    totalX += change.position.x - change.previousPosition.x
-                                    totalY += change.position.y - change.previousPosition.y
-                                    if (!claimed) {
-                                        if (abs(totalX) < slopPx) continue
-                                        // 纵向是滚列表，不接
-                                        if (abs(totalX) <= abs(totalY) * 1.4f) break
-                                        claimed = true
-                                        settleJob?.cancel()
-                                        base = shift.value
-                                        dragX = base
-                                        dragging = true
-                                    }
-                                    tracker.addPosition(change.uptimeMillis, change.position)
-                                    change.consume()
-                                    // 行跟手走，最多推到整行出屏外一点（再远也没东西可看）
-                                    dragX = (base + totalX).coerceIn(-rowWidthPx, travelPx)
-                                    // 手指进到行首那段容错里就"上膛"：垃圾桶放大，松手即删。
-                                    // 锁着的行不上膛：照样能一路拖到底，末尾那步删除跳过（2026-12-03 用户定）
-                                    deleteArmed = !lockedNow.value && totalX <= -deleteMinPx &&
-                                        (startLocalX + totalX) <= deleteTolerancePx
-                                }
-                                if (!claimed) return@awaitEachGesture
-                                val from = dragX
-                                val right = from >= triggerPx || tracker.calculateVelocity().x >= flingPx
-                                // 左滑看**手指到没到行首**（拖动中每一帧算好的）：进到行首那段
-                                // 容错以内就算删。这样按在行中段往左一拖就够，不必非从最右边起手
-                                // （2026-11-30 用户定）。
-                                val remove = deleteArmed
-                                deleteArmed = false
-                                // 松手才起协程：回弹/回执走组件库弹簧，手势块本身是受限作用域。
-                                // 先把 dragX 交接给 Animatable 再撤跟手态，中间不会跳一帧到旧值。
-                                settleJob = scope.launch {
-                                    shift.snapTo(from)
-                                    dragging = false
-                                    if (remove) {
-                                        // 整行滑出屏幕再删：看着是这一条被拉走，不是原地消失
-                                        shift.animateTo(-rowWidthPx, Motion.spatialFast)
-                                        onDelete.value()
-                                        // 删除是异步的：成功时这行会被移出清单、整个组合销毁，
-                                        // 这个协程随之取消；没被取消说明删失败了，把行收回来，
-                                        // 否则它会永远停在屏幕外，变成一条看不见的行
-                                        delay(1200)
-                                        shift.animateTo(0f, Motion.spatialFast)
-                                    } else {
-                                        if (right) {
-                                            // 过线：推到满格给一次回执，再弹回原位（行本身不留在右边）
-                                            shift.animateTo(travelPx, Motion.spatialFast)
-                                            onLock.value()
-                                        }
-                                        shift.animateTo(0f, Motion.spatial)
-                                    }
-                                }
-                            }
-                        }
-                        // 长按的触觉由 FathomMenu 展开那一下发（openHaptic），这里关掉
-                        // combinedClickable 自带的那次，否则长按会连震两下（2026-11-28）
-                        .combinedClickable(
-                            hapticFeedbackEnabled = false,
-                            onClick = onOpen,
-                            onLongClick = { menu = true },
-                        )
-                        .padding(horizontal = FathomSpace.sm, vertical = FathomSpace.sm),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    // 锁标贴在行首：锁住的会话夜里提炼不会被删
-                    if (locked) {
-                        Image(
-                            painter = painterResource(R.drawable.ic_lock),
-                            contentDescription = "已锁定",
-                            modifier = Modifier.size(12.dp),
-                            colorFilter = ColorFilter.tint(FathomColors.Muted),
-                        )
-                        Spacer(Modifier.width(FathomSpace.xxs))
-                    }
-                    if (waiting || running) {
-                        SessionDot(
-                            color = if (waiting) FathomColors.Amber else FathomColors.Accent,
-                            breathing = running && !waiting,
-                        )
-                        Spacer(Modifier.width(FathomSpace.xs))
-                    }
+                Text(
+                    text = if (compacting) "压缩中…$title" else title,
+                    // 与聊天页正文同字号（bodyMedium 13.5sp），抽屉里不再是更小一档
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                    ),
+                    color = when {
+                        active -> FathomColors.AccentHi
+                        dimmed -> FathomColors.MutedDim
+                        else -> FathomColors.FgSoft
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    // 给右侧时间留位：名字占满剩余宽度后省略，时间始终贴右不被挤走
+                    modifier = Modifier.weight(1f),
+                )
+                val stamp = sessionStamp(meta.updatedAt)
+                if (stamp.isNotBlank()) {
+                    Spacer(Modifier.width(FathomSpace.xs))
                     Text(
-                        text = if (compacting) "压缩中…$title" else title,
-                        // 与聊天页正文同字号（bodyMedium 13.5sp），抽屉里不再是更小一档
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                        ),
-                        color = when {
-                            active -> FathomColors.AccentHi
-                            dimmed -> FathomColors.MutedDim
-                            else -> FathomColors.FgSoft
-                        },
+                        text = stamp,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (dimmed) FathomColors.MutedDim.copy(alpha = 0.55f) else FathomColors.MutedDim,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        // 给右侧时间留位：名字占满剩余宽度后省略，时间始终贴右不被挤走
-                        modifier = Modifier.weight(1f),
                     )
-                    val stamp = sessionStamp(meta.updatedAt)
-                    if (stamp.isNotBlank()) {
-                        Spacer(Modifier.width(FathomSpace.xs))
-                        Text(
-                            text = stamp,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (dimmed) FathomColors.MutedDim.copy(alpha = 0.55f) else FathomColors.MutedDim,
-                            maxLines = 1,
-                        )
-                    }
                 }
             }
         },

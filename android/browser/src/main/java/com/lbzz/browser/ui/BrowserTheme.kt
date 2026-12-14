@@ -115,6 +115,13 @@ object BrowserTheme {
                 ?: SearchEngine.Bing
             desktopMode = store.getBoolean(KEY_DESKTOP, false)
         }
+        if (!engineResolved) {
+            engineResolved = true
+            engineVersion = runCatching {
+                android.webkit.WebSettings.getDefaultUserAgent(context)
+                    .substringAfter("Chrome/", "").substringBefore(' ').takeIf { it.isNotBlank() }
+            }.getOrNull() ?: engineVersion
+        }
         FathomThemeState.applyDark(dark)
     }
 
@@ -157,20 +164,48 @@ object BrowserTheme {
     }
 
     /**
+     * 内核自身的 Chrome 版本号（取自 WebView 默认 UA）。
+     *
+     * 不能写死：UA 报的版本跟 client hints 里的内核版本对不上，网站（尤其 Google）
+     * 就能判定这是伪装过的内嵌浏览器，登录会被拒。
+     */
+    private var engineVersion = "131.0.0.0"
+    private var engineResolved = false
+
+    /** 与内核同版本、平台一致的移动 UA：去掉默认 UA 的 "; wv" 与 "Version/4.0" 两个内嵌标记。 */
+    private val mobileUserAgent: String
+        get() = "Mozilla/5.0 (Linux; Android " + android.os.Build.VERSION.RELEASE +
+            "; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$engineVersion Mobile Safari/537.36"
+
+    /**
      * WebView 的 User-Agent（唯一口径，跟着 [desktopMode] 走）。
      *
-     * 手机档伪装成 Android Chrome：默认 UA 带 "; wv" 与 "Version/4.0"，
-     * Google 的 OAuth 会一眼识别成内嵌浏览器并拒绝登录。
-     * 电脑档换成 Windows 版 Chrome，网站才会回桌面宽屏布局（Chrome 官方移动端"桌面版网站"同一条做法）。
+     * 手机档伪装成 Android Chrome；电脑档换成 Windows 版 Chrome，网站才回桌面宽屏布局
+     * （Chrome 官方移动端"桌面版网站"同一条做法）。两档都用内核真版本，见 [engineVersion]。
      */
     val userAgent: String
         get() = if (desktopMode) {
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
-                "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                "(KHTML, like Gecko) Chrome/$engineVersion Safari/537.36"
         } else {
-            "Mozilla/5.0 (Linux; Android " + android.os.Build.VERSION.RELEASE +
-                "; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+            mobileUserAgent
         }
+
+    /**
+     * 按目标站点校准 UA：Google 账号页一律回移动 UA。
+     *
+     * 电脑模式的 UA 说 Windows，而 WebView 的 client hints 永远报 Android，
+     * 平台对不上，Google 会在输完密码后按"环境不一致"拒绝登录；账号页用移动 UA 平台才一致。
+     * 登录完跳回业务站点，又按 [desktopMode] 恢复桌面 UA。
+     */
+    fun userAgentFor(url: String?): String {
+        val host = runCatching { java.net.URI(url.orEmpty()).host?.lowercase() }.getOrNull()
+        return if (host == "accounts.google.com" || host == "accounts.youtube.com") {
+            mobileUserAgent
+        } else {
+            userAgent
+        }
+    }
 
     fun requestReopenSettings() {
         reopenSettings = true

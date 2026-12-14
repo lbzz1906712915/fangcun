@@ -85,7 +85,7 @@ object DocsApi {
     )
 
     /** 内置兜底隧道地址：与 config/frpc-mac.toml 的 serverAddr 对齐（换节点后只救没连过局域网的新装）。 */
-    private const val FALLBACK_TUNNEL = "http://39.104.66.49:16178"
+    private const val FALLBACK_TUNNEL = "http://8.137.212.122:16178"
 
     // 兜底：局域网优先，失败退隧道。隧道这一档不写死——[refreshTunnel] 在局域网通的时候
     // 从 `/api/v1/discovery` 取当前 frp 节点并落盘，换节点后不用重装 App

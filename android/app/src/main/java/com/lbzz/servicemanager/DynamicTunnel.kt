@@ -19,7 +19,7 @@ object DynamicTunnel {
 
     private const val PREFS = "guard_tunnel"
     private const val KEY_BASE = "tunnelBase"
-    private const val FALLBACK = "http://39.104.66.49:16178"
+    private const val FALLBACK = "http://8.137.212.122:16178"
 
     /** 拉 discovery 的频率：节点换得很慢，10 分钟一次足够。 */
     private const val REFRESH_INTERVAL_MS = 10 * 60 * 1000L

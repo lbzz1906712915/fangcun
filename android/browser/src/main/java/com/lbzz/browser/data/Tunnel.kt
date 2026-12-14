@@ -23,7 +23,7 @@ object Tunnel {
     private const val KEY_BASE = "tunnelBase"
 
     /** 兜底常量：与 config/frpc-mac.toml 当前 serverAddr 对齐（换节点后只救"从没连过局域网"的新装）。 */
-    const val DEFAULT_BASE = "http://39.104.66.49:16178"
+    const val DEFAULT_BASE = "http://8.137.212.122:16178"
 
     /** 局域网在的时候不必每次都拉 discovery：10 分钟一次足够跟得上换节点。 */
     private const val REFRESH_INTERVAL_MS = 10 * 60 * 1000L
