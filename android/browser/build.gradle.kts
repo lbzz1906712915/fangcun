@@ -11,8 +11,8 @@ android {
         applicationId = "com.lbzz.browser"
         minSdk = 26
         targetSdk = 34
-        versionCode = 8
-        versionName = "1.1.0.202612150818"
+        versionCode = 9
+        versionName = "1.1.0.202612150828"
     }
     buildTypes {
         debug {

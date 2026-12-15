@@ -32,8 +32,11 @@ import com.lbzz.guard.components.fathomOverflowFade
 import com.lbzz.guard.components.FathomFontSizeRow
 import com.lbzz.guard.components.FathomFonts
 import com.lbzz.guard.components.FathomIconButton
+import com.lbzz.guard.components.FathomNoticeHost
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.components.rememberFathomNotice
+import com.lbzz.guard.update.FathomUpdateCard
 
 /**
  * 设置首页：当前接口地址（只读）、主题、字体大小。
@@ -52,53 +55,63 @@ fun DocsSettingsScreen(
     onFont: (DocsFont) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    SettingsScaffold(title = "设置", onBack = onBack, modifier = modifier) {
-        SettingLabel("接口")
-        FathomCard {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "当前地址",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = FathomColors.White,
-                )
-                Spacer(Modifier.width(FathomSpace.md))
-                Text(
-                    text = effective,
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
-                    color = FathomColors.Muted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.End,
-                    modifier = Modifier.weight(1f),
+    // 检查更新的结果统一走屏下提示条，与方寸、浏览器同一句口径
+    val notice = rememberFathomNotice()
+    Box(modifier) {
+        SettingsScaffold(title = "设置", onBack = onBack) {
+            SettingLabel("接口")
+            FathomCard {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "当前地址",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = FathomColors.White,
+                    )
+                    Spacer(Modifier.width(FathomSpace.md))
+                    Text(
+                        text = effective,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
+                        color = FathomColors.Muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+
+            SettingLabel("外观")
+            SettingGroup(title = "主题") {
+                ChoicePills(
+                    options = DocsTheme.entries,
+                    selected = theme,
+                    label = { it.label },
+                    onSelect = onTheme,
                 )
             }
-        }
-
-        SettingLabel("外观")
-        SettingGroup(title = "主题") {
-            ChoicePills(
-                options = DocsTheme.entries,
-                selected = theme,
-                label = { it.label },
-                onSelect = onTheme,
+            SettingGroup(title = "字体大小") {
+                // 与方寸、浏览器同一行组件：四档刻度，拖动只改预览，松手才落生效
+                FathomFontSizeRow(
+                    value = font.scale,
+                    onCommit = { scale -> onFont(DocsFont.entries.first { it.scale == scale }) },
+                )
+            }
+            Text(
+                text = "主题「跟随」按系统深色开关走；字体大小整页缩放，文档正文、表格与代码块一起变。",
+                style = MaterialTheme.typography.bodySmall,
+                color = FathomColors.MutedDim,
             )
+            SettingLabel("版本")
+            FathomUpdateCard(onNotice = { notice.show(it) })
         }
-        SettingGroup(title = "字体大小") {
-            // 与方寸、浏览器同一行组件：四档刻度，拖动只改预览，松手才落生效
-            FathomFontSizeRow(
-                value = font.scale,
-                onCommit = { scale -> onFont(DocsFont.entries.first { it.scale == scale }) },
-            )
-        }
-        Text(
-            text = "主题「跟随」按系统深色开关走；字体大小整页缩放，文档正文、表格与代码块一起变。",
-            style = MaterialTheme.typography.bodySmall,
-            color = FathomColors.MutedDim,
+        FathomNoticeHost(
+            state = notice,
+            modifier = Modifier.align(Alignment.BottomCenter),
         )
     }
 }
