@@ -1,4 +1,4 @@
-package com.lbzz.servicemanager.update
+package com.lbzz.guard.update
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -23,10 +23,10 @@ import java.util.concurrent.CancellationException
 import kotlin.concurrent.thread
 
 /**
- * 安装包下载前台服务：通知栏常驻进度，完成时校验 sha256 再交给系统安装器。
+ * 安装包下载前台服务（全 App 共用，组件库清单里统一声明注册）。
  *
- * 为什么要前台服务：20MB 走一分钟，用户点完就切走是常态；普通后台线程会被 Doze
- * 掐掉，前台服务才能把通知栏进度一直挂着，也让「取消」有个能点的入口。
+ * 为什么要前台服务：20MB 走一分钟，用户点完就切走是常态；普通后台线程会被 Doze 掐掉，
+ * 前台服务才能把通知栏进度一直挂着，也让「取消」有个能点的入口。
  *
  * 完成后的两种走法（Android 10 起后台不允许启动 Activity，这是硬规矩）：
  * - App 在前台：直接拉起系统安装器；
@@ -37,8 +37,8 @@ class UpdateService : Service() {
     companion object {
         private const val CHANNEL_ID = "app_update"
         private const val NOTIFICATION_ID = 7717
-        private const val ACTION_START = "com.lbzz.servicemanager.update.START"
-        private const val ACTION_CANCEL = "com.lbzz.servicemanager.update.CANCEL"
+        private const val ACTION_START = "com.lbzz.guard.update.START"
+        private const val ACTION_CANCEL = "com.lbzz.guard.update.CANCEL"
         private const val EXTRA_URL = "url"
         private const val EXTRA_NAME = "versionName"
         private const val EXTRA_SIZE = "size"
@@ -54,17 +54,12 @@ class UpdateService : Service() {
             }
             ContextCompat.startForegroundService(context, intent)
         }
-
-        /** 1.2 GB / 860 MB / 12 KB，只用在通知栏文案上。 */
-        fun sizeText(bytes: Long): String {
-            if (bytes <= 0) return "0 MB"
-            val mb = bytes / (1024.0 * 1024.0)
-            return if (mb >= 1024) "%.1f GB".format(mb / 1024) else "%.1f MB".format(mb)
-        }
     }
 
-    @Volatile private var cancelled = false
-    @Volatile private var worker: Thread? = null
+    @Volatile
+    private var cancelled = false
+    @Volatile
+    private var worker: Thread? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -247,5 +242,12 @@ class UpdateService : Service() {
             }
         }
         return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /** 1.2 GB / 860 MB / 12 KB，只用在通知栏文案上。 */
+    private fun sizeText(bytes: Long): String {
+        if (bytes <= 0) return "0 MB"
+        val mb = bytes / (1024.0 * 1024.0)
+        return if (mb >= 1024) "%.1f GB".format(mb / 1024) else "%.1f MB".format(mb)
     }
 }

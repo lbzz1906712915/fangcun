@@ -3,7 +3,7 @@ package com.lbzz.servicemanager.ui.data
 import android.content.Context
 import android.net.Uri
 import android.provider.Settings
-import com.lbzz.servicemanager.DynamicTunnel
+import com.lbzz.guard.update.GuardChannel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
@@ -25,7 +25,7 @@ import kotlin.concurrent.thread
  * 每个请求带 X-Android-ID（管理面对非回环来源按设备白名单校验）。
  */
 object GuardApi {
-    // 顺序即优先级：局域网不通才退到隧道；隧道地址由 DynamicTunnel 从 /discovery 自动跟进
+    // 顺序即优先级：局域网不通才退到隧道；地址表由 GuardChannel 从 discovery 自动跟进
     // （换 frp 节点后不用改 App，只要在家连过一次就会更新缓存）。
     @Volatile
     private var appContext: Context? = null
@@ -43,10 +43,9 @@ object GuardApi {
     private var androidId: String = "unknown"
 
     private fun currentBases(): List<String> {
-        val ctx = appContext
-        return DynamicTunnel.lanCandidates() +
-            (if (ctx != null) DynamicTunnel.current(ctx) else "")
-                .let { if (it.isBlank()) emptyList() else listOf(it) }
+        // 整张表（局域网 + 隧道）来自 GuardChannel 的 discovery 缓存，顺序即优先级。
+        val ctx = appContext ?: return emptyList()
+        return GuardChannel.candidates(ctx)
     }
 
     /**
@@ -56,8 +55,8 @@ object GuardApi {
      * 白花流量还慢。探到就立刻把首选换回家，不阻塞当前请求。
      */
     private fun probeLanIfTunnelled(base: String) {
-        if (DynamicTunnel.isLan(base)) return
-        val lan = DynamicTunnel.lanCandidates().firstOrNull() ?: return
+        if (GuardChannel.isLan(base)) return
+        val lan = appContext?.let { GuardChannel.lanCandidates(it).firstOrNull() } ?: return
         val now = System.currentTimeMillis()
         if (now - lastLanProbeAt < LAN_PROBE_INTERVAL_MS) return
         lastLanProbeAt = now
@@ -65,7 +64,7 @@ object GuardApi {
             val ok = runCatching { call("$lan/api/v1/asr/hotwords", "GET", null, 2500) }.isSuccess
             if (!ok) return@thread
             preferred = 0
-            appContext?.let { DynamicTunnel.refreshAsync(it, lan) }
+            appContext?.let { GuardChannel.refreshAsync(it, lan) }
         }
     }
 
@@ -96,8 +95,8 @@ object GuardApi {
             try {
                 val result = call("$base$path", method, body, readTimeoutMs)
                 preferred = index
-                if (DynamicTunnel.isLan(base)) appContext?.let { DynamicTunnel.refreshAsync(it, base) }
-                else probeLanIfTunnelled(base)
+                appContext?.let { GuardChannel.refreshAsync(it, base) }
+                if (!GuardChannel.isLan(base)) probeLanIfTunnelled(base)
                 return@withContext result
             } catch (e: Exception) {
                 lastError = e
@@ -134,7 +133,7 @@ object GuardApi {
             try {
                 val path = sendFile("${list[index]}/api/v1/files/upload?name=${Uri.encode(name)}", file)
                 preferred = index
-                if (DynamicTunnel.isLan(list[index])) appContext?.let { DynamicTunnel.refreshAsync(it, list[index]) }
+                appContext?.let { GuardChannel.refreshAsync(it, list[index]) }
                 return@withContext path
             } catch (e: Exception) {
                 lastError = e
@@ -180,7 +179,7 @@ object GuardApi {
             try {
                 receiveFile("${list[index]}/api/v1/files/raw?path=${Uri.encode(path)}", sink)
                 preferred = index
-                if (DynamicTunnel.isLan(list[index])) appContext?.let { DynamicTunnel.refreshAsync(it, list[index]) }
+                appContext?.let { GuardChannel.refreshAsync(it, list[index]) }
                 return@withContext
             } catch (e: Exception) {
                 lastError = e
@@ -226,9 +225,8 @@ object GuardApi {
                 try {
                     val text = postPcm("$base/api/v1/asr/dictate", pcm, readTimeoutMs)
                     preferred = index
-                    if (DynamicTunnel.isLan(base)) {
-                        appContext?.let { DynamicTunnel.refreshAsync(it, base) }
-                    } else probeLanIfTunnelled(base)
+                    appContext?.let { GuardChannel.refreshAsync(it, base) }
+                    if (!GuardChannel.isLan(base)) probeLanIfTunnelled(base)
                     return@withContext text
                 } catch (e: java.net.SocketTimeoutException) {
                     // 超时是电脑那边卡住了，换个地址只会再干等一轮；直接报失败
@@ -366,7 +364,7 @@ object GuardApi {
                 if (conn.responseCode !in 200..299) throw IllegalStateException("HTTP ${conn.responseCode}")
                 connected = true
                 preferred = index
-                if (DynamicTunnel.isLan(list[index])) appContext?.let { DynamicTunnel.refreshAsync(it, list[index]) }
+                appContext?.let { GuardChannel.refreshAsync(it, list[index]) }
                 // 只是握手成功，不代表业务链路已恢复：交给调用方用真数据（快照/首条事件）
                 // 确认后再撤「正在重连」，别让等待条一闪就没。
                 onOpen()

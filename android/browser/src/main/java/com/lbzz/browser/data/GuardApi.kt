@@ -2,6 +2,7 @@ package com.lbzz.browser.data
 
 import android.content.Context
 import android.provider.Settings
+import com.lbzz.guard.update.GuardChannel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -15,12 +16,8 @@ import java.net.URL
  * 所以这里只保留 `raw` / `json` 两条通道；地址优先级与鉴权头跟方寸里的
  * `ui/data/GuardApi.kt` 完全一致（先局域网、失败退隧道，每请求带 X-Android-ID）。
  *
- * 隧道地址不再写死（2026-11-30）：由 [Tunnel] 从守护的 `/api/v1/discovery` 自动跟进，
- * 换 frp 节点后只要在家连过一次就更新缓存。原先这里硬编码了 8.137.213.214，
- * 节点一换（现为 8.137.212.122）书签就只剩局域网能刷。
- *
- * 注意：方寸主 App（`DynamicTunnel`）、AI资产（`DocsApi`）、浏览器（`Tunnel`）各有一份
- * 同口径实现（discovery + 10 分钟限频 + 兜底常量），改网关地址时三处要一起改。
+ * 地址不写死（2026-12-15 统一）：全 App 共用组件库的 [GuardChannel]（discovery + 更新清单
+ * 两条来源、局域网优先、隧道兜底），改网关地址只改组件库一处。
  */
 object GuardApi {
     /**
@@ -29,11 +26,7 @@ object GuardApi {
      * 隧道档给两个：缓存里的当前节点 + 内置兜底节点。缓存落后（换节点后还没回过家）
      * 时，兜底那一档能让 App 在外面自行救回来——探通后顺手刷新缓存。
      */
-    private fun bases(): List<String> {
-        val ctx = appContext
-        val tunnel = if (ctx != null) Tunnel.current(ctx) else Tunnel.DEFAULT_BASE
-        return Tunnel.lanCandidates() + listOf(tunnel, Tunnel.DEFAULT_BASE).distinct()
-    }
+    private fun bases(): List<String> = appContext?.let { GuardChannel.candidates(it) } ?: emptyList()
 
     @Volatile
     private var preferred = 0
@@ -88,7 +81,7 @@ object GuardApi {
         val value = lastBase ?: return null
         val ctx = appContext ?: return value
         // 隧道换了节点（别人在家刷新过缓存）：旧地址不再拼页面，交给 base() 现探
-        return value.takeIf { Tunnel.isLan(it) || it == Tunnel.current(ctx) }
+        return value.takeIf { GuardChannel.isLan(it) || it == GuardChannel.current(ctx) }
     }
 
     /** 记一笔基址，跨进程也留着。 */
@@ -138,7 +131,7 @@ object GuardApi {
                 // 出门时不为它白吃满 2.5 秒。隧道走公网，连得慢一点是正常的。
                 val result = call(
                     "$base$path", method, body, readTimeoutMs,
-                    connectMs = if (Tunnel.isLan(base)) 1500 else 4000,
+                    connectMs = if (GuardChannel.isLan(base)) 1500 else 4000,
                 )
                 noteSuccess(base)
                 return@withContext result
@@ -154,7 +147,7 @@ object GuardApi {
      * 走的是隧道就在后台回探局域网（回家自动切回来，密钥接口只在局域网放行）。
      */
     private fun noteSuccess(base: String) {
-        val mode = if (Tunnel.isLan(base)) 0 else 1
+        val mode = if (GuardChannel.isLan(base)) 0 else 1
         val changed = preferred != mode
         preferred = mode
         val ctx = appContext ?: return
@@ -167,7 +160,7 @@ object GuardApi {
         }
         // 不管哪一档通了都顺手拉一次 discovery：局域网通了能跟节点，
         // 走隧道时如果入口没变、只是远端改了口，也能跟着换。
-        Tunnel.refreshAsync(ctx, base)
+        GuardChannel.refreshAsync(ctx, base)
         if (mode == 0) {
             lastLanProbeAt = 0L
         } else {
@@ -202,7 +195,7 @@ object GuardApi {
         }
         val app = context.applicationContext
         Thread {
-            val lan = bases().firstOrNull { Tunnel.isLan(it) } ?: return@Thread
+            val lan = bases().firstOrNull { GuardChannel.isLan(it) } ?: return@Thread
             val ok = runCatching {
                 val c = URL("$lan/help").openConnection() as HttpURLConnection
                 c.connectTimeout = 1500
@@ -216,7 +209,7 @@ object GuardApi {
             if (ok) {
                 preferred = 0
                 lastLanProbeAt = 0L
-                Tunnel.refreshAsync(app, lan)
+                GuardChannel.refreshAsync(app, lan)
             }
         }.apply { isDaemon = true }.start()
     }

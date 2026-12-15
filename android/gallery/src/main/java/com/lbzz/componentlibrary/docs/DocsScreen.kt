@@ -50,7 +50,6 @@ import com.lbzz.guard.components.FathomDrawerSide
 import com.lbzz.guard.components.FathomFonts
 import com.lbzz.guard.components.FathomIconButton
 import com.lbzz.guard.components.FathomPullRefresh
-import com.lbzz.guard.components.FathomToggleSwitch
 import com.lbzz.guard.components.FathomSideNav
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
@@ -90,8 +89,6 @@ internal fun ApiDocsScreen(
     modifier: Modifier = Modifier,
 ) {
     val compact = LocalConfiguration.current.screenWidthDp.dp < FathomBreakpoint.tablet
-    val context = androidx.compose.ui.platform.LocalContext.current
-
     var modules by remember { mutableStateOf<List<ApiModule>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var pick by remember { mutableStateOf<ApiPick?>(null) }
@@ -100,35 +97,6 @@ internal fun ApiDocsScreen(
     var refreshing by remember { mutableStateOf(false) }
     var refreshToken by remember { mutableStateOf(0) }
     var phoneNav by remember { mutableStateOf(false) }
-    // 逐接口的隧道开关：默认只有 App 自己会用的那批开着，其余关着；用户改过的才落盘。
-    // 页面只持「手动开/手动关」两份覆盖集合做 Compose 状态，默认值问 DocsApi（常量）。
-    val tunnelOn = remember {
-        androidx.compose.runtime.mutableStateListOf<String>().apply {
-            addAll(DocsApi.tunnelOverrides().first)
-        }
-    }
-    val tunnelOff = remember {
-        androidx.compose.runtime.mutableStateListOf<String>().apply {
-            addAll(DocsApi.tunnelOverrides().second)
-        }
-    }
-    val tunnelAllowed: (String) -> Boolean = { key ->
-        when {
-            key in tunnelOn -> true
-            key in tunnelOff -> false
-            else -> DocsApi.tunnelDefaultAllowed(key)
-        }
-    }
-    val onTunnel: (ApiRoute, Boolean) -> Unit = { route, on ->
-        DocsApi.setTunnelAllowed(context, route.key, on)
-        if (on) {
-            if (route.key !in tunnelOn) tunnelOn.add(route.key)
-            tunnelOff.remove(route.key)
-        } else {
-            if (route.key !in tunnelOff) tunnelOff.add(route.key)
-            tunnelOn.remove(route.key)
-        }
-    }
     val articleScroll = rememberScrollState()
 
     // 接口正文缓存：正文是守护生成的静态 md，按 `METHOD path` 缓存
@@ -220,8 +188,6 @@ internal fun ApiDocsScreen(
                     onPickModule = { pick = ApiPick.Module(it) },
                     onPickRoute = { module, route -> pick = ApiPick.Route(module, route) },
                     onOpenCalls = { calls = it },
-                    tunnelAllowed = tunnelAllowed,
-                    onTunnel = onTunnel,
                 )
             }
         }
@@ -259,7 +225,6 @@ internal fun ApiDocsScreen(
                             error = error,
                             pick = pick,
                             openModules = openModules,
-                            tunnelAllowed = tunnelAllowed,
                             onModule = { name ->
                                 pick = ApiPick.Module(name)
                                 openModules = if (name in openModules) openModules - name else openModules + name
@@ -268,7 +233,6 @@ internal fun ApiDocsScreen(
                                 pick = ApiPick.Route(module, route)
                                 openModules = openModules + module
                             },
-                            onTunnel = onTunnel,
                         )
                     },
                     content = page,
@@ -289,7 +253,6 @@ internal fun ApiDocsScreen(
                         error = error,
                         pick = pick,
                         openModules = openModules,
-                        tunnelAllowed = tunnelAllowed,
                         onModule = { name ->
                             pick = ApiPick.Module(name)
                             openModules = if (name in openModules) openModules - name else openModules + name
@@ -299,7 +262,6 @@ internal fun ApiDocsScreen(
                             openModules = openModules + module
                             phoneNav = false
                         },
-                        onTunnel = onTunnel,
                     )
                 },
             )
@@ -317,10 +279,8 @@ private fun ApiNavPane(
     error: String?,
     pick: ApiPick?,
     openModules: Set<String>,
-    tunnelAllowed: (String) -> Boolean,
     onModule: (String) -> Unit,
     onRoute: (String, ApiRoute) -> Unit,
-    onTunnel: (ApiRoute, Boolean) -> Unit,
 ) {
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -347,8 +307,6 @@ private fun ApiNavPane(
                             selected = (pick as? ApiPick.Route)?.route?.key == route.key,
                             depth = 1,
                             mono = true,
-                            tunnel = tunnelAllowed(route.key),
-                            onTunnel = { on -> onTunnel(route, on) },
                             onClick = { onRoute(module.name, route) },
                         )
                     }
@@ -378,8 +336,6 @@ private fun NavRow(
     trailingCount: Int? = null,
     opened: Boolean? = null,
     /** 非 null 就是接口行：右侧摆一个隧道开关（点它不选中这一行，只切这条接口）。 */
-    tunnel: Boolean? = null,
-    onTunnel: ((Boolean) -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     Row(
@@ -425,11 +381,6 @@ private fun NavRow(
                 color = FathomColors.Muted,
             )
         }
-        if (tunnel != null) {
-            Spacer(Modifier.width(FathomSpace.xs))
-            // 开关自己也标 Switch 语义：关掉＝这条接口不许退到隧道（只能局域网）
-            FathomToggleSwitch(checked = tunnel, onCheckedChange = onTunnel)
-        }
     }
 }
 
@@ -448,8 +399,6 @@ private fun ApiArticle(
     onPickModule: (String) -> Unit,
     onPickRoute: (String, ApiRoute) -> Unit,
     onOpenCalls: (ApiRoute) -> Unit,
-    tunnelAllowed: (String) -> Boolean,
-    onTunnel: (ApiRoute, Boolean) -> Unit,
 ) {
     when {
         modules == null && error == null -> LoadingBlock("正在读取接口清单…")
@@ -474,7 +423,7 @@ private fun ApiArticle(
                 is ApiPick.Module -> {
                     val module = modules.firstOrNull { it.name == pick.name }
                     if (module == null) ApiOverview(modules, onPickModule, onPickRoute)
-                    else ApiModuleDetail(module, tunnelAllowed, onPickRoute, onTunnel)
+                    else ApiModuleDetail(module, onPickRoute)
                 }
                 is ApiPick.Route -> ApiRouteArticle(
                     route = pick.route,
@@ -579,9 +528,7 @@ private fun ModuleStatRow(
 @Composable
 private fun ApiModuleDetail(
     module: ApiModule,
-    tunnelAllowed: (String) -> Boolean,
     onPickRoute: (String, ApiRoute) -> Unit,
-    onTunnel: (ApiRoute, Boolean) -> Unit,
 ) {
     val recent = module.routes.sumOf { it.recent7 }
     val total = module.routes.sumOf { it.total }
@@ -595,8 +542,6 @@ private fun ApiModuleDetail(
     module.routes.forEach { route ->
         RouteRow(
             route = route,
-            tunnel = tunnelAllowed(route.key),
-            onTunnel = { on -> onTunnel(route, on) },
             onClick = { onPickRoute(module.name, route) },
         )
     }
@@ -604,7 +549,7 @@ private fun ApiModuleDetail(
 
 /**
  * 接口详情：标题行（方法 + 路径 + 调用量 + 复制）之后，一段一张卡片——
- * 调用地址的路径挂在标题行里（不含基址，基址在侧边栏「设置」里改），其余段落来自守护生成的静态 md。
+ * 调用地址的路径挂在标题行里（不含基址：地址由守护下发，局域网优先、失败退隧道），其余段落来自守护生成的静态 md。
  */
 @Composable
 private fun ApiRouteArticle(
@@ -820,8 +765,6 @@ private fun splitApiSections(markdown: String): List<ApiSection> {
 @Composable
 private fun RouteRow(
     route: ApiRoute,
-    tunnel: Boolean,
-    onTunnel: (Boolean) -> Unit,
     onClick: () -> Unit,
 ) {
     Row(
@@ -843,8 +786,6 @@ private fun RouteRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        Spacer(Modifier.width(FathomSpace.xs))
-        FathomToggleSwitch(checked = tunnel, onCheckedChange = onTunnel)
     }
 }
 

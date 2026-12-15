@@ -17,16 +17,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.lbzz.guard.update.FathomUpdateCard
 import com.lbzz.guard.components.FathomCard
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.fathomOverflowFade
@@ -48,6 +46,8 @@ fun BrowserSettingsPage(
     insetTop: Boolean = true,
     /** 切完手机/电脑模式后宿主把新 UA 落到所有标签并重载当前页。 */
     onDesktopModeChange: (Boolean) -> Unit = {},
+    /** 检查更新的结果交给宿主那条统一提示条（设置页不自己再摆一个出口）。 */
+    onNotice: (String) -> Unit = {},
 ) {
     val theme = BrowserTheme.themeMode
     val scale = BrowserTheme.fontScale
@@ -91,6 +91,9 @@ fun BrowserSettingsPage(
                 RowDivider()
                 DesktopModeRow(onChange = onDesktopModeChange)
             }
+            Spacer(Modifier.height(FathomSpace.sm))
+            // 版本 / 检查更新：与方寸同一条口径，整卡点一下，结果走底部提示条
+            UpdateRow(onNotice = onNotice)
             Spacer(Modifier.height(FathomSpace.xxxl))
         }
     }
@@ -238,4 +241,13 @@ private fun SearchEngineRow(selected: SearchEngine, onSelect: (SearchEngine) -> 
             )
         }
     }
+}
+
+/**
+ * 「版本 + 检查更新」：卡片、状态机、下载服务全部来自组件库（`guard.update`），
+ * 这里只把结果转成页面下侧的提示条（用户 2026-12-15 定：更新功能全 App 统一）。
+ */
+@Composable
+private fun UpdateRow(onNotice: (String) -> Unit) {
+    FathomUpdateCard(onNotice = onNotice)
 }

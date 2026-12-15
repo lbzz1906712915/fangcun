@@ -68,15 +68,7 @@
             android:name=".data.DownloadService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
-        <!-- Android 9 及以下的下载落在私有目录：交给安装器/其它 App 时用 FileProvider 换成 content:// -->
-        <provider
-            android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.files"
-            android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data
-                android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/file_paths" />
-        </provider>
+        <!-- Android 9 及以下的下载落在私有目录：换 content:// 交给安装器/其它 App 的 FileProvider
+             由组件库清单统一合并（authority `<applicationId>.fileprovider`） -->
     </application>
 </manifest>

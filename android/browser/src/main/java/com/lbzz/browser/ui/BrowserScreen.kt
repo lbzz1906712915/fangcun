@@ -218,6 +218,10 @@ fun BrowserScreen(
     startScan: Boolean = false,
     /** 这次扫码请求已经兑现（宿主据此清掉一次性标记，重建时不再弹一遍）。 */
     onStartScanHandled: (() -> Unit)? = null,
+    /** 下载中的通知点进来：进页面直接落到「下载」子页面。 */
+    startDownloads: Boolean = false,
+    /** 这次下载页请求已经兑现（宿主据此清掉一次性标记）。 */
+    onStartDownloadsHandled: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     insetTop: Boolean = true,
 ) {
@@ -242,9 +246,6 @@ fun BrowserScreen(
     var bookmarksError by remember { mutableStateOf<String?>(null) }
     // 书签图标：站点根 → 位图；抓不到记 null，列表用标题第一个字顶上
     val bookmarkIcons = remember { mutableStateMapOf<String, Bitmap?>() }
-
-    // 书签也折成一条栏（2026-11-18 用户定）：标题带数量，收起后首页只剩两条折叠栏
-    var marksOpen by remember { mutableStateOf(true) }
 
     // ---- 「应用」栏：方寸的 H5 扩展搬到浏览器，从侧栏顶部进（2026-12-14 用户定）----
     // 清单来自守护 /api/v1/h5/tools；下载＝落本机离线包；点开＝在标签页里跑同一个 H5 页面。
@@ -436,6 +437,15 @@ fun BrowserScreen(
         downloadMarked = emptySet()
         homePanel = HomePanel.Downloads
         parkHome()
+    }
+
+    // 通知栏「正在下载」点进来：不管当前在网页还是别的子页面，一律落到下载屏
+    LaunchedEffect(startDownloads) {
+        if (startDownloads) {
+            openPanel(HomePanel.Downloads)
+            phoneDownloads = PhoneDownloads.load(context)
+            onStartDownloadsHandled?.invoke()
+        }
     }
 
     /** 抽屉标题行那个加号：新建一个空白标签，光标直接落在地址栏。 */
@@ -1063,8 +1073,6 @@ fun BrowserScreen(
                                     loading = bookmarksLoading,
                                     error = bookmarksError,
                                     icons = bookmarkIcons,
-                                    marksOpen = marksOpen,
-                                    onToggleMarks = { marksOpen = !marksOpen },
                                     onOpen = { openExact(it) },
                                     onLongPress = { editing = it },
                                 )
@@ -1160,6 +1168,7 @@ fun BrowserScreen(
                 onBack = { settingsOpen = false },
                 insetTop = insetTop,
                 onDesktopModeChange = { session.applyUserAgent() },
+                onNotice = { notice = it },
             )
         }
 
@@ -1793,15 +1802,13 @@ private fun GlyphButton(iconRes: Int, desc: String, onClick: () -> Unit) {
 }
 
 /** 书签首页：每张书签是一块以图标为主的小卡，卡宽上限 60dp（手机约 6 列）。
- *  历史 / 应用 / 下载都在侧栏下方常驻入口里（2026-12-14 用户定）。 */
+ *  书签直接平铺（2026-12-15 用户定，不再折成一条栏）；历史 / 应用 / 下载都在侧栏下方常驻入口里。 */
 @Composable
 private fun BookmarkList(
     bookmarks: List<BrowserBookmark>,
     loading: Boolean,
     error: String?,
     icons: Map<String, Bitmap?>,
-    marksOpen: Boolean,
-    onToggleMarks: () -> Unit,
     onOpen: (String) -> Unit,
     onLongPress: (BrowserBookmark) -> Unit,
 ) {
@@ -1828,39 +1835,29 @@ private fun BookmarkList(
             verticalArrangement = Arrangement.spacedBy(FathomSpace.groupGap),
             horizontalArrangement = Arrangement.spacedBy(FathomSpace.groupGap),
         ) {
-            // 书签栏本身也是折叠栏：标题一行带数量，收起后书签整块不见，下面的「下载」栏照样在
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                FoldHeader(
-                    title = "书签",
-                    open = marksOpen,
-                    count = bookmarks.size,
-                    onToggle = onToggleMarks,
-                )
-            }
-            if (marksOpen) {
-                // 书签没读到/不好读：提示占整行，不再早退——下面的「下载」栏照样要能展开
-                if (loading) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        LoadingHint("正在读取书签…", Modifier.padding(horizontal = FathomSpace.sm))
-                    }
-                } else if (hint != null) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        Text(
-                            text = hint,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = FathomColors.MutedDim,
-                            modifier = Modifier.padding(horizontal = FathomSpace.sm),
-                        )
-                    }
+            // 书签直接平铺：没有折叠标题行，进来就是那一屏图标
+            // 书签没读到/不好读：提示占整行，不早退
+            if (loading) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    LoadingHint("正在读取书签…", Modifier.padding(horizontal = FathomSpace.sm))
                 }
-                items(bookmarks, key = { it.id.ifBlank { it.url } }) { bookmark ->
-                    BookmarkCell(
-                        bookmark = bookmark,
-                        icon = icons[siteRootOf(bookmark.url)],
-                        onClick = { onOpen(bookmark.url) },
-                        onLongClick = { onLongPress(bookmark) },
+            } else if (hint != null) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Text(
+                        text = hint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = FathomColors.MutedDim,
+                        modifier = Modifier.padding(horizontal = FathomSpace.sm),
                     )
                 }
+            }
+            items(bookmarks, key = { it.id.ifBlank { it.url } }) { bookmark ->
+                BookmarkCell(
+                    bookmark = bookmark,
+                    icon = icons[siteRootOf(bookmark.url)],
+                    onClick = { onOpen(bookmark.url) },
+                    onLongClick = { onLongPress(bookmark) },
+                )
             }
         }
     }
@@ -2104,56 +2101,6 @@ private fun DownloadsPanel(
                 }
             }
         }
-    }
-}
-
-/** 「应用」折叠栏标题：点一下开合；收起时只占一行，不挤书签。 */
-@Composable
-private fun FoldHeader(
-    title: String,
-    open: Boolean,
-    count: Int,
-    onToggle: () -> Unit,
-    status: String? = null,
-) {
-    val view = LocalView.current
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(FathomRadius.pill))
-            .clickable(role = Role.Button) {
-                Haptics.softTap(view)
-                onToggle()
-            }
-            .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.sm),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-            color = FathomColors.White,
-            modifier = Modifier.weight(1f),
-        )
-        if (status != null) {
-            DownloadInlineStatus(status)
-            Spacer(Modifier.width(FathomSpace.sm))
-        }
-        if (count > 0) {
-            Text(
-                text = "$count",
-                style = MaterialTheme.typography.labelMedium,
-                color = FathomColors.MutedDim,
-                modifier = Modifier.padding(end = FathomSpace.sm),
-            )
-        }
-        Image(
-            painter = painterResource(R.drawable.ic_chevron_down),
-            contentDescription = if (open) "收起$title" else "展开$title",
-            colorFilter = ColorFilter.tint(FathomColors.MutedDim),
-            modifier = Modifier
-                .size(16.dp)
-                .rotate(if (open) 180f else 0f),
-        )
     }
 }
 
@@ -3467,6 +3414,13 @@ private class BrowserSession(
                 mimeType = mimeType,
                 cookie = cookie,
             )
+            // 下载链接常被 target=_blank 打开：新标签里只剩一张空白页/文件地址页。
+            // 下载已经交给前台服务，这一页没内容可看，直接回收，回到开它的那一页（2026-12-15 用户定）。
+            w.postDelayed({
+                val here = w.url.orEmpty()
+                val blank = here.isBlank() || here == "about:blank"
+                if (here == url || (blank && tab.openerId >= 0)) closeTab(tab.id)
+            }, 300L)
         }
     }
 

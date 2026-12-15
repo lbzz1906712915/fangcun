@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 全 App 只留一个 FileProvider（authority `<applicationId>.fileprovider`）：
+     更新安装包、文件页/聊天分享、浏览器 Android 9 及以下的下载副本都走这里。
+     每个 App 各声明一个同类的 provider 会在清单合并时报 authorities 冲突。 -->
+<paths>
+    <cache-path name="cache" path="." />
+    <cache-path name="update" path="update/" />
+    <external-cache-path name="external_cache" path="." />
+    <external-files-path name="downloads" path="Download/" />
+</paths>

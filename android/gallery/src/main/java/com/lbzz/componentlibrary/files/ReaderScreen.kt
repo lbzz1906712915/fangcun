@@ -531,9 +531,9 @@ private fun AudioPane(path: String, name: String, modifier: Modifier) {
     }
 
     LaunchedEffect(player) {
-        // base() 里含探活请求（局域网 1.5s + 隧道 2.5s 超时），必须离开主线程再取
+        // displayBase 读的是上次连通的那一档（局域网或隧道），不阻塞，但仍别在主线程取
         val base = withContext(Dispatchers.IO) { DocsApi.displayBase(context) }
-        if (base == null) {
+        if (base.isBlank()) {
             status = "未连接守护程序，无法播放"
             return@LaunchedEffect
         }

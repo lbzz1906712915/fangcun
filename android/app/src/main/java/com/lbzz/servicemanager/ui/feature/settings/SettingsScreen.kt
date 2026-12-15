@@ -71,8 +71,7 @@ import com.lbzz.servicemanager.ui.components.findActivity
 import com.lbzz.servicemanager.ui.data.GuardApi
 import com.lbzz.servicemanager.ui.shell.GuardSettings
 import com.lbzz.servicemanager.ui.shell.ThemeMode
-import com.lbzz.servicemanager.update.UpdateCenter
-import com.lbzz.servicemanager.update.UpdateState
+import com.lbzz.guard.update.FathomUpdateCard
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -147,7 +146,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(FathomSpace.md))
                 HotwordsCard(notice)
                 Spacer(Modifier.height(FathomSpace.md))
-                UpdateCard(notice)
+                FathomUpdateCard(onNotice = { notice.show(it) })
                 Spacer(Modifier.height(FathomSpace.xxxl))
             }
             FathomNoticeHost(
@@ -396,86 +395,6 @@ private fun HotwordChip(word: String, onRemove: () -> Unit) {
                 "×",
                 style = MaterialTheme.typography.labelMedium,
                 color = FathomColors.MutedDim,
-            )
-        }
-    }
-}
-
-/**
- * 「版本 + 检查更新」卡片：只有一行，左边「版本」、右边版本号，整张卡点一下就检查。
- *
- * 口径（用户 2026-11-15 定）：卡片上不写状态、不摆按钮；检查结果用屏幕下侧的提示条弹一句
- * （已是最新 / 失败原因 / 已下载），下载进度看通知栏。进入页面时的旧状态不重复弹。
- * 已下载好再点卡片就交给系统安装器（后台时只能点通知，Android 10 起后台不许启动 Activity）。
- */
-@Composable
-private fun UpdateCard(notice: FathomNoticeState) {
-    val context = LocalContext.current
-    val state = UpdateCenter.state
-    // 装机版本只取一次：安装新包会整个进程重启，没必要每帧读 PackageManager
-    val versionName = remember(context) { runCatching { UpdateCenter.installed(context).second }.getOrNull() ?: "-" }
-
-    // 通知栏进度要 POST_NOTIFICATIONS（Android 13+）。第一次点检查时顺手要一次，
-    // 拒了也照下——只是看不到进度，不该因此卡住更新。
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { UpdateCenter.check(context) }
-    fun onCheck() {
-        val needPermission = Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED
-        if (needPermission) permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        else UpdateCenter.check(context)
-    }
-
-    fun activate() {
-        val message = when (state) {
-            is UpdateState.Checking -> "正在检查更新…"
-            is UpdateState.Downloading -> "正在下载，进度看通知栏"
-            is UpdateState.Ready -> null
-            else -> null
-        }
-        if (message != null) {
-            notice.show(message)
-            return
-        }
-        // 已下载好就直接交给系统安装器；拉不动（权限/机型限制）再重走检查
-        if (state is UpdateState.Ready && UpdateCenter.installReady(context)) return
-        onCheck()
-    }
-
-    // 检查结果统一走底部提示条；进页面时已经是这个状态就不再弹一遍
-    var lastHandled by remember { mutableStateOf<UpdateState>(state) }
-    LaunchedEffect(state) {
-        if (state === lastHandled) return@LaunchedEffect
-        lastHandled = state
-        val message = when (state) {
-            is UpdateState.Latest -> "已是最新版本 ${state.versionName}"
-            is UpdateState.Failed -> state.message
-            is UpdateState.Ready ->
-                if (UpdateCenter.foreground) "已下载，正在安装" else "已下载，点通知栏安装"
-            else -> null
-        }
-        if (message != null) notice.show(message)
-    }
-
-    FathomCard(onClick = ::activate) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                "版本",
-                style = MaterialTheme.typography.bodyMedium,
-                color = FathomColors.White,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                versionName,
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = FathomColors.AccentHi,
             )
         }
     }

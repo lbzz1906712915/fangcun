@@ -173,7 +173,7 @@ class DownloadService : Service() {
             .setSmallIcon(R.drawable.ic_download)
             .setContentTitle(title)
             .setContentText(text)
-            .setContentIntent(openAppIntent())
+            .setContentIntent(openDownloadsIntent())
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
@@ -181,24 +181,45 @@ class DownloadService : Service() {
             .build()
     }
 
-    /** 下完的那条：人离开 App 也看得到结果，点一下回浏览器。 */
+    /** 下完的那条：直接点开文件本身就是动作（安装包进安装器），不再绕回浏览器。 */
     private fun doneNotification(item: PhoneDownload): Notification =
         NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_download)
             .setContentTitle("下载完成")
-            .setContentText(item.name)
-            .setContentIntent(openAppIntent())
+            .setContentText(if (InstallPackages.isApk(item)) "${item.name} · 点此安装" else "${item.name} · 点此打开")
+            .setContentIntent(openFileIntent(item))
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .build()
 
-    private fun openAppIntent(): PendingIntent {
+    /** 下载中的通知点一下：进 App 的「下载」子页面看整体进度与台账。 */
+    private fun openDownloadsIntent(): PendingIntent {
         val intent = Intent(this, MainActivity::class.java).apply {
+            action = MainActivity.ACTION_DOWNLOADS
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
         return PendingIntent.getActivity(
             this,
             0,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    /** 完成通知的落点：安装包直接交给系统安装器，其它文件交给系统按类型打开。 */
+    private fun openFileIntent(item: PhoneDownload): PendingIntent {
+        val mime = when {
+            InstallPackages.isApk(item) -> "application/vnd.android.package-archive"
+            item.mime.isNotBlank() -> item.mime
+            else -> "*/*"
+        }
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(PhoneDownloads.shareUri(this@DownloadService, item), mime)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return PendingIntent.getActivity(
+            this,
+            item.uri.hashCode(),
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )

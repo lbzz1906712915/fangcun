@@ -2,6 +2,7 @@ package com.lbzz.servicemanager
 
 import android.content.Context
 import android.provider.Settings
+import com.lbzz.guard.update.GuardChannel
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -9,18 +10,17 @@ import java.net.URL
 /**
  * 守护程序控制面的连接方式解析与请求封装。
  *
- * 连接方式按冷启动优先级选择：先局域网（192.168.1.65:8888），不可达才用公网隧道。
- * 公网隧道地址不写死：由 DynamicTunnel 从守护的 /api/v1/discovery 取并缓存，
- * 换 frp 节点后只要在家连过一次就自动跟到新地址。选定后复用，请求失败时补探一次。
+ * 连接方式按优先级选择：局域网优先，不可达才用公网隧道。地址表不写死——由 GuardChannel
+ * 从守护的 /api/v1/discovery 取局域网与隧道两条路由并缓存，换路由器或换 frp 节点后自动跟上。
+ * 选定后复用，请求失败时补探一次。
  *
  * 所有请求都带 X-Android-ID：控制面（非回环来源）按设备白名单校验，
  * 平板在公网也认得出自己。
  */
 object ControlLink {
 
-    /** 局域网优先；隧道地址现读缓存（换节点后不会抱着旧 IP 死连）。 */
-    private fun controlUrls(context: Context): List<String> =
-        DynamicTunnel.lanCandidates() + DynamicTunnel.current(context)
+    /** 地址表按优先级排好：局域网在前、隧道兜底，整表来自 GuardChannel 的 discovery 缓存。 */
+    private fun controlUrls(context: Context): List<String> = GuardChannel.candidates(context)
 
     @Volatile private var resolvedBase: String? = null
     @Volatile private var lastLanReprobe = 0L
@@ -44,8 +44,8 @@ object ControlLink {
                 c.setRequestProperty("X-Android-ID", deviceId(context))
                 // 响应码只用来把连接走完（不读会占着连接）；不参与可达判断
                 runCatching { (if (c.responseCode in 200..299) c.inputStream else c.errorStream)?.use { it.readBytes() } }
-                // 局域网一探通就顺手把当前公网隧道地址刷进缓存（后台线程，失败静默）。
-                if (DynamicTunnel.isLan(base)) DynamicTunnel.refreshAsync(context, base)
+                // 任一形态探通都顺手刷新整张地址表（局域网或隧道，后台线程，失败静默）。
+                GuardChannel.refreshAsync(context, base)
                 return base
             } catch (_: Exception) {
                 // 局域网失败继续试隧道；失败不缓存成全局选择。

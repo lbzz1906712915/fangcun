@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.ContextCompat
 import com.lbzz.browser.data.GuardApi
+import com.lbzz.guard.update.UpdateCenter
 import com.lbzz.browser.ui.BrowserScreen
 import com.lbzz.browser.ui.BrowserTheme
 import com.lbzz.guard.components.FathomColors
@@ -45,6 +46,9 @@ class MainActivity : ComponentActivity() {
 
     /** 桌面长按图标的「扫一扫」要开扫码页；浏览页认领后立刻清零。 */
     private var scanRequested by mutableStateOf(false)
+
+    /** 通知栏「正在下载」点进来：直接落到 App 的「下载」子页面；浏览页认领后清零。 */
+    private var downloadsRequested by mutableStateOf(false)
 
     /**
      * 字号在资源层生效：系统档位 × App 倍率写进 `Configuration.fontScale`，
@@ -91,6 +95,8 @@ class MainActivity : ComponentActivity() {
                         // 桌面图标长按「扫一扫」：进页面就把扫码页盖上来
                         startScan = scanRequested,
                         onStartScanHandled = { scanRequested = false },
+                        startDownloads = downloadsRequested,
+                        onStartDownloadsHandled = { downloadsRequested = false },
                         // 切主题会重建 Activity：重建后直接回设置页，别把人弹回书签首页
                         startInSettings = BrowserTheme.consumeReopenSettings(),
                     )
@@ -108,12 +114,27 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent, false)
     }
 
+    /** 更新下载完成时判断能不能直接拉起安装器：只有前台才允许。 */
+    override fun onStart() {
+        super.onStart()
+        UpdateCenter.foreground = true
+    }
+
+    override fun onStop() {
+        super.onStop()
+        UpdateCenter.foreground = false
+    }
+
     /**
      * @param freshEntry 这条 Intent 里的入口认不认：`null` = 不认（Activity 重建的重放）。
      *                   认得才处理，来源可以是外链（VIEW）或桌面快捷方式（SCAN）。
      */
     private fun handleIntent(intent: Intent?, freshEntry: Boolean?) {
         if (intent == null || freshEntry == null) return
+        if (intent.action == ACTION_DOWNLOADS) {
+            downloadsRequested = true
+            return
+        }
         if (intent.action == ACTION_SCAN) {
             scanRequested = true
             return
@@ -125,8 +146,11 @@ class MainActivity : ComponentActivity() {
         linkUrl = uri.toString()
     }
 
-    private companion object {
+    companion object {
         /** 桌面长按图标「扫一扫」的 action，与 res/xml/shortcuts.xml 里的一致。 */
         const val ACTION_SCAN = "com.lbzz.browser.action.SCAN"
+
+        /** 下载中的通知点进来的入口：落在「下载」子页面。 */
+        const val ACTION_DOWNLOADS = "com.lbzz.browser.action.DOWNLOADS"
     }
 }

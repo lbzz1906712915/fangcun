@@ -3,6 +3,7 @@ package com.lbzz.componentlibrary.docs
 import android.content.Context
 import android.net.Uri
 import android.provider.Settings
+import com.lbzz.guard.update.GuardChannel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
@@ -17,167 +18,32 @@ import java.net.URL
 /**
  * AI资产 APP 的取数客户端：只读 `/api/v1/api-docs*`、`/api/v1/memory` 与文件/仪表盘接口。
  *
- * 接口地址（基址）不再写死在文档里，也不再只认本机：设置页里可以改，存在端上
- * `dev_docs` 偏好里；没设置时仍按旧口径先局域网、失败退到隧道。文档正文里的
- * `{{base}}` 占位符在渲染时换成当前地址，换地方不用重装 App。
+ * 地址与方寸、浏览器同一口径：整张表由 [GuardChannel] 从守护下发并缓存，局域网优先、
+ * 失败退隧道。App 里不再有手填地址，也不再逐接口判断能不能走隧道（2026-12-15 用户定：
+ * 「移除设置页的接口设置，使用统一隧道访问」，与其它 App 对齐）。
  *
- * 每个请求带 `X-Android-ID`（管理面对非回环来源按设备白名单校验）。两个 App 都用
- * 默认 debug 签名，同一台设备 ANDROID_ID 相同，白名单不用另加一条。
+ * 每个请求带 `X-Android-ID`（管理面对非回环来源按设备白名单校验）。
  */
 object DocsApi {
     /** 文档正文里代表「当前接口地址」的占位符；守护生成接口文档时写它，App 渲染时替换。 */
     const val BASE_TOKEN = "{{base}}"
 
     internal const val PREFS = "dev_docs"
-    private const val KEY_BASE = "api_base"
-    private const val KEY_TUNNEL = "auto_tunnel"
 
-    /** 手动关掉隧道的接口（存 `GET /api/v1/xxx` 这种清单键，换行分隔）；优先于默认值。 */
-    private const val KEY_TUNNEL_OFF = "tunnel_off"
-
-    /** 手动打开隧道的接口（同上格式）：用来覆盖「默认关」的那些。 */
-    private const val KEY_TUNNEL_ON = "tunnel_on"
-
-    /**
-     * 默认允许走隧道的接口：只放这个 App 自己会发请求的那些。
-     *
-     * 其余一百来条（给 AI / 脚本 / 运维用的）默认只走局域网——手机在外网本来也用不上它们，
-     * 开着等于把管理面白送给公网，而隧道那一跳是明文 HTTP（2026-11-30 用户定：
-     * 「一些隧道不可能用得上的接口，没必要暴露出去，比如只给 AI 使用的接口」）。
-     *
-     * 键与接口清单一致：`METHOD /path`，`{…}` 占位符原样，不带查询串。
-     */
-    private val TUNNEL_DEFAULT_ON = setOf(
-        // 日志页的接口名词典（不在接口清单里，但日志页会请求它）
-        "GET /help",
-        // 中枢自己要读的清单与正文
-        "GET /api/v1/api-docs",
-        "GET /api/v1/api-docs/md",
-        // 仪表盘、记忆
-        "GET /api/v1/memory",
-        "GET /api/v1/settings",
-        "GET /api/v1/snapshot",
-        "GET /api/v1/units",
-        "POST /api/v1/units/{id}/actions/{verb}",
-        "GET /api/v1/mac/processes",
-        "POST /api/v1/mac/processes/close",
-        "GET /api/v1/mac/volume",
-        // 文件页（含阅读器：图片/媒体直连 raw、preview）
-        "GET /api/v1/files",
-        "GET /api/v1/files/content",
-        "GET /api/v1/files/raw",
-        "GET /api/v1/files/preview",
-        "GET /api/v1/files/zip-list",
-        "GET /api/v1/files/zip-entry",
-        "POST /api/v1/files/upload",
-        "POST /api/v1/files/write",
-        "POST /api/v1/files/rename",
-        "POST /api/v1/files/delete",
-        "POST /api/v1/files/compress",
-        "POST /api/v1/browser/download",
-        // 日志页
-        "GET /api/v1/logs",
-        "GET /api/v1/logs/detail",
-        "GET /api/v1/logs/stream",
-        // 隧道页自己的概览与签到（要能在外网看隧道状态）
-        "GET /api/v1/tunnel/overview",
-        "POST /api/v1/tunnel/checkin",
-    )
-
-    /** 内置兜底隧道地址：与 config/frpc-mac.toml 的 serverAddr 对齐（换节点后只救没连过局域网的新装）。 */
-    private const val FALLBACK_TUNNEL = "http://8.137.212.122:16178"
-
-    // 兜底：局域网优先，失败退隧道。隧道这一档不写死——[refreshTunnel] 在局域网通的时候
-    // 从 `/api/v1/discovery` 取当前 frp 节点并落盘，换节点后不用重装 App
-    // （2026-11-30：原来这里是死值 8.137.213.214，节点一换就只剩局域网能用）。
-    @Volatile
-    private var tunnelBase: String = FALLBACK_TUNNEL
-
-    /**
-     * 手动改过的接口：只在默认值上打洞，别把一百来条默认关的一次全落盘。
-     * 打开清单 {打开}、关闭清单 {关闭}；两者互斥（改一边就把另一边剔掉）。
-     */
-    @Volatile
-    private var tunnelOff: Set<String> = emptySet()
-
-    @Volatile
-    private var tunnelOn: Set<String> = emptySet()
-
-    private fun bases(path: String?, method: String = "GET"): List<String> = configured?.let { listOf(it) }
-        ?: (lanBases() + if (allowTunnel(path, method)) listOf(tunnelBase) else emptyList())
-
-    /** 这一条接口能不能退到隧道：手动打开优先，其次手动关闭，都没有就按默认清单。 */
-    fun allowTunnel(path: String?, method: String = "GET"): Boolean {
-        if (path == null) return true
-        val key = matchKey(path.substringBefore('?'), method) ?: return false
-        return when {
-            key in tunnelOn -> true
-            key in tunnelOff -> false
-            else -> key in TUNNEL_DEFAULT_ON
-        }
-    }
-
-    /**
-     * 实际请求路径对回接口清单的键：段数相同、`{…}` 段算通配。
-     * 对不上任何一条（清单里没有的路径）按不允许隧道算——宁可少走公网。
-     */
-    private fun matchKey(path: String, method: String): String? =
-        TUNNEL_DEFAULT_ON.union(tunnelOn).union(tunnelOff)
-            .firstOrNull { key ->
-                val space = key.indexOf(' ')
-                space > 0 &&
-                    key.take(space).equals(method, ignoreCase = true) &&
-                    routeMatches(key.substring(space + 1), path)
-            }
-
-    /** 清单里的 `/api/v1/memory/{file}` 这种模板对实际路径：段数相同、`{…}` 段算通配。 */
-    private fun routeMatches(pattern: String, path: String): Boolean {
-        val pat = pattern.trim('/').split('/')
-        val seg = path.trim('/').split('/')
-        if (pat.size != seg.size) return false
-        return pat.indices.all { i ->
-            val p = pat[i]
-            (p.startsWith("{") && p.endsWith("}")) || p == seg[i]
-        }
-    }
-
-    /** 这条接口现在允不允许隧道（接口列表右侧的开关读它）。 */
-    fun tunnelAllowed(key: String): Boolean = when {
-        key in tunnelOn -> true
-        key in tunnelOff -> false
-        else -> key in TUNNEL_DEFAULT_ON
-    }
-
-    /** 这条接口在默认口径下允不允许隧道（用户没改过时就是它）。 */
-    fun tunnelDefaultAllowed(key: String): Boolean = key in TUNNEL_DEFAULT_ON
-
-    /** 页面拿来做 Compose 初值的快照：手动开/关各一份，默认值本身是常量不再回传。 */
-    fun tunnelOverrides(): Pair<Set<String>, Set<String>> = tunnelOn to tunnelOff
-
-    /**
-     * 切一条接口的隧道开关：只记与默认值不同的那些。
-     * 关掉时把首选拨回局域网：否则下一次请求会先按隧道档开始，白白多等一次公网连接超时。
-     */
-    fun setTunnelAllowed(context: Context, key: String, allowed: Boolean) {
-        val dflt = key in TUNNEL_DEFAULT_ON
-        tunnelOn = if (allowed && !dflt) tunnelOn + key else tunnelOn - key
-        tunnelOff = if (!allowed && dflt) tunnelOff + key else tunnelOff - key
-        if (!allowed) preferred = 0
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_TUNNEL_ON, tunnelOn.joinToString("\n"))
-            .putString(KEY_TUNNEL_OFF, tunnelOff.joinToString("\n"))
-            .apply()
-    }
-
-    /** 局域网直连地址（电脑的家用地址），端口固定，不随节点变化。 */
-    private fun lanBases(): List<String> = listOf("http://192.168.1.65:8888")
+    /** 上次连通的那一档地址：蜂窝冷启动时直接用，省一次局域网超时。 */
+    private const val KEY_LAST_BASE = "last_base"
 
     @Volatile
     private var preferred = 0
 
     @Volatile
-    private var configured: String? = null
+    private var lastBase: String? = null
+
+    /** 出门在隧道上时顺手探一下家里通不通；回家后要把首选换回局域网。 */
+    @Volatile
+    private var lastLanProbeAt = 0L
+
+    private const val LAN_PROBE_INTERVAL_MS = 30_000L
 
     @Volatile
     private var androidId: String = "unknown"
@@ -189,18 +55,8 @@ object DocsApi {
         appContext = context.applicationContext
         androidId = Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
             ?: "unknown"
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        configured = normalize(prefString(prefs, KEY_BASE)).takeUnless { it.isNullOrBlank() }
-        // 逐接口的隧道开关：只记与默认清单不同的那些，其余按 TUNNEL_DEFAULT_ON
-        tunnelOn = prefString(prefs, KEY_TUNNEL_ON)
-            ?.split('\n')?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet()
-            ?: emptySet()
-        tunnelOff = prefString(prefs, KEY_TUNNEL_OFF)
-            ?.split('\n')?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet()
-            ?: emptySet()
-        // 上次学到的公网节点：局域网不在时直接用它（换节点后由 refreshTunnel 更新）
-        tunnelBase = prefString(prefs, KEY_TUNNEL)?.trim()?.trimEnd('/')
-            ?.takeIf { it.startsWith("http") } ?: FALLBACK_TUNNEL
+        lastBase = prefString(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE), KEY_LAST_BASE)
+            ?.trim()?.trimEnd('/')?.takeIf { it.startsWith("http") }
     }
 
     /** 媒体请求与上传都要带上设备标识（管理面对非回环来源按白名单校验）。 */
@@ -224,51 +80,25 @@ object DocsApi {
     internal fun prefStringOrNull(context: Context, key: String): String? =
         prefString(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE), key)
 
-    /** 设置页里手动保存的地址；null 表示自动。 */
-    fun configuredBase(context: Context): String? {
-        if (configured == null) {
-            configured = normalize(
-                prefString(
-                    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE),
-                    KEY_BASE,
-                ),
-            ).takeUnless { it.isNullOrBlank() }
-        }
-        return configured
-    }
-
-    /** 当前实际在用的基址：设置过就用手填的，否则用自动选中那一档。 */
-    fun displayBase(context: Context): String {
-        val list = bases(null)
-        return configuredBase(context) ?: list[preferred.coerceIn(0, list.lastIndex)]
-    }
+    /** 当前候选地址表：局域网在前、隧道兜底，整表来自 [GuardChannel] 的缓存。 */
+    private fun bases(): List<String> =
+        appContext?.let { GuardChannel.candidates(it) }.orEmpty()
 
     /**
-     * 保存接口地址：传空串/null 恢复自动。返回规范化后的地址（恢复自动时为空串）。
-     * 格式不对抛 [IllegalArgumentException]。
+     * 当前实际在用的基址：上次连通的那一档优先；没有记录或已不在表里就按首选。
+     *
+     * 媒体播放、阅读页 WebView 只认绝对地址，走不了「失败换地址」，所以这里必须给出
+     * 一个当前真的能通的档——蜂窝冷启动时上次是隧道就还走隧道。
      */
-    fun saveBase(context: Context, raw: String?): String {
-        val value = normalize(raw) ?: throw IllegalArgumentException("地址格式不对，要 http:// 或 https:// 开头")
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        if (value.isBlank()) prefs.edit().remove(KEY_BASE).apply() else prefs.edit().putString(KEY_BASE, value).apply()
-        configured = value.takeUnless { it.isBlank() }
-        return value
-    }
-
-    /** 补协议、去尾部斜杠；空串合法（= 自动），其他不合法的 URL 返回 null。 */
-    fun normalize(raw: String?): String? {
-        val text = raw?.trim().orEmpty()
-        if (text.isEmpty()) return ""
-        val withScheme = if (text.startsWith("http://", true) || text.startsWith("https://", true)) {
-            text
-        } else {
-            "http://$text"
+    fun displayBase(context: Context): String {
+        val list = bases()
+        if (list.isEmpty()) {
+            return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString(KEY_LAST_BASE, null).orEmpty()
         }
-        val trimmed = withScheme.trimEnd('/')
-        return runCatching {
-            val url = URL(trimmed)
-            if (url.host.isNullOrBlank()) null else trimmed
-        }.getOrNull()
+        val remembered = lastBase
+        if (remembered != null && remembered in list) return remembered
+        return list[preferred.coerceIn(0, list.lastIndex)]
     }
 
     /** 「记忆」板块目录（`/api/v1/memory?kind=index`）：名字、摘要、类型、更新时间，不含正文。 */
@@ -279,85 +109,63 @@ object DocsApi {
         json("/api/v1/memory?kind=doc&file=${Uri.encode(file)}").optString("content")
 
     /**
-     * 记一次成功：切到这一档；走的是局域网就顺手把公网节点刷成当前值。
-     * 换 frp 节点后，只要在家连过一次，出门继续能用（与浏览器的 Tunnel 同一口径）。
+     * 记一次成功：切到这一档并落盘；顺手刷新地址表，隧道档还要探一次家里。
+     *
+     * 换 frp 节点后只要在家连过一次，出门继续能用（与方寸、浏览器同一口径）。
      */
-    private fun noteSuccess(index: Int) {
+    private fun noteSuccess(index: Int, list: List<String>) {
+        val base = list.getOrNull(index) ?: return
         preferred = index
+        if (base != lastBase) {
+            lastBase = base
+            appContext?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                ?.edit()?.putString(KEY_LAST_BASE, base)?.apply()
+        }
         val ctx = appContext ?: return
-        // 档位固定是「首批局域网、末尾隧道」，index 0 一定是局域网
-        if (index == 0) refreshTunnel(ctx, lanBases().first())
+        GuardChannel.refreshAsync(ctx, base)
+        probeLanIfTunnelled(ctx, base)
     }
 
-    /** 上一次拉 discovery 的时间：10 分钟一次足够；写盘也是。 */
-    @Volatile
-    private var lastTunnelFetchAt = 0L
-
     /**
-     * 后台拉 `/api/v1/discovery`，把 `daemon-gateway` 里 name=frp 的 baseUrl 存下来。
-     * 失败（离线、白名单拒绝）1 分钟后再试，不留 10 分钟空窗。
+     * 现在走的是隧道时，顺手探一下家里的局域网通没通。
+     *
+     * 不探的话，出门切到隧道后首选会一直停在隧道地址，回到家也还在绕公网，白花流量还慢。
      */
-    private fun refreshTunnel(context: Context, lanBase: String) {
+    private fun probeLanIfTunnelled(context: Context, base: String) {
+        if (GuardChannel.isLan(base)) return
+        val lan = GuardChannel.lanCandidates(context).firstOrNull() ?: return
         val now = System.currentTimeMillis()
-        if (now - lastTunnelFetchAt < TUNNEL_REFRESH_MS) return
-        synchronized(this) {
-            if (now - lastTunnelFetchAt < TUNNEL_REFRESH_MS) return
-            lastTunnelFetchAt = now
-        }
-        val app = context.applicationContext
+        if (now - lastLanProbeAt < LAN_PROBE_INTERVAL_MS) return
+        lastLanProbeAt = now
         Thread {
-            val ok = runCatching { fetchTunnel(app, lanBase) }.getOrDefault(false)
-            if (!ok) lastTunnelFetchAt = System.currentTimeMillis() - TUNNEL_REFRESH_MS + TUNNEL_RETRY_MS
+            val ok = runCatching {
+                val c = URL("$lan/help").openConnection() as HttpURLConnection
+                c.connectTimeout = 1500
+                c.readTimeout = 2500
+                c.setRequestProperty("X-Android-ID", androidId)
+                (if (c.responseCode in 200..299) c.inputStream else c.errorStream)
+                    ?.use { it.readBytes() }
+                c.disconnect()
+                true
+            }.getOrDefault(false)
+            if (!ok) return@Thread
+            preferred = 0
+            GuardChannel.refreshAsync(context, lan)
         }.apply { isDaemon = true }.start()
     }
 
-    private fun fetchTunnel(context: Context, lanBase: String): Boolean {
-        val conn = URL("$lanBase/api/v1/discovery").openConnection() as HttpURLConnection
-        try {
-            conn.connectTimeout = 1500
-            conn.readTimeout = 3000
-            conn.setRequestProperty("Accept", "application/json")
-            conn.setRequestProperty("X-Android-ID", androidId)
-            if (conn.responseCode !in 200..299) return false
-            val text = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            val frp = parseFrpBase(JSONObject(text)) ?: return false
-            if (frp == tunnelBase) return true
-            tunnelBase = frp
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .edit().putString(KEY_TUNNEL, frp).apply()
-            android.util.Log.i("DocsApi", "隧道地址更新：$frp")
-            return true
-        } finally {
-            runCatching { conn.disconnect() }
-        }
-    }
-
-    /** discovery 里取 frp 路由的 baseUrl（不带结尾斜杠）。 */
-    private fun parseFrpBase(json: JSONObject): String? {
-        val routes = json.optJSONObject("services")
-            ?.optJSONObject("daemon-gateway")
-            ?.optJSONArray("routes") ?: return null
-        for (i in 0 until routes.length()) {
-            val r = routes.optJSONObject(i) ?: continue
-            if (r.optString("name") != "frp") continue
-            val url = r.optString("baseUrl").trim().trimEnd('/')
-            if (url.startsWith("http")) return url
-        }
-        return null
-    }
-
     /**
-     * 一个地址都没试成时的提示。逐接口关掉隧道后「连不上」最常见的原因就是不在局域网，
-     * 这里直接把话说清楚，免得用户以为是 App 坏了。
+     * 一个地址都没试成时的提示。地址表只有局域网与隧道两档，两档都不通就是真连不上。
      */
-    private fun noBaseError(path: String?, method: String = "GET"): IllegalStateException = IllegalStateException(
-        if (allowTunnel(path, method)) "无法连接守护：局域网和隧道都不通"
-        else "无法连接守护：这条接口的隧道访问已关闭，当前不在局域网内",
-    )
+    private fun noBaseError(): IllegalStateException =
+        IllegalStateException("无法连接守护：局域网和隧道都不通")
 
-    /** 拉 discovery 的频率：10 分钟一次足够；失败 1 分钟后再试。 */
-    private const val TUNNEL_REFRESH_MS = 10 * 60 * 1000L
-    private const val TUNNEL_RETRY_MS = 60 * 1000L
+    /** 请求顺序：从上次成功那一档开始，环形取完所有候选。 */
+    private fun order(list: List<String>): List<Int> {
+        if (list.size <= 1) return list.indices.toList()
+        val begin = preferred.coerceIn(0, list.lastIndex)
+        return list.indices.map { (begin + it) % list.size }
+    }
 
     /** 取 JSON 并在 IO 线程解析；失败抛异常，调用方按"如实文案"展示。 */
     suspend fun json(path: String): JSONObject = request(path, "GET", null, 2500, 8_000)
@@ -394,13 +202,9 @@ object DocsApi {
      * 连上过就不再换地址重来——重复推送比断流更糟，交给调用方续传。
      */
     fun sseLines(path: String, onOpen: () -> Unit = {}, onAlive: () -> Unit = {}): Flow<String> = flow {
-        val list = bases(path)
-        val order = if (list.size == 1) listOf(0) else {
-            val begin = preferred.coerceIn(0, list.lastIndex)
-            listOf(begin, (begin + 1) % list.size)
-        }
+        val list = bases()
         var lastError: Exception? = null
-        for (index in order) {
+        for (index in order(list)) {
             val c = URL("${list[index]}$path").openConnection() as HttpURLConnection
             var connected = false
             try {
@@ -411,7 +215,7 @@ object DocsApi {
                 c.setRequestProperty("X-Android-ID", androidId)
                 if (c.responseCode !in 200..299) throw IllegalStateException("HTTP ${c.responseCode}")
                 connected = true
-                if (configured == null) noteSuccess(index)
+                noteSuccess(index, list)
                 onOpen()
                 c.inputStream.bufferedReader().use { reader ->
                     while (currentCoroutineContext().isActive) {
@@ -431,7 +235,7 @@ object DocsApi {
                 runCatching { c.disconnect() }
             }
         }
-        throw lastError ?: noBaseError(path)
+        throw lastError ?: noBaseError()
     }.flowOn(Dispatchers.IO)
 
     /** 文件页/阅读页的 JSON 请求：与文档同一套基址与失败换地址，回包仍是 JSON。 */
@@ -462,13 +266,9 @@ object DocsApi {
         // [path] 是电脑上的绝对路径，不能当请求路径拼到基址后面——那会打到
         // GET /Users/xxx/文件.pdf 这种根本不存在的路由（实测 404）；真正取字节的是 files/raw。
         val route = "/api/v1/files/raw?path=" + Uri.encode(path)
-        val list = bases("/api/v1/files/raw")
-        val order = if (configured != null || list.size == 1) listOf(0) else {
-            val begin = preferred.coerceIn(0, list.lastIndex)
-            listOf(begin, (begin + 1) % list.size)
-        }
+        val list = bases()
         var lastError: Exception? = null
-        for (index in order) {
+        for (index in order(list)) {
             try {
                 val c = URL("${list[index]}$route").openConnection() as java.net.HttpURLConnection
                 c.requestMethod = "GET"
@@ -486,13 +286,13 @@ object DocsApi {
                 } finally {
                     runCatching { c.disconnect() }
                 }
-                if (configured == null) noteSuccess(index)
+                noteSuccess(index, list)
                 return@withContext
             } catch (e: Exception) {
                 lastError = e
             }
         }
-        throw lastError ?: noBaseError(path)
+        throw lastError ?: noBaseError()
     }
 
     /**
@@ -502,13 +302,9 @@ object DocsApi {
      * 否则服务端在等 Content-Length 时撞 EOF。
      */
     suspend fun upload(name: String, file: java.io.File): String = withContext(Dispatchers.IO) {
-        val list = bases("/api/v1/files/upload", "POST")
-        val order = if (list.size == 1) listOf(0) else {
-            val begin = preferred.coerceIn(0, list.lastIndex)
-            listOf(begin, (begin + 1) % list.size)
-        }
+        val list = bases()
         var lastError: Exception? = null
-        for (index in order) {
+        for (index in order(list)) {
             try {
                 val url = "${list[index]}/api/v1/files/upload?name=${Uri.encode(name)}"
                 val c = URL(url).openConnection() as java.net.HttpURLConnection
@@ -530,13 +326,13 @@ object DocsApi {
                 }
                 val obj = JSONObject(text)
                 if (!obj.optBoolean("ok")) throw IllegalStateException(obj.optString("message").ifBlank { "上传失败" })
-                if (configured == null) noteSuccess(index)
+                noteSuccess(index, list)
                 return@withContext obj.optString("path")
             } catch (e: Exception) {
                 lastError = e
             }
         }
-        throw lastError ?: noBaseError("/api/v1/files/upload", "POST")
+        throw lastError ?: noBaseError()
     }
 
     private suspend fun request(
@@ -557,22 +353,18 @@ object DocsApi {
         connectMs: Int,
         readMs: Int,
     ): String = withContext(Dispatchers.IO) {
-        val list = bases(path, method)
-        val order = if (list.size == 1) listOf(0) else {
-            val start = preferred.coerceIn(0, list.lastIndex)
-            listOf(start, (start + 1) % list.size)
-        }
+        val list = bases()
         var lastError: Exception? = null
-        for (index in order) {
+        for (index in order(list)) {
             try {
                 val text = call("${list[index]}$path", method, body, connectMs, readMs)
-                if (configured == null) noteSuccess(index)
+                noteSuccess(index, list)
                 return@withContext text
             } catch (e: Exception) {
                 lastError = e
             }
         }
-        throw lastError ?: noBaseError(path, method)
+        throw lastError ?: noBaseError()
     }
 
     private fun call(

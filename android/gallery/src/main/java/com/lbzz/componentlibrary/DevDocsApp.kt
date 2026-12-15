@@ -15,7 +15,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import com.lbzz.componentlibrary.docs.ApiDocsScreen
 import com.lbzz.componentlibrary.docs.DashboardScreen
-import com.lbzz.componentlibrary.docs.DocsAddressScreen
 import com.lbzz.componentlibrary.docs.DocsApi
 import com.lbzz.componentlibrary.docs.DocsSettingsScreen
 import com.lbzz.componentlibrary.docs.DocsUiState
@@ -47,8 +46,6 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
     // 文件页进来时直接落的目录：从仪表盘「文件」卡进落在临时区
     var filesStart by rememberSaveable { mutableStateOf("") }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
-    var addressOpen by rememberSaveable { mutableStateOf(false) }
-    var configured by remember { mutableStateOf(DocsApi.configuredBase(context)) }
     var base by remember { mutableStateOf(DocsApi.displayBase(context)) }
 
     val sectionOpen = picked.isNotEmpty()
@@ -70,13 +67,13 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
         }
     }
 
-    // 地址页/设置页的返回也走页面层；这两条是外层兜底（页面层会先接住手势）
-    BackHandler(enabled = addressOpen) { addressOpen = false }
-    BackHandler(enabled = settingsOpen && !addressOpen) { settingsOpen = false }
+    // 设置页的返回也走页面层；这条是外层兜底（页面层会先接住手势）
+    BackHandler(enabled = settingsOpen) { settingsOpen = false }
 
     Box(modifier.fillMaxSize().background(FathomColors.Bg)) {
         val openSettings = {
-            addressOpen = false
+            // 地址表可能刚被 discovery 更新（换节点/从蜂窝回家），进设置前重算一次展示值
+            base = DocsApi.displayBase(context)
             settingsOpen = true
         }
         val home = {
@@ -147,35 +144,18 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
                 }
             }
 
-            // 设置两页都走同一套页面转场：设置页盖在内容上，地址页再盖在设置页上；
-            // 返回时逐层向右滑出，底层内容原地不动。
+            // 设置页盖在内容上，返回时向右滑出，底层内容原地不动。
             FathomPageLayer(
                 visible = settingsOpen,
-                predictiveBack = if (settingsOpen && !addressOpen) ({ settingsOpen = false }) else null,
+                predictiveBack = if (settingsOpen) ({ settingsOpen = false }) else null,
             ) {
                 DocsSettingsScreen(
-                    configured = configured,
                     effective = base,
                     theme = DocsUiState.theme,
                     font = DocsUiState.font,
                     onBack = { settingsOpen = false },
-                    onOpenAddress = { addressOpen = true },
                     onTheme = { DocsUiState.setTheme(context, it) },
                     onFont = { DocsUiState.setFont(context, it) },
-                )
-            }
-            FathomPageLayer(
-                visible = addressOpen,
-                predictiveBack = if (addressOpen) ({ addressOpen = false }) else null,
-            ) {
-                DocsAddressScreen(
-                    configured = configured,
-                    effective = base,
-                    onBack = { addressOpen = false },
-                    onSaved = { value ->
-                        configured = value
-                        base = DocsApi.displayBase(context)
-                    },
                 )
             }
         }

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 只开放浏览器自己的下载目录（Android 9 及以下的落点）给 FileProvider -->
+<!-- 只开放浏览器自己的下载目录（Android 9 及以下的落点）与更新包缓存给 FileProvider -->
 <paths>
     <external-files-path name="downloads" path="Download/" />
+    <cache-path name="update" path="update/" />
 </paths>

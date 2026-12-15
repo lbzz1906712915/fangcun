@@ -210,7 +210,7 @@ object PhoneDownloads {
         val uri = Uri.parse(item.uri)
         if (uri.scheme != "file") return uri
         val file = File(uri.path.orEmpty())
-        return FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+        return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     }
 
     // ---- 落盘 ----------------------------------------------------------------
