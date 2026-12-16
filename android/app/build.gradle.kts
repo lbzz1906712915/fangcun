@@ -13,8 +13,8 @@ android {
         targetSdk = 34
         // 小改动不迭代版本号：versionName 保持 1.3.18，只在后面接一串构建时间数字区分（2026-11-29 用户定）。
         // versionCode 仍要自增，更新中心只比它，不涨就收不到更新。
-        versionCode = 85
-        versionName = "1.4.0.202612160815"
+        versionCode = 86
+        versionName = "1.4.0.202612160823"
         // 只装 arm64：两台手机都是 arm64，别的 ABI 白占体积
         ndk {
             abiFilters += listOf("arm64-v8a")

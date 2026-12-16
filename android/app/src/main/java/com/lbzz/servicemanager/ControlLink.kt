@@ -4,6 +4,7 @@ import android.content.Context
 import android.provider.Settings
 import com.lbzz.guard.update.GuardChannel
 import org.json.JSONObject
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -23,8 +24,16 @@ object ControlLink {
     private fun controlUrls(context: Context): List<String> = GuardChannel.candidates(context)
 
     @Volatile private var resolvedBase: String? = null
+    @Volatile private var lastBaseVerifiedAt = 0L
     @Volatile private var lastLanReprobe = 0L
+    @Volatile private var lastLanProbeAt = 0L
     private val baseLock = Any()
+
+    /** 当前缓存是局域网地址时，超过这个时间就重探，出门切蜂窝后不会抱着旧地址不放。 */
+    private const val LAN_BASE_FRESH_MS = 10_000L
+
+    /** 走隧道时后台探回局域网的间隔：回家后自动换回直连，不一直绕公网。 */
+    private const val LAN_PROBE_INTERVAL_MS = 30_000L
 
     fun deviceId(context: Context): String =
         Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown"
@@ -35,33 +44,70 @@ object ControlLink {
      *  「这个接口对不对」。以前只认 2xx，接口自身抛 500（或设备不在白名单回 401）就会被
      *  判成整个 App 掉线，播放页直接说「未连接守护程序」，把真正的原因埋掉。
      */
+    private fun ping(context: Context, base: String): Boolean {
+        return try {
+            val c = URL("$base/help").openConnection() as HttpURLConnection
+            c.connectTimeout = 1500
+            c.readTimeout = 2500
+            c.setRequestProperty("X-Android-ID", deviceId(context))
+            // 响应码只用来把连接走完（不读会占着连接）；不参与可达判断
+            runCatching { (if (c.responseCode in 200..299) c.inputStream else c.errorStream)?.use { it.readBytes() } }
+            // 任一形态探通都顺手刷新整张地址表（局域网或隧道，后台线程，失败静默）。
+            GuardChannel.refreshAsync(context, base)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun probeBase(context: Context): String? {
         for (base in controlUrls(context)) {
-            try {
-                val c = URL("$base/help").openConnection() as HttpURLConnection
-                c.connectTimeout = 1500
-                c.readTimeout = 2500
-                c.setRequestProperty("X-Android-ID", deviceId(context))
-                // 响应码只用来把连接走完（不读会占着连接）；不参与可达判断
-                runCatching { (if (c.responseCode in 200..299) c.inputStream else c.errorStream)?.use { it.readBytes() } }
-                // 任一形态探通都顺手刷新整张地址表（局域网或隧道，后台线程，失败静默）。
-                GuardChannel.refreshAsync(context, base)
-                return base
-            } catch (_: Exception) {
-                // 局域网失败继续试隧道；失败不缓存成全局选择。
-            }
+            // 局域网失败继续试隧道；失败不缓存成全局选择。
+            if (ping(context, base)) return base
         }
         return null
     }
 
+    /** 走隧道时后台探一次局域网，通了立刻换回直连。 */
+    private fun probeLanIfTunnelled(context: Context, base: String) {
+        if (GuardChannel.isLan(base)) return
+        val now = System.currentTimeMillis()
+        if (now - lastLanProbeAt < LAN_PROBE_INTERVAL_MS) return
+        lastLanProbeAt = now
+        val app = context.applicationContext
+        val t = Thread {
+            for (lan in GuardChannel.lanCandidates(app)) {
+                if (!ping(app, lan)) continue
+                if (lan in controlUrls(app)) {
+                    resolvedBase = lan
+                    lastBaseVerifiedAt = System.currentTimeMillis()
+                }
+                return@Thread
+            }
+        }
+        t.isDaemon = true
+        t.start()
+    }
+
     /** 当前连接基址；未定就探一次（探不通返回 null）。 */
     fun base(context: Context): String? {
-        // 缓存的基址若已不在候选里（换节点后隧道地址被 discovery 更新），就地作废重探。
-        resolvedBase?.let { if (it in controlUrls(context)) return it }
+        val urls = controlUrls(context)
+        if (urls.isEmpty()) return null
+        val cached = resolvedBase
+        val now = System.currentTimeMillis()
+        // 局域网地址可能随出门失效：缓存过旧就重新探活；隧道地址出门也能用，直接复用。
+        if (cached != null && cached in urls &&
+            (!GuardChannel.isLan(cached) || now - lastBaseVerifiedAt < LAN_BASE_FRESH_MS)) return cached
         synchronized(baseLock) {
-            resolvedBase?.let { if (it in controlUrls(context)) return it }
+            val again = resolvedBase
+            val checkNow = System.currentTimeMillis()
+            if (again != null && again in urls &&
+                (!GuardChannel.isLan(again) || checkNow - lastBaseVerifiedAt < LAN_BASE_FRESH_MS)) return again
             val found = probeBase(context)
-            if (found != null) resolvedBase = found
+            if (found != null) {
+                resolvedBase = found
+                lastBaseVerifiedAt = System.currentTimeMillis()
+            }
             return found
         }
     }
@@ -70,10 +116,14 @@ object ControlLink {
     private fun reprobe(context: Context) {
         // 先作废缓存：被去抖跳过时下一次 base() 仍会重新探，不会抱着死地址继续试
         resolvedBase = null
+        lastBaseVerifiedAt = 0L
         val now = System.currentTimeMillis()
         if (now - lastLanReprobe < 15_000) return
         lastLanReprobe = now
-        probeBase(context)?.let { resolvedBase = it }
+        probeBase(context)?.let {
+            resolvedBase = it
+            lastBaseVerifiedAt = System.currentTimeMillis()
+        }
     }
 
     private fun execute(
@@ -86,7 +136,8 @@ object ControlLink {
         noteIfOnMain(path)
         val urls = controlUrls(context)
         if (urls.isEmpty()) throw IllegalStateException("未连接守护程序")
-        // 从缓存地址开始，失败就沿整张表换下一条；蜂窝下缓存仍是局域网地址也不能把请求卡死
+        // 从缓存地址开始，连不上就沿整张表换下一条；蜂窝下缓存仍是局域网地址也不能把请求卡死。
+        // 只对网络层错误换地址：HTTP 4xx/5xx 是服务端已经答复的业务错误，换隧道重发只会掩盖原因/重复写操作。
         val start = resolvedBase?.let { urls.indexOf(it) }?.takeIf { it >= 0 } ?: 0
         var lastError: Exception? = null
         for (i in urls.indices) {
@@ -94,12 +145,16 @@ object ControlLink {
             try {
                 val result = request(context, base, method, path, body, readTimeoutMs)
                 resolvedBase = base
+                lastBaseVerifiedAt = System.currentTimeMillis()
                 GuardChannel.refreshAsync(context, base)
+                probeLanIfTunnelled(context, base)
                 return result
-            } catch (e: Exception) {
+            } catch (e: IOException) {
                 lastError = e
             }
         }
+        resolvedBase = null
+        lastBaseVerifiedAt = 0L
         throw lastError ?: IllegalStateException("未连接守护程序")
     }
 
