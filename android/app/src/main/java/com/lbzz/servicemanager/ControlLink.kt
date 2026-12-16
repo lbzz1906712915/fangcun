@@ -68,10 +68,11 @@ object ControlLink {
 
     /** 重探一次基址：缓存的地址可能已经失效（出门后局域网不通）。15 秒去抖防风暴。 */
     private fun reprobe(context: Context) {
+        // 先作废缓存：被去抖跳过时下一次 base() 仍会重新探，不会抱着死地址继续试
+        resolvedBase = null
         val now = System.currentTimeMillis()
         if (now - lastLanReprobe < 15_000) return
         lastLanReprobe = now
-        resolvedBase = null
         probeBase(context)?.let { resolvedBase = it }
     }
 
@@ -83,23 +84,23 @@ object ControlLink {
         readTimeoutMs: Int,
     ): JSONObject {
         noteIfOnMain(path)
-        var base = base(context)
-        if (base == null) {
-            synchronized(baseLock) {
-                if (resolvedBase == null) resolvedBase = probeBase(context)
-                base = resolvedBase
+        val urls = controlUrls(context)
+        if (urls.isEmpty()) throw IllegalStateException("未连接守护程序")
+        // 从缓存地址开始，失败就沿整张表换下一条；蜂窝下缓存仍是局域网地址也不能把请求卡死
+        val start = resolvedBase?.let { urls.indexOf(it) }?.takeIf { it >= 0 } ?: 0
+        var lastError: Exception? = null
+        for (i in urls.indices) {
+            val base = urls[(start + i) % urls.size]
+            try {
+                val result = request(context, base, method, path, body, readTimeoutMs)
+                resolvedBase = base
+                GuardChannel.refreshAsync(context, base)
+                return result
+            } catch (e: Exception) {
+                lastError = e
             }
         }
-        if (base == null) throw IllegalStateException("未连接守护程序")
-        try {
-            return request(context, base, method, path, body, readTimeoutMs)
-        } catch (e: Exception) {
-            // 缓存的基址可能已经失效（比如带着设备出门，局域网不通了）：重探后重试一次。
-            reprobe(context)
-            val next = resolvedBase
-            if (next == null || next == base) throw e
-            return request(context, next, method, path, body, readTimeoutMs)
-        }
+        throw lastError ?: IllegalStateException("未连接守护程序")
     }
 
     private fun request(
