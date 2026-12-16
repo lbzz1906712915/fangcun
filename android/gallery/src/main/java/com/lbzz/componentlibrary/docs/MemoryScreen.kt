@@ -407,7 +407,7 @@ private fun MemoryRow(entry: MemoryEntry, onClick: () -> Unit) {
 /**
  * 服务端 index 回包 → 条目与大分类顺序。
  *
- * README 是登记簿不是记忆本体，不摆进列表；`archive/` 下的历史归档也不列（与检索口径一致）。
+ * README 是登记簿不是记忆本体，不摆进列表；`layer=archive` 的历史归档也不列（与检索口径一致）。
  * 大分类由服务端按 README.md 的 `##` 分组建好，这里只读不改。
  */
 internal fun parseMemory(root: org.json.JSONObject): MemoryCatalog {
@@ -417,6 +417,8 @@ internal fun parseMemory(root: org.json.JSONObject): MemoryCatalog {
         val item = arr.optJSONObject(i) ?: continue
         val file = item.optString("file").trim()
         if (file.isEmpty() || file == "README.md" || file.startsWith("archive/")) continue
+        // 归档改的是 frontmatter 的 layer，不是路径；按 layer 过滤才不会把归档篇当现行记忆列出
+        if (item.optString("layer").trim() == "archive") continue
         out.add(
             MemoryEntry(
                 file = file,

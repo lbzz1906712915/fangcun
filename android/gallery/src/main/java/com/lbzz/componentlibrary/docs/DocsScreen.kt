@@ -53,12 +53,14 @@ import com.lbzz.guard.components.FathomPullRefresh
 import com.lbzz.guard.components.FathomSideNav
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.components.FathomToggleSwitch
 import com.lbzz.guard.components.fathomSidebarSwipe
 import com.lbzz.guard.components.FathomButtonShape
 import com.lbzz.guard.components.FathomButtonSize
 import com.lbzz.guard.components.LoadingBlock
 import com.lbzz.guard.components.LoadingHint
 import com.lbzz.guard.components.MarkdownView
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 /** 左栏宽度：平板固定这一档，跟正文之间一条 1dp 分隔线。 */
@@ -75,8 +77,11 @@ internal sealed interface ApiPick {
  *
  * 2026-11-16 改版：页面标题与板块切换交给 App 侧边栏，这里顶部只剩侧边栏开关；
  * 正文从一整篇 md 拆成一张张卡片——入参、出参、示例、说明各一张，末尾是调用情况。
- * 调用地址只在标题行露路径（不写基址，基址进设置页；文档正文里只写 `{{base}}` 占位符），
- * 不再单独摆地址卡；标题行的「复制地址」点完会变蓝提示「已复制」。
+ * 调用地址只在标题行露路径（不写基址：地址由守护下发，局域网优先、失败退隧道）；
+ * 标题行的「复制地址」点完会变蓝提示「已复制」。
+ *
+ * 接口行右侧的外网开关是服务端状态（`POST /api/v1/tunnel/route`），不是端上偏好：
+ * 开着这条接口带设备标识就能从外网直接调，关着只在本机回环与局域网可用。
  *
  * 会变的数据不进静态文件：调用频率在标题行右侧，调用情况是文末卡片，都取 `/api/v1/api-docs`。
  *
@@ -97,6 +102,10 @@ internal fun ApiDocsScreen(
     var refreshing by remember { mutableStateOf(false) }
     var refreshToken by remember { mutableStateOf(0) }
     var phoneNav by remember { mutableStateOf(false) }
+    // 隧道开关：状态在守护那边，这里只记「正在切哪一条」与上次失败原因，不做本地持久化。
+    var tunnelBusy by remember { mutableStateOf<String?>(null) }
+    var tunnelError by remember { mutableStateOf<String?>(null) }
+    val tunnelScope = rememberCoroutineScope()
     val articleScroll = rememberScrollState()
 
     // 接口正文缓存：正文是守护生成的静态 md，按 `METHOD path` 缓存
@@ -107,6 +116,30 @@ internal fun ApiDocsScreen(
         runCatching { parseApiDocs(DocsApi.json("/api/v1/api-docs")) }
             .onSuccess { modules = it; error = null }
             .onFailure { error = it.message ?: "读取失败" }
+    }
+
+    /** 开关切成功后同步本地清单，不重拉整份文档；详情页那条也一起换新。 */
+    fun applyTunnel(key: String, allowed: Boolean) {
+        modules = modules?.map { mod ->
+            mod.copy(routes = mod.routes.map { r -> if (r.key == key) r.copy(tunnel = allowed) else r })
+        }
+        pick = (pick as? ApiPick.Route)?.let { now ->
+            if (now.route.key == key) ApiPick.Route(now.module, now.route.copy(tunnel = allowed)) else now
+        }
+        calls = calls?.let { if (it.key == key) it.copy(tunnel = allowed) else it }
+    }
+
+    val onTunnel: (ApiRoute, Boolean) -> Unit = { route, allowed ->
+        if (tunnelBusy == null) {
+            tunnelBusy = route.key
+            tunnelError = null
+            tunnelScope.launch {
+                runCatching { DocsApi.setTunnel(route.method, route.path, allowed) }
+                    .onSuccess { applyTunnel(route.key, allowed) }
+                    .onFailure { tunnelError = "这条接口的开关没切成功：${it.message ?: "请求失败"}" }
+                tunnelBusy = null
+            }
+        }
     }
 
     LaunchedEffect(refreshToken, base) {
@@ -188,6 +221,9 @@ internal fun ApiDocsScreen(
                     onPickModule = { pick = ApiPick.Module(it) },
                     onPickRoute = { module, route -> pick = ApiPick.Route(module, route) },
                     onOpenCalls = { calls = it },
+                    onTunnel = onTunnel,
+                    tunnelBusy = tunnelBusy,
+                    tunnelError = tunnelError,
                 )
             }
         }
@@ -233,6 +269,8 @@ internal fun ApiDocsScreen(
                                 pick = ApiPick.Route(module, route)
                                 openModules = openModules + module
                             },
+                            onTunnel = onTunnel,
+                            tunnelBusy = tunnelBusy,
                         )
                     },
                     content = page,
@@ -262,6 +300,8 @@ internal fun ApiDocsScreen(
                             openModules = openModules + module
                             phoneNav = false
                         },
+                        onTunnel = onTunnel,
+                        tunnelBusy = tunnelBusy,
                     )
                 },
             )
@@ -281,6 +321,8 @@ private fun ApiNavPane(
     openModules: Set<String>,
     onModule: (String) -> Unit,
     onRoute: (String, ApiRoute) -> Unit,
+    onTunnel: (ApiRoute, Boolean) -> Unit,
+    tunnelBusy: String?,
 ) {
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -307,6 +349,10 @@ private fun ApiNavPane(
                             selected = (pick as? ApiPick.Route)?.route?.key == route.key,
                             depth = 1,
                             mono = true,
+                            tunnel = route.tunnel,
+                            tunnelBusy = tunnelBusy == route.key,
+                            tunnelLocked = route.tunnelLocked,
+                            onTunnel = { on -> onTunnel(route, on) },
                             onClick = { onRoute(module.name, route) },
                         )
                     }
@@ -335,7 +381,11 @@ private fun NavRow(
     mono: Boolean = false,
     trailingCount: Int? = null,
     opened: Boolean? = null,
-    /** 非 null 就是接口行：右侧摆一个隧道开关（点它不选中这一行，只切这条接口）。 */
+    /** 非 null 就是接口行：右侧摆一个外网开关（点它不选中这一行，只切这条接口）。 */
+    tunnel: Boolean? = null,
+    tunnelBusy: Boolean = false,
+    tunnelLocked: Boolean = false,
+    onTunnel: ((Boolean) -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     Row(
@@ -381,6 +431,15 @@ private fun NavRow(
                 color = FathomColors.Muted,
             )
         }
+        if (tunnel != null) {
+            Spacer(Modifier.width(FathomSpace.xs))
+            FathomToggleSwitch(
+                checked = tunnel,
+                // 连接/自述入口固定开（关了就再也连不回来）；正在切的那一条先按住
+                onCheckedChange = if (tunnelLocked || tunnelBusy) null else onTunnel,
+                enabled = !tunnelLocked && !tunnelBusy,
+            )
+        }
     }
 }
 
@@ -399,6 +458,9 @@ private fun ApiArticle(
     onPickModule: (String) -> Unit,
     onPickRoute: (String, ApiRoute) -> Unit,
     onOpenCalls: (ApiRoute) -> Unit,
+    onTunnel: (ApiRoute, Boolean) -> Unit,
+    tunnelBusy: String?,
+    tunnelError: String?,
 ) {
     when {
         modules == null && error == null -> LoadingBlock("正在读取接口清单…")
@@ -418,12 +480,19 @@ private fun ApiArticle(
                 .padding(top = DocsLayout.headerToBody, bottom = FathomSpace.huge),
             verticalArrangement = Arrangement.spacedBy(FathomSpace.md),
         ) {
+            if (tunnelError != null) {
+                Text(
+                    text = tunnelError,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FathomColors.Red,
+                )
+            }
             when (pick) {
                 null -> ApiOverview(modules, onPickModule, onPickRoute)
                 is ApiPick.Module -> {
                     val module = modules.firstOrNull { it.name == pick.name }
                     if (module == null) ApiOverview(modules, onPickModule, onPickRoute)
-                    else ApiModuleDetail(module, onPickRoute)
+                    else ApiModuleDetail(module, onPickRoute, onTunnel, tunnelBusy)
                 }
                 is ApiPick.Route -> ApiRouteArticle(
                     route = pick.route,
@@ -455,6 +524,12 @@ private fun ApiOverview(
             "调用量按功能模块统计，不给单条接口排热度。",
         style = MaterialTheme.typography.bodyMedium,
         color = FathomColors.FgSoft,
+    )
+    Text(
+        text = "每条接口右边的开关是它的外网开关：开着，带着设备标识就能从外网直接调这一条；" +
+            "关着，只在本机或家里局域网能用。连接探测、接口清单与开关接口固定开着，免得在外网改错一条就再也连不回来。",
+        style = MaterialTheme.typography.bodySmall,
+        color = FathomColors.Muted,
     )
     // 功能维度统计：模块近 7 天调用量排序，条长按最高者取比例；没调用过的模块不进榜
     val ranked = modules
@@ -529,6 +604,8 @@ private fun ModuleStatRow(
 private fun ApiModuleDetail(
     module: ApiModule,
     onPickRoute: (String, ApiRoute) -> Unit,
+    onTunnel: (ApiRoute, Boolean) -> Unit,
+    tunnelBusy: String?,
 ) {
     val recent = module.routes.sumOf { it.recent7 }
     val total = module.routes.sumOf { it.total }
@@ -542,6 +619,8 @@ private fun ApiModuleDetail(
     module.routes.forEach { route ->
         RouteRow(
             route = route,
+            tunnelBusy = tunnelBusy == route.key,
+            onTunnel = { on -> onTunnel(route, on) },
             onClick = { onPickRoute(module.name, route) },
         )
     }
@@ -765,6 +844,8 @@ private fun splitApiSections(markdown: String): List<ApiSection> {
 @Composable
 private fun RouteRow(
     route: ApiRoute,
+    tunnelBusy: Boolean,
+    onTunnel: (Boolean) -> Unit,
     onClick: () -> Unit,
 ) {
     Row(
@@ -785,6 +866,12 @@ private fun RouteRow(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(FathomSpace.xs))
+        FathomToggleSwitch(
+            checked = route.tunnel,
+            onCheckedChange = if (route.tunnelLocked || tunnelBusy) null else onTunnel,
+            enabled = !route.tunnelLocked && !tunnelBusy,
         )
     }
 }

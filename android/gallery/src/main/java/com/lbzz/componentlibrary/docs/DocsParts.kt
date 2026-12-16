@@ -41,6 +41,10 @@ internal data class ApiRoute(
     val recent7: Int,
     val lastUsed: String,
     val recent: List<Pair<String, String>>,
+    /** 守护那边的隧道开关状态：开了这条接口就能从外网直接调，关着只在本机回环可用。 */
+    val tunnel: Boolean = false,
+    /** 连接/自述入口固定开着（关了就再也连不回来），界面只显示不给切。 */
+    val tunnelLocked: Boolean = false,
 ) {
     val key: String get() = "$method $path"
 }
@@ -70,6 +74,8 @@ internal fun parseApiDocs(root: JSONObject): List<ApiModule> {
                     recent7 = r.optInt("recent7"),
                     lastUsed = if (r.isNull("lastUsed")) "从没调过" else r.optString("lastUsed"),
                     recent = recent,
+                    tunnel = r.optBoolean("tunnel"),
+                    tunnelLocked = r.optBoolean("tunnelLocked"),
                 ),
             )
         }

@@ -187,6 +187,21 @@ object DocsApi {
         request(path, "POST", body.toString(), timeoutMs, timeoutMs)
 
     /**
+     * 切一条接口的外网开关：状态存在守护那边（各设备同一份），页面不本地记。
+     *
+     * 开＝这条接口带设备标识就能从外网直接调；关＝只在本机回环可用。
+     */
+    suspend fun setTunnel(method: String, path: String, allowed: Boolean): JSONObject =
+        post(
+            "/api/v1/tunnel/route",
+            JSONObject().apply {
+                put("method", method)
+                put("path", path)
+                put("allowed", allowed)
+            },
+        )
+
+    /**
      * 原样取回正文：日志页要行文本、不要先解析成 JSON。
      * 基址与失败换地址、`X-Android-ID` 与 [json] 同一套。
      */
