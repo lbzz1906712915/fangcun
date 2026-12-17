@@ -1,0 +1,22 @@
+.DS_Store
+**/.DS_Store
+.idea/
+.vscode/
+
+# 构建产物
+build/
+.gradle/
+dist/
+node_modules/
+target/
+*.apk
+*.aab
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+*.log
+.tmp/
