@@ -229,7 +229,7 @@ object GuardChannel {
 
     /** 把 discovery 里的 daemon-gateway.routes 记成一台设备。 */
     fun rememberDiscoveryRoutes(context: Context, discovery: JSONObject) {
-        val base = discovery.optJSONArray("services")
+        val base = discovery.optJSONObject("services")
             ?.optJSONObject("daemon-gateway")
             ?.optJSONArray("routes")
             ?.let { arr ->
