@@ -72,7 +72,10 @@ import com.lbzz.servicemanager.ui.data.GuardApi
 import com.lbzz.servicemanager.ui.shell.GuardSettings
 import com.lbzz.servicemanager.ui.shell.ThemeMode
 import com.lbzz.guard.update.FathomUpdateCard
+import com.lbzz.guard.update.GuardChannel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /** 语音热词条数上限，与守护侧 `guard/services/dictation.py` 的 MAX_HOTWORDS 对齐。 */
@@ -143,6 +146,8 @@ fun SettingsScreen(
                     )
                     AutoCompactRow()
                 }
+                Spacer(Modifier.height(FathomSpace.md))
+                DevicesCard(notice)
                 Spacer(Modifier.height(FathomSpace.md))
                 HotwordsCard(notice)
                 Spacer(Modifier.height(FathomSpace.md))
@@ -228,6 +233,153 @@ private fun AutoCompactRow() {
 }
 
 /** 浏览器角色判断与「默认浏览器」卡片已移除（2026-11-16 用户定）：设置页不再摆这一项。 */
+
+/**
+ * 设备（2026-12-17 用户定）：一台机器一条记录，点一下就把全部请求切过去。
+ *
+ * 设备身份取守护 discovery 的 instanceId，名字取机器名——同一台机器换 IP、
+ * 换隧道都不用重配，只要还在这张表里。第一次接 Windows 那台必须手填 IP:端口：
+ * App 手上没有它的任何地址，mDNS 也不是每个路由器都放行。
+ */
+@Composable
+private fun DevicesCard(notice: FathomNoticeState) {
+    val context = LocalContext.current
+    var devices by remember { mutableStateOf(GuardChannel.devices(context)) }
+    var active by remember { mutableStateOf(GuardChannel.activeId(context)) }
+    var adding by remember { mutableStateOf(false) }
+    val input = rememberTextFieldState("")
+    val scope = rememberCoroutineScope()
+
+    fun refresh() {
+        devices = GuardChannel.devices(context)
+        active = GuardChannel.activeId(context)
+    }
+
+    fun submit() {
+        if (adding) return
+        val value = input.text.toString().trim()
+        if (value.isEmpty()) return
+        adding = true
+        scope.launch {
+            try {
+                val device = withContext(Dispatchers.IO) { GuardChannel.addDevice(context, value) }
+                input.clearText()
+                refresh()
+                notice.show("已添加 ${device.title}")
+            } catch (t: Throwable) {
+                notice.show(t.message?.takeIf { it.isNotBlank() } ?: "连不上这台设备", true)
+            } finally {
+                adding = false
+            }
+        }
+    }
+
+    FathomCard {
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "设备",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = FathomColors.White,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    "${devices.size}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FathomColors.MutedDim,
+                )
+            }
+            devices.forEach { device ->
+                val selected = device.id == active
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = !selected) {
+                            GuardChannel.selectDevice(context, device.id)
+                            refresh()
+                            notice.show("已切到 ${device.title}")
+                        }
+                        .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.sm),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(if (selected) FathomColors.AccentHi else FathomColors.Track),
+                    )
+                    Spacer(Modifier.width(FathomSpace.sm))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            device.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (selected) FathomColors.White else FathomColors.Muted,
+                            maxLines = 1,
+                        )
+                        if (device.subtitle.isNotBlank()) {
+                            Text(
+                                device.subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = FathomColors.MutedDim,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    if (selected) {
+                        Text(
+                            "当前",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = FathomColors.AccentHi,
+                        )
+                    } else {
+                        Box(
+                            Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .clickable(onClickLabel = "删除 ${device.title}") {
+                                    GuardChannel.removeDevice(context, device.id)
+                                    refresh()
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("×", style = MaterialTheme.typography.labelMedium, color = FathomColors.MutedDim)
+                        }
+                    }
+                }
+            }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = FathomSpace.lg)
+                    .padding(bottom = FathomSpace.md),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.weight(1f)) {
+                    FathomInput(
+                        state = input,
+                        placeholder = "192.168.1.20:8888",
+                        maxLines = 1,
+                        glass = false,
+                        fill = FathomColors.Track,
+                        verticalPadding = FathomSpace.sm,
+                        onImeSend = { submit() },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Spacer(Modifier.width(FathomSpace.sm))
+                FathomButton(
+                    text = "添加",
+                    onClick = { submit() },
+                    size = FathomButtonSize.Small,
+                    enabled = input.text.isNotBlank() && !adding,
+                )
+            }
+        }
+    }
+}
 
 /**
  * 语音热词（2026-12-02 用户定）：识别前把这份词表喂给电脑上的模型做偏置，

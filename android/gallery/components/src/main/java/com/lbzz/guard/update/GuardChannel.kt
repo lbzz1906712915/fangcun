@@ -8,18 +8,25 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * 守护地址表：局域网与公网隧道都由守护下发并缓存，所有 App 共用这一份（用户 2026-12-15 定）。
+ * 守护地址表：一台设备一条记录，所有 App 共用这一份。
  *
- * 两个来源，任一拿到都整表落盘：
- * - /api/v1/discovery 的 daemon-gateway.routes（连过守护的 App 走这条，频率可高）；
- * - /dl/versions.json 顶层 routes（公开，任何 App 都能读，更新检查靠它）。
- * 连接时局域网优先、隧道兜底；换路由器、换 frp 节点都不用改包。
+ * 设备身份取 discovery 的 instanceId（装机的稳定标识），名字取 host（机器名）；
+ * 一台机器可能同时有局域网与公网隧道两条路由，所以设备下面再挂路由，局域网在前。
+ *
+ * 两个来源，任一拿到就整表落盘：
+ * - /api/v1/discovery：连着的应用顺路刷新当前设备的路由（带 instanceId/host/edition）；
+ * - /dl/versions.json 顶层 routes：公开清单，任何 App 都能读，更新检查靠它。
+ *
+ * 切换设备只是换「当前设备」的指针，后续请求都走它的路由表；
+ * [generation] 变化时 ControlLink 会丢掉已经固化的地址，立即改用新设备。
  *
  * [BOOTSTRAP] 只在一次都没连上过守护时兜底（装机自举），不参与日常寻址。
  */
 object GuardChannel {
 
     private const val PREFS = "guard_channel"
+    private const val KEY_DEVICES = "devices"
+    private const val KEY_ACTIVE = "active"
     private const val KEY_ROUTES = "routes"
 
     /** 拉 discovery 的频率：节点换得很慢，10 分钟一次足够。 */
@@ -30,23 +37,76 @@ object GuardChannel {
 
     data class Route(val base: String, val transport: String)
 
-    /** 装机自举种子：缓存表为空时才用。 */
+    data class Device(
+        val id: String,
+        val name: String,
+        val platform: String = "",
+        val edition: String = "",
+        val routes: List<Route> = emptyList(),
+    ) {
+        /** 卡片上那一行：机器名 + 平台；名字空时退回路由主机。 */
+        val title: String
+            get() = name.ifBlank {
+                routes.firstOrNull()?.base?.let { runCatching { URL(it).host }.getOrNull() } ?: id
+            }
+
+        val subtitle: String
+            get() = listOfNotNull(
+                when (platform) {
+                    "windows" -> "Windows"
+                    "darwin" -> "Mac"
+                    "" -> null
+                    else -> platform
+                },
+                if (edition == "lite") "精简版" else null,
+                routes.firstOrNull { it.transport == "lan" }?.base
+                    ?: routes.firstOrNull()?.base,
+            ).joinToString(" · ")
+    }
+
+    /** 装机自举种子：一台设备都没记过时才用。 */
     private val BOOTSTRAP = listOf(
         Route("http://192.168.1.65:8888", "lan"),
         Route("http://8.137.212.122:16178", "frp"),
     )
 
     @Volatile
-    private var cached: List<Route>? = null
+    private var devicesCache: List<Device>? = null
+
+    @Volatile
+    private var activeCache: String? = null
+
+    /** 设备切换代数：变了就说明地址表整体换了，调用方要丢掉已固化的地址。 */
+    @Volatile
+    var generation = 0
+        private set
+
+    fun devices(context: Context): List<Device> {
+        val cached = devicesCache ?: synchronized(this) {
+            devicesCache ?: load(context).also { devicesCache = it }
+        }
+        return cached
+    }
+
+    private fun fallbackDevice(): Device {
+        val id = BOOTSTRAP.firstOrNull()?.base.orEmpty()
+        return Device(id = id, name = "未连接过守护", routes = BOOTSTRAP)
+    }
+
+    fun activeId(context: Context): String =
+        activeCache ?: synchronized(this) {
+            activeCache ?: prefs(context).getString(KEY_ACTIVE, null).also { activeCache = it }
+        }.orEmpty()
+
+    fun activeDevice(context: Context): Device {
+        val all = devices(context)
+        val id = activeId(context)
+        return all.firstOrNull { it.id == id } ?: all.firstOrNull() ?: fallbackDevice()
+    }
 
     /** 整张地址表，局域网在前；没缓存过就返回自举种子。 */
-    fun routes(context: Context): List<Route> {
-        cached?.let { return it }
-        val loaded = load(context)
-        val value = loaded.ifEmpty { BOOTSTRAP }
-        cached = value
-        return value
-    }
+    fun routes(context: Context): List<Route> =
+        activeDevice(context).routes.ifEmpty { BOOTSTRAP }
 
     /** 可连候选地址（按优先级）：所有 App 只认这张表。 */
     fun candidates(context: Context): List<String> = routes(context).map { it.base }
@@ -59,6 +119,9 @@ object GuardChannel {
     fun lanCandidates(context: Context): List<String> =
         routes(context).filter { it.transport == "lan" }.map { it.base }
 
+    fun isLite(context: Context): Boolean =
+        runCatching { activeDevice(context).edition == "lite" }.getOrDefault(false)
+
     /** 判断某个地址是不是局域网：只看地址本身，不依赖缓存顺序。 */
     fun isLan(base: String): Boolean {
         val host = runCatching { URL(base).host }.getOrNull() ?: return false
@@ -66,6 +129,57 @@ object GuardChannel {
             host.startsWith("192.168.") || host.startsWith("10.") ||
             (host.startsWith("172.") &&
                 host.split('.').getOrNull(1)?.toIntOrNull()?.let { it in 16..31 } == true)
+    }
+
+    /**
+     * 切换当前设备。地址表没变的重复点击不涨代数——否则每次点都会把已固化的地址清掉。
+     */
+    fun selectDevice(context: Context, id: String) {
+        if (id.isBlank() || id == activeId(context)) return
+        synchronized(this) {
+            if (id == activeCache) return
+            prefs(context).edit().putString(KEY_ACTIVE, id).apply()
+            activeCache = id
+            generation += 1
+        }
+    }
+
+    /**
+     * 手工添加设备：填 IP:8888（或完整 http 地址），当场读一次 discovery 认身份。
+     *
+     * 这是 Windows 设备第一次接进来的唯一入口：App 手上没有它的任何地址，
+     * 局域网广播也不是每台路由器都放行，所以必须能手填并即时验证。
+     *
+     * @return 读到的设备
+     * @throws IllegalArgumentException 地址不通或不是守护
+     */
+    fun addDevice(context: Context, input: String): Device {
+        val base = normalize(input)
+        val json = getJson("$base/api/v1/discovery", context, 2500, 4000)
+            ?: throw IllegalArgumentException("连不上 $base，检查 IP、端口和防火墙")
+        val device = rememberDiscovery(context, json, base)
+            ?: throw IllegalArgumentException("$base 没有回设备标识，不像是守护地址")
+        selectDevice(context, device.id)
+        return device
+    }
+
+    /** 去掉设备记录；删的是当前设备时退回第一台。 */
+    fun removeDevice(context: Context, id: String) {
+        synchronized(this) {
+            val wasActive = activeId(context) == id
+            val left = devices(context).filterNot { it.id == id }
+            if (left.isEmpty()) return
+            save(context, left, if (wasActive) left.first().id else activeId(context))
+            if (wasActive) generation += 1
+        }
+    }
+
+    private fun normalize(input: String): String {
+        var text = input.trim().trimEnd('/')
+        if (text.isEmpty()) throw IllegalArgumentException("地址不能为空")
+        if (!text.startsWith("http://") && !text.startsWith("https://")) text = "http://$text"
+        if (runCatching { URL(text) }.isFailure) throw IllegalArgumentException("地址格式不对：$input")
+        return text
     }
 
     /**
@@ -79,23 +193,23 @@ object GuardChannel {
     fun readManifest(context: Context): Manifest? {
         for (base in candidates(context)) {
             val body = getJson("$base/dl/versions.json", context, 2000, 6000) ?: continue
-            rememberManifestRoutes(context, body)
+            rememberManifestRoutes(context, body, base)
             return Manifest(base, body)
         }
         return null
     }
 
-    /** 把 versions.json 顶层的 routes（或旧版 tunnel 单值）记进地址表。 */
-    fun rememberManifestRoutes(context: Context, manifest: JSONObject) {
+    /** 把 versions.json 顶层的 routes（或旧版 tunnel 单值）记到当前设备下面。 */
+    fun rememberManifestRoutes(context: Context, manifest: JSONObject, base: String? = null) {
         val routes = mutableListOf<Route>()
         val arr = manifest.optJSONArray("routes")
         if (arr != null) {
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
-                val base = o.optString("baseUrl").trim().trimEnd('/')
-                if (!base.startsWith("http")) continue
-                routes.add(Route(base, o.optString("transport").ifBlank {
-                    if (isLan(base)) "lan" else "frp"
+                val url = o.optString("baseUrl").trim().trimEnd('/')
+                if (!url.startsWith("http")) continue
+                routes.add(Route(url, o.optString("transport").ifBlank {
+                    if (isLan(url)) "lan" else "frp"
                 }))
             }
         }
@@ -103,27 +217,66 @@ object GuardChannel {
             val tunnel = manifest.optString("tunnel").trim().trimEnd('/')
             if (tunnel.startsWith("http")) routes.add(Route(tunnel, "frp"))
         }
-        save(context, routes)
+        if (routes.isEmpty()) return
+        synchronized(this) {
+            val current = activeDevice(context)
+            save(context, devices(context).map {
+                if (it.id == current.id) it.copy(routes = sortRoutes(routes)) else it
+            }, activeId(context))
+            generation += 1
+        }
     }
 
-    /** 把 discovery 里的 daemon-gateway.routes 记进地址表。 */
+    /** 把 discovery 里的 daemon-gateway.routes 记成一台设备。 */
     fun rememberDiscoveryRoutes(context: Context, discovery: JSONObject) {
+        val base = discovery.optJSONArray("services")
+            ?.optJSONObject("daemon-gateway")
+            ?.optJSONArray("routes")
+            ?.let { arr ->
+                (0 until arr.length()).mapNotNull { i ->
+                    arr.optJSONObject(i)?.optString("baseUrl")?.trim()?.trimEnd('/')
+                }.firstOrNull { it.startsWith("http") }
+            }
+            ?: return
+        rememberDiscovery(context, discovery, base)
+    }
+
+    private fun rememberDiscovery(context: Context, discovery: JSONObject, base: String): Device? {
         val arr = discovery.optJSONObject("services")
             ?.optJSONObject("daemon-gateway")
-            ?.optJSONArray("routes") ?: return
+            ?.optJSONArray("routes") ?: return null
         val routes = (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
-            val base = o.optString("baseUrl").trim().trimEnd('/')
-            if (!base.startsWith("http")) return@mapNotNull null
-            Route(base, o.optString("transport").ifBlank {
-                if (isLan(base)) "lan" else "frp"
-            }) to o.optInt("priority", 100)
+            val url = o.optString("baseUrl").trim().trimEnd('/')
+            if (!url.startsWith("http")) return@mapNotNull null
+            Route(url, o.optString("transport").ifBlank { if (isLan(url)) "lan" else "frp" }) to
+                o.optInt("priority", 100)
+        }.sortedWith(compareBy({ if (it.first.transport == "lan") 0 else 1 }, { it.second }))
+            .map { it.first }
+        if (routes.isEmpty()) {
+            // 只有一条路由是常态（Windows 没有隧道）：用刚连通的地址补上。
+            if (!base.startsWith("http")) return null
         }
-        if (routes.isEmpty()) return
-        save(context, routes
-            .sortedWith(compareBy({ if (it.first.transport == "lan") 0 else 1 }, { it.second }))
-            .map { it.first })
+        val id = discovery.optString("instanceId").ifBlank { base }
+        val name = discovery.optString("host").ifBlank { runCatching { URL(base).host }.getOrNull().orEmpty() }
+        val device = Device(
+            id = id,
+            name = name,
+            platform = discovery.optString("platform"),
+            edition = discovery.optString("edition"),
+            routes = sortRoutes(routes.ifEmpty { listOf(Route(base, if (isLan(base)) "lan" else "frp")) }),
+        )
+        synchronized(this) {
+            val all = devices(context).toMutableList()
+            val index = all.indexOfFirst { it.id == id }
+            if (index >= 0) all[index] = device else all.add(device)
+            save(context, all, activeId(context).ifBlank { id })
+        }
+        return device
     }
+
+    private fun sortRoutes(routes: List<Route>): List<Route> =
+        routes.sortedWith(compareBy({ if (it.transport == "lan") 0 else 1 }))
 
     /**
      * 后台拉一次 discovery 并更新地址表；失败静默，绝不阻塞调用方。
@@ -154,27 +307,65 @@ object GuardChannel {
         t.start()
     }
 
-    private fun save(context: Context, routes: List<Route>) {
-        if (routes.isEmpty()) return
-        val old = cached
-        cached = routes
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    private fun save(context: Context, devices: List<Device>, active: String?) {
+        if (devices.isEmpty()) return
         val arr = JSONArray()
-        for (route in routes) {
-            arr.put(JSONObject().put("baseUrl", route.base).put("transport", route.transport))
+        for (device in devices) {
+            val routes = JSONArray()
+            for (route in device.routes) {
+                routes.put(JSONObject().put("baseUrl", route.base).put("transport", route.transport))
+            }
+            arr.put(JSONObject()
+                .put("id", device.id)
+                .put("name", device.name)
+                .put("platform", device.platform)
+                .put("edition", device.edition)
+                .put("routes", routes))
         }
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putString(KEY_ROUTES, arr.toString()).apply()
-        if (old != null && old != routes) {
-            android.util.Log.i("GuardChannel", "地址表更新：$old → $routes")
-        }
+        val editor = prefs(context).edit().putString(KEY_DEVICES, arr.toString())
+        if (!active.isNullOrBlank()) editor.putString(KEY_ACTIVE, active)
+        editor.apply()
+        devicesCache = devices
+        activeCache = active
     }
 
-    private fun load(context: Context): List<Route> {
-        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(KEY_ROUTES, null) ?: return emptyList()
+    private fun load(context: Context): List<Device> {
+        val raw = prefs(context).getString(KEY_DEVICES, null)
+        if (raw != null) {
+            runCatching {
+                val arr = JSONArray(raw)
+                val out = (0 until arr.length()).mapNotNull { i ->
+                    val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                    val routes = mutableListOf<Route>()
+                    val list = o.optJSONArray("routes") ?: JSONArray()
+                    for (j in 0 until list.length()) {
+                        val r = list.optJSONObject(j) ?: continue
+                        val base = r.optString("baseUrl").trim().trimEnd('/')
+                        if (!base.startsWith("http")) continue
+                        routes.add(Route(base, r.optString("transport").ifBlank {
+                            if (isLan(base)) "lan" else "frp"
+                        }))
+                    }
+                    if (routes.isEmpty()) return@mapNotNull null
+                    Device(
+                        id = o.optString("id").ifBlank { routes.first().base },
+                        name = o.optString("name"),
+                        platform = o.optString("platform"),
+                        edition = o.optString("edition"),
+                        routes = sortRoutes(routes),
+                    )
+                }
+                if (out.isNotEmpty()) return out
+            }
+        }
+        // 旧版只有一张地址表：迁移成一台设备，用户切到别的设备后自然消失。
+        val legacy = prefs(context).getString(KEY_ROUTES, null) ?: return emptyList()
         return runCatching {
-            val arr = JSONArray(raw)
-            (0 until arr.length()).mapNotNull { i ->
+            val arr = JSONArray(legacy)
+            val routes = (0 until arr.length()).mapNotNull { i ->
                 val o = arr.optJSONObject(i) ?: return@mapNotNull null
                 val base = o.optString("baseUrl").trim().trimEnd('/')
                 if (!base.startsWith("http")) return@mapNotNull null
@@ -182,7 +373,9 @@ object GuardChannel {
                     if (isLan(base)) "lan" else "frp"
                 })
             }
-        }.getOrNull().orEmpty()
+            if (routes.isEmpty()) return emptyList()
+            listOf(Device(id = routes.first().base, name = "守护（旧地址表）", routes = sortRoutes(routes)))
+        }.getOrDefault(emptyList())
     }
 
     private fun getJson(url: String, context: Context, connectMs: Int, readMs: Int): JSONObject? {

@@ -27,7 +27,23 @@ object ControlLink {
     @Volatile private var lastBaseVerifiedAt = 0L
     @Volatile private var lastLanReprobe = 0L
     @Volatile private var lastLanProbeAt = 0L
+    @Volatile private var resolvedGeneration = -1
     private val baseLock = Any()
+
+    /**
+     * 设备切换后丢掉已经固化的地址：不清的话首个请求还会直奔旧设备，
+     * 甚至有写操作落在原来那台机器上。
+     */
+    private fun invalidateIfDeviceSwitched() {
+        val now = GuardChannel.generation
+        if (now == resolvedGeneration) return
+        synchronized(baseLock) {
+            if (now == resolvedGeneration) return
+            resolvedGeneration = now
+            resolvedBase = null
+            lastBaseVerifiedAt = 0L
+        }
+    }
 
     /** 当前缓存是局域网地址时，超过这个时间就重探，出门切蜂窝后不会抱着旧地址不放。 */
     private const val LAN_BASE_FRESH_MS = 10_000L
@@ -91,6 +107,7 @@ object ControlLink {
 
     /** 当前连接基址；未定就探一次（探不通返回 null）。 */
     fun base(context: Context): String? {
+        invalidateIfDeviceSwitched()
         val urls = controlUrls(context)
         if (urls.isEmpty()) return null
         val cached = resolvedBase
@@ -134,6 +151,7 @@ object ControlLink {
         readTimeoutMs: Int,
     ): JSONObject {
         noteIfOnMain(path)
+        invalidateIfDeviceSwitched()
         val urls = controlUrls(context)
         if (urls.isEmpty()) throw IllegalStateException("未连接守护程序")
         // 从缓存地址开始，连不上就沿整张表换下一条；蜂窝下缓存仍是局域网地址也不能把请求卡死。

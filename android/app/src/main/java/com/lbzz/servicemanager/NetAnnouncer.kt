@@ -6,6 +6,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.util.Log
+import com.lbzz.guard.update.GuardChannel
 import org.json.JSONObject
 
 /**
@@ -49,6 +50,8 @@ object NetAnnouncer {
     fun onFront(context: Context) = announce(context, "front", silent = true)
 
     private fun announce(context: Context, reason: String, silent: Boolean) {
+        // 精简版（Windows）没有安卓保活任务：发过去只会 404，白占一次连接。
+        if (GuardChannel.isLite(context)) return
         val now = System.currentTimeMillis()
         synchronized(lock) {
             if (now - lastSent < MIN_INTERVAL_MS) return
