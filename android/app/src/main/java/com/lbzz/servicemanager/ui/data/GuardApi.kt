@@ -22,7 +22,7 @@ import kotlin.concurrent.thread
  * 守护管理面客户端（Compose 版）。
  *
  * 口径照抄旧 MainActivity：先局域网地址、失败再走隧道地址；
- * 每个请求带 X-Android-ID（管理面对非回环来源按设备白名单校验）。
+ * 每个请求带 X-Device-ID（管理面对非回环来源按设备白名单校验）。
  */
 object GuardApi {
     // 顺序即优先级：局域网不通才退到隧道；地址表由 GuardChannel 从 discovery 自动跟进
@@ -151,7 +151,7 @@ object GuardApi {
         c.setFixedLengthStreamingMode(file.length())
         c.setRequestProperty("Content-Type", "application/octet-stream")
         c.setRequestProperty("Accept", "application/json")
-        c.setRequestProperty("X-Android-ID", androidId)
+        c.setRequestProperty("X-Device-ID", androidId)
         c.outputStream.use { out -> file.inputStream().use { it.copyTo(out, 8192) } }
         val code = c.responseCode
         val stream = if (code in 200..299) c.inputStream else c.errorStream
@@ -193,7 +193,7 @@ object GuardApi {
         c.requestMethod = "GET"
         c.connectTimeout = 2500
         c.readTimeout = 120000
-        c.setRequestProperty("X-Android-ID", androidId)
+        c.setRequestProperty("X-Device-ID", androidId)
         try {
             val code = c.responseCode
             if (code !in 200..299) {
@@ -247,7 +247,7 @@ object GuardApi {
         c.setFixedLengthStreamingMode(pcm.size)
         c.setRequestProperty("Content-Type", "application/octet-stream")
         c.setRequestProperty("Accept", "application/json")
-        c.setRequestProperty("X-Android-ID", androidId)
+        c.setRequestProperty("X-Device-ID", androidId)
         // 流式模式必须先写完正文再取响应码，否则服务端在等 Content-Length 时撞 EOF
         c.outputStream.use { it.write(pcm) }
         val code = c.responseCode
@@ -313,7 +313,7 @@ object GuardApi {
         return base + path
     }
 
-    /** 媒体请求也要带 X-Android-ID：管理面对非回环来源按设备白名单校验。 */
+    /** 媒体请求也要带 X-Device-ID：管理面对非回环来源按设备白名单校验。 */
     val deviceId: String get() = androidId
 
     private fun call(url: String, method: String, body: String?, readTimeoutMs: Int): String {
@@ -322,7 +322,7 @@ object GuardApi {
         c.connectTimeout = 2500
         c.readTimeout = readTimeoutMs
         c.setRequestProperty("Accept", "application/json")
-        c.setRequestProperty("X-Android-ID", androidId)
+        c.setRequestProperty("X-Device-ID", androidId)
         if (body != null) {
             c.doOutput = true
             c.setRequestProperty("Content-Type", "application/json")
@@ -360,7 +360,7 @@ object GuardApi {
                 conn.connectTimeout = 2500
                 conn.readTimeout = 25000
                 conn.setRequestProperty("Accept", "text/event-stream")
-                conn.setRequestProperty("X-Android-ID", androidId)
+                conn.setRequestProperty("X-Device-ID", androidId)
                 if (conn.responseCode !in 200..299) throw IllegalStateException("HTTP ${conn.responseCode}")
                 connected = true
                 preferred = index

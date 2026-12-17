@@ -116,7 +116,7 @@ import java.net.URLEncoder
  * - Word（.docx）：守护把正文摊成 HTML 回 kind=docx，端上同 HTML 那条腿走 WebView；
  *   不给编辑钮——改回 HTML 源码对 .docx 没意义，保存只会把包写坏；
  * - HTML：AndroidView 包 WebView，JS 开、文件访问关、viewport 生效、宽内容可横滑；
- * - 音频：MediaPlayer 流式播 /api/v1/files/raw（带 android_id，MediaPlayer 发不了请求头），
+ * - 音频：MediaPlayer 流式播 /api/v1/files/raw（带 device_id，MediaPlayer 发不了请求头），
  *   prepared 即自动播，SeekBar 等价为 Compose Slider；退场 reset+release；
  * - 图片：raw 拉字节落 cacheDir，BitmapFactory 按 2048px 上限采样，ImageDecoder 兜底，
  *   捏合/双击/拖拽缩放，退场删缓存并回收位图；
@@ -710,9 +710,9 @@ private fun AudioPane(path: String, name: String, modifier: Modifier) {
             return@LaunchedEffect
         }
         runCatching {
-            // MediaPlayer 自带 HTTP 客户端，发不了 X-Android-ID 头：设备标识改走 android_id 查询参数
+            // MediaPlayer 自带 HTTP 客户端，发不了 X-Device-ID 头：设备标识改走 device_id 查询参数
             val url = "$base/api/v1/files/raw?path=" + URLEncoder.encode(path, "UTF-8") +
-                "&android_id=" + URLEncoder.encode(ControlLink.deviceId(context), "UTF-8")
+                "&device_id=" + URLEncoder.encode(ControlLink.deviceId(context), "UTF-8")
             player.setDataSource(url)
             player.setOnPreparedListener { mp ->
                 duration = mp.duration
@@ -1142,7 +1142,7 @@ private fun openRaw(context: Context, path: String, preview: Boolean = false): H
     conn.requestMethod = "GET"
     conn.connectTimeout = 3000
     conn.readTimeout = 60000
-    conn.setRequestProperty("X-Android-ID", ControlLink.deviceId(context))
+    conn.setRequestProperty("X-Device-ID", ControlLink.deviceId(context))
     return conn
 }
 

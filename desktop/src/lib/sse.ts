@@ -3,7 +3,7 @@ import { 取响应 } from "./api";
 export type SseEvent = { event: string; data: string };
 
 /**
- * 手工解析 SSE：EventSource 不能带请求头，而方寸的事件流要 X-Android-ID。
+ * 手工解析 SSE：EventSource 不能带请求头，而方寸的事件流要 X-Device-ID。
  * 返回的函数用于主动断开。
  */
 export function openSse(

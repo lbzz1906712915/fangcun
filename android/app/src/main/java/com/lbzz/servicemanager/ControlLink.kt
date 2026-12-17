@@ -15,7 +15,7 @@ import java.net.URL
  * 从守护的 /api/v1/discovery 取局域网与隧道两条路由并缓存，换路由器或换 frp 节点后自动跟上。
  * 选定后复用，请求失败时补探一次。
  *
- * 所有请求都带 X-Android-ID：控制面（非回环来源）按设备白名单校验，
+ * 所有请求都带 X-Device-ID：控制面（非回环来源）按设备白名单校验，
  * 平板在公网也认得出自己。
  */
 object ControlLink {
@@ -65,7 +65,7 @@ object ControlLink {
             val c = URL("$base/help").openConnection() as HttpURLConnection
             c.connectTimeout = 1500
             c.readTimeout = 2500
-            c.setRequestProperty("X-Android-ID", deviceId(context))
+            c.setRequestProperty("X-Device-ID", deviceId(context))
             // 响应码只用来把连接走完（不读会占着连接）；不参与可达判断
             runCatching { (if (c.responseCode in 200..299) c.inputStream else c.errorStream)?.use { it.readBytes() } }
             // 任一形态探通都顺手刷新整张地址表（局域网或隧道，后台线程，失败静默）。
@@ -189,7 +189,7 @@ object ControlLink {
         c.connectTimeout = 2500
         c.readTimeout = readTimeoutMs
         c.setRequestProperty("Accept", "application/json")
-        c.setRequestProperty("X-Android-ID", deviceId(context))
+        c.setRequestProperty("X-Device-ID", deviceId(context))
         if (body != null) {
             c.doOutput = true
             c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
@@ -248,7 +248,7 @@ object ControlLink {
 
     /**
      * SSE 流式 GET：OpenCode 原生事件流（GET /api/v1/bridge/events）专用——
-     * 复用 base 解析与 X-Android-ID，后台线程逐行读 text/event-stream，每凑齐一帧
+     * 复用 base 解析与 X-Device-ID，后台线程逐行读 text/event-stream，每凑齐一帧
      * （event + data，空行分隔）回调一次；回调在后台线程，上 UI 由调用方转。
      * 守护端每 5 秒一行 : ping 心跳，所以读超时设 25 秒：Wi-Fi 打盹、隧道掐线往往
      * 不回 RST，readTimeout=0 会让连接永远干等——超时抛错走 onError，由调用方重连。
@@ -272,7 +272,7 @@ object ControlLink {
                 c.connectTimeout = 4000
                 c.readTimeout = 25_000   // 见 sseGet 注释：25 秒无字节=僵死，主动报错让调用方重连
                 c.setRequestProperty("Accept", "text/event-stream")
-                c.setRequestProperty("X-Android-ID", deviceId(context))
+                c.setRequestProperty("X-Device-ID", deviceId(context))
                 if (body != null) {
                     c.doOutput = true
                     c.setRequestProperty("Content-Type", "application/json; charset=utf-8")

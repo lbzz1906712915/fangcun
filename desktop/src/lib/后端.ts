@@ -230,8 +230,8 @@ export function 加后端(地址: string, 名?: string): 后端 | null {
 export async function 加后端并识别(输入: string): Promise<后端> {
   const 规范 = 规范化(输入);
   if (!规范) throw new Error(`地址格式不对：${输入}`);
-  // 设备标识走查询参数：浏览器预览里带自定义头会触发跨站预检，预检不认 X-Android-ID。
-  const url = `${规范}/api/v1/discovery?android_id=${encodeURIComponent(设备ID())}`;
+  // 设备标识走查询参数：浏览器预览里带自定义头会触发跨站预检，预检不认 X-Device-ID。
+  const url = `${规范}/api/v1/discovery?device_id=${encodeURIComponent(设备ID())}`;
   const { 发请求 } = await import("./api");
   const res = await 发请求(url, { headers: { Accept: "application/json" } }, 规范);
   if (!res.ok) throw new Error(`连不上 ${规范}（HTTP ${res.status}）`);

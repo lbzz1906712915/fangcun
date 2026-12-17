@@ -2,7 +2,7 @@
  * 方寸后端客户端。
  * 基址来自设置里选中的那台守护（见 lib/后端.ts）：默认本机 8888，
  * 也可以指到家里 Mac 的局域网地址或公网隧道。回环管理面免校验，
- * 但非回环来源要过 X-Android-ID 白名单。
+ * 但非回环来源要过 X-Device-ID 白名单。
  */
 
 import { 报 } from "./诊断";
@@ -77,12 +77,12 @@ export type FileContent = {
 };
 
 /**
- * 设备标识走查询参数而不是 X-Android-ID 头：
+ * 设备标识走查询参数而不是 X-Device-ID 头：
  * 守护的 CORS 预检只放行 Content-Type / X-Request-Id，带自定义头会被浏览器拦掉。
  */
 export function withDevice(path: string): string {
   const 分隔 = path.includes("?") ? "&" : "?";
-  return `${path}${分隔}android_id=${DEVICE}`;
+  return `${path}${分隔}device_id=${DEVICE}`;
 }
 
 /** 是否跑在 Tauri 原生窗口里（浏览器预览没有这个标记）。 */
@@ -136,7 +136,7 @@ export async function 取响应(path: string, 方法: string, init: RequestInit)
           ...init,
           headers: {
             ...(init.body ? { "Content-Type": "application/json" } : {}),
-            ...(原生() ? { "X-Android-ID": DEVICE } : {}),
+            ...(原生() ? { "X-Device-ID": DEVICE } : {}),
             ...(init.headers ?? {}),
           },
         },
@@ -313,7 +313,7 @@ export const api = {
 
   /**
    * 整篇覆盖回原文件。
-   * 连的是本机守护、原生窗口：走 Rust 命令直接落盘（/api/v1/files/write 要 X-Android-ID
+   * 连的是本机守护、原生窗口：走 Rust 命令直接落盘（/api/v1/files/write 要 X-Device-ID
    * 头，WebView 加自定义头会触发跨站预检，预检不认这个头，保存必然被拒）。
    * 连的是远端守护时文件根本不在本机磁盘上，只能走后端接口——此时由 Rust 侧 HTTP 客户端发，
    * 不经过 WebView 的预检闸门，自定义头能带过去。
