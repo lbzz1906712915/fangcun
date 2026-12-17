@@ -113,6 +113,8 @@ import java.net.URLEncoder
  *
  * - 文本：等宽正文可选中，右上铅笔小圆钮进编辑态；同一颗钮换成对勾就是保存（存好回铅笔），
  *   保存走 POST /api/v1/files/write，成功后原地回阅读态；markdown 文件按 Markdown 渲染；
+ * - Word（.docx）：守护把正文摊成 HTML 回 kind=docx，端上同 HTML 那条腿走 WebView；
+ *   不给编辑钮——改回 HTML 源码对 .docx 没意义，保存只会把包写坏；
  * - HTML：AndroidView 包 WebView，JS 开、文件访问关、viewport 生效、宽内容可横滑；
  * - 音频：MediaPlayer 流式播 /api/v1/files/raw（带 android_id，MediaPlayer 发不了请求头），
  *   prepared 即自动播，SeekBar 等价为 Compose Slider；退场 reset+release；
@@ -268,6 +270,15 @@ fun ReaderScreen(
                             state = state,
                             modifier = Modifier.fillMaxSize(),
                         )
+                        // Word 只读：守护侧已排好 HTML，这里就是网页那张脸，不给编辑钮
+                        is DocState.Word -> WebPane(
+                            mime = "text/html",
+                            data = state.html,
+                            javaScript = false,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = FathomSpace.md),
+                        )
                         is DocState.Body -> if (editing) {
                             EditorPane(
                                 value = draft,
@@ -351,6 +362,9 @@ private sealed interface DocState {
         val pageWidth: Int,
         val pageHeight: Int,
     ) : DocState
+
+    /** Word：守护摊好的整页 HTML，只读；不放编辑态（写回 HTML 会毁掉 .docx 包）。 */
+    data class Word(val html: String) : DocState
 }
 
 private data class DocResult(val state: DocState, val cache: File? = null)
@@ -428,6 +442,14 @@ private suspend fun loadDocument(context: Context, path: String, sheet: String? 
                 markdown = root.optBoolean("markdown"),
             ),
         )
+        "docx" -> {
+            val page = root.optString("html")
+            if (page.isBlank()) {
+                DocResult(DocState.Failed(root.optString("message", "Word 文档读不出内容")))
+            } else {
+                DocResult(DocState.Word(page))
+            }
+        }
         "table" -> {
             val array = root.optJSONArray("rows")
             val rows = buildList {

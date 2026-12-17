@@ -115,7 +115,9 @@ import java.net.URLEncoder
  *   捏合/双击/拖拽缩放，退场删缓存并回收位图；
  * - SVG：同一个 [ImagePane]，只是字节来自 /api/v1/files/preview（守护侧已截成 PNG）——
  *   看图只有一套逻辑，缩放/居中/拖动跟位图完全一致；
- * - PDF：接口回 base64，落 cacheDir 后用 PdfPageView 分页渲染（同 openFile 的 pdf 分支）。
+ * - PDF：接口回 base64，落 cacheDir 后用 PdfPageView 分页渲染（同 openFile 的 pdf 分支）；
+ * - Word（.docx）：守护把正文摊成 HTML 回 kind=docx，端上同 HTML 那条腿走 WebView；
+ *   不给编辑钮——改回 HTML 源码对 .docx 没意义，保存只会把包写坏。
  *
  * 连接口径走 [DocsApi]：raw 与 MediaPlayer 都要基址 + 设备标识，与文档页同一套；
  * 错误文案保留服务端 message，不吞成 HTTP 码。
@@ -279,6 +281,15 @@ fun ReaderScreen(
                             state = state,
                             modifier = Modifier.fillMaxSize(),
                         )
+                        // Word 只读：守护侧已排好 HTML，这里就是网页那张脸，不给编辑钮
+                        is DocState.Word -> WebPane(
+                            mime = "text/html",
+                            data = state.html,
+                            javaScript = false,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = FathomSpace.md),
+                        )
                         is DocState.Body -> if (editing) {
                             EditorPane(
                                 value = draft,
@@ -326,11 +337,14 @@ private sealed interface DocState {
         val pageWidth: Int,
         val pageHeight: Int,
     ) : DocState
+
+    /** Word：守护摊好的整页 HTML，只读；不放编辑态（写回 HTML 会毁掉 .docx 包）。 */
+    data class Word(val html: String) : DocState
 }
 
 private data class DocResult(val state: DocState, val cache: File? = null)
 
-/** 文本 / HTML / PDF 走内容接口；音频、图片、SVG 不走它（旧页同样在 openFile 里提前分流）。 */
+/** 文本 / HTML / Word / PDF 走内容接口；音频、图片、SVG 不走它（旧页同样在 openFile 里提前分流）。 */
 private suspend fun loadDocument(context: Context, path: String): DocResult {
     val root = withContext(Dispatchers.IO) {
         runCatching {
@@ -362,6 +376,14 @@ private suspend fun loadDocument(context: Context, path: String): DocResult {
                 markdown = root.optBoolean("markdown"),
             ),
         )
+        "docx" -> {
+            val page = root.optString("html")
+            if (page.isBlank()) {
+                DocResult(DocState.Failed(root.optString("message", "Word 文档读不出内容")))
+            } else {
+                DocResult(DocState.Word(page))
+            }
+        }
         else -> DocResult(DocState.Failed(root.optString("message", "这个文件不是文本")))
     }
 }

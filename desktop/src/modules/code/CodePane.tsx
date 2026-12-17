@@ -395,6 +395,16 @@ export default function CodePane({ 打开 }: { 打开?: 定位请求 | null }) {
                 {文件.name} · {尺寸文(文件.size)}
               </div>
             </div>
+          ) : 文件.kind === "docx" ? (
+            // Word：守护把 .docx 摊成自洽 HTML，iframe 里关掉脚本单独排版，不污染编辑器样式
+            <div className="文档区">
+              <iframe
+                className="文档帧"
+                title={文件.name}
+                srcDoc={文件.html ?? ""}
+                sandbox=""
+              />
+            </div>
           ) : 文本类(文件.kind) ? (
             <div className="码区">
               <源码 文本={文件.text} 名={文件.name} 取={取正文} 改={() => set脏(true)} 存={保存} />
