@@ -11,7 +11,6 @@
 
 const 列表键 = "fangcun-backends";
 const 当前键 = "fangcun-backend";
-const 设备键 = "fangcun-device";
 
 export type 路由 = {
   baseUrl: string;
@@ -37,12 +36,22 @@ export const 本机地址 = "http://127.0.0.1:8888";
 
 /**
  * 桌面客户端标识：固定一条，写进两端守护的 DEVICE_TOKENS（state/device-allowlist
- * 每次启动按它重建，光往文件里 append 会被覆盖）。localStorage 可覆盖，方便临时换。
+ * 每次启动按它重建，光往文件里 append 会被覆盖）。
+ *
+ * 不读也不写 localStorage：早先版本在这里随机生成并落盘，留下的旧值会盖住固定值，
+ * 守护看到的是个不在白名单里的 ID（401）。身份必须两端一致，就一条常量。
  */
-const 默认设备ID = "d35c70a1b2e4f689";
+const 设备ID固定 = "d35c70a1b2e4f689";
+
+// 清掉旧版本写进的随机值：现在身份固定，留着只会误导排查。
+try {
+  localStorage.removeItem("fangcun-device");
+} catch {
+  /* 无痕模式禁用存储，忽略 */
+}
 
 export function 设备ID(): string {
-  return localStorage.getItem(设备键) || 默认设备ID;
+  return 设备ID固定;
 }
 
 /** 地址规范化：补 http://、去掉尾部斜杠、去掉路径，只留 origin。 */
@@ -117,7 +126,7 @@ function 解析路由(发现: any, 地址: string): 路由[] {
 function 归一(项: any): 后端 | null {
   const 地址 = 规范化(String(项?.地址 ?? 项?.baseUrl ?? ""));
   if (!地址) return null;
-  const routes = Array.isArray(项?.routes)
+  const routes: 路由[] = Array.isArray(项?.routes)
     ? 项.routes
         .map((r: any) => {
           const base = 规范化(String(r?.baseUrl ?? ""));
@@ -127,11 +136,15 @@ function 归一(项: any): 后端 | null {
         })
         .filter((r: 路由 | null): r is 路由 => r !== null)
     : [];
-  const 规范路由 = 排序路由(routes.length ? routes : [{ baseUrl: 地址, transport: 是局域网(地址) ? "lan" : "frp" }]);
+  // 已存的地址是用户当初验证通过的那条，不能被「局域网优先」重新排序顶掉——
+  // 否则从隧道添加的设备一刷新就退回局域网地址，本机根本连不上它。
+  // 只对后面的回落候选排序；首选那条按地址本身判定 lan/frp，不再沿用 discovery 的标注。
+  const 回落 = 排序路由(routes.filter((r) => r.baseUrl !== 地址));
+  const 规范路由 = [{ baseUrl: 地址, transport: 是局域网(地址) ? "lan" : "frp" }, ...回落];
   return {
     id: String(项?.id || 地址),
-    地址: 规范路由[0].baseUrl,
-    名: String(项?.名 || 项?.name || "").trim() || 默认名(规范路由[0].baseUrl),
+    地址,
+    名: String(项?.名 || 项?.name || "").trim() || 默认名(地址),
     platform: String(项?.platform || ""),
     edition: String(项?.edition || ""),
     routes: 规范路由,
