@@ -774,7 +774,7 @@ export default function App() {
                   </button>
                 </form>
                 <div className="设置注">
-                  本机标识 {设备ID()}（加进守护的 device-allowlist 才能跨网读写）
+                  本机标识 {设备ID()}（已内置两端守护白名单，跨网免配置）
                 </div>
               </div>
             </div>

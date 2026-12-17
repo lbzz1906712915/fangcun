@@ -10,7 +10,7 @@ import { 当前地址, 候选地址, 是本机, 设备ID } from "./后端";
 
 export const BASE = 当前地址();
 
-/** 设备标识：本机安装时生成一次，存 localStorage；不再共用手机那串 ID。 */
+/** 设备标识：固定常量（见 后端.ts 的 设备ID固定），两端白名单已内置，不再按安装随机生成。 */
 export const DEVICE = 设备ID();
 
 export type Envelope<T> = {
@@ -67,6 +67,10 @@ export type FileContent = {
   size: number;
   sizeText: string;
   text: string;
+  /** kind=docx 时守护摊好的整页 HTML（.docx 二进制没法在本机直接渲染）。 */
+  html?: string;
+  /** 不预览时的原因（例如旧版 .doc、加密的 docx）。 */
+  message?: string;
   truncated: boolean;
   shownBytes: number;
   limit: number;
