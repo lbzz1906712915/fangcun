@@ -9,11 +9,12 @@ import 滑杆 from "./components/滑杆";
 import {
   读列表,
   读当前,
-  加后端,
+  加后端并识别,
   删后端,
   切后端,
   规范化,
   本机地址,
+  设备ID,
   type 后端,
 } from "./lib/后端";
 import {
@@ -32,6 +33,13 @@ function 短名(名: string) {
   const 净 = (名 || "").trim() || "新会话";
   const 字 = [...净];
   return 字.length > 5 ? 字.slice(0, 5).join("") + "…" : 净;
+}
+
+/** 设备卡片第二行：平台 + 版本 + 主路由，与 Android GuardChannel.subtitle 同口径。 */
+function 设备描述(b: 后端) {
+  const 平台 =
+    b.platform === "windows" ? "Windows" : b.platform === "darwin" ? "Mac" : b.platform || "";
+  return [平台, b.edition === "lite" ? "精简版" : null, b.地址].filter(Boolean).join(" · ");
 }
 
 /** 置顶开关存在本地，重开窗口还是原来的状态。 */
@@ -93,6 +101,8 @@ export default function App() {
   const [后端们, set后端们] = useState<后端[]>(() => 读列表());
   const [在连, set在连] = useState<后端>(() => 读当前());
   const [后端输入, set后端输入] = useState("");
+  /** 添加中：discovery 要等一次网络往返，防连点 */
+  const [加中, set加中] = useState(false);
   const 是全屏 = useRef(false);
   /** 全屏态进 React：全屏时红绿灯没了，顶栏左边那 80px 占位要收掉 */
   const [满, set满] = useState(false);
@@ -163,12 +173,19 @@ export default function App() {
   };
 
   /** 加一台并立刻连过去：地址写错了就在输入框旁边标红，不静默吞掉。 */
-  const 加并连 = () => {
-    const 新 = 加后端(后端输入);
-    if (!新) return;
-    set后端输入("");
-    set后端们(读列表());
-    切后端(新.地址);
+  const 加并连 = async () => {
+    if (加中) return;
+    set加中(true);
+    try {
+      const 新 = await 加后端并识别(后端输入);
+      set后端输入("");
+      set后端们(读列表());
+      切后端(新.地址);
+    } catch (e) {
+      set错误(`加不上：${(e as Error).message}`);
+    } finally {
+      set加中(false);
+    }
   };
 
   /** 删掉一台：删的正是当前这台就回到本机，界面重载一次。 */
@@ -710,7 +727,7 @@ export default function App() {
                         title={b.地址}
                       >
                         <span className="名">{b.名}</span>
-                        <span className="址">{b.地址}</span>
+                        <span className="址">{设备描述(b)}</span>
                       </button>
                       {b.地址 !== 本机地址 && (
                         <button
@@ -736,26 +753,29 @@ export default function App() {
                   className="后端加"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    加并连();
+                    void 加并连();
                   }}
                 >
                   <input
                     className="后端输"
                     value={后端输入}
                     onChange={(e) => set后端输入(e.target.value)}
-                    placeholder="192.168.1.65:8888"
+                    placeholder="192.168.1.65:8888 或 8.137.212.122:57313"
                     spellCheck={false}
                     aria-label="后端地址"
                   />
                   <button
                     type="submit"
                     className="后端存"
-                    disabled={!规范化(后端输入)}
+                    disabled={加中 || !规范化(后端输入)}
                     title="加进列表并连过去"
                   >
                     添加
                   </button>
                 </form>
+                <div className="设置注">
+                  本机标识 {设备ID()}（加进守护的 device-allowlist 才能跨网读写）
+                </div>
               </div>
             </div>
           </div>

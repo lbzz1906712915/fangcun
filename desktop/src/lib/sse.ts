@@ -1,4 +1,4 @@
-import { BASE, DEVICE, 发请求, 原生, withDevice } from "./api";
+import { 取响应 } from "./api";
 
 export type SseEvent = { event: string; data: string };
 
@@ -15,11 +15,8 @@ export function openSse(
 
   (async () => {
     try {
-      const res = await 发请求(BASE + withDevice(path), {
-        headers: {
-          Accept: "text/event-stream",
-          ...(原生() ? { "X-Android-ID": DEVICE } : {}),
-        },
+      const res = await 取响应(path, "GET", {
+        headers: { Accept: "text/event-stream" },
         signal: controller.signal,
         cache: "no-store",
       });

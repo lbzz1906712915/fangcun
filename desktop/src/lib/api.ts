@@ -6,13 +6,12 @@
  */
 
 import { 报 } from "./诊断";
-import { 当前地址, 是本机 } from "./后端";
+import { 当前地址, 候选地址, 是本机, 设备ID } from "./后端";
 
 export const BASE = 当前地址();
 
-/** 设备标识：默认取白名单里的一台，可通过 localStorage 覆盖。 */
-export const DEVICE =
-  localStorage.getItem("fangcun-device") ?? "7a5162abc530f941";
+/** 设备标识：本机安装时生成一次，存 localStorage；不再共用手机那串 ID。 */
+export const DEVICE = 设备ID();
 
 export type Envelope<T> = {
   ok: boolean;
@@ -90,16 +89,17 @@ export const 原生 = () => "__TAURI_INTERNALS__" in window;
  * 打包后页面来源是 tauri://，守护只放行本机 http 来源，用浏览器 fetch 会被
  * CORS 403 挡死——这就是之前打包后白屏/空列表的根因。浏览器预览仍用 fetch。
  */
-export async function 发请求(url: string, init: RequestInit): Promise<Response> {
+export async function 发请求(url: string, init: RequestInit, 来源 = BASE): Promise<Response> {
   if (原生()) {
     try {
       const { fetch: 原生取 } = await import("@tauri-apps/plugin-http");
       // 插件默认把 WebView 来源写成 `Origin: tauri://localhost`（见 Cargo.toml 的
       // unsafe-headers 注释），守护只认 http(s) 本机来源，会整片 403。
-      // 方寸就是这台机器的本地客户端，Origin 写自己的后端地址即被当作自有来源。
+      // 方寸就是这台机器的本地客户端，Origin 写目标后端地址即被当作自有来源；
+      // 添加新设备时目标还不是当前后端，由调用方把目标地址传进来。
       return await 原生取(url, {
         ...init,
-        headers: { Origin: BASE, ...(init.headers as Record<string, string>) },
+        headers: { Origin: 来源, ...(init.headers as Record<string, string>) },
       });
     } catch (e) {
       报(`fetch-fail ${url} :: ${(e as Error)?.message ?? e}`);
@@ -109,19 +109,47 @@ export async function 发请求(url: string, init: RequestInit): Promise<Respons
   return fetch(url, init);
 }
 
+/** 最近一次连通的基址：请求成功后复用，免得每轮都从表头探。 */
+let 可用基址: string | null = null;
+
+/**
+ * 按候选表逐条试：刚验证通过的地址在前，discovery 的路由在后。
+ * 只对网络层错误换下一条——HTTP 4xx/5xx 是服务端已经答复的业务错误，换地址重发
+ * 只会掩盖原因、甚至重复写操作（与 Android ControlLink 同口径）。
+ */
+export async function 取响应(path: string, 方法: string, init: RequestInit): Promise<Response> {
+  const 候选 = 候选地址();
+  const 命中 = 可用基址 ? 候选.indexOf(可用基址) : -1;
+  const 起点 = 命中 >= 0 ? 命中 : 0;
+  let 最后错误: unknown = null;
+  for (let i = 0; i < 候选.length; i++) {
+    const base = 候选[(起点 + i) % 候选.length];
+    const url = base + (方法 === "GET" ? withDevice(path) : path);
+    try {
+      const res = await 发请求(
+        url,
+        {
+          ...init,
+          headers: {
+            ...(init.body ? { "Content-Type": "application/json" } : {}),
+            ...(原生() ? { "X-Android-ID": DEVICE } : {}),
+            ...(init.headers ?? {}),
+          },
+        },
+        base,
+      );
+      可用基址 = base;
+      return res;
+    } catch (e) {
+      最后错误 = e;
+    }
+  }
+  throw 最后错误 ?? new Error("连不上守护程序");
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  // 设备标识：GET 走查询参数（老路径，浏览器预览也通）；
-  // 原生窗口额外补一个 X-Android-ID 头，POST 的文件接口只认这个头。
   const 方法 = (init.method ?? "GET").toUpperCase();
-  const url = BASE + (方法 === "GET" ? withDevice(path) : path);
-  const res = await 发请求(url, {
-    ...init,
-    headers: {
-      ...(init.body ? { "Content-Type": "application/json" } : {}),
-      ...(原生() ? { "X-Android-ID": DEVICE } : {}),
-      ...(init.headers ?? {}),
-    },
-  });
+  const res = await 取响应(path, 方法, init);
   const raw = await res.text();
   let json: any = {};
   try {
@@ -274,8 +302,7 @@ export const api = {
    * 这里取回 Blob 交给 <img>，不经过 JSON 那一层（二进制塞不进 JSON）。
    */
   async bytes(path: string): Promise<Blob> {
-    const url = BASE + withDevice(`/api/v1/files/raw?path=${encodeURIComponent(path)}`);
-    const res = await 发请求(url, { headers: 原生() ? { "X-Android-ID": DEVICE } : {} });
+    const res = await 取响应(`/api/v1/files/raw?path=${encodeURIComponent(path)}`, "GET", {});
     if (!res.ok) throw new Error(`读取文件失败 HTTP ${res.status}`);
     return await res.blob();
   },
