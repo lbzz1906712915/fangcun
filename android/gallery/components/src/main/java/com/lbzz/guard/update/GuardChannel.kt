@@ -388,7 +388,7 @@ object GuardChannel {
             conn.connectTimeout = connectMs
             conn.readTimeout = readMs
             conn.setRequestProperty("Accept", "application/json")
-            conn.setRequestProperty("X-Android-ID", deviceId(context))
+            conn.setRequestProperty("X-Device-ID", deviceId(context))
             if (conn.responseCode !in 200..299) return null
             val text = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             JSONObject(text)

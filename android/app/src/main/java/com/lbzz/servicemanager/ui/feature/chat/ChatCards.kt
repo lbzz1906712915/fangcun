@@ -17,6 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -28,7 +29,10 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import com.lbzz.guard.components.FathomButton
+import com.lbzz.guard.components.FathomButtonShape
+import com.lbzz.guard.components.FathomButtonSize
 import com.lbzz.guard.components.FathomButtonTone
+import com.lbzz.guard.components.FathomIconButton
 import com.lbzz.guard.components.FathomInput
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomRadius
@@ -110,7 +114,9 @@ internal fun PermissionCard(permission: ChatPermission, onError: (String) -> Uni
 /**
  * 提问卡：守护一次可能带好几题（引擎的 AskUserQuestion 一个请求最多四题）。
  *
- * 一题一屏按顺序过：点选项就算答完、立刻进下一题；多选要再点「确定」。
+ * 一题一屏按顺序过：点选项就算答完、往后走；多选要再点「确定」。
+ * 题号左侧有前进/后退：答过的题可以翻回去看已选项或改答案，改完再往后走，
+ * 组内全答完才提交（2026-12-18 用户定，避免点错就只能跳过）。
  * 自定义回答只有输入内容后才出现「回答」按钮（2026-11-16 用户定）。
  * 「跳过」只跳这一题，整组全空才改走拒绝，跟旧版「跳过」语义一致。
  *
@@ -129,21 +135,38 @@ internal fun QuestionCard(
         mutableStateOf(List(questions.size) { emptyList<String>() })
     }
     var submitted by remember(requestId) { mutableStateOf(false) }
-    var selected by remember(requestId, index) { mutableStateOf<Set<String>>(emptySet()) }
-    val customState = remember(requestId, index) { TextFieldState() }
+    // 每题的勾选与自定义输入分开记：翻回上一题时按原样还原，没提交的草稿也不丢
+    val selections = remember(requestId) { mutableStateMapOf<Int, Set<String>>() }
+    val customs = remember(requestId, questions.size) { List(questions.size) { TextFieldState() } }
+    val customState = customs.getOrNull(index) ?: remember(requestId) { TextFieldState() }
+    val selected = selections[index] ?: emptySet()
     val custom = customState.text.toString()
     val question = questions.getOrNull(index)
 
-    /** 交掉当前这题：写进对应位置，清空本题的临时输入，再进下一题；最后一题答完整组提交。 */
+    /** 翻到某一题：第一次进入时用已存答案还原勾选与自定义输入，之后保留正在编辑的草稿。 */
+    fun goTo(target: Int) {
+        if (target !in questions.indices) return
+        index = target
+        if (target in selections) return
+        val saved = answers.getOrElse(target) { emptyList() }
+        selections[target] = saved.filter { it in questions[target].options }.toSet()
+        customs[target].setTextAndPlaceCursorAtEnd(
+            saved.firstOrNull { it !in questions[target].options }.orEmpty(),
+        )
+    }
+
+    /** 交掉当前这题：写进对应位置，再往后走；最后一题答完整组提交。 */
     fun commit(answer: List<String>) {
         val next = answers.toMutableList()
         while (next.size < questions.size) next.add(emptyList())
         next[index] = answer
         answers = next
-        selected = emptySet()
-        customState.setTextAndPlaceCursorAtEnd("")
+        selections[index] = answer.filter { it in questions[index].options }.toSet()
+        customs[index].setTextAndPlaceCursorAtEnd(
+            answer.firstOrNull { it !in questions[index].options }.orEmpty(),
+        )
         if (index + 1 < questions.size) {
-            index += 1
+            goTo(index + 1)
         } else {
             submitted = true
             if (next.all { it.isEmpty() }) onReject() else onSubmit(next)
@@ -168,11 +191,34 @@ internal fun QuestionCard(
         }
         if (question == null) return@Column
         if (questions.size > 1) {
-            Text(
-                "第 ${index + 1} / ${questions.size} 题",
-                style = MaterialTheme.typography.labelSmall,
-                color = FathomColors.MutedDim,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(FathomSpace.xs),
+            ) {
+                FathomIconButton(
+                    icon = painterResource(R.drawable.ic_back),
+                    contentDescription = "上一题",
+                    onClick = { goTo(index - 1) },
+                    enabled = index > 0,
+                    size = FathomButtonSize.Small,
+                    shape = FathomButtonShape.Circle,
+                    glass = false,
+                )
+                FathomIconButton(
+                    icon = painterResource(R.drawable.ic_arrow_right),
+                    contentDescription = "下一题",
+                    onClick = { goTo(index + 1) },
+                    enabled = index + 1 < questions.size,
+                    size = FathomButtonSize.Small,
+                    shape = FathomButtonShape.Circle,
+                    glass = false,
+                )
+                Text(
+                    "第 ${index + 1} / ${questions.size} 题",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = FathomColors.MutedDim,
+                )
+            }
         }
         // 引擎的 header（小标题）和正文分两行显示：只留标题会让人不知道在答什么
         if (question.header.isNotBlank() && question.header != question.text) {
@@ -196,10 +242,11 @@ internal fun QuestionCard(
                     .background(if (checked) FathomColors.AccentSoft else FathomColors.Panel)
                     .clickable {
                         if (question.multiple) {
-                            selected = if (checked) selected - option else selected + option
+                            selections[index] =
+                                if (checked) selected - option else selected + option
                         } else {
-                            // 单选：点了就算答完，直接进下一题
-                            selected = setOf(option)
+                            // 单选：点了就算答完，直接往后走
+                            selections[index] = setOf(option)
                             commit(listOf(option))
                         }
                     }

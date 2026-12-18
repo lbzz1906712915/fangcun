@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.ContextCompat
 import com.lbzz.browser.data.GuardApi
+import com.lbzz.guard.update.FathomUpdateGate
 import com.lbzz.guard.update.UpdateCenter
 import com.lbzz.browser.ui.BrowserScreen
 import com.lbzz.browser.ui.BrowserTheme
@@ -89,17 +90,19 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             FathomTheme {
-                Box(Modifier.fillMaxSize().background(FathomColors.Bg)) {
-                    BrowserScreen(
-                        startUrl = linkUrl,
-                        // 桌面图标长按「扫一扫」：进页面就把扫码页盖上来
-                        startScan = scanRequested,
-                        onStartScanHandled = { scanRequested = false },
-                        startDownloads = downloadsRequested,
-                        onStartDownloadsHandled = { downloadsRequested = false },
-                        // 切主题会重建 Activity：重建后直接回设置页，别把人弹回书签首页
-                        startInSettings = BrowserTheme.consumeReopenSettings(),
-                    )
+                FathomUpdateGate {
+                    Box(Modifier.fillMaxSize().background(FathomColors.Bg)) {
+                        BrowserScreen(
+                            startUrl = linkUrl,
+                            // 桌面图标长按「扫一扫」：进页面就把扫码页盖上来
+                            startScan = scanRequested,
+                            onStartScanHandled = { scanRequested = false },
+                            startDownloads = downloadsRequested,
+                            onStartDownloadsHandled = { downloadsRequested = false },
+                            // 切主题会重建 Activity：重建后直接回设置页，别把人弹回书签首页
+                            startInSettings = BrowserTheme.consumeReopenSettings(),
+                        )
+                    }
                 }
             }
         }

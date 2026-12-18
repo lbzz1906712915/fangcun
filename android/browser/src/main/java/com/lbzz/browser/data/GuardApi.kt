@@ -14,7 +14,7 @@ import java.net.URL
  *
  * 浏览器只用到书签、下载代取、cookie/localStorage 同步、密钥库填充这几组接口，
  * 所以这里只保留 `raw` / `json` 两条通道；地址优先级与鉴权头跟方寸里的
- * `ui/data/GuardApi.kt` 完全一致（先局域网、失败退隧道，每请求带 X-Android-ID）。
+ * `ui/data/GuardApi.kt` 完全一致（先局域网、失败退隧道，每请求带 X-Device-ID）。
  *
  * 地址不写死（2026-12-15 统一）：全 App 共用组件库的 [GuardChannel]（discovery + 更新清单
  * 两条来源、局域网优先、隧道兜底），改网关地址只改组件库一处。
@@ -101,7 +101,7 @@ object GuardApi {
                 val c = URL("$base/help").openConnection() as HttpURLConnection
                 c.connectTimeout = 1500
                 c.readTimeout = 2500
-                c.setRequestProperty("X-Android-ID", androidId)
+                c.setRequestProperty("X-Device-ID", androidId)
                 val code = c.responseCode
                 c.inputStream?.use { it.readBytes() }
                 c.disconnect()
@@ -200,7 +200,7 @@ object GuardApi {
                 val c = URL("$lan/help").openConnection() as HttpURLConnection
                 c.connectTimeout = 1500
                 c.readTimeout = 2500
-                c.setRequestProperty("X-Android-ID", androidId)
+                c.setRequestProperty("X-Device-ID", androidId)
                 val code = c.responseCode
                 c.inputStream?.use { it.readBytes() }
                 c.disconnect()
@@ -236,7 +236,7 @@ object GuardApi {
         c.connectTimeout = connectMs
         c.readTimeout = readTimeoutMs
         c.setRequestProperty("Accept", "application/json")
-        c.setRequestProperty("X-Android-ID", androidId)
+        c.setRequestProperty("X-Device-ID", androidId)
         if (body != null) {
             c.doOutput = true
             c.setRequestProperty("Content-Type", "application/json")

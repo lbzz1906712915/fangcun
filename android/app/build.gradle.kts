@@ -11,10 +11,11 @@ android {
         applicationId = "com.lbzz.servicemanager"
         minSdk = 26
         targetSdk = 34
-        // 小改动不迭代版本号：versionName 保持 1.3.18，只在后面接一串构建时间数字区分（2026-11-29 用户定）。
-        // versionCode 仍要自增，更新中心只比它，不涨就收不到更新。
-        versionCode = 87
-        versionName = "1.4.0.202612171456"
+        // 版本号由构建链路推（2026-12-18 用户定）：POST /v1/android/build 构建前把
+        // versionCode +1、versionName 末尾换成构建时间戳，更新中心只比 versionCode。
+        // 不要手改这两行。
+        versionCode = 96
+        versionName = "1.4.0.202612180803"
         // 只装 arm64：两台手机都是 arm64，别的 ABI 白占体积
         ndk {
             abiFilters += listOf("arm64-v8a")

@@ -27,6 +27,8 @@ import com.lbzz.componentlibrary.docs.DocsUiState
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomTheme
 import com.lbzz.guard.components.FathomThemeState
+import com.lbzz.guard.update.FathomUpdateGate
+import com.lbzz.guard.update.UpdateCenter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -52,7 +54,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // 管理面接口要带 X-Android-ID，按设备白名单校验
+        // 管理面接口要带 X-Device-ID，按设备白名单校验
         DocsApi.init(this)
         DocsUiState.load(this)
         // 状态栏/导航栏与 App 连成一体（2026-11-22 用户定）：内容画到系统栏底下，
@@ -102,10 +104,12 @@ class MainActivity : ComponentActivity() {
                 LocalDensity provides Density(density.density, fontScale),
             ) {
                 FathomTheme {
-                    Surface(Modifier.fillMaxSize(), color = FathomColors.Bg) {
-                        // 外壳不再整棵让开系统栏：让位下放到页面正文（DocsPageColumn），
-                        // 侧栏与页面层才能通到状态栏/手势条底下（2026-11-22 用户定）
-                        DevDocsApp(Modifier.fillMaxSize())
+                    FathomUpdateGate {
+                        Surface(Modifier.fillMaxSize(), color = FathomColors.Bg) {
+                            // 外壳不再整棵让开系统栏：让位下放到页面正文（DocsPageColumn），
+                            // 侧栏与页面层才能通到状态栏/手势条底下（2026-11-22 用户定）
+                            DevDocsApp(Modifier.fillMaxSize())
+                        }
                     }
                 }
             }
@@ -120,6 +124,17 @@ class MainActivity : ComponentActivity() {
         // 外面再分享一次：singleton 顶掉旧 Intent，界面不重建
         setIntent(intent)
         handleIntent(intent, linkEntry = true)
+    }
+
+    /** 更新下载完成时判断能不能直接拉起安装器：只有前台才允许。 */
+    override fun onStart() {
+        super.onStart()
+        UpdateCenter.foreground = true
+    }
+
+    override fun onStop() {
+        super.onStop()
+        UpdateCenter.foreground = false
     }
 
     override fun onDestroy() {

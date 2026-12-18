@@ -179,7 +179,11 @@ object QuotaDirect {
             ?.let { numOrNull(it.opt("totalMonthlyCredits")) }
         val monthlyTotal = if (remaining != null && used != null) remaining + used else null
         // 月度池没有自己的 resetAt：额度周期末就是订阅的 currentPeriodEnd，取不到就空着不猜
-        val periodEnd = monthlyPeriodEnd(base, auth)
+        val sub = subscription(base, auth)
+        val periodEnd = sub?.optString("currentPeriodEnd")?.ifBlank { null }
+        // 订阅到期（2026-12-18 用户定）：到期后额度接口照样回包、百分比照样有数，但付费模型一律
+        // 400「insufficient credits」。只摆百分比会让人以为还能用，所以状态单独报出来、端上改摆「过期」。
+        val status = sub?.optString("status").orEmpty()
         return ok(id, name)
             .put("fiveHour", windowOf(windows?.optJSONObject("fiveHour")))
             .put("weekly", windowOf(windows?.optJSONObject("weekly")))
@@ -187,6 +191,9 @@ object QuotaDirect {
                 .put("percent", if (monthlyTotal != null && monthlyTotal > 0)
                     round(used!! / monthlyTotal * 100, 0).toInt().coerceIn(0, 100) else JSONObject.NULL)
                 .put("resetsAt", periodEnd ?: JSONObject.NULL))
+            // 只有 active / trialing 算有效订阅；past_due（欠费）、canceled、unpaid 等一律按到期处理
+            .put("expired", status.isNotBlank() && status !in ACTIVE_SUB_STATUS)
+            .put("planStatus", status)
             .put("credits", JSONObject()
                 .put("monthlyRemaining", remaining ?: JSONObject.NULL)
                 .put("monthlyUsed", used ?: JSONObject.NULL))
@@ -204,13 +211,12 @@ object QuotaDirect {
             .put("resetsAt", resetMs?.let { isoFromMs(it) } ?: JSONObject.NULL)
     }
 
-    /** 月度额度截止＝订阅当前周期末（GET /alpha/billing/subscriptions 的 currentPeriodEnd，UTC ISO）。 */
-    private fun monthlyPeriodEnd(base: String, auth: Map<String, String>): String? {
-        val d = getJson("$base/alpha/billing/subscriptions", auth) ?: return null
-        val sub = d.optJSONObject("data") ?: return null
-        val end = sub.optString("currentPeriodEnd")
-        return end.ifBlank { null }
-    }
+    /** 订阅详情（GET /alpha/billing/subscriptions 的 data）：月度周期末与订阅状态都从这一跳取。 */
+    private fun subscription(base: String, auth: Map<String, String>): JSONObject? =
+        getJson("$base/alpha/billing/subscriptions", auth)?.optJSONObject("data")
+
+    /** 有效订阅状态白名单：其余（past_due / canceled / unpaid …）都按「过期」处理。 */
+    private val ACTIVE_SUB_STATUS = setOf("active", "trialing")
 
     private fun isoFromMs(ms: Long): String =
         java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US)

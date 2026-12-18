@@ -70,6 +70,11 @@ object UpdateCenter {
         state = UpdateState.Checking
         thread(name = "update-check") {
             try {
+                if (GuardChannel.isLite(app)) {
+                    // 精简设备（Windows）不托管安装包，清单是空的：说清楚，别让用户以为断网。
+                    state = UpdateState.Failed("这台电脑是精简版守护，不托管安装包；请从原来的设备更新")
+                    return@thread
+                }
                 val (code, name) = installed(app)
                 val item = fetchItem(app) ?: error("版本清单里没有${label(app)}这一项")
                 if (item.versionCode <= code) {

@@ -580,7 +580,7 @@ fun BrowserScreen(
                 return@launch
             }
             openExact(
-                "$base/h5/${app.plugin}/index.html?android_id=${GuardApi.deviceId()}" +
+                "$base/h5/${app.plugin}/index.html?device_id=${GuardApi.deviceId()}" +
                     "&theme=${if (BrowserTheme.dark) "dark" else "light"}",
             )
         }

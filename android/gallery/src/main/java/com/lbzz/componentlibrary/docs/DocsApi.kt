@@ -22,7 +22,7 @@ import java.net.URL
  * 失败退隧道。App 里不再有手填地址，也不再逐接口判断能不能走隧道（2026-12-15 用户定：
  * 「移除设置页的接口设置，使用统一隧道访问」，与其它 App 对齐）。
  *
- * 每个请求带 `X-Android-ID`（管理面对非回环来源按设备白名单校验）。
+ * 每个请求带 `X-Device-ID`（管理面对非回环来源按设备白名单校验）。
  */
 object DocsApi {
     /** 文档正文里代表「当前接口地址」的占位符；守护生成接口文档时写它，App 渲染时替换。 */
@@ -142,7 +142,7 @@ object DocsApi {
                 val c = URL("$lan/help").openConnection() as HttpURLConnection
                 c.connectTimeout = 1500
                 c.readTimeout = 2500
-                c.setRequestProperty("X-Android-ID", androidId)
+                c.setRequestProperty("X-Device-ID", androidId)
                 (if (c.responseCode in 200..299) c.inputStream else c.errorStream)
                     ?.use { it.readBytes() }
                 c.disconnect()
@@ -203,7 +203,7 @@ object DocsApi {
 
     /**
      * 原样取回正文：日志页要行文本、不要先解析成 JSON。
-     * 基址与失败换地址、`X-Android-ID` 与 [json] 同一套。
+     * 基址与失败换地址、`X-Device-ID` 与 [json] 同一套。
      */
     suspend fun raw(
         path: String,
@@ -227,7 +227,7 @@ object DocsApi {
                 c.connectTimeout = 2_500
                 c.readTimeout = 25_000
                 c.setRequestProperty("Accept", "text/event-stream")
-                c.setRequestProperty("X-Android-ID", androidId)
+                c.setRequestProperty("X-Device-ID", androidId)
                 if (c.responseCode !in 200..299) throw IllegalStateException("HTTP ${c.responseCode}")
                 connected = true
                 noteSuccess(index, list)
@@ -289,7 +289,7 @@ object DocsApi {
                 c.requestMethod = "GET"
                 c.connectTimeout = 2500
                 c.readTimeout = timeoutMs
-                c.setRequestProperty("X-Android-ID", androidId)
+                c.setRequestProperty("X-Device-ID", androidId)
                 try {
                     val code = c.responseCode
                     if (code !in 200..299) {
@@ -330,7 +330,7 @@ object DocsApi {
                 c.setFixedLengthStreamingMode(file.length())
                 c.setRequestProperty("Content-Type", "application/octet-stream")
                 c.setRequestProperty("Accept", "application/json")
-                c.setRequestProperty("X-Android-ID", androidId)
+                c.setRequestProperty("X-Device-ID", androidId)
                 c.outputStream.use { out -> file.inputStream().use { it.copyTo(out, 8192) } }
                 val code = c.responseCode
                 val text = (if (code in 200..299) c.inputStream else c.errorStream)
@@ -394,7 +394,7 @@ object DocsApi {
         c.connectTimeout = connectMs
         c.readTimeout = readMs
         c.setRequestProperty("Accept", "application/json")
-        c.setRequestProperty("X-Android-ID", androidId)
+        c.setRequestProperty("X-Device-ID", androidId)
         try {
             if (body != null) {
                 c.doOutput = true

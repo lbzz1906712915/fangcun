@@ -9,7 +9,7 @@ fn greet(name: &str) -> String {
 }
 
 /// 保存代码面板里改过的文件。
-/// 不走 8888 的 /api/v1/files/write：那条 POST 强制要 X-Android-ID 头，
+/// 不走 8888 的 /api/v1/files/write：那条 POST 强制要 X-Device-ID 头，
 /// 而 WebView 带自定义头会先发跨站预检，预检只放行 Content-Type / X-Request-Id，
 /// 结果整条保存链路在桌面端必然被拒。桌面端本来就在同一台机器上，直接落盘。
 #[tauri::command]

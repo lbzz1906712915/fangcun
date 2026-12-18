@@ -92,6 +92,10 @@ internal object TopQuota {
     var percents by mutableStateOf<Map<String, Int>>(emptyMap())
         private set
 
+    /** 订阅已到期的分组：摆「过期」而不是百分比（2026-12-18 用户定）。 */
+    var expired by mutableStateOf<Set<String>>(emptySet())
+        private set
+
     /** 三家全没读到：顶栏那枚数字变灰，不假装还有数。 */
     var failed by mutableStateOf(false)
         private set
@@ -108,13 +112,13 @@ internal object TopQuota {
         else -> null
     }
 
-    /** 顶栏文本：b.ai 摆「¥12.34」，订阅制摆「42%」（总额度已用，不带字），Free 分组摆「免费」，未读到摆 null。 */
+    /** 顶栏文本：b.ai 摆「¥12.34」，订阅制摆「42%」（总额度已用，不带字），到期摆「过期」，Free 分组摆「免费」，未读到摆 null。 */
     fun text(provider: String?): String? {
         if (provider == "opencode-free") return "免费"
         return when (val id = quotaIdOf(provider)) {
             "bai" -> baiCredits?.let { "¥" + String.format("%.2f", baiRmb(it)) }
             null -> null
-            else -> percents[id]?.let { "$it%" }
+            else -> if (id in expired) "过期" else percents[id]?.let { "$it%" }
         }
     }
 
@@ -147,15 +151,17 @@ internal object TopQuota {
                             percentOf(provider.optJSONObject("monthly"))
                                 ?: percentOf(provider.optJSONObject("weekly"))
                         }
+                        val isExpired = provider.optBoolean("expired")
                         main.post {
                             if (credits != null) baiCredits = credits
                             if (percent != null) percents = percents + (id to percent)
-                            failed = baiCredits == null && percents.isEmpty()
+                            if (isExpired) expired = expired + id
+                            failed = baiCredits == null && percents.isEmpty() && expired.isEmpty()
                         }
                     },
                     onAll = { _ ->
                         main.post {
-                            failed = baiCredits == null && percents.isEmpty()
+                            failed = baiCredits == null && percents.isEmpty() && expired.isEmpty()
                             if (cont.isActive) cont.resume(Unit)
                         }
                     },
@@ -402,6 +408,7 @@ private fun QuotaHeader(row: QuotaRow) {
         val (pillText, pillColor, pillBg) = when (row.pill) {
             QuotaPill.Loading -> Triple("读取中…", FathomColors.Muted, FathomColors.Muted.copy(alpha = 0.13f))
             QuotaPill.Ok -> Triple("正常", FathomColors.Green, FathomColors.GreenSoft)
+            QuotaPill.Expired -> Triple("过期", FathomColors.Red, FathomColors.RedSoft)
             QuotaPill.Fail -> Triple("不可用", FathomColors.Red, FathomColors.RedSoft)
         }
         StatusPill(pillText, pillColor, pillBg)
@@ -504,6 +511,18 @@ private fun SubscriptionsBlock(body: QuotaBody.Subscriptions) {
 /** Command Code：本周 / 本月，两行同一读法（2026-11-23 用户定，不再显示 5 小时窗口）。 */
 @Composable
 private fun WindowsBlock(body: QuotaBody.Windows) {
+    // 订阅到期（2026-12-18 用户定）：百分比还有数也不摆，改成「过期」，否则看着像还能用
+    if (body.ok && body.expired) {
+        Text(
+            text = "过期",
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontFamily = FathomFonts.Mono,
+                fontWeight = FontWeight.Bold,
+            ),
+            color = FathomColors.Red,
+        )
+        return
+    }
     val any = body.ok && body.windows.any { it.percent != null }
     if (!any) {
         Text(
@@ -546,7 +565,7 @@ private data class QuotaRow(
     val body: QuotaBody = QuotaBody.Skeleton,
 )
 
-private enum class QuotaPill { Loading, Ok, Fail }
+private enum class QuotaPill { Loading, Ok, Expired, Fail }
 
 /** 进页面先把卡摆出来：名字按配置（配置没回就用 id 兜底），余额区是骨架。 */
 private fun skeletonRow(id: String): QuotaRow = QuotaRow(
@@ -563,11 +582,12 @@ private sealed interface QuotaBody {
         val weekly: Cycle,
         val message: String,
     ) : QuotaBody
-    /** Command Code：本周 / 本月两段，只有已用百分比与重置时刻。 */
+    /** Command Code：本周 / 本月两段，只有已用百分比与重置时刻；订阅到期时整段改成「过期」。 */
     data class Windows(
         val ok: Boolean,
         val windows: List<WindowItem>,
         val message: String,
+        val expired: Boolean = false,
     ) : QuotaBody
 }
 
@@ -584,7 +604,12 @@ private data class Cycle(val percent: Int?, val reset: String) {
 private fun toQuotaRow(id: String, provider: JSONObject, name: String): QuotaRow {
     val ok = provider.optBoolean("ok")
     // 2026-11-15 起三家都是手机本机直连，没有"借代理"这一态：读不到就是不可用，原因写在文案里
-    val pill = if (ok) QuotaPill.Ok else QuotaPill.Fail
+    val expired = ok && provider.optBoolean("expired")
+    val pill = when {
+        !ok -> QuotaPill.Fail
+        expired -> QuotaPill.Expired
+        else -> QuotaPill.Ok
+    }
     return when (id) {
         "bai" -> QuotaRow(
             id = id,
@@ -608,6 +633,7 @@ private fun toQuotaRow(id: String, provider: JSONObject, name: String): QuotaRow
                     "本月" to provider.optJSONObject("monthly"),
                 ).map { (label, obj) -> WindowItem(label, percentOf(obj), resetOf(obj)) },
                 message = provider.optString("message").ifBlank { "用量读取失败" },
+                expired = expired,
             ),
         )
         else -> QuotaRow(

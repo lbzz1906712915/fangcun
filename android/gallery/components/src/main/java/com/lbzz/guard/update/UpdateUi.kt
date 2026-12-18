@@ -6,6 +6,7 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,12 +15,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -30,8 +31,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import com.lbzz.guard.components.FathomButton
-import com.lbzz.guard.components.FathomButtonTone
 import com.lbzz.guard.components.FathomCard
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomSpace
@@ -127,29 +126,39 @@ fun FathomUpdateCard(
  *
  * 判定口径只认清单里的 minVersionCode；连不上守护一律放行（断网把 App 锁死更糟）。
  * 已经在用的版本不会被拦：minVersionCode 由发布时的 APK 本体决定，装完即达标。
+ * 页面上只留一句「需要下载更新才能直接使用」和下载进度（用户 2026-12-18 定：
+ * 不显示版本细节、不放按钮，下载本来就是自动的；失败时点整块重试）。
  */
 @Composable
 fun FathomUpdateGate(content: @Composable () -> Unit) {
     val context = LocalContext.current
     var target by remember { mutableStateOf<UpdateItem?>(null) }
-    var attempts by remember { mutableIntStateOf(0) }
-    val installed = remember { UpdateCenter.installed(context) }
     val state = UpdateCenter.state
-    val label = remember(context) {
-        runCatching {
-            context.packageManager.getApplicationLabel(context.applicationInfo).toString()
-        }.getOrDefault("本应用")
-    }
 
-    // 每次回到前台（attempts 变化由按钮触发）重查一次：装完新包重启即放行。
-    LaunchedEffect(attempts) {
+    // 每次回到前台重查一次：装完新包重启即放行。
+    LaunchedEffect(Unit) {
         target = withContext(Dispatchers.IO) {
             runCatching { UpdateCenter.requiredUpdate(context) }.getOrNull()
         }
     }
 
-    val blocked = target
-    if (blocked == null) {
+    // 拦下来就是要更新：发现新版直接开始下载（用户 2026-12-18 定：打开就检测，
+    // 进度看通知栏，不让人再点一次）。
+    val required = target
+    LaunchedEffect(required?.versionCode) {
+        if (required != null && UpdateCenter.state is UpdateState.Idle) {
+            UpdateCenter.check(context)
+        }
+    }
+
+    // 下载完成且 App 在前台：直接拉起系统安装器。后台系统不让起 Activity，只能点通知。
+    LaunchedEffect(state is UpdateState.Ready) {
+        if (state is UpdateState.Ready && UpdateCenter.foreground) {
+            UpdateCenter.installReady(context)
+        }
+    }
+
+    if (target == null) {
         content()
         return
     }
@@ -159,66 +168,59 @@ fun FathomUpdateGate(content: @Composable () -> Unit) {
         contentAlignment = Alignment.Center,
     ) {
         Column(
-            modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth(),
+            modifier = Modifier
+                .widthIn(max = 420.dp)
+                .fillMaxWidth()
+                // 失败时点一下重试：页面不放按钮，进度就是唯一的内容
+                .then(
+                    if (state is UpdateState.Failed) {
+                        Modifier.clickable { UpdateCenter.check(context) }
+                    } else {
+                        Modifier
+                    },
+                ),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(FathomSpace.lg),
+            verticalArrangement = Arrangement.spacedBy(FathomSpace.md),
         ) {
             Text(
-                text = "需要更新后才能使用",
+                text = "需要下载更新才能直接使用",
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onBackground,
                 textAlign = TextAlign.Center,
             )
-            Text(
-                text = "这台设备上的 $label 是旧版（${installed.second}），" +
-                    "电脑上的守护已经要求 ${blocked.versionName}。",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                text = progressText(state),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-            FathomButton(
-                text = actionLabel(state),
-                onClick = {
-                    when (state) {
-                        is UpdateState.Ready -> UpdateCenter.installReady(context)
-                        is UpdateState.Failed -> UpdateCenter.check(context)
-                        else -> UpdateCenter.check(context)
+            when (state) {
+                is UpdateState.Downloading -> {
+                    val total = state.total
+                    if (total > 0) {
+                        LinearProgressIndicator(
+                            progress = { state.received.toFloat() / total },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
-                },
-                modifier = Modifier.fillMaxWidth(),
-                tone = FathomButtonTone.Primary,
-            )
-            if (state is UpdateState.Failed) {
-                FathomButton(
-                    text = "重新检查",
-                    onClick = { attempts += 1 },
-                    modifier = Modifier.fillMaxWidth(),
-                    tone = FathomButtonTone.Ghost,
+                    Text(
+                        text = if (total > 0) "正在下载 ${state.received * 100 / total}%" else "正在下载…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                is UpdateState.Ready -> Text(
+                    text = "下载完成，正在安装…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                is UpdateState.Failed -> Text(
+                    text = "更新失败，点一下重试",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                else -> Text(
+                    text = "正在检查更新…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
     }
-}
-
-private fun progressText(state: UpdateState): String = when (state) {
-    is UpdateState.Downloading ->
-        if (state.total > 0) "正在下载：${state.received * 100 / state.total}%"
-        else "正在下载…"
-    is UpdateState.Ready -> "下载完成，点下面按钮安装"
-    is UpdateState.Failed -> "更新失败：${state.message}"
-    is UpdateState.Checking -> "正在连接电脑上的守护…"
-    else -> "点下面按钮下载并安装新版本"
-}
-
-private fun actionLabel(state: UpdateState): String = when (state) {
-    is UpdateState.Ready -> "安装新版"
-    is UpdateState.Downloading -> "下载中…"
-    is UpdateState.Failed -> "重试更新"
-    else -> "下载并安装"
 }

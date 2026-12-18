@@ -120,7 +120,7 @@ object H5Apps {
                 requestMethod = "GET"
                 connectTimeout = 3000
                 readTimeout = 180000
-                setRequestProperty("X-Android-ID", GuardApi.deviceId())
+                setRequestProperty("X-Device-ID", GuardApi.deviceId())
             }
             conn = c
             val code = c.responseCode
