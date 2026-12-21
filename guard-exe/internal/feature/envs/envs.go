@@ -454,64 +454,90 @@ func (s *Service) install(rt *Runtime, wanted string) (map[string]any, error) {
 	if rel.SHA256 == "" {
 		return nil, errors.New("release 缺少 sha256，拒绝安装")
 	}
-	downloadURL, err := resolveURL(mu, rel.URL)
-	if err != nil {
+	if _, err := resolveURL(mu, rel.URL); err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(s.updateDir, 0o755); err != nil {
-		return nil, err
-	}
-	archive := filepath.Join(s.updateDir, fmt.Sprintf("%s-%s.download", rt.ID, rel.Version))
-	part := archive + ".part"
-	sum, size, err := s.download(downloadURL, part)
-	if err != nil {
-		_ = os.Remove(part)
-		return nil, err
-	}
-	if !strings.EqualFold(sum, rel.SHA256) {
-		_ = os.Remove(part)
-		return nil, fmt.Errorf("sha256 不匹配：期望 %s 实际 %s", rel.SHA256, sum)
-	}
-	if rel.Size > 0 && size != rel.Size {
-		_ = os.Remove(part)
-		return nil, fmt.Errorf("包大小不匹配：期望 %d 实际 %d", rel.Size, size)
-	}
-	if err := os.Rename(part, archive); err != nil {
-		_ = os.Remove(part)
-		return nil, err
-	}
-	defer os.Remove(archive)
-
 	binRel := filepath.ToSlash(strings.TrimSpace(rel.BinPath))
 	if binRel == "" {
 		binRel = filepath.ToSlash(rt.Bin)
 	}
-	staging := filepath.Join(s.runtimeDir, rt.ID, fmt.Sprintf(".staging-%s-%d", rel.Version, time.Now().UnixNano()))
-	if err := os.MkdirAll(staging, 0o755); err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(staging)
-	if err := extractArchive(archive, staging); err != nil {
-		return nil, err
-	}
-	binAbs := filepath.Join(staging, filepath.FromSlash(binRel))
-	if !fileExists(binAbs) {
-		return nil, fmt.Errorf("安装包里找不到可执行文件 %s", binRel)
-	}
-	if err := os.Chmod(binAbs, 0o755); err != nil {
-		return nil, err
-	}
-	target := filepath.Join(s.runtimeDir, rt.ID, rel.Version)
-	if _, err := os.Stat(target); err == nil {
-		if rt.Current == rel.Version {
-			return nil, fmt.Errorf("版本 %s 已在使用中", rel.Version)
-		}
-		if err := os.RemoveAll(target); err != nil {
+	var sum string
+	if exe := updaterExecutable(); exe != "" {
+		res, err := runUpdater(exe, UpdateJob{
+			ManifestURL: mu, ID: rt.ID, Version: rel.Version, Bin: rt.Bin,
+			RuntimeDir: s.runtimeDir, UpdateDir: s.updateDir,
+		})
+		if err != nil {
 			return nil, err
 		}
-	}
-	if err := os.Rename(staging, target); err != nil {
-		return nil, err
+		if res.Version != rel.Version || res.SHA256 == "" {
+			return nil, errors.New("独立更新进程返回的版本或校验值不一致")
+		}
+		binRel = res.BinPath
+		if binRel == "" {
+			binRel = filepath.ToSlash(strings.TrimSpace(rel.BinPath))
+		}
+		if binRel == "" {
+			binRel = filepath.ToSlash(rt.Bin)
+		}
+		sum = res.SHA256
+	} else {
+		// 测试或无独立可执行文件时走进程内实现（生产二进制始终走独立 env-update 进程）。
+		downloadURL, err := resolveURL(mu, rel.URL)
+		if err != nil {
+			return nil, err
+		}
+		if err := os.MkdirAll(s.updateDir, 0o755); err != nil {
+			return nil, err
+		}
+		archive := filepath.Join(s.updateDir, fmt.Sprintf("%s-%s.download", rt.ID, rel.Version))
+		part := archive + ".part"
+		var size int64
+		sum, size, err = s.download(downloadURL, part)
+		if err != nil {
+			_ = os.Remove(part)
+			return nil, err
+		}
+		if !strings.EqualFold(sum, rel.SHA256) {
+			_ = os.Remove(part)
+			return nil, fmt.Errorf("sha256 不匹配：期望 %s 实际 %s", rel.SHA256, sum)
+		}
+		if rel.Size > 0 && size != rel.Size {
+			_ = os.Remove(part)
+			return nil, fmt.Errorf("包大小不匹配：期望 %d 实际 %d", rel.Size, size)
+		}
+		if err := os.Rename(part, archive); err != nil {
+			_ = os.Remove(part)
+			return nil, err
+		}
+		defer os.Remove(archive)
+		staging := filepath.Join(s.runtimeDir, rt.ID, fmt.Sprintf(".staging-%s-%d", rel.Version, time.Now().UnixNano()))
+		if err := os.MkdirAll(staging, 0o755); err != nil {
+			return nil, err
+		}
+		defer os.RemoveAll(staging)
+		if err := extractArchive(archive, staging); err != nil {
+			return nil, err
+		}
+		binAbs := filepath.Join(staging, filepath.FromSlash(binRel))
+		if !fileExists(binAbs) {
+			return nil, fmt.Errorf("安装包里找不到可执行文件 %s", binRel)
+		}
+		if err := os.Chmod(binAbs, 0o755); err != nil {
+			return nil, err
+		}
+		target := filepath.Join(s.runtimeDir, rt.ID, rel.Version)
+		if _, err := os.Stat(target); err == nil {
+			if rt.Current == rel.Version {
+				return nil, fmt.Errorf("版本 %s 已在使用中", rel.Version)
+			}
+			if err := os.RemoveAll(target); err != nil {
+				return nil, err
+			}
+		}
+		if err := os.Rename(staging, target); err != nil {
+			return nil, err
+		}
 	}
 	old := rt.Current
 	rt.Previous = old
@@ -538,8 +564,11 @@ func (s *Service) install(rt *Runtime, wanted string) (map[string]any, error) {
 		return nil, err
 	}
 	s.bus.Publish("envs.changed", map[string]any{"id": rt.ID, "from": old, "to": rt.Current})
-	s.log.Printf("环境包 %s 已更新 %s -> %s sha256=%s", rt.ID, displayVersion(old), rt.Current, sum)
-	return map[string]any{"id": rt.ID, "version": rt.Current, "previous": rt.Previous, "changed": true, "env": s.view(*rt)}, nil
+	s.log.Printf("环境包 %s 已更新 %s -> %s sha256=%s（独立更新进程，不重启运行中的进程）", rt.ID, displayVersion(old), rt.Current, sum)
+	return map[string]any{
+		"id": rt.ID, "version": rt.Current, "previous": rt.Previous, "changed": true,
+		"restartRequired": rt.ID == "opencode", "env": s.view(*rt),
+	}, nil
 }
 
 func (s *Service) download(rawURL, dest string) (string, int64, error) {

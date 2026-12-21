@@ -45,6 +45,52 @@ func New(root string, tunnel func() (string, int)) *Service {
 func (s *Service) Register(g *gateway.Gateway) {
 	g.GET("/dl/{file}", "安装包下载与 App 更新清单", s.handleGet)
 	g.Handle(http.MethodHead, "/dl/{file}", "安装包下载与 App 更新清单", s.handleGet)
+	g.GET("/dl/runtime/{rest...}", "运行时环境包清单与安装包下载", s.handleRuntime)
+	g.Handle(http.MethodHead, "/dl/runtime/{rest...}", "运行时环境包清单与安装包下载", s.handleRuntime)
+}
+
+// handleRuntime 托管 /dl/runtime/<id>/manifest.json 及该环境的安装包文件。
+func (s *Service) handleRuntime(w http.ResponseWriter, r *http.Request) {
+	rest := strings.Trim(gateway.Param(r, "rest"), "/")
+	if rest == "" || strings.Contains(rest, "\\") || strings.Contains(rest, "\x00") {
+		gateway.Fail(w, http.StatusNotFound, "not-found", "没有这个文件")
+		return
+	}
+	for _, seg := range strings.Split(rest, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			gateway.Fail(w, http.StatusNotFound, "not-found", "没有这个文件")
+			return
+		}
+	}
+	base := filepath.Join(s.root, "runtime")
+	target := filepath.Join(base, filepath.FromSlash(rest))
+	absBase, err1 := filepath.Abs(base)
+	absTarget, err2 := filepath.Abs(target)
+	if err1 != nil || err2 != nil || (absTarget != absBase && !strings.HasPrefix(absTarget, absBase+string(os.PathSeparator))) {
+		gateway.Fail(w, http.StatusNotFound, "not-found", "没有这个文件")
+		return
+	}
+	f, err := os.Open(absTarget)
+	if err != nil {
+		gateway.Fail(w, http.StatusNotFound, "not-found", "没有这个文件")
+		return
+	}
+	defer f.Close()
+	stat, err := f.Stat()
+	if err != nil || stat.IsDir() {
+		gateway.Fail(w, http.StatusNotFound, "not-found", "没有这个文件")
+		return
+	}
+	ctype := mime.TypeByExtension(filepath.Ext(absTarget))
+	if ctype == "" {
+		ctype = "application/octet-stream"
+	}
+	w.Header().Set("Content-Type", ctype)
+	if filepath.Base(absTarget) != "manifest.json" {
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filepath.Base(absTarget)))
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	http.ServeContent(w, r, filepath.Base(absTarget), stat.ModTime(), f)
 }
 
 func firstLANIP() string {

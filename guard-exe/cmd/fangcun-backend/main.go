@@ -75,6 +75,8 @@ func main() {
 				os.Exit(1)
 			}
 			return
+		case "env-update":
+			os.Exit(runEnvUpdate(args[1:]))
 		case "version":
 			fmt.Printf("fangcun-backend %s\n", kernel.Version)
 			return
