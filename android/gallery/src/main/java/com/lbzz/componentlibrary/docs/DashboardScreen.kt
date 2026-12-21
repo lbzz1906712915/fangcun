@@ -243,12 +243,9 @@ private val RuntimeNames = mapOf(
     "jdk" to "JDK",
     "gradle" to "Gradle",
     "android-sdk" to "Android SDK",
-    "ffmpeg" to "FFmpeg",
     "frpc" to "frpc",
     "uv" to "uv",
-    "zstd" to "zstd",
     "opencode" to "OpenCode",
-    "flutter" to "Flutter",
     "go" to "Go",
 )
 

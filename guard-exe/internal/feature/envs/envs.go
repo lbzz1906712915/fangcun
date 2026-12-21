@@ -97,8 +97,6 @@ type seedSpec struct {
 
 var seedSpecs = []seedSpec{
 	{"android-sdk", "Android SDK", "android-sdk", "android-sdkmanager", "16111833", "android-sdk/16111833", "platform-tools/adb", "platform-tools/adb"},
-	{"ffmpeg", "FFmpeg", "ffmpeg", "ffmpeg-releases", "9.1-arm64", "ffmpeg/9.1-arm64", "bin/ffmpeg", "bin/ffmpeg"},
-	{"flutter", "Flutter", "flutter", "github-release", "3.50.1", "flutter/3.50.1/flutter", "bin/flutter", "bin/flutter"},
 	{"frpc", "frpc", "frpc", "github-release", "0.72.0", "frpc/0.72.0", "frpc", "frpc"},
 	{"go", "Go", "go", "golang", "1.27.5", "go/go", "bin/go", "bin/go"},
 	{"gradle", "Gradle", "gradle", "gradle-services", "9.9.2", "gradle/9.9.2", "bin/gradle", "bin/gradle"},
@@ -107,7 +105,6 @@ var seedSpecs = []seedSpec{
 	{"opencode", "OpenCode", "opencode", "opencode-npm", "2.6.3", "opencode/2.6.3", "bin/opencode", "bin/opencode"},
 	{"python", "Python", "python", "python-build-standalone", "3.14.10", "python/cpython-3.14.10", "bin/python3.14", "bin/python3.14"},
 	{"uv", "uv", "uv", "github-release", "0.13.9", "uv/0.13.9", "uv", "uv"},
-	{"zstd", "zstd", "zstd", "zstd-github", "1.5.7", "zstd/1.5.7", "zstd", "zstd"},
 }
 
 func seedRuntimes(runtimeDir string) []Runtime {

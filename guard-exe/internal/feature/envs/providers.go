@@ -247,52 +247,6 @@ func providerRelease(rt Runtime) (Release, string, error) {
 		pkg := arr[0].Binary.Package
 		return Release{Version: arr[0].Version.OpenJDK, URL: pkg.Link, SHA256: pkg.Checksum, Size: pkg.Size,
 			BinPath: "java"}, "", nil
-	case "flutter":
-		var doc struct {
-			CurrentRelease map[string]string `json:"current_release"`
-			Releases       []struct {
-				Hash    string `json:"hash"`
-				Channel string `json:"channel"`
-				Version string `json:"version"`
-				Archive string `json:"archive"`
-				SHA256  string `json:"sha256"`
-				Arch    string `json:"dart_sdk_arch"`
-			} `json:"releases"`
-		}
-		if err := httpJSON("https://storage.googleapis.com/flutter_infra_release/releases/releases_macos.json", &doc); err != nil {
-			return Release{}, "", err
-		}
-		stableHash := doc.CurrentRelease["stable"]
-		var chosen *Release
-		for _, r := range doc.Releases {
-			if r.Hash != stableHash || (r.Arch != "arm64" && r.Arch != "") {
-				continue
-			}
-			if r.Archive == "" || r.SHA256 == "" {
-				continue
-			}
-			rel := Release{Version: r.Version,
-				URL:    "https://storage.googleapis.com/flutter_infra_release/releases/" + r.Archive,
-				SHA256: r.SHA256, BinPath: "flutter/bin/flutter"}
-			chosen = &rel
-			break
-		}
-		if chosen == nil {
-			return Release{}, "", errors.New("Flutter 稳定版没有 arm64 包")
-		}
-		return *chosen, "", nil
-	case "zstd":
-		rel, err := githubLatest("facebook/zstd")
-		if err != nil {
-			return Release{}, "", err
-		}
-		ver := strings.TrimPrefix(rel.TagName, "v")
-		if compareVersions(rt.Current, ver) < 0 {
-			return Release{Version: rt.Current}, "上游 zstd " + ver + "（源码编译，需手动升级）", nil
-		}
-		return Release{Version: ver}, "", nil
-	case "ffmpeg":
-		return Release{Version: rt.Current}, "上游为滚动构建，不支持版本比较", nil
 	case "android-sdk":
 		return Release{Version: rt.Current}, "由 sdkmanager 手动升级，不支持在线检查", nil
 	default:

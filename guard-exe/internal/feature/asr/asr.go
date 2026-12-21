@@ -98,7 +98,7 @@ func (s *Service) childEnv() []string {
 	env := append([]string(nil), os.Environ()...)
 	path := os.Getenv("PATH")
 	for _, rel := range []string{
-		"uv/0.13.9", "python/cpython-3.14.10/bin", "node/v26.13.1/bin", "ffmpeg/9.1-arm64/bin",
+		"uv/0.13.9", "python/cpython-3.14.10/bin", "node/v26.13.1/bin",
 	} {
 		path = filepath.Join(s.aiRoot, "assets", "runtime", rel) + string(os.PathListSeparator) + path
 	}
