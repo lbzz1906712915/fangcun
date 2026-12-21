@@ -1,7 +1,6 @@
 package bridge
 
 import (
-	"bufio"
 	"bytes"
 	"crypto/rand"
 	"encoding/hex"
@@ -330,13 +329,6 @@ func numVal(v any) float64 {
 
 func (s *Service) Register(g *gateway.Gateway) {
 	g.GET("/api/v1/models", "可用模型清单", s.handleModels)
-	g.POST("/api/v1/models/toggle", "开关模型（只改守护库），不改变会话当前模型", s.handleModelsToggle)
-	g.POST("/api/v1/models/upsert", "新增或改写模型（只写守护库）", s.handleModelsUpsert)
-	g.POST("/api/v1/models/remove", "从模型库删除模型", s.handleModelsRemove)
-	g.GET("/api/v1/repair/models", "模型运行时体检（缺文件/版本不符/加载失败）", s.handleRepairModels)
-	g.POST("/api/v1/repair/run", "按体检结果修复模型运行时", s.handleRepairRun)
-	g.GET("/api/v1/providers/credentials", "额度页密钥仓库（兼容旧接口）", s.handleCredentials)
-	g.GET("/api/v1/bridge/models", "OpenCode 原始模型清单", s.handleBridgeModels)
 	g.GET("/api/v1/bridge/model", "读取当前模型选择", s.handleModelGet)
 	g.POST("/api/v1/bridge/model", "保存当前模型选择", s.handleModelPost)
 	g.GET("/api/v1/bridge/sessions", "会话列表", s.handleSessions)
@@ -353,38 +345,12 @@ func (s *Service) Register(g *gateway.Gateway) {
 	g.POST("/api/v1/bridge/question/reply", "回答模型提问", s.handleQuestionReply)
 	g.POST("/api/v1/bridge/question/reject", "拒绝模型提问", s.handleQuestionReject)
 	g.POST("/api/v1/bridge/permission/reply", "应答权限确认", s.handlePermissionReply)
-	g.GET("/api/v1/bridge/events", "OpenCode 原始事件流", s.handleRawEvents)
 	g.GET("/api/v1/chat/events", "聊天事件流", s.handleChatEvents)
 	g.GET("/api/v1/chat/snapshot", "聊天状态快照", s.handleChatSnapshot)
-	g.GET("/api/v1/opencode/versions", "OpenCode 版本", s.handleVersions)
-}
-
-func (s *Service) handleVersions(w http.ResponseWriter, _ *http.Request) {
-	gateway.OK(w, map[string]any{"active": "", "previous": "", "versions": []string{}})
 }
 
 func (s *Service) handleModels(w http.ResponseWriter, _ *http.Request) {
 	s.handleCuratedModels(w, nil)
-}
-
-func (s *Service) handleCredentials(w http.ResponseWriter, _ *http.Request) {
-	providers := map[string]any{}
-	for _, id := range []string{"deepseek", "opencode-go", "cmd", "tokenhub"} {
-		if q := quotaBlock(id); q != nil {
-			providers[id] = q
-		}
-	}
-	gateway.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "providers": providers})
-}
-
-func (s *Service) handleBridgeModels(w http.ResponseWriter, _ *http.Request) {
-	_ = s.ensureReady()
-	code, raw, err := s.call(http.MethodGet, "/api/model", nil, 15*time.Second)
-	if err != nil || code != 200 {
-		gateway.OK(w, map[string]any{"models": []any{}})
-		return
-	}
-	gateway.OK(w, map[string]any{"models": unwrapData(raw)})
 }
 
 func (s *Service) handleModelGet(w http.ResponseWriter, _ *http.Request) {
@@ -765,46 +731,3 @@ func (s *Service) handleRevert(w http.ResponseWriter, r *http.Request) {
 	}
 	gateway.OK(w, map[string]any{"sessionId": sid, "reverted": true})
 }
-
-func (s *Service) handleRawEvents(w http.ResponseWriter, r *http.Request) {
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		gateway.Fail(w, http.StatusInternalServerError, "stream-unsupported", "")
-		return
-	}
-	req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/api/event", s.port), nil)
-	if err != nil {
-		gateway.Fail(w, http.StatusBadGateway, "bridge-unavailable", err.Error())
-		return
-	}
-	req.SetBasicAuth("opencode", s.password)
-	resp, err := (&http.Client{}).Do(req)
-	if err != nil {
-		gateway.Fail(w, http.StatusBadGateway, "bridge-unavailable", "连不上 OpenCode: "+err.Error())
-		return
-	}
-	defer resp.Body.Close()
-	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.WriteHeader(http.StatusOK)
-	flusher.Flush()
-	sc := bufio.NewScanner(resp.Body)
-	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-	for sc.Scan() {
-		line := sc.Text()
-		_, _ = io.WriteString(w, line+"\n")
-		if strings.HasPrefix(line, "event:") {
-			_, _ = io.WriteString(w, "event: chat\n")
-		}
-		if line == "" {
-			flusher.Flush()
-		}
-		select {
-		case <-r.Context().Done():
-			return
-		default:
-		}
-	}
-}
-
-var _ = url.Values{}

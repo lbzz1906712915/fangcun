@@ -41,7 +41,7 @@ func (s *Service) handleCuratedModels(w http.ResponseWriter, _ *http.Request) {
 	gateway.OK(w, s.modelsPayload())
 }
 
-// modelsPayload 在四个默认分组上叠加模型库开关/增删（state/model-overrides.json）。
+// modelsPayload 只输出四个默认分组。
 func (s *Service) modelsPayload() map[string]any {
 	_ = s.ensureReady()
 	variants := map[string][]string{}
@@ -117,7 +117,6 @@ func (s *Service) modelsPayload() map[string]any {
 		"providers": providers,
 		"default":   map[string]any{"provider": "opengo-deepseek", "model": "deepseek-v4.1-flash"},
 	}
-	s.applyModelOverrides(payload)
 	return payload
 }
 

@@ -19,8 +19,8 @@ import (
 )
 
 type Service struct {
-	aiRoot   string
-	logsDir  string
+	aiRoot    string
+	logsDir   string
 	tunnelLog string
 }
 
@@ -46,7 +46,6 @@ func New(paths kernel.Paths) *Service {
 
 func (s *Service) Register(g *gateway.Gateway) {
 	g.GET("/api/v1/logs", "分页读取服务日志", s.handleLogs)
-	g.GET("/logs", "分页读取服务日志", s.handleLogs)
 	g.GET("/api/v1/logs/detail", "按需取单条接口日志的完整请求输入/输出", s.handleDetail)
 	g.GET("/api/v1/logs/stream", "SSE 实时日志流", s.handleStream)
 }
@@ -124,16 +123,16 @@ func readEntries(path string, maxBytes int64) []entry {
 }
 
 type apiRecord struct {
-	T      string  `json:"t"`
-	Port   int     `json:"port"`
-	M      string  `json:"m"`
-	P      string  `json:"p"`
-	In     any     `json:"in"`
-	Status any     `json:"status"`
-	Out    any     `json:"out"`
-	Via    string  `json:"via"`
-	D      string  `json:"d"`
-	Src    string  `json:"src"`
+	T      string `json:"t"`
+	Port   int    `json:"port"`
+	M      string `json:"m"`
+	P      string `json:"p"`
+	In     any    `json:"in"`
+	Status any    `json:"status"`
+	Out    any    `json:"out"`
+	Via    string `json:"via"`
+	D      string `json:"d"`
+	Src    string `json:"src"`
 }
 
 func parseRecord(line string) *apiRecord {

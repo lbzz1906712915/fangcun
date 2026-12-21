@@ -20,12 +20,9 @@ import (
 
 func (s *Service) Register(g *gateway.Gateway) {
 	g.GET("/api/v1/search/all", "统一检索（管理面）", s.handleSearchAll)
-	g.GET("/v1/search/all", "分类检索", s.handleSearchAll)
 	g.GET("/v1/search", "联网搜索", s.handleV1Search)
 	g.GET("/v1/search/fetch", "抓取指定 URL 正文", s.handleV1SearchFetch)
 	g.GET("/api/v1/websearch/status", "联网搜索服务自述", s.handleWebsearchStatus)
-	g.POST("/api/v1/websearch/search", "多引擎网页搜索", s.handleWebsearchSearch)
-	g.POST("/api/v1/websearch/fetch", "抓网页正文", s.handleWebsearchFetch)
 	s.RegisterShare(g)
 	g.GET("/api/v1/stocks/quotes", "A股实时报价", s.handleStocks)
 	g.GET("/v1/components/{name}", "组件库·取一个组件", s.handleComponent)

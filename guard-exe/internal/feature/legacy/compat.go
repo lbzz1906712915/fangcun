@@ -54,12 +54,6 @@ def handle(req):
         try:
             if op == 'follows':
                 res = manju.follows()
-            elif op == 'discover':
-                res = manju.discover(limit=a.get('limit', 18), cursor=a.get('cursor', ''), status=a.get('status', 'creation_status_1'))
-            elif op == 'ranking':
-                res = manju.ranking()
-            elif op == 'releases':
-                res = manju.releases(a.get('date', ''))
             elif op == 'search':
                 res = manju.search(a.get('q', ''), a.get('cursor', ''))
             elif op == 'follow':
@@ -68,8 +62,6 @@ def handle(req):
                 res = manju.unfollow(a.get('body') or {})
             elif op == 'ack':
                 res = manju.ack(a.get('body') or {})
-            elif op == 'ack_all':
-                res = manju.ack_all()
             elif op == 'covers':
                 res = manju.covers(a.get('ids') or [])
             elif op == 'check':
@@ -80,55 +72,6 @@ def handle(req):
         except manju.ManjuError as e:
             return {'ok': False, 'manju': True, 'error': e.code, 'message': e.message,
                     'status': getattr(e, 'status', 502) or 502, 'extra': getattr(e, 'extra', {}) or {}}
-    if action == 'scan':
-        from guard import config
-        from guard.ports import scan as _scan
-        op = req.get('op')
-        a = req.get('args') or {}
-        try:
-            if op == 'status':
-                try:
-                    engine = _scan.engine_status()
-                    payload = {'ok': True,
-                               'available': bool(engine.get('available')) or _scan.RUNNER.is_file(),
-                               'modes': list(_scan.MODES),
-                               'modeLabels': dict(_scan.MODE_LABELS),
-                               'defaultMode': _scan.DEFAULT_MODE,
-                               'aliases': dict(_scan.ALIASES),
-                               'outputDir': str(config.SCAN_OUTPUT_DIR),
-                               'runner': str(_scan.RUNNER),
-                               'engine': engine,
-                               'path': 'camscanner' if engine.get('available') else 'local'}
-                except Exception as exc:
-                    payload = {'ok': True, 'available': False, 'reason': str(exc)}
-                return {'ok': True, 'payload': payload}
-            if op == 'enhance':
-                info = _scan.process_upload(
-                    a.get('path', ''),
-                    mode=a.get('mode', _scan.DEFAULT_MODE),
-                    auto_crop=bool(a.get('autoCrop', True)),
-                    grow=a.get('grow', 0),
-                    keep_source=bool(a.get('keepSource', False)))
-                if a.get('move'):
-                    final = _scan.move(info['output'])
-                    info['output'] = str(final)
-                info['ok'] = True
-                return {'ok': True, 'payload': info}
-            if op == 'pdf':
-                images = a.get('images') or []
-                if not isinstance(images, list) or not images:
-                    return {'ok': False, 'error': 'bad-request', 'message': 'images 要给出至少一张图的路径', 'status': 400}
-                info = _scan.to_pdf([str(x) for x in images], name=a.get('name', ''),
-                                    keep_images=bool(a.get('keepImages', True)))
-                info['ok'] = True
-                return {'ok': True, 'payload': info}
-            return {'ok': False, 'error': 'not-found', 'message': 'unknown scan op', 'status': 404}
-        except _scan.ScanError as e:
-            return {'ok': False, 'error': 'scan_' + e.kind, 'message': e.detail,
-                    'retryable': e.kind == 'timeout',
-                    'status': 504 if e.kind == 'timeout' else 500}
-        except Exception as e:
-            return {'ok': False, 'error': 'scan_failed', 'message': str(e), 'retryable': False, 'status': 500}
     if action == 'distill':
         from guard import archive, dream, memory, opencode_sessions
         op = req.get('op')
@@ -387,23 +330,12 @@ func (s *Service) DistillCall(op string, args map[string]any, timeout time.Durat
 
 func (s *Service) RegisterCompat(g *gateway.Gateway) {
 	s.registerToolCompat(g)
-	s.registerScanCompat(g)
 	s.registerManjuCompat(g)
-	s.registerAPKs(g)
 }
 
 func (s *Service) registerToolCompat(g *gateway.Gateway) {
-	g.GET("/v1/bili", "B 站视频内容提取（元数据 + 字幕/语音转写正文）", func(w http.ResponseWriter, r *http.Request) {
-		s.proxyToolsDispatch(w, r, "GET", "/v1/bili", "bili", 20*time.Minute)
-	})
 	g.POST("/v1/memory/write", "记忆写入唯一入口（查重与校验内置）", func(w http.ResponseWriter, r *http.Request) {
 		s.proxyToolsDispatch(w, r, "POST", "/v1/memory/write", "memory", 60*time.Second)
-	})
-	g.GET("/v1/memory", "长期记忆只读检索（kind=index/search/doc）", func(w http.ResponseWriter, r *http.Request) {
-		s.proxyToolsDispatch(w, r, "GET", "/v1/memory", "memory", 60*time.Second)
-	})
-	g.GET("/v1/archive/digest", "会话干净正文（过滤注入段，分角色）", func(w http.ResponseWriter, r *http.Request) {
-		s.proxyToolsDispatch(w, r, "GET", "/v1/archive/digest", "archive", 120*time.Second)
 	})
 	g.GET("/v1/archive/ledger", "提炼台账（sessionId→处理时间）", func(w http.ResponseWriter, r *http.Request) {
 		s.proxyToolsDispatch(w, r, "GET", "/v1/archive/ledger", "archive", 30*time.Second)
@@ -568,74 +500,6 @@ func intQuery(r *http.Request, key string, def, low, high int) int {
 	return n
 }
 
-// ---------- 扫描增强（复用旧 Python 成像侧车） ----------
-
-func (s *Service) registerScanCompat(g *gateway.Gateway) {
-	g.GET("/api/v1/scan/status", "扫描增强能力自述", func(w http.ResponseWriter, r *http.Request) {
-		out, err := s.sidecar("scan", map[string]any{"action": "scan", "op": "status"}, 30*time.Second)
-		if err != nil {
-			gateway.OK(w, map[string]any{"available": false, "reason": err.Error()})
-			return
-		}
-		if payload, ok := out["payload"].(map[string]any); ok {
-			payload["ok"] = true
-			gateway.WriteJSON(w, http.StatusOK, payload)
-			return
-		}
-		gateway.OK(w, map[string]any{"available": false, "reason": "扫描能力不可用"})
-	})
-	g.POST("/api/v1/scan/enhance", "一张原图 → 成品扫描图（EXIF 摆正 + 定四角 + 透视校正 + 增强）", func(w http.ResponseWriter, r *http.Request) {
-		var body map[string]any
-		if err := gateway.DecodeJSON(r, &body); err != nil || body == nil {
-			gateway.Fail(w, http.StatusBadRequest, "bad-request", "请求体要是一段 JSON，带上 path（.tmp 里的图）")
-			return
-		}
-		if p, _ := body["path"].(string); strings.TrimSpace(p) == "" {
-			gateway.Fail(w, http.StatusBadRequest, "bad-request", "请求体要是一段 JSON，带上 path（.tmp 里的图）")
-			return
-		}
-		out, err := s.sidecar("scan", map[string]any{"action": "scan", "op": "enhance", "args": body}, 4*time.Minute)
-		writeScanResult(w, out, err)
-	})
-	g.POST("/api/v1/scan/pdf", "多张成品图 → 一个多页 A4 PDF", func(w http.ResponseWriter, r *http.Request) {
-		var body map[string]any
-		if err := gateway.DecodeJSON(r, &body); err != nil || body == nil {
-			gateway.Fail(w, http.StatusBadRequest, "bad-request", "请求体要是一段 JSON，带上 images（图片路径数组）")
-			return
-		}
-		images, _ := body["images"].([]any)
-		if len(images) == 0 {
-			gateway.Fail(w, http.StatusBadRequest, "bad-request", "images 要给出至少一张图的路径")
-			return
-		}
-		out, err := s.sidecar("scan", map[string]any{"action": "scan", "op": "pdf", "args": body}, 4*time.Minute)
-		writeScanResult(w, out, err)
-	})
-}
-
-func writeScanResult(w http.ResponseWriter, out map[string]any, err error) {
-	if err != nil {
-		gateway.WriteJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": "scan_unavailable", "message": err.Error(), "retryable": true})
-		return
-	}
-	if okv, _ := out["ok"].(bool); okv {
-		if payload, ok := out["payload"].(map[string]any); ok {
-			payload["ok"] = true
-			gateway.WriteJSON(w, http.StatusOK, payload)
-			return
-		}
-		gateway.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
-		return
-	}
-	body := map[string]any{
-		"ok":        false,
-		"error":     strOr(out["error"], "scan_failed"),
-		"message":   strOr(out["message"], "扫描处理失败"),
-		"retryable": out["retryable"] == true,
-	}
-	gateway.WriteJSON(w, numLike(out["status"], 500), body)
-}
-
 func strOr(v any, def string) string {
 	if s, ok := v.(string); ok && s != "" {
 		return s
@@ -687,19 +551,6 @@ func (s *Service) registerManjuCompat(g *gateway.Gateway) {
 	g.GET("/api/v1/manju/follows", "红果漫剧追更清单", func(w http.ResponseWriter, r *http.Request) {
 		s.manjuCall(w, r, "follows", map[string]any{}, 30*time.Second)
 	})
-	g.GET("/api/v1/manju/discover", "漫剧发现（在更）", func(w http.ResponseWriter, r *http.Request) {
-		s.manjuCall(w, r, "discover", map[string]any{
-			"limit":  intQuery(r, "limit", 18, 1, 30),
-			"cursor": r.URL.Query().Get("cursor"),
-			"status": firstNonEmptyStr(r.URL.Query().Get("status"), "creation_status_1"),
-		}, 2*time.Minute)
-	})
-	g.GET("/api/v1/manju/ranking", "漫剧榜", func(w http.ResponseWriter, r *http.Request) {
-		s.manjuCall(w, r, "ranking", map[string]any{}, 2*time.Minute)
-	})
-	g.GET("/api/v1/manju/releases", "漫剧上新日历", func(w http.ResponseWriter, r *http.Request) {
-		s.manjuCall(w, r, "releases", map[string]any{"date": strings.TrimSpace(r.URL.Query().Get("date"))}, 2*time.Minute)
-	})
 	g.GET("/api/v1/manju/search", "搜红果漫剧（按游标翻页）", func(w http.ResponseWriter, r *http.Request) {
 		s.manjuCall(w, r, "search", map[string]any{
 			"q":      strings.TrimSpace(r.URL.Query().Get("q")),
@@ -714,9 +565,6 @@ func (s *Service) registerManjuCompat(g *gateway.Gateway) {
 	})
 	g.POST("/api/v1/manju/ack", "标记一部已看过", func(w http.ResponseWriter, r *http.Request) {
 		s.manjuCall(w, r, "ack", map[string]any{"body": decodeBodyMap(r)}, 30*time.Second)
-	})
-	g.POST("/api/v1/manju/ack-all", "全部标为已看过", func(w http.ResponseWriter, r *http.Request) {
-		s.manjuCall(w, r, "ack_all", map[string]any{}, 30*time.Second)
 	})
 	g.POST("/api/v1/manju/covers", "按 id 补漫剧封面", func(w http.ResponseWriter, r *http.Request) {
 		body := decodeBodyMap(r)
@@ -735,76 +583,4 @@ func firstNonEmptyStr(vals ...string) string {
 		}
 	}
 	return ""
-}
-
-// ---------- 已登记 Android 项目安装包 ----------
-
-type androidProject struct {
-	Key         string
-	Name        string
-	Root        string
-	APKRel      string
-	PackageName string
-}
-
-func (s *Service) androidProjects() []androidProject {
-	androidRoot := filepath.Join(s.aiRoot, "fangcun", "android")
-	return []androidProject{
-		{Key: "service-manager", Name: "守护 服务管理器", Root: androidRoot, APKRel: "app/build/outputs/apk/debug/app-debug.apk", PackageName: "com.lbzz.servicemanager"},
-		{Key: "music", Name: "音乐（洛雪音源播放器）", Root: filepath.Join(s.aiRoot, "music"), APKRel: "app/build/outputs/apk/debug/app-debug.apk", PackageName: "com.lbzz.music"},
-		{Key: "component-library", Name: "控制台", Root: androidRoot, APKRel: "gallery/build/outputs/apk/debug/gallery-debug.apk", PackageName: "com.lbzz.componentlibrary"},
-		{Key: "browser", Name: "浏览器", Root: androidRoot, APKRel: "browser/build/outputs/apk/debug/browser-debug.apk", PackageName: "com.lbzz.browser"},
-	}
-}
-
-func (s *Service) registerAPKs(g *gateway.Gateway) {
-	g.GET("/api/v1/apks", "已登记 Android 项目的安装包清单", func(w http.ResponseWriter, r *http.Request) {
-		items := make([]map[string]any, 0)
-		for _, p := range s.androidProjects() {
-			full := filepath.Join(p.Root, filepath.FromSlash(p.APKRel))
-			st, err := os.Stat(full)
-			if err != nil || st.IsDir() {
-				continue
-			}
-			items = append(items, map[string]any{
-				"key": p.Key, "name": p.Name, "packageName": p.PackageName,
-				"path": p.APKRel, "size": st.Size(), "mtime": st.ModTime().Unix(),
-			})
-		}
-		gateway.OK(w, map[string]any{"items": items})
-	})
-	g.GET("/api/v1/apk", "下载指定项目的安装包", func(w http.ResponseWriter, r *http.Request) {
-		key := strings.TrimSpace(r.URL.Query().Get("project"))
-		projects := s.androidProjects()
-		var chosen *androidProject
-		keys := make([]string, 0, len(projects))
-		for i := range projects {
-			keys = append(keys, projects[i].Key)
-			if projects[i].Key == key {
-				chosen = &projects[i]
-			}
-		}
-		if key == "" || chosen == nil {
-			gateway.WriteJSON(w, http.StatusBadRequest, map[string]any{
-				"ok": false, "error": "unknown-project",
-				"message": "project 必须是已登记的 Android 项目名。可选：" + strings.Join(keys, ", "),
-			})
-			return
-		}
-		full := filepath.Join(chosen.Root, filepath.FromSlash(chosen.APKRel))
-		f, err := os.Open(full)
-		if err != nil {
-			gateway.WriteJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": "not-found", "message": "安装包不存在：" + chosen.APKRel})
-			return
-		}
-		defer f.Close()
-		info, err := f.Stat()
-		if err != nil || info.IsDir() {
-			gateway.WriteJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": "not-found", "message": "安装包不存在：" + chosen.APKRel})
-			return
-		}
-		w.Header().Set("Content-Type", "application/vnd.android.package-archive")
-		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-debug.apk"`, chosen.PackageName))
-		http.ServeContent(w, r, info.Name(), info.ModTime(), f)
-	})
 }

@@ -133,7 +133,7 @@ func mcpCallTool(name string, args map[string]any) map[string]any {
 		params := url.Values{}
 		params.Set("sessionId", sid)
 		params.Set("maxMessages", fmt.Sprintf("%d", maxMsgs))
-		code, raw, err := macRequest("GET", "/v1/archive/digest?"+params.Encode(), nil)
+		code, raw, err := macRequest("GET", "/v1/opencode/session/digest?"+params.Encode(), nil)
 		if err != nil {
 			return textResult("连不上 Mac 隧道: "+err.Error(), true)
 		}

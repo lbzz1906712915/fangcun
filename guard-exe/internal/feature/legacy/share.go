@@ -204,9 +204,6 @@ func (s *Service) RegisterShare(g *gateway.Gateway) {
 	g.GET("/api/v1/share", "临时分享链接清单", s.handleShareList)
 	g.POST("/api/v1/share/create", "创建临时分享链接", s.handleShareCreate)
 	g.POST("/api/v1/share/revoke", "撤销分享链接", s.handleShareRevoke)
-	g.GET("/v1/share", "临时分享链接清单（AI 侧）", s.handleShareList)
-	g.POST("/v1/share/create", "开一条临时分享链接（AI 侧）", s.handleShareCreate)
-	g.POST("/v1/share/revoke", "撤销临时分享链接（AI 侧）", s.handleShareRevoke)
 	g.GET("/s/{token}", "打开分享链接", s.handleSharePublic)
 	g.GET("/s/{token}/{rest...}", "打开分享链接子路径", s.handleSharePublic)
 }

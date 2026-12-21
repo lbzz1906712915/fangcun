@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -322,7 +321,6 @@ func (r *Registry) RegisterHTTP(g *gateway.Gateway) {
 	g.GET("/api/v1/units", "服务与定时任务单元清单", r.handleList)
 	g.GET("/api/v1/units/{id}", "读取单个单元", r.handleGet)
 	g.POST("/api/v1/units/{id}/actions/{action}", "对单元执行 start/stop/restart/enable/disable/run", r.handleAction)
-	g.GET("/api/v1/records", "运行记录", r.handleRecords)
 }
 
 func runAtValue(v any) float64 {
@@ -335,129 +333,6 @@ func runAtValue(v any) float64 {
 		return float64(x)
 	}
 	return 0
-}
-
-// runtimeRecords 读旧 Python 环境管理留下的版本操作流水（Core/state/env-records.json）。
-func runtimeRecords(unitID string, limit int) []map[string]any {
-	home, _ := os.UserHomeDir()
-	aiRoot := strings.TrimSpace(os.Getenv("FANGCUN_AI_ROOT"))
-	if aiRoot == "" {
-		aiRoot = strings.TrimSpace(os.Getenv("GUARD_AI_ROOT"))
-	}
-	if aiRoot == "" {
-		aiRoot = filepath.Join(home, "Project")
-	}
-	var doc struct {
-		Ops []map[string]any `json:"ops"`
-	}
-	if kernel.ReadJSON(filepath.Join(aiRoot, "Core", "state", "env-records.json"), &doc) != nil {
-		return []map[string]any{}
-	}
-	out := make([]map[string]any, 0)
-	for _, op := range doc.Ops {
-		if unit, _ := op["unit"].(string); unit == unitID {
-			out = append(out, op)
-		}
-	}
-	if len(out) > limit {
-		out = out[len(out)-limit:]
-	}
-	return out
-}
-
-func (r *Registry) handleRecords(w http.ResponseWriter, req *http.Request) {
-	unitID := strings.TrimSpace(req.URL.Query().Get("unit"))
-	limit := 50
-	if raw := strings.TrimSpace(req.URL.Query().Get("limit")); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil {
-			limit = n
-		}
-	}
-	if limit < 1 {
-		limit = 1
-	}
-	if limit > 200 {
-		limit = 200
-	}
-	r.mu.RLock()
-	tasks := r.tasks
-	r.mu.RUnlock()
-	var detail TaskDetailProvider
-	if tp, ok := tasks.(TaskDetailProvider); ok {
-		detail = tp
-	}
-	runsOf := func(id string) []map[string]any {
-		if detail == nil {
-			return nil
-		}
-		runs, _, ok := detail.TaskDetail(id)
-		if !ok || len(runs) == 0 {
-			return nil
-		}
-		return runs
-	}
-	lastN := func(list []map[string]any, n int) []map[string]any {
-		if len(list) > n {
-			list = list[len(list)-n:]
-		}
-		if list == nil {
-			return []map[string]any{}
-		}
-		return list
-	}
-
-	// 点名了单元：任务读排班流水；运行时/服务目前没有本地流水，如实回空表。
-	if unitID != "" {
-		kind := ""
-		taskID := unitID
-		for _, u := range r.serviceMaps() {
-			if u["id"] != unitID {
-				continue
-			}
-			kind, _ = u["kind"].(string)
-			if tid, ok := u["taskId"].(string); ok && tid != "" {
-				taskID = tid
-			}
-			break
-		}
-		if kind != "" {
-			var records []map[string]any
-			if kind == "task" {
-				records = lastN(runsOf(taskID), limit)
-			} else if kind == "runtime" {
-				records = runtimeRecords(taskID, limit)
-			} else if records == nil {
-				records = []map[string]any{}
-			}
-			gateway.OK(w, map[string]any{"unit": unitID, "kind": kind, "records": records})
-			return
-		}
-	}
-
-	// 省略 unit（或单元已不存在）：汇总各任务最近 5 条，按时间升序取最近 limit 条。
-	all := make([]map[string]any, 0)
-	if tasks != nil {
-		for _, t := range tasks.Tasks() {
-			runs := runsOf(t.ID)
-			if len(runs) > 5 {
-				runs = runs[len(runs)-5:]
-			}
-			for _, run := range runs {
-				row := map[string]any{"unit": t.ID}
-				for k, v := range run {
-					row[k] = v
-				}
-				all = append(all, row)
-			}
-		}
-	}
-	sort.SliceStable(all, func(i, j int) bool {
-		return runAtValue(all[i]["at"]) < runAtValue(all[j]["at"])
-	})
-	if len(all) > limit {
-		all = all[len(all)-limit:]
-	}
-	gateway.OK(w, map[string]any{"records": all})
 }
 
 func (r *Registry) handleList(w http.ResponseWriter, req *http.Request) {

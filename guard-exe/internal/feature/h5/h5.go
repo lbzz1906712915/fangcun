@@ -51,7 +51,6 @@ func New() *Service { return &Service{root: filepath.Join(aiRoot(), "Core", "h5"
 func (s *Service) Register(g *gateway.Gateway) {
 	g.GET("/api/v1/h5/tools", "扩展工具资源清点", s.handleTools)
 	g.GET("/api/v1/h5/pull", "扩展工具离线包", s.handlePull)
-	g.GET("/h5/{plugin}/{file}", "H5 扩展插件静态托管", s.handleStatic)
 	g.GET("/h5/{path...}", "H5 扩展插件静态托管（含子目录）", s.handleStatic)
 }
 

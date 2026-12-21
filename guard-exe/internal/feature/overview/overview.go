@@ -43,7 +43,6 @@ func (s *Service) SetTunnelProvider(fn func() (string, int, bool)) { s.tunnel = 
 func (s *Service) SetAutoRelaunchProvider(fn func() bool) { s.autoRelaunch = fn }
 
 func (s *Service) Register(g *gateway.Gateway) {
-	g.GET("/api/v1/overview", "运行总览", s.handleOverview)
 	g.GET("/health", "综合健康检查", s.handleHealth)
 	g.GET("/api/v1/snapshot", "运行快照", s.handleSnapshot)
 	g.GET("/status", "运行状态", s.handleSnapshot)
@@ -112,21 +111,6 @@ func (s *Service) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	gateway.OK(w, map[string]any{
 		"status": "ok", "service": kernel.ServiceName, "version": kernel.Version,
 		"platform": runtime.GOOS,
-	})
-}
-
-func (s *Service) handleOverview(w http.ResponseWriter, _ *http.Request) {
-	total, running := 0, 0
-	if s.units != nil {
-		total, running = s.units.Stats()
-	}
-	deviceTotal := 0
-	if s.devices != nil {
-		deviceTotal = s.devices.Count()
-	}
-	gateway.OK(w, map[string]any{
-		"services": map[string]any{"running": running, "total": total},
-		"devices":  map[string]any{"online": 0, "total": deviceTotal},
 	})
 }
 

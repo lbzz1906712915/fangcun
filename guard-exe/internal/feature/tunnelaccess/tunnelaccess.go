@@ -15,9 +15,9 @@ import (
 )
 
 var alwaysOn = map[string]bool{
-	"GET /api/v1/discovery":  true,
-	"GET /api/v1/api-docs":   true,
-	"GET /api/v1/api-docs/md": true,
+	"GET /api/v1/discovery":     true,
+	"GET /api/v1/api-docs":      true,
+	"GET /api/v1/api-docs/md":   true,
 	"POST /api/v1/tunnel/route": true,
 }
 
@@ -36,7 +36,6 @@ var defaultOn = map[string]bool{
 	"GET /api/v1/rules": true, "POST /api/v1/rules/edit": true, "POST /api/v1/rules/delete": true,
 	"GET /api/v1/skills": true, "GET /api/v1/skills/{name}": true,
 	"GET /api/v1/settings": true, "POST /api/v1/settings": true, "GET /api/v1/models": true,
-	"GET /api/v1/providers/credentials": true,
 	"GET /api/v1/bridge/sessions": true, "GET /api/v1/bridge/session": true,
 	"POST /api/v1/bridge/session/delete": true, "POST /api/v1/bridge/session/fork": true,
 	"POST /api/v1/bridge/session/lock": true, "POST /api/v1/bridge/prompt": true,
@@ -47,7 +46,7 @@ var defaultOn = map[string]bool{
 	"GET /api/v1/chat/events": true, "GET /api/v1/chat/snapshot": true,
 	"POST /api/v1/bridge/question/reply": true, "POST /api/v1/bridge/question/reject": true,
 	"POST /api/v1/bridge/permission/reply": true,
-	"GET /api/v1/browser/bookmarks": true, "POST /api/v1/browser/bookmarks/save": true,
+	"GET /api/v1/browser/bookmarks":        true, "POST /api/v1/browser/bookmarks/save": true,
 	"POST /api/v1/browser/bookmarks/delete": true, "POST /api/v1/browser/download": true,
 	"GET /api/v1/tunnel/overview": true, "POST /api/v1/tunnel/checkin": true,
 	"POST /api/v1/tunnel/route": true, "GET /api/v1/h5/tools": true, "GET /api/v1/h5/pull": true,

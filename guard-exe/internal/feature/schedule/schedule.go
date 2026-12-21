@@ -461,18 +461,8 @@ func (s *Service) view(job Job) map[string]any {
 
 func (s *Service) RegisterHTTP(g *gateway.Gateway) {
 	g.GET("/api/v1/schedule/jobs", "定时任务清单", s.handleList)
-	g.GET("/v1/schedule/tasks", "定时任务排班清单", func(w http.ResponseWriter, _ *http.Request) {
-		out := s.JobViews()
-		gateway.WriteJSON(w, http.StatusOK, map[string]any{
-			"ok": true, "tasks": out, "serverTime": time.Now().Format("2006-01-02T15:04:05"),
-			"timeZone": time.Local.String(),
-		})
-	})
 	g.POST("/api/v1/schedule/jobs", "新增或修改定时任务", s.handleUpsert)
 	g.DELETE("/api/v1/schedule/jobs/{id}", "删除定时任务", s.handleDelete)
-	g.POST("/api/v1/schedule/jobs/{id}/run", "立即执行定时任务", s.handleRun)
-	g.POST("/api/v1/schedule/jobs/{id}/enable", "启用定时任务", s.handleEnable(true))
-	g.POST("/api/v1/schedule/jobs/{id}/disable", "停用定时任务", s.handleEnable(false))
 }
 
 func (s *Service) JobViews() []map[string]any {
@@ -520,20 +510,6 @@ func (s *Service) handleDelete(w http.ResponseWriter, r *http.Request) {
 	gateway.OK(w, map[string]any{"id": id})
 }
 
-func (s *Service) handleRun(w http.ResponseWriter, r *http.Request) {
-	job, ok := s.store.Get(gateway.Param(r, "id"))
-	if !ok {
-		gateway.Fail(w, http.StatusNotFound, "not-found", "没有这个任务")
-		return
-	}
-	seconds, err := s.runNow(job)
-	if err != nil {
-		gateway.Fail(w, http.StatusBadGateway, "job-failed", err.Error())
-		return
-	}
-	gateway.OK(w, map[string]any{"id": job.ID, "ran": job.ID, "seconds": seconds, "task": s.taskMap(job.ID)})
-}
-
 func (s *Service) runNow(job Job) (float64, error) {
 	s.mu.Lock()
 	if s.running[job.ID] {
@@ -546,22 +522,6 @@ func (s *Service) runNow(job Job) (float64, error) {
 	s.runJob(job, "manual")
 	seconds := float64(int(time.Since(started).Seconds()*10+0.5)) / 10
 	return seconds, nil
-}
-
-func (s *Service) handleEnable(enabled bool) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		job, ok := s.store.Get(gateway.Param(r, "id"))
-		if !ok {
-			gateway.Fail(w, http.StatusNotFound, "not-found", "没有这个任务")
-			return
-		}
-		job.Enabled = enabled
-		if err := s.store.Upsert(job); err != nil {
-			gateway.Fail(w, http.StatusBadRequest, "invalid-job", err.Error())
-			return
-		}
-		gateway.OK(w, map[string]any{"id": job.ID, "enabled": enabled, "job": s.view(job)})
-	}
 }
 
 func (s *Service) taskMap(id string) map[string]any {
