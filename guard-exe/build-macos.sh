@@ -62,6 +62,46 @@ UPDATE_ZIP="$OUT_ROOT/方寸-${VERSION}-update.zip"
 rm -f "$UPDATE_ZIP"
 (cd "$UPDATE_STAGE" && zip -q -r "$UPDATE_ZIP" fangcun-backend assets)
 
+# 发布到更新通道目录：Mac 主体热更包 + versions.json 条目
+DL_ROOT="${FANGCUN_DL_DIR:-$HOME/Project/assets/dl}"
+mkdir -p "$DL_ROOT"
+LATEST_ZIP="$DL_ROOT/fangcun-backend-macos-latest-update.zip"
+VERSIONED_ZIP="$DL_ROOT/fangcun-backend-macos-${VERSION}-update.zip"
+cp "$UPDATE_ZIP" "$LATEST_ZIP"
+cp "$UPDATE_ZIP" "$VERSIONED_ZIP"
+SHA="$(shasum -a 256 "$LATEST_ZIP" | awk '{print $1}')"
+SIZE="$(stat -f%z "$LATEST_ZIP")"
+python3 - "$DL_ROOT/versions.json" "$VERSION" "$SIZE" "$SHA" <<'PY'
+import json, pathlib, sys, time
+manifest = pathlib.Path(sys.argv[1]); ver, size, sha = sys.argv[2], int(sys.argv[3]), sys.argv[4]
+doc = {'schemaVersion': 1, 'items': []}
+try:
+    doc = json.loads(manifest.read_text(encoding='utf-8'))
+except Exception:
+    pass
+items = [it for it in doc.get('items', []) if not (isinstance(it, dict) and it.get('project') == 'fangcun-backend-macos')]
+items.append({
+    'project': 'fangcun-backend-macos',
+    'name': '方寸后端（macOS）',
+    'platform': 'darwin',
+    'edition': 'full',
+    'versionName': ver,
+    'size': size,
+    'sha256': sha,
+    'url': '/dl/fangcun-backend-macos-latest-update.zip',
+    'downloadUrl': f'/dl/fangcun-backend-macos-{ver}-update.zip',
+    'publishedAt': time.strftime('%Y-%m-%dT%H:%M:%S%z'),
+})
+items.sort(key=lambda it: it.get('project') or '')
+doc['schemaVersion'] = 1
+doc['updated'] = time.strftime('%Y-%m-%dT%H:%M:%S%z')
+doc['items'] = items
+tmp = manifest.with_name('.versions.json.part')
+tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+tmp.replace(manifest)
+PY
+
 echo "产物：${APP}（版本 ${VERSION}）"
 echo "热更包：${UPDATE_ZIP}"
+echo "已发布更新通道：${LATEST_ZIP}（project=fangcun-backend-macos，版本 ${VERSION}）"
 du -sh "${APP}" "${UPDATE_ZIP}"
