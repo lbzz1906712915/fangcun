@@ -23,7 +23,7 @@ const promptHead = "治理性任务：把下面 {count} 条 OpenCode 历史会�
 	"加载不到该技能时，按本条消息里给的流程做（两者等价）。\n\n" +
 	"本条消息只做提炼与落账，**不要自己删除任何会话**：删除由守护在台账核对后统一执行。\n\n" +
 	"正文不在本条消息里：逐条取 `curl \"{base}/v1/opencode/session/digest?sessionId=<id>&maxMessages=500\"`" +
-	" 自己读；注意 `/v1/archive/digest` 读的是另一套归档存储，对 OpenCode 会话一律 NOT_FOUND，不要用它；" +
+	" 自己读；" +
 	"读不到正文的会话不落台账、不判 0，在收尾汇报里点名，等守护下一班重试。\n\n"
 
 const skillMissing = "提炼口径以技能 opencode-session-distill 为准：本次没能读到技能正文，" +

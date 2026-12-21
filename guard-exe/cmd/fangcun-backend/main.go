@@ -262,7 +262,6 @@ func runDaemonWithOptions(opts kernel.Options) int {
 	logs.New(opts.Paths).Register(gw)
 	restartCtl := newRestartController(logger, reposSvc, scheduleSvc)
 	gw.POST("/api/v1/restart", "重启方寸后端（排空后退出，由托盘拉起并接管 OpenCode 与隧道）", restartCtl.Handle)
-	gw.POST("/api/restart", "重启方寸后端（兼容别名）", restartCtl.Handle)
 	gw.AttachMeta()
 
 	addr := fmt.Sprintf("0.0.0.0:%d", opts.Port)

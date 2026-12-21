@@ -48,7 +48,6 @@ func (s *Service) Register(g *gateway.Gateway) {
 	g.GET("/status", "运行状态", s.handleSnapshot)
 	g.GET("/api/v1/discovery", "设备发现：局域网与隧道路由", s.handleDiscovery)
 	g.GET("/.well-known/guard.json", "设备发现：局域网与隧道路由", s.handleDiscovery)
-	g.GET("/.well-known/dsh.json", "设备发现：局域网与隧道路由", s.handleDiscovery)
 }
 
 func firstLANIP() string {

@@ -187,7 +187,7 @@ func (s *Service) collectSearchDocs() []searchDoc {
 				sub = meta["aliases"]
 			}
 			docs = append(docs, searchDoc{source: "memory", title: title, subtitle: sub,
-				body: body + "\n" + meta["aliases"], ref: "GET /v1/search/all?source=memory&file=" + e.Name(),
+				body: body + "\n" + meta["aliases"], ref: "GET /api/v1/search/all?source=memory&file=" + e.Name(),
 				file: e.Name(), extra: map[string]any{"file": e.Name()}})
 		}
 	}
@@ -259,10 +259,6 @@ func (s *Service) handleSearchAll(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	if q == "" {
 		gateway.Fail(w, http.StatusBadRequest, "bad-q", "搜索词不能为空")
-		return
-	}
-	if r.URL.Path == "/v1/search/all" && strings.TrimSpace(r.URL.Query().Get("source")) == "" {
-		gateway.Fail(w, http.StatusBadRequest, "bad-source", "source 必填")
 		return
 	}
 	sources, ok := parseSources(r.URL.Query().Get("source"))

@@ -165,7 +165,7 @@ func (a *appServer) get(w http.ResponseWriter, r *http.Request, path string) {
 			},
 		})
 		return
-	case "/api/v1/discovery", "/.well-known/guard.json", "/.well-known/dsh.json":
+	case "/api/v1/discovery", "/.well-known/guard.json":
 		routes := []map[string]any{
 			{"name": "frp", "baseUrl": fmt.Sprintf("http://%s:%d/", frpServer, frpRemotePort),
 				"transport": "frp", "priority": 20, "healthy": frpcMgr.running()},
