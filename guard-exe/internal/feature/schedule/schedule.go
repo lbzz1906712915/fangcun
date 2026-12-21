@@ -156,10 +156,6 @@ func New(jobsPath, statePath string, log *kernel.Logger) (*Service, error) {
 			Description: "把 OpenCode 会话提炼成长期记忆，核对后删除已提炼的会话。",
 			Enabled:     true, Trigger: Trigger{Type: "daily", At: "03:00"},
 			Action: Action{Kind: "builtin", Builtin: "opencode.distill", TimeoutSec: 2400}},
-		{ID: "android_keepalive", Name: "连接保活", Tag: "运维",
-			Description: "检查设备、隧道与方寸 App 依赖的 OpenCode、模型、会话、事件流和核心接口；仍不通则报告给 AI 修复。",
-			Enabled:     true, Trigger: Trigger{Type: "interval", IntervalSec: 1800},
-			Action: Action{Kind: "builtin", Builtin: "android.keepalive", TimeoutSec: 240}},
 	}
 	store, err := catalog.Open(jobsPath, 1, seed, func(j Job) string { return j.ID }, validate)
 	if err != nil {

@@ -579,6 +579,8 @@ func (h *ChatHub) snapshot() map[string]any {
 		"seq":             h.seq,
 		"sessions":        sessions,
 		"pending":         pending,
+		"upstreamOk":      h.upstreamOK,
+		"upstreamError":   h.upstreamErr,
 		"at":              now,
 	}
 }

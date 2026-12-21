@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -150,6 +151,13 @@ func keepaliveAppProbes() []keepaliveProbe {
 			if _, ok := doc["contractVersion"]; !ok {
 				return "contractVersion 缺失"
 			}
+			if ok, _ := doc["upstreamOk"].(bool); !ok {
+				reason := keepaliveString(doc["upstreamError"])
+				if reason == "" {
+					reason = "未连接"
+				}
+				return "OpenCode 事件流未连接：" + reason
+			}
 			return ""
 		}},
 		{path: "/api/v1/units?kind=task", label: "定时任务", timeout: 8 * time.Second, check: arrayCheck("units")},
@@ -206,18 +214,8 @@ func keepaliveCheckRoutes(ctx context.Context, base string) []string {
 	return issues
 }
 
-func keepaliveCheckApp(ctx context.Context, port int, bridgeSvc *bridge.Service) []string {
+func keepaliveHTTPChecks(ctx context.Context, port int) []string {
 	var issues []string
-	if bridgeSvc == nil {
-		issues = append(issues, "Bridge 服务未接入")
-	} else {
-		if err := bridgeSvc.CheckOpenCode(); err != nil {
-			issues = append(issues, "OpenCode："+err.Error())
-		}
-		if err := bridgeSvc.CheckChatStream(); err != nil {
-			issues = append(issues, "OpenCode 事件流："+err.Error())
-		}
-	}
 	base := fmt.Sprintf("http://127.0.0.1:%d", port)
 	for _, probe := range keepaliveAppProbes() {
 		doc, err := keepaliveJSON(ctx, base+probe.path, probe.timeout)
@@ -233,9 +231,35 @@ func keepaliveCheckApp(ctx context.Context, port int, bridgeSvc *bridge.Service)
 	return issues
 }
 
-func reportKeepaliveToAI(ctx context.Context, bridgeSvc *bridge.Service, logger *kernel.Logger, paths kernel.Paths, port int, issues []string) string {
-	if bridgeSvc == nil {
-		return "AI 报告失败：Bridge 未接入"
+func probeDaemonHealth(ctx context.Context, port int) error {
+	doc, err := keepaliveJSON(ctx, fmt.Sprintf("http://127.0.0.1:%d/health", port), 3*time.Second)
+	if err != nil {
+		return err
+	}
+	if status := keepaliveString(doc["status"]); status != "ok" {
+		return fmt.Errorf("status=%s", status)
+	}
+	return nil
+}
+
+func openCodeServePort() int {
+	if raw := strings.TrimSpace(os.Getenv("FANGCUN_SERVE_PORT")); raw != "" {
+		var port int
+		if _, err := fmt.Sscanf(raw, "%d", &port); err == nil && port > 0 {
+			return port
+		}
+	}
+	return 4096
+}
+
+func reportRepairIssue(ctx context.Context, logger *kernel.Logger, paths kernel.Paths, port int, issues []string) error {
+	raw, err := os.ReadFile(filepath.Join(paths.StateDir, "serve-password"))
+	if err != nil {
+		return fmt.Errorf("读取 OpenCode 密码失败: %v", err)
+	}
+	password := strings.TrimSpace(string(raw))
+	if password == "" {
+		return fmt.Errorf("OpenCode 密码为空")
 	}
 	lines := make([]string, 0, len(issues))
 	for _, issue := range issues {
@@ -243,31 +267,137 @@ func reportKeepaliveToAI(ctx context.Context, bridgeSvc *bridge.Service, logger 
 	}
 	home, _ := os.UserHomeDir()
 	sourceDir := filepath.Join(home, "Project", "fangcun", "guard-exe")
-	prompt := fmt.Sprintf("[自动巡检报修] 定时任务 android_keepalive 于 %s 检测到方寸 App 依赖链路异常：\n%s\n\n"+
+	prompt := fmt.Sprintf("[自动巡检报修] 方寸托盘 watchdog 于 %s 检测到方寸 App 依赖链路异常：\n%s\n\n"+
 		"请直接排查并修复，不要询问用户，不要改动无关代码；保留正在运行的会话与数据。\n"+
 		"后端日志：%s\nOpenCode 日志：%s\n隧道日志：%s\n源码目录：%s\n"+
-		"修完调用 POST http://127.0.0.1:%d/api/v1/units/android_keepalive/actions/run 复验，完成后用一句话汇报原因与修复内容。",
+		"修完后确认 http://127.0.0.1:%d/health、/api/v1/models、/api/v1/bridge/sessions 正常，完成后用一句话汇报原因与修复内容。",
 		time.Now().Format("2006-01-02 15:04:05"), strings.Join(lines, "\n"),
 		filepath.Join(paths.LogsDir, "backend.log"), filepath.Join(paths.LogsDir, "opencode-serve.log"),
 		filepath.Join(paths.LogsDir, "tunnel.log"), sourceDir, port)
+	svc := bridge.New(paths, openCodeServePort(), password, logger)
+	var lastErr error
 	for _, spec := range distill.DefaultModels() {
 		provider, model, _ := strings.Cut(spec, "/")
 		if strings.TrimSpace(provider) == "" || strings.TrimSpace(model) == "" {
 			continue
 		}
 		if ctx.Err() != nil {
-			break
+			return ctx.Err()
 		}
-		sid, err := bridgeSvc.OpenDedicatedSession(prompt, provider, model)
+		lastErr = nil
+		sid, err := svc.OpenDedicatedSession(prompt, provider, model)
 		if err == nil && sid != "" {
 			if logger != nil {
-				logger.Printf("android_keepalive 已报告 AI 修复：会话 %s（%s）", sid, spec)
+				logger.Printf("watchdog 已报告 AI 修复：会话 %s（%s）", sid, spec)
 			}
-			return "已报告 AI 修复（会话 " + sid + "）"
+			return nil
 		}
+		lastErr = err
 		if logger != nil {
-			logger.Printf("android_keepalive 报告 AI 失败（%s）：%v", spec, err)
+			logger.Printf("watchdog 报告 AI 失败（%s）：%v", spec, err)
 		}
 	}
-	return "AI 报告失败"
+	if lastErr == nil {
+		lastErr = fmt.Errorf("没有可用模型")
+	}
+	return lastErr
+}
+
+func (c *childRunner) shouldReportRepair(sig string) bool {
+	c.repairMu.Lock()
+	defer c.repairMu.Unlock()
+	now := time.Now()
+	if c.repairSig == sig && now.Sub(c.repairAt) < 6*time.Hour {
+		return false
+	}
+	c.repairSig = sig
+	c.repairAt = now
+	return true
+}
+
+func (c *childRunner) reportRepairAsync(port int, issues []string) {
+	if len(issues) == 0 {
+		return
+	}
+	sig := strings.Join(issues, "|")
+	if !c.shouldReportRepair(sig) {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
+		if err := reportRepairIssue(ctx, c.log, c.paths, port, issues); err != nil {
+			c.log.Printf("watchdog 报告 AI 修复失败: %v", err)
+		}
+	}()
+}
+
+func (c *childRunner) noteHealthKill(port int) {
+	c.repairMu.Lock()
+	if time.Since(c.lastHealthKill) > 15*time.Minute {
+		c.healthKills = 0
+	}
+	c.healthKills++
+	n := c.healthKills
+	c.lastHealthKill = time.Now()
+	c.repairMu.Unlock()
+	if n >= 3 {
+		c.reportRepairAsync(port, []string{"后台进程连续多次健康检查失败并重启后仍不稳定"})
+	}
+}
+
+func (c *childRunner) runAppLinkCheck(port int) {
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+	issues := keepaliveHTTPChecks(ctx, port)
+	if len(issues) > 0 {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(3 * time.Second):
+		}
+		issues = keepaliveHTTPChecks(ctx, port)
+	}
+	if len(issues) == 0 {
+		c.log.Printf("方寸 App 依赖链路巡检通过")
+		return
+	}
+	c.log.Printf("方寸 App 依赖链路巡检未通过: %s", strings.Join(issues, "；"))
+	c.reportRepairAsync(port, issues)
+}
+
+func (c *childRunner) watchChild(ctx context.Context, cmd *exec.Cmd, port int) {
+	health := time.NewTicker(30 * time.Second)
+	defer health.Stop()
+	firstCheck := time.NewTimer(45 * time.Second)
+	defer firstCheck.Stop()
+	appCheck := time.NewTicker(30 * time.Minute)
+	defer appCheck.Stop()
+	fails := 0
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-health.C:
+			if err := probeDaemonHealth(ctx, port); err != nil {
+				fails++
+				c.log.Printf("后台健康检查失败（第 %d 次）: %v", fails, err)
+				if fails >= 3 {
+					c.log.Printf("后台连续 3 次健康检查失败，终止后台进程等待重新拉起")
+					if cmd.Process != nil {
+						_ = cmd.Process.Kill()
+					}
+					c.noteHealthKill(port)
+					return
+				}
+			} else if fails > 0 {
+				fails = 0
+				c.log.Printf("后台健康检查恢复正常")
+			}
+		case <-firstCheck.C:
+			go c.runAppLinkCheck(port)
+		case <-appCheck.C:
+			go c.runAppLinkCheck(port)
+		}
+	}
 }

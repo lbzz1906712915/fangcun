@@ -369,46 +369,6 @@ func registerBuiltins(scheduleSvc *schedule.Service, paths kernel.Paths, port in
 		}
 		return summary, nil
 	})
-	scheduleSvc.RegisterBuiltin("android.keepalive", func(ctx context.Context) (any, error) {
-		st := tunnelSvc.Status()
-		if !st.Running {
-			if err := tunnelSvc.Start(); err != nil {
-				logger.Printf("android_keepalive 启动隧道失败: %v", err)
-			}
-		}
-		for i := 0; i < 10 && !tunnelSvc.Status().Running; i++ {
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-time.After(300 * time.Millisecond):
-			}
-		}
-		if err := registry.Action("opencode-serve", "start"); err != nil {
-			logger.Printf("android_keepalive 启动 OpenCode 失败: %v", err)
-		}
-		issues := []string{}
-		if !tunnelSvc.Status().Running {
-			issues = append(issues, "隧道未运行")
-		}
-		issues = append(issues, keepaliveCheckApp(ctx, port, bridgeSvc)...)
-		if len(issues) > 0 {
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-time.After(3 * time.Second):
-			}
-			issues = issues[:0]
-			if !tunnelSvc.Status().Running {
-				issues = append(issues, "隧道未运行")
-			}
-			issues = append(issues, keepaliveCheckApp(ctx, port, bridgeSvc)...)
-		}
-		if len(issues) == 0 {
-			return "隧道运行中，OpenCode 与方寸 App 依赖链路正常", nil
-		}
-		report := reportKeepaliveToAI(ctx, bridgeSvc, logger, paths, port, issues)
-		return nil, errors.New("链路检查未通过：" + strings.Join(issues, "；") + "；" + report)
-	})
 	scheduleSvc.RegisterBuiltin("opencode.distill", func(ctx context.Context) (any, error) {
 		room := memSvc.MakeRoom()
 		logger.Printf("提炼前腾容量：%v", room["result"])
@@ -560,10 +520,17 @@ type childRunner struct {
 	quitting bool
 	log      *kernel.Logger
 	paths    kernel.Paths
+
+	repairMu       sync.Mutex
+	repairSig      string
+	repairAt       time.Time
+	healthKills    int
+	lastHealthKill time.Time
 }
 
 func (c *childRunner) loop(exe string, port int) {
 	backoff := 800 * time.Millisecond
+	rapidFails := 0
 	for {
 		c.mu.Lock()
 		if c.quitting {
@@ -578,6 +545,10 @@ func (c *childRunner) loop(exe string, port int) {
 		if err := cmd.Start(); err != nil {
 			c.mu.Unlock()
 			c.log.Printf("后台进程启动失败: %v", err)
+			rapidFails++
+			if rapidFails >= 3 {
+				c.reportRepairAsync(port, []string{fmt.Sprintf("后台进程反复启动失败：%v", err)})
+			}
 			time.Sleep(backoff)
 			continue
 		}
@@ -585,6 +556,8 @@ func (c *childRunner) loop(exe string, port int) {
 		pending := readPending(c.paths)
 		c.cmd = cmd
 		c.mu.Unlock()
+		watchCtx, watchCancel := context.WithCancel(context.Background())
+		go c.watchChild(watchCtx, cmd, port)
 
 		waitCh := make(chan error, 1)
 		go func() { waitCh <- cmd.Wait() }()
@@ -618,6 +591,7 @@ func (c *childRunner) loop(exe string, port int) {
 		} else {
 			err = <-waitCh
 		}
+		watchCancel()
 		c.mu.Lock()
 		c.cmd = nil
 		quitting := c.quitting
@@ -625,22 +599,30 @@ func (c *childRunner) loop(exe string, port int) {
 		if quitting {
 			return
 		}
+		isRestart := cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == exitRestart
 		switch {
 		case rolledBack:
 			c.log.Printf("后台进程已回滚到旧版，稍后重启")
-		case cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == exitRestart:
+		case isRestart:
 			c.log.Printf("后台进程收到重启请求，稍后重新拉起")
 		case err != nil:
 			c.log.Printf("后台进程退出: %v，稍后重启", err)
 		default:
 			c.log.Printf("后台进程退出（热更新或正常停止），稍后拉起新版本")
 		}
-		if time.Since(startedAt) < 3*time.Second {
+		if time.Since(startedAt) < 3*time.Second && !isRestart && !rolledBack {
+			rapidFails++
+			if rapidFails >= 3 {
+				c.reportRepairAsync(port, []string{fmt.Sprintf("后台进程反复异常退出：%v", err)})
+			}
 			backoff *= 2
 			if backoff > 10*time.Second {
 				backoff = 10 * time.Second
 			}
 		} else {
+			if time.Since(startedAt) >= 3*time.Second {
+				rapidFails = 0
+			}
 			backoff = 800 * time.Millisecond
 		}
 		time.Sleep(backoff)
