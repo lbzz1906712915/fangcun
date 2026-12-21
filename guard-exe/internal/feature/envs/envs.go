@@ -383,21 +383,30 @@ func (s *Service) checkInfo(rt Runtime) map[string]any {
 		"id": rt.ID, "name": rt.Name, "channel": rt.Channel, "currentVersion": rt.Current,
 		"latestVersion": rt.Current, "updateAvailable": false, "checkedAt": time.Now().UTC().Format(time.RFC3339),
 	}
-	m, mu, err := s.fetchManifest(rt)
-	out["manifestUrl"] = mu
+	rel, note, err := providerRelease(rt)
 	if err != nil {
 		out["message"] = "检查更新失败: " + err.Error()
 		return out
 	}
-	rel, err := pickRelease(m, "")
-	if err != nil {
-		out["message"] = err.Error()
-		return out
+	if rel.Version != "" && rel.URL != "" && rel.SHA256 != "" {
+		s.writeRuntimeManifest(rt.ID, rel)
+		out["manifestUrl"] = s.baseURL() + "/dl/runtime/" + rt.ID + "/manifest.json"
+	} else if rel.Version != "" && rel.Version == rt.Current {
+		// 保留已有清单，不在手动源上伪造可下载包
+		out["manifestUrl"] = s.baseURL() + "/dl/runtime/" + rt.ID + "/manifest.json"
 	}
 	out["latestVersion"] = rel.Version
-	out["size"] = rel.Size
-	out["sha256"] = rel.SHA256
-	if rt.Current == "" || compareVersions(rt.Current, rel.Version) < 0 {
+	if rel.Size > 0 {
+		out["size"] = rel.Size
+	}
+	if rel.SHA256 != "" {
+		out["sha256"] = rel.SHA256
+	}
+	if note != "" {
+		out["message"] = note
+		return out
+	}
+	if rt.Current == "" || (rel.Version != "" && compareVersions(rt.Current, rel.Version) < 0) {
 		out["updateAvailable"] = true
 		out["message"] = fmt.Sprintf("发现新版本 %s（当前 %s）", rel.Version, displayVersion(rt.Current))
 	}

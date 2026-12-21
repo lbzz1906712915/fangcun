@@ -144,7 +144,22 @@ func RunUpdateJob(job UpdateJob) UpdateResult {
 	}
 	binAbs := filepath.Join(staging, filepath.FromSlash(binRel))
 	if st, err := os.Stat(binAbs); err != nil || st.IsDir() {
-		return fail(fmt.Errorf("安装包里找不到可执行文件 %s", binRel))
+		// 不同发布包顶层目录名可能变化；按需要二进制名在解压结果内兜底查找唯一匹配。
+		want := filepath.Base(filepath.FromSlash(job.Bin))
+		var matches []string
+		_ = filepath.WalkDir(staging, func(p string, d os.DirEntry, err error) error {
+			if err == nil && !d.IsDir() && d.Name() == want {
+				matches = append(matches, p)
+			}
+			return nil
+		})
+		if len(matches) != 1 {
+			return fail(fmt.Errorf("安装包里找不到可执行文件 %s", binRel))
+		}
+		if rel, err := filepath.Rel(staging, matches[0]); err == nil {
+			binRel = filepath.ToSlash(rel)
+			binAbs = matches[0]
+		}
 	}
 	if err := os.Chmod(binAbs, 0o755); err != nil {
 		return fail(err)

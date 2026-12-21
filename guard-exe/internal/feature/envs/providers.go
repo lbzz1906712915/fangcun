@@ -1,0 +1,333 @@
+package envs
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+)
+
+var providerClient = &http.Client{Timeout: 20 * time.Second}
+
+func httpJSON(u string, v any) error {
+	req, err := http.NewRequest(http.MethodGet, u, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("User-Agent", "fangcun-update-check/0.1")
+	resp, err := providerClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(v)
+}
+
+func httpText(u string) (string, error) {
+	req, err := http.NewRequest(http.MethodGet, u, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "fangcun-update-check/0.1")
+	resp, err := providerClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	return string(raw), err
+}
+
+type ghAsset struct {
+	Name               string `json:"name"`
+	Size               int64  `json:"size"`
+	Digest             string `json:"digest"`
+	BrowserDownloadURL string `json:"browser_download_url"`
+}
+
+type ghRelease struct {
+	TagName string    `json:"tag_name"`
+	Assets  []ghAsset `json:"assets"`
+}
+
+func githubLatest(repo string) (ghRelease, error) {
+	var rel ghRelease
+	err := httpJSON("https://api.github.com/repos/"+repo+"/releases/latest", &rel)
+	return rel, err
+}
+
+func digestSHA(asset ghAsset) string {
+	return strings.TrimPrefix(strings.TrimSpace(asset.Digest), "sha256:")
+}
+
+func pickAsset(rel ghRelease, name string) (ghAsset, bool) {
+	for _, a := range rel.Assets {
+		if a.Name == name {
+			return a, true
+		}
+	}
+	return ghAsset{}, false
+}
+
+var pyAssetRe = regexp.MustCompile(`^cpython-([0-9]+\.[0-9]+\.[0-9]+)\+.*-aarch64-apple-darwin-install_only\.tar\.gz$`)
+
+func providerRelease(rt Runtime) (Release, string, error) {
+	switch rt.ID {
+	case "opencode":
+		rel, err := githubLatest("anomalyco/opencode")
+		if err != nil {
+			return Release{}, "", err
+		}
+		ver := strings.TrimPrefix(rel.TagName, "v")
+		a, ok := pickAsset(rel, "opencode-darwin-arm64.zip")
+		if !ok {
+			return Release{}, "", errors.New("GitHub release 没有 opencode-darwin-arm64.zip")
+		}
+		return Release{Version: ver, URL: a.BrowserDownloadURL, SHA256: digestSHA(a), Size: a.Size, BinPath: "opencode"}, "", nil
+	case "frpc":
+		rel, err := githubLatest("fatedier/frp")
+		if err != nil {
+			return Release{}, "", err
+		}
+		ver := strings.TrimPrefix(rel.TagName, "v")
+		name := fmt.Sprintf("frp_%s_darwin_arm64.tar.gz", ver)
+		a, ok := pickAsset(rel, name)
+		if !ok {
+			return Release{}, "", fmt.Errorf("GitHub release 没有 %s", name)
+		}
+		return Release{Version: ver, URL: a.BrowserDownloadURL, SHA256: digestSHA(a), Size: a.Size,
+			BinPath: fmt.Sprintf("frp_%s_darwin_arm64/frpc", ver)}, "", nil
+	case "uv":
+		rel, err := githubLatest("astral-sh/uv")
+		if err != nil {
+			return Release{}, "", err
+		}
+		ver := strings.TrimPrefix(rel.TagName, "v")
+		a, ok := pickAsset(rel, "uv-aarch64-apple-darwin.tar.gz")
+		if !ok {
+			return Release{}, "", errors.New("GitHub release 没有 uv-aarch64-apple-darwin.tar.gz")
+		}
+		return Release{Version: ver, URL: a.BrowserDownloadURL, SHA256: digestSHA(a), Size: a.Size,
+			BinPath: "uv-aarch64-apple-darwin/uv"}, "", nil
+	case "python":
+		rel, err := githubLatest("astral-sh/python-build-standalone")
+		if err != nil {
+			return Release{}, "", err
+		}
+		majorMinor := rt.Current
+		if parts := strings.Split(rt.Current, "."); len(parts) >= 2 {
+			majorMinor = parts[0] + "." + parts[1]
+		}
+		var best Release
+		for _, a := range rel.Assets {
+			m := pyAssetRe.FindStringSubmatch(a.Name)
+			if m == nil || !strings.HasPrefix(m[1], majorMinor+".") {
+				continue
+			}
+			if best.Version == "" || compareVersions(best.Version, m[1]) < 0 {
+				best = Release{Version: m[1], URL: a.BrowserDownloadURL, SHA256: digestSHA(a), Size: a.Size,
+					BinPath: "python/bin/python3.14"}
+			}
+		}
+		if best.Version == "" {
+			return Release{}, "", errors.New("没有匹配当前 Python 版本的 darwin-arm64 包")
+		}
+		return best, "", nil
+	case "gradle":
+		var doc struct {
+			Version     string `json:"version"`
+			DownloadURL string `json:"downloadUrl"`
+			Checksum    string `json:"checksum"`
+		}
+		if err := httpJSON("https://services.gradle.org/versions/current", &doc); err != nil {
+			return Release{}, "", err
+		}
+		return Release{Version: doc.Version, URL: doc.DownloadURL, SHA256: doc.Checksum,
+			BinPath: fmt.Sprintf("gradle-%s/bin/gradle", doc.Version)}, "", nil
+	case "go":
+		var arr []struct {
+			Version string `json:"version"`
+			Stable  bool   `json:"stable"`
+			Files   []struct {
+				Filename string `json:"filename"`
+				OS       string `json:"os"`
+				Arch     string `json:"arch"`
+				Version  string `json:"version"`
+				SHA256   string `json:"sha256"`
+				Size     int64  `json:"size"`
+				Kind     string `json:"kind"`
+			} `json:"files"`
+		}
+		if err := httpJSON("https://go.dev/dl/?mode=json", &arr); err != nil {
+			return Release{}, "", err
+		}
+		for _, item := range arr {
+			if !item.Stable {
+				continue
+			}
+			fname := item.Version + ".darwin-arm64.tar.gz"
+			for _, f := range item.Files {
+				if f.Filename == fname {
+					return Release{Version: strings.TrimPrefix(item.Version, "go"), URL: "https://go.dev/dl/" + fname,
+						SHA256: f.SHA256, Size: f.Size, BinPath: "go/bin/go"}, "", nil
+				}
+			}
+		}
+		return Release{}, "", errors.New("go.dev 没有 darwin-arm64 稳定包")
+	case "node":
+		var arr []struct {
+			Version string `json:"version"`
+			LTS     any    `json:"lts"`
+		}
+		if err := httpJSON("https://nodejs.org/dist/index.json", &arr); err != nil {
+			return Release{}, "", err
+		}
+		best := ""
+		for _, it := range arr {
+			v := strings.TrimPrefix(it.Version, "v")
+			if strings.Contains(v, "-") || v == "" {
+				continue
+			}
+			if best == "" || compareVersions(best, v) < 0 {
+				best = v
+			}
+		}
+		if best == "" {
+			return Release{}, "", errors.New("nodejs.org 没有稳定版本")
+		}
+		fname := fmt.Sprintf("node-v%s-darwin-arm64.tar.gz", best)
+		sums, err := httpText(fmt.Sprintf("https://nodejs.org/dist/v%s/SHASUMS256.txt", best))
+		if err != nil {
+			return Release{}, "", err
+		}
+		sha := ""
+		for _, line := range strings.Split(sums, "\n") {
+			if strings.HasSuffix(strings.TrimSpace(line), "  "+fname) {
+				sha = strings.Fields(strings.TrimSpace(line))[0]
+				break
+			}
+		}
+		if sha == "" {
+			return Release{}, "", errors.New("SHASUMS256.txt 没有 " + fname)
+		}
+		return Release{Version: best, URL: fmt.Sprintf("https://nodejs.org/dist/v%s/%s", best, fname),
+			SHA256: sha, BinPath: fmt.Sprintf("node-v%s-darwin-arm64/bin/node", best)}, "", nil
+	case "jdk":
+		var arr []struct {
+			Version struct {
+				OpenJDK string `json:"openjdk_version"`
+			} `json:"version"`
+			Binary struct {
+				Package struct {
+					Name     string `json:"name"`
+					Link     string `json:"link"`
+					Checksum string `json:"checksum"`
+					Size     int64  `json:"size"`
+				} `json:"package"`
+			} `json:"binary"`
+		}
+		if err := httpJSON("https://api.adoptium.net/v3/assets/latest/17/hotspot?architecture=aarch64&image_type=jdk&os=mac&vendor=eclipse", &arr); err != nil {
+			return Release{}, "", err
+		}
+		if len(arr) == 0 || arr[0].Binary.Package.Link == "" {
+			return Release{}, "", errors.New("Adoptium 没有可用 JDK 17 包")
+		}
+		pkg := arr[0].Binary.Package
+		return Release{Version: arr[0].Version.OpenJDK, URL: pkg.Link, SHA256: pkg.Checksum, Size: pkg.Size,
+			BinPath: "java"}, "", nil
+	case "flutter":
+		var doc struct {
+			CurrentRelease map[string]string `json:"current_release"`
+			Releases       []struct {
+				Hash    string `json:"hash"`
+				Channel string `json:"channel"`
+				Version string `json:"version"`
+				Archive string `json:"archive"`
+				SHA256  string `json:"sha256"`
+				Arch    string `json:"dart_sdk_arch"`
+			} `json:"releases"`
+		}
+		if err := httpJSON("https://storage.googleapis.com/flutter_infra_release/releases/releases_macos.json", &doc); err != nil {
+			return Release{}, "", err
+		}
+		stableHash := doc.CurrentRelease["stable"]
+		var chosen *Release
+		for _, r := range doc.Releases {
+			if r.Hash != stableHash || (r.Arch != "arm64" && r.Arch != "") {
+				continue
+			}
+			if r.Archive == "" || r.SHA256 == "" {
+				continue
+			}
+			rel := Release{Version: r.Version,
+				URL:    "https://storage.googleapis.com/flutter_infra_release/releases/" + r.Archive,
+				SHA256: r.SHA256, BinPath: "flutter/bin/flutter"}
+			chosen = &rel
+			break
+		}
+		if chosen == nil {
+			return Release{}, "", errors.New("Flutter 稳定版没有 arm64 包")
+		}
+		return *chosen, "", nil
+	case "zstd":
+		rel, err := githubLatest("facebook/zstd")
+		if err != nil {
+			return Release{}, "", err
+		}
+		ver := strings.TrimPrefix(rel.TagName, "v")
+		if compareVersions(rt.Current, ver) < 0 {
+			return Release{Version: rt.Current}, "上游 zstd " + ver + "（源码编译，需手动升级）", nil
+		}
+		return Release{Version: ver}, "", nil
+	case "ffmpeg":
+		return Release{Version: rt.Current}, "上游为滚动构建，不支持版本比较", nil
+	case "android-sdk":
+		return Release{Version: rt.Current}, "由 sdkmanager 手动升级，不支持在线检查", nil
+	case "camscanner":
+		return Release{Version: rt.Current}, "手动安装，不支持在线检查", nil
+	default:
+		return Release{Version: rt.Current}, "该环境不支持在线检查", nil
+	}
+}
+
+func (s *Service) dlRoot() string {
+	if v := strings.TrimSpace(os.Getenv("FANGCUN_DL_DIR")); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(os.Getenv("GUARD_DL_ROOT")); v != "" {
+		return v
+	}
+	return filepath.Join(filepath.Dir(s.runtimeDir), "dl")
+}
+
+// writeRuntimeManifest 把上游最新版写入更新通道目录，env-update 独立进程随后按此清单下载校验。
+func (s *Service) writeRuntimeManifest(id string, rel Release) {
+	rel.Version = strings.TrimSpace(rel.Version)
+	rel.URL = strings.TrimSpace(rel.URL)
+	rel.SHA256 = strings.TrimSpace(rel.SHA256)
+	dir := filepath.Join(s.dlRoot(), "runtime", id)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return
+	}
+	doc := Manifest{ID: id, Latest: rel, Releases: []Release{rel}}
+	raw, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return
+	}
+	tmp := filepath.Join(dir, ".manifest.json.part")
+	if os.WriteFile(tmp, append(raw, '\n'), 0o644) == nil {
+		_ = os.Rename(tmp, filepath.Join(dir, "manifest.json"))
+	}
+}
