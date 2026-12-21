@@ -97,7 +97,6 @@ type seedSpec struct {
 
 var seedSpecs = []seedSpec{
 	{"android-sdk", "Android SDK", "android-sdk", "android-sdkmanager", "16111833", "android-sdk/16111833", "platform-tools/adb", "platform-tools/adb"},
-	{"camscanner", "扫描全能王引擎", "camscanner", "manual", "2026.11", "camscanner", "camscanner.apk", "camscanner.apk"},
 	{"ffmpeg", "FFmpeg", "ffmpeg", "ffmpeg-releases", "9.1-arm64", "ffmpeg/9.1-arm64", "bin/ffmpeg", "bin/ffmpeg"},
 	{"flutter", "Flutter", "flutter", "github-release", "3.50.1", "flutter/3.50.1/flutter", "bin/flutter", "bin/flutter"},
 	{"frpc", "frpc", "frpc", "github-release", "0.72.0", "frpc/0.72.0", "frpc", "frpc"},

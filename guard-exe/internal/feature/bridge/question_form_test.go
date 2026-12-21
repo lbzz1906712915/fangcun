@@ -29,7 +29,7 @@ func sampleQuestionForm() map[string]any {
 				"type": "multiselect", "custom": true,
 				"options": []any{
 					map[string]any{"value": "runtime10", "label": "只纳入 runtime.json 的 10 个"},
-					map[string]any{"value": "extra3", "label": "把 flutter、go、camscanner 也一起纳入"},
+					map[string]any{"value": "extra3", "label": "把 flutter、go、python 也一起纳入"},
 				},
 			},
 		},

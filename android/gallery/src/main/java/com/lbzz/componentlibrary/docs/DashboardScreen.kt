@@ -250,7 +250,6 @@ private val RuntimeNames = mapOf(
     "opencode" to "OpenCode",
     "flutter" to "Flutter",
     "go" to "Go",
-    "camscanner" to "扫描全能王",
 )
 
 /** 快照 → 服务行：只认 `servicesOrder` 里的槽位，纯排班任务不进服务卡（与方寸同口径）。 */

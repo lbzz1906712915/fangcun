@@ -295,8 +295,6 @@ func providerRelease(rt Runtime) (Release, string, error) {
 		return Release{Version: rt.Current}, "上游为滚动构建，不支持版本比较", nil
 	case "android-sdk":
 		return Release{Version: rt.Current}, "由 sdkmanager 手动升级，不支持在线检查", nil
-	case "camscanner":
-		return Release{Version: rt.Current}, "手动安装，不支持在线检查", nil
 	default:
 		return Release{Version: rt.Current}, "该环境不支持在线检查", nil
 	}
