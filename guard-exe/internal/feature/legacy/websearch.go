@@ -43,7 +43,7 @@ func (s *Service) ensureWebsearch() error {
 	if s.websearchHealthy() {
 		return nil
 	}
-	root := filepath.Join(s.aiRoot, "Core", "websearch")
+	root := filepath.Join(s.aiRoot, "assets", "runtime", "websearch")
 	entry := filepath.Join(root, "node_modules", "open-websearch", "build", "index.js")
 	node := os.Getenv("GUARD_WEBSEARCH_NODE")
 	if node == "" {

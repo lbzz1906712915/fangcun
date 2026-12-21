@@ -218,11 +218,6 @@ func (s *Service) build() map[string]any {
 	} else {
 		warnings = append(warnings, "组件索引不可用："+err.Error())
 	}
-	// tools (from core tool manifest if available)
-	if raw, err := os.ReadFile(filepath.Join(s.aiRoot, "Core", "guard", "tool_manifest.py")); err == nil && len(raw) > 0 {
-		// best-effort: no python import; leave tools empty without warning
-		_ = raw
-	}
 	// APIs
 	if s.api != nil {
 		for _, mod := range s.api.Modules() {

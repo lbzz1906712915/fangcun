@@ -28,7 +28,7 @@ func newAPILogWriter() *apiLogWriter {
 	}
 	dir := strings.TrimSpace(os.Getenv("GUARD_API_LOGS_DIR"))
 	if dir == "" {
-		dir = filepath.Join(aiRoot, "Core", "state", "api-logs")
+		dir = filepath.Join(aiRoot, "assets", "state", "api-logs")
 	}
 	_ = os.MkdirAll(dir, 0o755)
 	return &apiLogWriter{path: filepath.Join(dir, "8888.log")}

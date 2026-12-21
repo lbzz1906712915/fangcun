@@ -35,7 +35,7 @@ func DefaultRoot() string {
 		home, _ := os.UserHomeDir()
 		aiRoot = filepath.Join(home, "Project")
 	}
-	return filepath.Join(aiRoot, "Core", "dl")
+	return filepath.Join(aiRoot, "assets", "dl")
 }
 
 func New(root string, tunnel func() (string, int)) *Service {

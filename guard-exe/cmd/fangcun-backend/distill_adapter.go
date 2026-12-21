@@ -8,39 +8,41 @@ import (
 	"strings"
 	"time"
 
+	"fangcun-guard/internal/feature/archive"
 	"fangcun-guard/internal/feature/bridge"
 	"fangcun-guard/internal/feature/distill"
-	"fangcun-guard/internal/feature/legacy"
+	"fangcun-guard/internal/feature/memory"
 )
 
 type distillOps struct {
-	legacy *legacy.Service
-	bridge *bridge.Service
-}
-
-func (o *distillOps) call(op string, args map[string]any, timeout time.Duration) (any, error) {
-	return o.legacy.DistillCall(op, args, timeout)
+	archive *archive.Service
+	memory  *memory.Service
+	bridge  *bridge.Service
 }
 
 func (o *distillOps) ListSessions() ([]distill.Session, error) {
-	payload, err := o.call("sessions", nil, 60*time.Second)
+	sessions, err := o.archive.ListSessions()
 	if err != nil {
 		return nil, err
 	}
-	raw, _ := json.Marshal(payload)
-	var out []distill.Session
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, err
+	out := make([]distill.Session, 0, len(sessions))
+	for _, s := range sessions {
+		out = append(out, distill.Session{
+			ID: s.ID, Title: s.Title, Layout: s.Layout,
+			CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt,
+			TimeCreated: s.TimeCreated, TimeUpdated: s.TimeUpdated,
+			MessageCount: s.MessageCount,
+		})
 	}
 	return out, nil
 }
 
 func (o *distillOps) Ledger() (map[string]distill.LedgerEntry, error) {
-	payload, err := o.call("ledger", nil, 30*time.Second)
+	res, err := o.archive.LedgerGet()
 	if err != nil {
 		return nil, err
 	}
-	raw, _ := json.Marshal(payload)
+	raw, _ := json.Marshal(res)
 	var doc struct {
 		Entries map[string]distill.LedgerEntry `json:"entries"`
 	}
@@ -54,19 +56,19 @@ func (o *distillOps) Ledger() (map[string]distill.LedgerEntry, error) {
 }
 
 func (o *distillOps) PruneLedger(liveKeys []string) (int, int, error) {
-	payload, err := o.call("ledger_prune", map[string]any{"liveKeys": liveKeys}, 30*time.Second)
+	res, err := o.archive.LedgerPrune(liveKeys)
 	if err != nil {
 		return 0, 0, err
 	}
-	raw, _ := json.Marshal(payload)
-	var res struct {
+	raw, _ := json.Marshal(res)
+	var out struct {
 		Pruned int `json:"pruned"`
 		Count  int `json:"count"`
 	}
-	if err := json.Unmarshal(raw, &res); err != nil {
+	if err := json.Unmarshal(raw, &out); err != nil {
 		return 0, 0, err
 	}
-	return res.Pruned, res.Count, nil
+	return out.Pruned, out.Count, nil
 }
 
 func (o *distillOps) DeleteSession(sessionID, layout string) (bool, error) {
@@ -75,37 +77,16 @@ func (o *distillOps) DeleteSession(sessionID, layout string) (bool, error) {
 			return true, nil
 		}
 	}
-	payload, err := o.call("delete", map[string]any{"sessionId": sessionID}, 30*time.Second)
+	res, err := o.archive.DeleteSession(sessionID)
 	if err != nil {
 		return false, err
 	}
-	raw, _ := json.Marshal(payload)
-	var res struct {
-		Deleted bool `json:"deleted"`
-	}
-	if err := json.Unmarshal(raw, &res); err != nil {
-		return false, err
-	}
-	return res.Deleted, nil
+	deleted, _ := res["deleted"].(bool)
+	return deleted, nil
 }
 
 func (o *distillOps) LockedSessions() (map[string]bool, error) {
-	payload, err := o.call("locks", nil, 30*time.Second)
-	if err != nil {
-		return map[string]bool{}, err
-	}
-	raw, _ := json.Marshal(payload)
-	var list []string
-	if err := json.Unmarshal(raw, &list); err != nil {
-		return map[string]bool{}, err
-	}
-	out := map[string]bool{}
-	for _, sid := range list {
-		if strings.TrimSpace(sid) != "" {
-			out[sid] = true
-		}
-	}
-	return out, nil
+	return o.archive.LockedSessions()
 }
 
 func (o *distillOps) BusySessions() (map[string]bool, error) {
@@ -113,16 +94,7 @@ func (o *distillOps) BusySessions() (map[string]bool, error) {
 }
 
 func (o *distillOps) UpdatedMemoryToday() ([]string, error) {
-	payload, err := o.call("updated_on", nil, 30*time.Second)
-	if err != nil {
-		return nil, err
-	}
-	raw, _ := json.Marshal(payload)
-	var list []string
-	if err := json.Unmarshal(raw, &list); err != nil {
-		return nil, err
-	}
-	return list, nil
+	return o.memory.UpdatedOn(""), nil
 }
 
 func (o *distillOps) OpenDedicated(prompt, provider, model string) (string, error) {
@@ -146,3 +118,5 @@ func distillAIRoot() string {
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, "Project")
 }
+
+var _ = time.Second

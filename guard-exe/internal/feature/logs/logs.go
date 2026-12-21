@@ -35,7 +35,7 @@ func New(paths kernel.Paths) *Service {
 	}
 	apiLogs := strings.TrimSpace(os.Getenv("GUARD_API_LOGS_DIR"))
 	if apiLogs == "" {
-		apiLogs = filepath.Join(aiRoot, "Core", "state", "api-logs")
+		apiLogs = filepath.Join(aiRoot, "assets", "state", "api-logs")
 	}
 	tunnelLog := filepath.Join(paths.LogsDir, "tunnel.log")
 	if v := strings.TrimSpace(os.Getenv("GUARD_TUNNEL_LOG_PATH")); v != "" {

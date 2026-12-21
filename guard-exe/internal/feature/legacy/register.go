@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -28,8 +27,6 @@ func (s *Service) Register(g *gateway.Gateway) {
 	g.GET("/v1/components/{name}", "组件库·取一个组件", s.handleComponent)
 	g.GET("/v1/api-doc/{module}", "内容库·读接口文档", s.handleAPIDoc)
 	g.GET("/v1/catalog", "内部传输口：能力与项目目录", s.handleCatalog)
-	s.registerGitSync(g)
-	s.RegisterCompat(g)
 }
 
 // ---- 股票 ----
@@ -254,73 +251,4 @@ func parseIntDefault(raw string, def int) int {
 		return n
 	}
 	return def
-}
-
-func (s *Service) registerGitSync(g *gateway.Gateway) {
-	g.POST("/v1/git/sync", "Git 资产盘点 / 提交 / 推送", func(w http.ResponseWriter, r *http.Request) {
-		var body map[string]any
-		if err := gateway.DecodeJSON(r, &body); err != nil || body == nil {
-			gateway.Fail(w, http.StatusBadRequest, "INVALID_ARGUMENT", "请求体要是一段 JSON")
-			return
-		}
-		var repos []string
-		switch v := body["repos"].(type) {
-		case []any:
-			for _, it := range v {
-				if sv, ok := it.(string); ok && strings.TrimSpace(sv) != "" {
-					repos = append(repos, strings.TrimSpace(sv))
-				}
-			}
-		case string:
-			for _, it := range strings.Split(v, ",") {
-				if it = strings.TrimSpace(it); it != "" {
-					repos = append(repos, it)
-				}
-			}
-		}
-		if len(repos) < 1 || len(repos) > 10 {
-			gateway.Fail(w, http.StatusBadRequest, "INVALID_REPOS", "repos 必须是 1-10 个仓库别名或绝对路径")
-			return
-		}
-		apply, _ := body["apply"].(bool)
-		msg, _ := body["message"].(string)
-		if apply && strings.TrimSpace(msg) == "" {
-			gateway.Fail(w, http.StatusBadRequest, "INVALID_MESSAGE", "apply=true 时 message 必填")
-			return
-		}
-		script := filepath.Join(s.aiRoot, "Core", "scripts", "git", "asset-sync.py")
-		if _, err := os.Stat(script); err != nil {
-			gateway.Fail(w, http.StatusInternalServerError, "SCRIPT_MISSING", "同步脚本缺失")
-			return
-		}
-		py := filepath.Join(s.aiRoot, "assets", "runtime", "python", "cpython-3.14.10", "bin", "python3.14")
-		if _, err := os.Stat(py); err != nil {
-			py = "python3"
-		}
-		args := []string{script, "--repos", strings.Join(repos, ",")}
-		if apply {
-			args = append(args, "--apply", "--message", msg)
-		}
-		if force, _ := body["force"].(bool); force {
-			args = append(args, "--force")
-		}
-		out := &strings.Builder{}
-		errb := &strings.Builder{}
-		cmd := exec.Command(py, args...)
-		cmd.Dir = filepath.Join(s.aiRoot, "Core")
-		cmd.Stdout, cmd.Stderr = out, errb
-		if err := cmd.Run(); err != nil {
-			gateway.Fail(w, http.StatusBadGateway, "GIT_SYNC_FAILED", strings.TrimSpace(errb.String()+" "+err.Error()))
-			return
-		}
-		var payload map[string]any
-		if err := json.Unmarshal([]byte(out.String()), &payload); err != nil {
-			gateway.Fail(w, http.StatusBadGateway, "GIT_SYNC_INVALID_JSON", "Git 同步返回格式无效")
-			return
-		}
-		if _, ok := payload["ok"]; !ok {
-			payload["ok"] = true
-		}
-		gateway.WriteJSON(w, http.StatusOK, payload)
-	})
 }

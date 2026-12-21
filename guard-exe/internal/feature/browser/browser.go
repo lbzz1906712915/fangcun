@@ -42,7 +42,7 @@ func (s *Service) stateDir() string {
 	if v := strings.TrimSpace(os.Getenv("FANGCUN_STATE_DIR")); v != "" {
 		return v
 	}
-	return filepath.Join(s.root, "Core", "state")
+	return filepath.Join(s.root, "assets", "state")
 }
 
 func (s *Service) bookmarksFile() string {

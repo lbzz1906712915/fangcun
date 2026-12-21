@@ -5,7 +5,7 @@ INBOX="/Users/mac/Project/.tmp/harness-link/inbox.md"
 STATE="/Users/mac/Project/.tmp/harness-link/.watch.sha"
 SESSION="${HARNESS_SESSION_ID:-ses_d7e3a3d83ffe14thyVYhE71FUu}"
 BASE="${HARNESS_GUARD_BASE:-http://127.0.0.1:8888}"
-LOG="/Users/mac/Project/Core/state/harness-watch.log"
+LOG="/Users/mac/Project/assets/state/harness-watch.log"
 
 log() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG"; }
 

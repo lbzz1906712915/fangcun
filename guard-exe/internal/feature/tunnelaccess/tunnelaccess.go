@@ -68,7 +68,7 @@ func New() *Store {
 	}
 	p := strings.TrimSpace(os.Getenv("GUARD_TUNNEL_ACCESS_FILE"))
 	if p == "" {
-		p = filepath.Join(aiRoot, "Core", "state", "tunnel-routes.json")
+		p = filepath.Join(aiRoot, "assets", "state", "tunnel-routes.json")
 	}
 	return &Store{path: p}
 }

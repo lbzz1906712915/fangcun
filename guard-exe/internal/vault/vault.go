@@ -33,7 +33,7 @@ func vaultPath() string {
 	if home == "" {
 		return ""
 	}
-	return filepath.Join(home, "Project", "Core", "state", "config-vault.json")
+	return filepath.Join(home, "Project", "assets", "state", "config-vault.json")
 }
 
 func collectNode(node any) []Provider {

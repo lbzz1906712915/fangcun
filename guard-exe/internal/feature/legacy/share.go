@@ -36,7 +36,7 @@ func (s *Service) shareStatePath() string {
 	if v := strings.TrimSpace(os.Getenv("FANGCUN_STATE_DIR")); v != "" {
 		return filepath.Join(v, "share-links.json")
 	}
-	return filepath.Join(s.aiRoot, "Core", "state", "share-links.json")
+	return filepath.Join(s.aiRoot, "assets", "state", "share-links.json")
 }
 
 func (s *Service) shareLoad() map[string]any {

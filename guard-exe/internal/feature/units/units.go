@@ -296,7 +296,7 @@ func logFileExists(port int) bool {
 	if aiRoot == "" {
 		aiRoot = filepath.Join(home, "Project")
 	}
-	if info, err := os.Stat(filepath.Join(aiRoot, "Core", "state", "api-logs", fmt.Sprintf("%d.log", port))); err == nil {
+	if info, err := os.Stat(filepath.Join(aiRoot, "assets", "state", "api-logs", fmt.Sprintf("%d.log", port))); err == nil {
 		return info.Size() > 0
 	}
 	return false

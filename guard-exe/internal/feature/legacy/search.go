@@ -15,11 +15,9 @@ import (
 )
 
 type Service struct {
-	aiRoot    string
-	workersMu sync.Mutex
-	pyWorkers map[string]*pyWorker
-	wsMu      sync.Mutex
-	wsCmd     *exec.Cmd
+	aiRoot string
+	wsMu   sync.Mutex
+	wsCmd  *exec.Cmd
 }
 
 func aiRoot() string {

@@ -41,7 +41,7 @@ func initPanel() {
 	if aiRoot == "" {
 		aiRoot = filepath.Join(home, "Project")
 	}
-	state := filepath.Join(aiRoot, "Core", "state")
+	state := filepath.Join(aiRoot, "assets", "state")
 	panel.mu.Lock()
 	defer panel.mu.Unlock()
 	if v := strings.TrimSpace(os.Getenv("GUARD_PANEL_ACCOUNT_FILE")); v != "" {

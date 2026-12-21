@@ -22,7 +22,9 @@ import (
 	"syscall"
 	"time"
 
+	"fangcun-guard/internal/feature/android"
 	"fangcun-guard/internal/feature/apidocs"
+	"fangcun-guard/internal/feature/archive"
 	"fangcun-guard/internal/feature/asr"
 	"fangcun-guard/internal/feature/assetgraph"
 	"fangcun-guard/internal/feature/autostart"
@@ -33,9 +35,11 @@ import (
 	"fangcun-guard/internal/feature/downloads"
 	"fangcun-guard/internal/feature/envs"
 	"fangcun-guard/internal/feature/files"
+	"fangcun-guard/internal/feature/gitsync"
 	"fangcun-guard/internal/feature/h5"
 	"fangcun-guard/internal/feature/legacy"
 	"fangcun-guard/internal/feature/logs"
+	"fangcun-guard/internal/feature/manju"
 	"fangcun-guard/internal/feature/memory"
 	"fangcun-guard/internal/feature/overview"
 	"fangcun-guard/internal/feature/repos"
@@ -198,6 +202,8 @@ func runDaemonWithOptions(opts kernel.Options) int {
 	overviewSvc.SetUnitsProvider(registry)
 
 	legacySvc := legacy.New()
+	archiveSvc := archive.New()
+	memSvc := memory.New("")
 	scheduleSvc, err := schedule.New(
 		filepath.Join(opts.Paths.StateDir, "schedule.json"),
 		filepath.Join(opts.Paths.StateDir, "schedule-state.json"), logger,
@@ -206,7 +212,7 @@ func runDaemonWithOptions(opts kernel.Options) int {
 		logger.Printf("加载定时任务失败: %v", err)
 		return 1
 	}
-	registerBuiltins(scheduleSvc, opts.Paths, opts.Port, tunnelSvc, registry, reposSvc, bridgeSvc, legacySvc, logger)
+	registerBuiltins(scheduleSvc, opts.Paths, opts.Port, tunnelSvc, registry, reposSvc, bridgeSvc, archiveSvc, memSvc, logger)
 	registry.SetTaskProvider(scheduleSvc)
 	registry.SetRuntimeProvider(envsSvc)
 
@@ -229,6 +235,10 @@ func runDaemonWithOptions(opts kernel.Options) int {
 	skills.New(skills.DefaultRoot(), bridgeSvc.SkillCatalog).Register(gw)
 	toolsSvc.RegisterHTTP(gw)
 	autostartSvc.Register(gw)
+	gitsync.New().Register(gw)
+	android.New().Register(gw)
+	archiveSvc.Register(gw)
+	manju.New().Register(gw)
 	accessStore := tunnelaccess.New()
 	accessStore.Register(gw)
 	files.New().Register(gw)
@@ -237,8 +247,8 @@ func runDaemonWithOptions(opts kernel.Options) int {
 	vaultapi.New().Register(gw)
 	asr.New().Register(gw)
 	legacySvc.Register(gw)
-	memSvc := memory.New("")
 	memSvc.Register(gw)
+	memSvc.RegisterWrite(gw)
 	apiDocsSvc := apidocs.New(accessStore)
 	apiDocsSvc.Register(gw)
 	downloads.New(downloads.DefaultRoot(), func() (string, int) {
@@ -292,7 +302,7 @@ func runDaemonWithOptions(opts kernel.Options) int {
 	return 0
 }
 
-func registerBuiltins(scheduleSvc *schedule.Service, paths kernel.Paths, port int, tunnelSvc *tunnel.Service, registry *units.Registry, reposSvc *repos.Service, bridgeSvc *bridge.Service, legacySvc *legacy.Service, logger *kernel.Logger) {
+func registerBuiltins(scheduleSvc *schedule.Service, paths kernel.Paths, port int, tunnelSvc *tunnel.Service, registry *units.Registry, reposSvc *repos.Service, bridgeSvc *bridge.Service, archiveSvc *archive.Service, memSvc *memory.Service, logger *kernel.Logger) {
 	scheduleSvc.RegisterBuiltin("cleanup.tmp", func(_ context.Context) (any, error) {
 		removed := cleanupOld(filepath.Join(paths.DataDir, "tmp"), 24*time.Hour)
 		removed += cleanupOld(paths.UpdateDir, 24*time.Hour)
@@ -381,16 +391,13 @@ func registerBuiltins(scheduleSvc *schedule.Service, paths kernel.Paths, port in
 		return "隧道运行中，连接保活完成", nil
 	})
 	scheduleSvc.RegisterBuiltin("opencode.distill", func(ctx context.Context) (any, error) {
-		if payload, err := legacySvc.DistillCall("make_room", nil, 5*time.Minute); err != nil {
-			logger.Printf("提炼前腾容量失败: %v", err)
-		} else if m, ok := payload.(map[string]any); ok {
-			logger.Printf("提炼前腾容量：%v", m["result"])
-		}
+		room := memSvc.MakeRoom()
+		logger.Printf("提炼前腾容量：%v", room["result"])
 		skillBody := ""
 		if raw, err := os.ReadFile(filepath.Join(distillAIRoot(), "assets", "skill", "opencode-session-distill", "SKILL.md")); err == nil {
 			skillBody = distill.StripFrontmatter(string(raw))
 		}
-		engine := distill.New(&distillOps{legacy: legacySvc, bridge: bridgeSvc}, distill.Config{
+		engine := distill.New(&distillOps{archive: archiveSvc, memory: memSvc, bridge: bridgeSvc}, distill.Config{
 			Port:      port,
 			Models:    distill.DefaultModels(),
 			SkillBody: skillBody,

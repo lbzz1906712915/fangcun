@@ -46,7 +46,7 @@ func aiRoot() string {
 	return filepath.Join(home, "Project")
 }
 
-func New() *Service { return &Service{root: filepath.Join(aiRoot(), "Core", "h5")} }
+func New() *Service { return &Service{root: filepath.Join(aiRoot(), "assets", "h5")} }
 
 func (s *Service) Register(g *gateway.Gateway) {
 	g.GET("/api/v1/h5/tools", "扩展工具资源清点", s.handleTools)
