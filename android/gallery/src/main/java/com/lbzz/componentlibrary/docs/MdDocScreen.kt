@@ -5,8 +5,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -40,6 +42,7 @@ import com.lbzz.guard.components.FathomIconButton
 import com.lbzz.guard.components.FathomPullRefresh
 import com.lbzz.guard.components.FathomSideNav
 import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.components.fathomBackdropSource
 import com.lbzz.guard.components.fathomSidebarSwipe
 import com.lbzz.guard.components.LoadingBlock
 import kotlinx.coroutines.delay
@@ -128,51 +131,56 @@ fun MdDocScreen(
     }
 
     val page: @Composable () -> Unit = {
-        DocsPageColumn(Modifier.fillMaxSize()) {
-            DevTopBar(
-                title = title,
-                onBack = onBack,
-                actions = {
-                    if (compact && headings.isNotEmpty()) {
-                        FathomIconButton(
-                            icon = painterResource(R.drawable.ic_list),
-                            contentDescription = if (tocOpen) "收起目录" else "展开目录",
-                            active = tocOpen,
-                            onClick = { tocOpen = !tocOpen },
-                            size = FathomButtonSize.Small,
-                            shape = FathomButtonShape.Square,
-                        )
-                    }
-                },
-            )
-
-            // 副标题只在页头正下方出现一行：类型 / 作用域 / 更新时间（没有就不占位）
-            if (!metaLine.isNullOrBlank()) DocsSubtitle(metaLine)
-
-            Box(Modifier.fillMaxWidth().weight(1f)) {
-                when {
-                    text != null -> Column(
-                        Modifier
-                            .fillMaxSize()
-                            .fathomOverflowFade(scroll)
-                            .verticalScroll(scroll)
-                            .padding(top = DocsLayout.headerToBody, bottom = FathomSpace.huge),
-                    ) {
-                        DocArticle(
-                            markdown = body,
-                            onHeadingOffset = { heading, y -> offsets[heading] = y },
-                        )
-                    }
-
-                    error != null -> Text(
-                        text = "读取失败：$error",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = FathomColors.Red,
-                        modifier = Modifier.padding(top = DocsLayout.headerToBody),
+        DocsPageScaffold(
+            modifier = Modifier.fillMaxSize(),
+            topBar = { backdrop, onHeightChanged ->
+                DevTopBar(
+                    title = title,
+                    onBack = onBack,
+                    backdrop = backdrop,
+                    onHeightChanged = onHeightChanged,
+                    actions = {
+                        if (compact && headings.isNotEmpty()) {
+                            FathomIconButton(
+                                icon = painterResource(R.drawable.ic_list),
+                                contentDescription = if (tocOpen) "收起目录" else "展开目录",
+                                active = tocOpen,
+                                onClick = { tocOpen = !tocOpen },
+                                size = FathomButtonSize.Small,
+                                shape = FathomButtonShape.Square,
+                            )
+                        }
+                    },
+                )
+            },
+        ) { topInset, backdrop ->
+            when {
+                text != null -> Column(
+                    Modifier
+                        .fillMaxSize()
+                        .fathomOverflowFade(scroll)
+                        .verticalScroll(scroll)
+                        .then(if (backdrop != null) Modifier.fathomBackdropSource(backdrop) else Modifier)
+                        .padding(bottom = FathomSpace.huge),
+                ) {
+                    Spacer(Modifier.height(topInset))
+                    // 副标题只在页头正下方出现一行：类型 / 作用域 / 更新时间（没有就不占位）
+                    if (!metaLine.isNullOrBlank()) DocsSubtitle(metaLine)
+                    Spacer(Modifier.height(DocsLayout.headerToBody))
+                    DocArticle(
+                        markdown = body,
+                        onHeadingOffset = { heading, y -> offsets[heading] = y },
                     )
-
-                    else -> LoadingBlock("正在读取内容…")
                 }
+
+                error != null -> Text(
+                    text = "读取失败：$error",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FathomColors.Red,
+                    modifier = Modifier.padding(top = topInset + DocsLayout.headerToBody),
+                )
+
+                else -> LoadingBlock("正在读取内容…")
             }
         }
     }

@@ -506,30 +506,26 @@ private fun DrawerBody(
     modifier: Modifier = Modifier,
     solid: Boolean = false,
 ) {
-    // 面板就是玻璃：系统原生 backdrop 把下层页面糊掉，面板本身不再铺实心底。
+    // 面板就是玻璃：Haze 把下层页面当 source 糊掉，面板本身不再铺实心底。
     // 形状保持方角（改造前就是这样），只换材质，不改版式。
     //
-    // 雾跟主题走（2026-11-22 用户定）：深色档黑雾、浅色档白雾，不再写死白雾——
-    // 深色主题下一整条侧栏发白，和正文的玻璃不是同一块材质。
-    // 浓度走 FathomGlass.panelMistAlpha：白雾按大面积调淡，黑雾用默认档。
+    // 雾跟主题走（2026-11-22 用户定）：深色档黑雾、浅色档白雾，浓度走组件库默认档。
     FathomGlassSurface(
         modifier = modifier
             .width(width)
             .fillMaxHeight(),
         shape = RoundedCornerShape(0.dp),
-        blurRadius = FathomGlass.sheetBlurRadius,
         // 常驻实色面板：关掉模糊、连雾也不下，剩下的就是原来那块 Panel 实心底。
         // 常驻栏底下没有可透的内容，玻璃在这里只是白烧一次模糊并把侧栏雾上一层。
         blurBackground = !solid,
-        mist = FathomGlassMist.Auto,
-        mistAlpha = if (solid) 0f else FathomGlass.panelMistAlpha(),
+        mistAlpha = if (solid) 0f else null,
         // 玻璃背板：里层的卡片与幽灵按钮跟着切玻璃，雾沿用侧栏这一档；
         // 常驻实色栏不提供，里面的元素保持实心底
         panel = !solid,
         // 边光只描朝正文那一侧：上、下和屏幕那一侧的边已经贴着画面外沿，
         // 再描线就是给屏幕加一圈内框，侧栏看着像嵌进去的一块板（2026-11-22 用户定）。
         rim = if (side == FathomDrawerSide.Start) FathomRim.OnlyRight else FathomRim.OnlyLeft,
-        // 系统不支持原生 backdrop（老设备、独立窗口）时退回原来的实心底
+        // 没有可用录区或低内存机时退回原来的实心底
         fallback = FathomColors.Panel,
     ) {
         Column(
@@ -659,16 +655,16 @@ private fun DrawerHandle(
     val view = LocalView.current
     val context = LocalContext.current
     // 把手贴在面板外沿，是同一块玻璃的延伸：跟着面板一起糊、一起下雾。
-    // 它自己描外侧三条边（靠面板那侧不描线），所以不走 FathomGlassSurface，手工挂模糊。
-    // 雾与浓度跟面板同一套（深色黑雾、浅色白雾，浓度走 panelMistAlpha），
-    // 只是小面积再降一档，免得 40×38dp 的块被雾糊平。
-    val blurAllowed = remember(context) { FathomGlass.canBlur(context) } && !solid
+    // 它自己描外侧三条边（靠面板那侧不描线），所以不走 FathomGlassSurface，手工挂 Haze 模糊。
+    // 雾与浓度跟面板同一套（深色黑雾、浅色白雾，组件库默认档）。
+    val hazeBackdrop = LocalFathomBackdrop.current?.takeIf { HazeBlurSupported }
+    val blurAllowed = remember(context, hazeBackdrop != null) {
+        FathomGlass.canBlur(context, haze = hazeBackdrop != null)
+    } && !solid
     val mist = FathomGlassMist.Auto
-    val mistAlpha = if (blurAllowed) FathomGlass.panelMistAlpha(mist) * 0.7f else 0f
+    val mistAlpha = if (blurAllowed) FathomGlass.defaultMistAlpha(mist) else 0f
     // 描线跟雾面反着来：黑雾上配亮线，白雾上配暗线（与面板边光同一套）
     val edge = FathomGlass.edgeColor(mist).copy(alpha = FathomGlass.edgeAlphaTop)
-    // 把手只有 40×38dp，用面板那档半径会连边一起化成一坨，所以按小件给
-    val blurPx = with(LocalDensity.current) { FathomGlass.iconBlurRadius.roundToPx().toFloat() }
     Box(
         Modifier
             .statusBarsPadding()
@@ -677,8 +673,15 @@ private fun DrawerHandle(
             .height(FathomDrawerHandleHeight)
             .clip(shape)
             .then(
-                if (blurAllowed) Modifier.fathomBackdropBlur(blurPx, shape = shape)
-                else Modifier.background(FathomColors.Panel)
+                if (blurAllowed && hazeBackdrop != null) {
+                    Modifier.fathomHazeBlur(
+                        hazeBackdrop,
+                        FathomGlass.blurRadius,
+                        shape = shape,
+                    )
+                } else {
+                    Modifier.background(FathomColors.Panel)
+                }
             )
             .background(FathomGlass.mistColor(mist).copy(alpha = mistAlpha))
             .drawBehind {

@@ -75,7 +75,7 @@ val LocalFathomGlassMenu = compositionLocalOf<FathomGlassMenuState?> { null }
  * 玻璃选项面板的宿主：铺在页面根一次，面板画在这一层。
  *
  * 与 [FathomMenu] 的分工：那个是独立窗口里的 Popup 菜单，裁不出"只糊面板底下"的效果
- * （窗口级模糊会把身后整片一起糊）；这个把面板放进页面自己的绘制树，原生 backdrop 只采
+ * （窗口级模糊会把身后整片一起糊）；这个把面板放进页面自己的绘制树，Haze 按页面录区只糊
  * 面板形状那一块，面板是玻璃、周围画面保持原样。
  *
  * 进出场、点外部收起沿用 [FathomGlassPopover]；行高、宽度、选中/危险样式沿用 [FathomMenu]
@@ -134,9 +134,6 @@ fun FathomGlassMenuHost(
                 .width(panelWidth)
                 .heightIn(max = MenuMaxHeight),
             shape = RoundedCornerShape(MenuCorner),
-            // 与 FathomMenu 的面板同一套玻璃：模糊半径、雾浓度都取菜单那一档
-            blurRadius = FathomGlass.sheetBlurRadius,
-            mistAlpha = FathomGlass.panelMistAlpha(),
             // 触觉归触发钮：点开面板那一下已经震过，面板不再补一次
             openHaptic = false,
         ) {

@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -23,6 +24,8 @@ import com.lbzz.componentlibrary.docs.MemoryScreen
 import com.lbzz.componentlibrary.files.FilesScreen
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomPageLayer
+import com.lbzz.guard.components.LocalFathomBackdrop
+import com.lbzz.guard.components.rememberFathomBackdrop
 
 private const val PICK_LIBRARY = "library"
 private const val PICK_API = "api"
@@ -70,6 +73,8 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
     // 设置页的返回也走页面层；这条是外层兜底（页面层会先接住手势）
     BackHandler(enabled = settingsOpen) { settingsOpen = false }
 
+    val backdrop = rememberFathomBackdrop()
+    CompositionLocalProvider(LocalFathomBackdrop provides backdrop) {
     Box(modifier.fillMaxSize().background(FathomColors.Bg)) {
         val openSettings = {
             // 地址表可能刚被 discovery 更新（换节点/从蜂窝回家），进设置前重算一次展示值
@@ -90,7 +95,7 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
                 onOpenLibrary = { picked = PICK_LIBRARY },
                 // 文件卡落在临时区（卡上的数就是那里的），记忆卡进记忆列表
                 onOpenFiles = {
-                    filesStart = "~/AI/.tmp"
+                    filesStart = "~/Project/.tmp"
                     picked = PICK_FILES
                 },
                 onOpenMemory = { picked = PICK_MEMORY },
@@ -159,5 +164,6 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
                 )
             }
         }
+    }
     }
 }

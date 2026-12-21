@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 分享：Lucide share-2（Android 经典分享画法：一个源点分两条线连到两个接收点，ISC 开源）。
+     前两版都被否：share（托盘+向上箭头）读成上传，log-out（方框+向右箭头）读成倒过来的下载。
+     三个点带连线的画法是系统级"分享"通用符号，与上下方向的传输入口不再撞形。
+     circle 在 VectorDrawable 里用两段弧拼成闭合圆，line 用 M/L。描边走主题次要色（运行时再着色）。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24"
+    android:tint="@color/muted">
+    <path
+        android:pathData="M3 12 a3 3 0 1 0 6 0 a3 3 0 1 0 -6 0 Z"
+        android:strokeColor="@color/muted"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M15 5 a3 3 0 1 0 6 0 a3 3 0 1 0 -6 0 Z"
+        android:strokeColor="@color/muted"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M15 19 a3 3 0 1 0 6 0 a3 3 0 1 0 -6 0 Z"
+        android:strokeColor="@color/muted"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M8.59 13.51L15.42 17.49"
+        android:strokeColor="@color/muted"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M15.41 6.51L8.59 10.49"
+        android:strokeColor="@color/muted"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

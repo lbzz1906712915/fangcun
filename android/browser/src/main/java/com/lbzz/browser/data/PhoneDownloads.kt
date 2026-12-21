@@ -22,6 +22,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.HttpURLConnection
@@ -46,7 +47,42 @@ data class DownloadTask(
     val name: String,
     val read: Long,
     val total: Long,
+    val paused: Boolean = false,
 )
+
+/** 暂停不是失败：已下的留在盘上，等续传接着写。 */
+class DownloadPaused : Exception("已暂停")
+
+/**
+ * 一次下载的可暂停句柄：下载服务持有一份。
+ *
+ * 暂停＝立旗 + 断掉当前连接（阻塞中的读立刻抛出来），半截文件留在盘上；
+ * 续传＝带上已落盘的那份发 Range 请求，对端不支持断点就丢掉半截重来。
+ */
+class Handle {
+    @Volatile var paused = false
+
+    /** 本次连接被暂停打断过：这条连接不能再用，下一轮重开。 */
+    @Volatile var torn = false
+
+    @Volatile var conn: HttpURLConnection? = null
+    @Volatile var uri: Uri? = null
+    @Volatile var name: String = ""
+    @Volatile var read: Long = 0L
+    @Volatile var total: Long = 0L
+
+    fun pause() {
+        paused = true
+        torn = true
+        runCatching { conn?.disconnect() }
+    }
+
+    fun begin() {
+        paused = false
+        torn = false
+        conn = null
+    }
+}
 
 /**
  * 浏览器下载落手机本地「下载」目录（2026-11-20 用户定：不再代下到电脑）。
@@ -82,6 +118,10 @@ object PhoneDownloads {
 
     fun endTask(id: String) {
         _tasks.update { list -> list.filterNot { it.id == id } }
+    }
+
+    fun setPaused(id: String, paused: Boolean) {
+        _tasks.update { list -> list.map { if (it.id == id) it.copy(paused = paused) else it } }
     }
 
     fun emitEvent(text: String) {
@@ -128,6 +168,7 @@ object PhoneDownloads {
      *
      * [cookie] 与 [userAgent] 由调用方从 WebView 拿来——站点登录态下载才不会拿到 403 页面。
      * [onProgress] 边写边报（总量未知时 total=0）。
+     * [handle] 非空时这条下载可暂停：暂停抛 [DownloadPaused]，半截文件留着给下一次续传。
      */
     suspend fun download(
         context: Context,
@@ -136,29 +177,49 @@ object PhoneDownloads {
         contentDisposition: String?,
         mimeType: String?,
         cookie: String?,
+        handle: Handle? = null,
         onProgress: (Long, Long) -> Unit = { _, _ -> },
     ): PhoneDownload = withContext(Dispatchers.IO) {
+        val from = if (handle != null && handle.uri != null) handle.read else 0L
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             instanceFollowRedirects = true
             connectTimeout = 15_000
             readTimeout = 300_000
             setRequestProperty("User-Agent", userAgent?.takeIf { it.isNotBlank() } ?: "Mozilla/5.0")
             if (!cookie.isNullOrBlank()) setRequestProperty("Cookie", cookie)
+            if (from > 0) setRequestProperty("Range", "bytes=$from-")
         }
+        handle?.conn = conn
         try {
             val code = conn.responseCode
             if (code !in 200..299) throw IllegalStateException("HTTP $code")
+            // 206 且起点对得上才算真断点；对方忽略 Range 或文件变了就当从头下，半截丢掉
+            val resume = from > 0 && code == 206 && handle?.uri != null && rangeStart(conn) == from
             val guessed = URLUtil.guessFileName(url, contentDisposition, mimeType)
-            val name = sanitize(guessed.ifBlank { "download" })
+            val name = handle?.name?.takeIf { it.isNotBlank() }
+                ?: sanitize(guessed.ifBlank { "download" })
             val mime = mimeType?.takeIf { it.isNotBlank() } ?: mimeOf(name)
-            val total = conn.contentLengthLong.takeIf { it > 0 } ?: 0L
-            onProgress(0L, total)
+            val len = conn.contentLengthLong.takeIf { it > 0 } ?: 0L
+            val total = if (resume) from + len else len
+            val start = if (resume) from else 0L
+            handle?.name = name
+            handle?.total = total
+            onProgress(start, total)
 
-            val saved: Uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                saveToDownloads(context, name, mime, conn, total, onProgress)
-            } else {
-                saveToPrivate(context, name, conn, total, onProgress)
+            val saved: Uri = when {
+                resume -> appendTo(context, handle!!.uri!!, conn, start, total, handle, onProgress)
+                else -> {
+                    handle?.uri?.let { runCatching { drop(context, it) } }
+                    handle?.uri = null
+                    handle?.read = 0L
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        saveToDownloads(context, name, mime, conn, total, handle, onProgress)
+                    } else {
+                        saveToPrivate(context, name, conn, total, handle, onProgress)
+                    }
+                }
             }
+            handle?.uri = saved
             val resolved = readBack(context, saved)
             val item = PhoneDownload(
                 id = System.currentTimeMillis().toString(36) + "-" + name.hashCode().toString(16),
@@ -170,7 +231,12 @@ object PhoneDownloads {
             )
             record(context, item)
             item
+        } catch (e: Exception) {
+            // 暂停打断的连接一律按暂停算：半截文件要留着
+            if (handle?.torn == true) throw DownloadPaused()
+            throw e
         } finally {
+            handle?.conn = null
             runCatching { conn.disconnect() }
         }
     }
@@ -221,6 +287,7 @@ object PhoneDownloads {
         mime: String,
         conn: HttpURLConnection,
         total: Long,
+        handle: Handle?,
         onProgress: (Long, Long) -> Unit,
     ): Uri {
         val resolver = context.contentResolver
@@ -232,19 +299,16 @@ object PhoneDownloads {
         }
         val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             ?: throw IllegalStateException("系统下载目录不可写")
+        // 先挂上句柄：暂停打断时这份半截要留下来续传
+        handle?.uri = uri
         try {
             resolver.openOutputStream(uri)?.use { out ->
-                conn.inputStream.use { input -> copyWithProgress(input, out, total, onProgress) }
+                conn.inputStream.use { input -> copyWithProgress(input, out, 0L, total, handle, onProgress) }
             } ?: throw IllegalStateException("系统下载目录不可写")
-            resolver.update(
-                uri,
-                ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) },
-                null,
-                null,
-            )
+            publish(context, uri)
             return uri
         } catch (e: Exception) {
-            runCatching { resolver.delete(uri, null, null) }
+            if (handle?.torn != true) runCatching { resolver.delete(uri, null, null) }
             throw e
         }
     }
@@ -255,32 +319,88 @@ object PhoneDownloads {
         name: String,
         conn: HttpURLConnection,
         total: Long,
+        handle: Handle?,
         onProgress: (Long, Long) -> Unit,
     ): Uri {
         val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
             ?: throw IllegalStateException("没有可写目录")
         val file = File(dir, name)
+        handle?.uri = Uri.fromFile(file)
         conn.inputStream.use { input ->
-            file.outputStream().use { out -> copyWithProgress(input, out, total, onProgress) }
+            file.outputStream().use { out -> copyWithProgress(input, out, 0L, total, handle, onProgress) }
         }
         return Uri.fromFile(file)
+    }
+
+    /** 续传：接着半截文件往后写，写完才把 pending 放掉。 */
+    private fun appendTo(
+        context: Context,
+        uri: Uri,
+        conn: HttpURLConnection,
+        from: Long,
+        total: Long,
+        handle: Handle?,
+        onProgress: (Long, Long) -> Unit,
+    ): Uri {
+        if (uri.scheme == "content") {
+            val out = context.contentResolver.openOutputStream(uri, "wa")
+                ?: throw IllegalStateException("系统下载目录不可写")
+            out.use { conn.inputStream.use { input -> copyWithProgress(input, it, from, total, handle, onProgress) } }
+            publish(context, uri)
+        } else {
+            val file = File(uri.path.orEmpty())
+            FileOutputStream(file, true).use { out ->
+                conn.inputStream.use { input -> copyWithProgress(input, out, from, total, handle, onProgress) }
+            }
+        }
+        return uri
+    }
+
+    /** Content-Range 的起点：对不上已落盘的长度就不能接着写。 */
+    private fun rangeStart(conn: HttpURLConnection): Long =
+        conn.getHeaderField("Content-Range")
+            ?.substringAfter("bytes ", "")
+            ?.substringBefore('-')
+            ?.trim()
+            ?.toLongOrNull() ?: -1L
+
+    /** 半截文件作废（对端不支持断点、或改从头下时）。 */    private fun drop(context: Context, uri: Uri) {
+        if (uri.scheme == "content") {
+            context.contentResolver.delete(uri, null, null)
+        } else {
+            File(uri.path.orEmpty()).delete()
+        }
+    }
+
+    private fun publish(context: Context, uri: Uri) {
+        if (uri.scheme != "content") return
+        context.contentResolver.update(
+            uri,
+            ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) },
+            null,
+            null,
+        )
     }
 
     /** 边写边报进度：太密会把界面和通知栏刷爆，按 120ms 或整段结束才报一次。 */
     private fun copyWithProgress(
         input: InputStream,
         output: OutputStream,
+        start: Long,
         total: Long,
+        handle: Handle?,
         onProgress: (Long, Long) -> Unit,
     ) {
         val buffer = ByteArray(64 * 1024)
-        var read = 0L
+        var read = start
         var last = 0L
         while (true) {
+            if (handle?.paused == true) throw DownloadPaused()
             val n = input.read(buffer)
             if (n < 0) break
             output.write(buffer, 0, n)
             read += n
+            handle?.read = read
             val now = SystemClock.elapsedRealtime()
             if (now - last >= 120 || (total > 0 && read >= total)) {
                 last = now

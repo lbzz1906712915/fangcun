@@ -131,7 +131,7 @@ fun FathomInput(
     /** 上下内边距。默认 12dp（单行输入框的高度参考）；装进外框卡片、上下需要收紧时传小一档。 */
     verticalPadding: Dp = FathomSpace.lg,
     onImeSend: (() -> Unit)? = null,
-    /** 溢出时是否始终贴住末尾（语音回填这类「只关心最新一句」的场景用）。 */
+    /** 光标在末尾时是否贴住末尾（语音回填这类「只关心最新一句」的场景用）；光标在中间时不动滚动位置。 */
     pinToEnd: Boolean = false,
 ) {
     val scroll = rememberScrollState()
@@ -146,10 +146,11 @@ fun FathomInput(
     }
     // 溢出判定按实测量出来的滚动范围走，不猜光标位置
     val slackPx = with(density) { INPUT_OVERFLOW_SLACK.toPx() }
-    // 贴住末尾：文本一变就滚到底；maxValue 布局后才算出来，所以也当刷新键
+    // 只有光标在末尾才滚到底：在中间插字时跟着光标走，不强行拽到底部
     if (pinToEnd) {
-        LaunchedEffect(state.text, scroll.maxValue) {
-            if (scroll.maxValue > 0) scroll.scrollTo(scroll.maxValue)
+        LaunchedEffect(state.text, state.selection, scroll.maxValue) {
+            val atEnd = state.selection.collapsed && state.selection.end == state.text.length
+            if (atEnd && scroll.maxValue > 0) scroll.scrollTo(scroll.maxValue)
         }
     }
     val shape = RoundedCornerShape(FathomRadius.pill)
@@ -192,11 +193,10 @@ fun FathomInput(
         }
     }
     if (glass) {
-        // 胶囊本体是玻璃面：贴着下层的对话/封面做原生 backdrop 模糊，不支持时退回原来的 Card 底。
+        // 胶囊本体是玻璃面：走 Haze 模糊下层内容，没有可用录区时退回原来的 Card 底。
         FathomGlassSurface(
             modifier = modifier.fathomResize(),
             shape = shape,
-            blurRadius = FathomGlass.iconBlurRadius,
             fallback = FathomColors.Card,
         ) {
             body()

@@ -11,12 +11,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -40,6 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -73,8 +76,11 @@ import com.lbzz.guard.components.FathomSlider
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.FathomToggleSwitch
 import com.lbzz.guard.components.FathomWarnAt
+import com.lbzz.guard.components.LocalFathomBackdrop
+import com.lbzz.guard.components.fathomBackdropSource
 import com.lbzz.guard.components.fathomLevelOf
 import com.lbzz.guard.components.fathomOverflowFade
+import com.lbzz.guard.components.rememberFathomBackdrop
 import com.lbzz.guard.components.rememberFathomNotice
 import com.lbzz.guard.components.tone
 import kotlinx.coroutines.async
@@ -143,13 +149,13 @@ internal data class DashRuntime(
     val missing: Boolean,
 )
 
-/** 临时区（`~/AI/.tmp`）：条目数与文件总占用，文件卡上就报这两个数。 */
+/** 临时区（`~/Project/.tmp`）：条目数与文件总占用，文件卡上就报这两个数。 */
 internal data class DashFiles(val count: Int, val sizeBytes: Long)
 
 /** 记忆根：篇数与最近写入的那一篇（按 `updated` 取最大，时间串同格式可直比）。 */
 internal data class DashMemory(val count: Int, val latest: String, val updated: String)
 
-/** `GET /api/v1/files?path=~/AI/.tmp`：目录条目数 + 非目录的总字节数。 */
+/** `GET /api/v1/files?path=~/Project/.tmp`：目录条目数 + 非目录的总字节数。 */
 private fun parseFiles(root: JSONObject): DashFiles {
     val arr = root.optJSONArray("entries") ?: JSONArray()
     var bytes = 0L
@@ -242,6 +248,9 @@ private val RuntimeNames = mapOf(
     "uv" to "uv",
     "zstd" to "zstd",
     "opencode" to "OpenCode",
+    "flutter" to "Flutter",
+    "go" to "Go",
+    "camscanner" to "扫描全能王",
 )
 
 /** 快照 → 服务行：只认 `servicesOrder` 里的槽位，纯排班任务不进服务卡（与方寸同口径）。 */
@@ -425,7 +434,7 @@ internal fun DashboardScreen(
             }
         // 两张入口卡的数字：临时区（条数 + 总占用）与记忆（篇数 + 最近一篇）。
         // 读不到就保持上一次的数，卡上写「--」，不拿 0 冒充。
-        runCatching { parseFiles(DocsApi.files("/api/v1/files?path=~/AI/.tmp")) }
+        runCatching { parseFiles(DocsApi.files("/api/v1/files?path=~/Project/.tmp")) }
             .onSuccess { files = it }
         runCatching { parseMemoryCard(DocsApi.memoryIndex()) }
             .onSuccess { memory = it }
@@ -554,38 +563,37 @@ internal fun DashboardScreen(
                     }
                 }
             },
-            modifier = Modifier.fillMaxSize().statusBarsPadding(),
+            modifier = Modifier.fillMaxSize(),
         ) {
-            DocsPageColumn(Modifier.fillMaxSize(), topInset = false, maxWidth = null) {
-                // 平板铺三列、手机单列（2026-12-05 用户定）：按最小宽度判，横竖屏都稳定三列
-                val wide = LocalConfiguration.current.smallestScreenWidthDp.dp >= FathomBreakpoint.tablet
-                // 页面标题与齿轮都撤了（2026-12-05 用户定）：设置变成最末一张卡，
-                // 顶栏只在编辑态留一个「完成」出口，平时不占一行空白
-                if (editing) {
-                    DevTopBar(
-                        title = "",
-                        actions = {
-                            Text(
-                                text = "完成",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                                color = FathomColors.Accent,
-                                modifier = Modifier
-                                    .clickable { editing = false }
-                                    .padding(horizontal = FathomSpace.sm, vertical = FathomSpace.xxs),
-                            )
-                        },
-                    )
-                    Spacer(Modifier.height(DocsLayout.headerToBody))
-                } else {
-                    Spacer(Modifier.height(FathomSpace.sm))
-                }
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxWidth().weight(1f).fathomOverflowFade(listState),
-                    contentPadding = PaddingValues(bottom = FathomSpace.huge),
+            val inheritedBackdrop = LocalFathomBackdrop.current
+            val ownBackdrop = rememberFathomBackdrop()
+            val backdrop = inheritedBackdrop ?: ownBackdrop
+            var topBarHeight by remember { mutableStateOf(0.dp) }
+            val density = LocalDensity.current
+            val statusBarInset = with(density) { WindowInsets.statusBars.getTop(density).toDp() }
+            Box(Modifier.fillMaxSize()) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .navigationBarsPadding()
+                        .padding(horizontal = FathomSpace.pageEdge),
                 ) {
+                    // 平板铺三列、手机单列（2026-12-05 用户定）：按最小宽度判，横竖屏都稳定三列
+                    val wide = LocalConfiguration.current.smallestScreenWidthDp.dp >= FathomBreakpoint.tablet
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            // 状态栏内不画内容：录区伸进状态栏会被窗口边界钳住，滚动时最上方跳色
+                            .padding(top = statusBarInset)
+                            .fathomOverflowFade(listState)
+                            .fathomBackdropSource(backdrop),
+                        contentPadding = PaddingValues(
+                            top = (if (editing) (topBarHeight - statusBarInset).coerceAtLeast(0.dp) else 0.dp) +
+                                if (editing) DocsLayout.headerToBody else FathomSpace.sm,
+                            bottom = FathomSpace.huge,
+                        ),
+                    ) {
                     if (editing) {
                         item(key = "hint") {
                             Text(
@@ -681,6 +689,29 @@ internal fun DashboardScreen(
                             }
                         }
                     }
+                    }
+                }
+                // 页面标题与齿轮都撤了（2026-12-05 用户定）：设置变成最末一张卡，
+                // 顶栏只在编辑态留一个「完成」出口，平时不占一行空白
+                if (editing) {
+                    DevTopBar(
+                        modifier = Modifier.align(Alignment.TopCenter),
+                        title = "",
+                        backdrop = backdrop,
+                        onHeightChanged = { topBarHeight = it },
+                        actions = {
+                            Text(
+                                text = "完成",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                color = FathomColors.Accent,
+                                modifier = Modifier
+                                    .clickable { editing = false }
+                                    .padding(horizontal = FathomSpace.sm, vertical = FathomSpace.xxs),
+                            )
+                        },
+                    )
                 }
             }
         }

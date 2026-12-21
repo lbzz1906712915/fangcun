@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -102,7 +103,7 @@ data class FathomMenuItem(
  * 也不套 Material `DropdownMenu`（那是 48dp 行高 + 最小 112dp 宽，弹出来一大坨）。
  *
  * 位置按锚点真实窗口坐标算，放在列表行、滚动区里都对；越界自动夹回屏幕内。
- * 面板是**真玻璃**：菜单在独立窗口里，同一窗口的原生 backdrop 采不到宿主页面，
+ * 面板是**真玻璃**：菜单在独立窗口里，同窗 Haze 采不到宿主页面，
  * 所以走 Android 12+ 的窗口级「模糊身后」把菜单后面的画面糊掉（[FathomPopupWindowBlur]），
  * 雾与边光照组件库口径跟主题走；这台机器不支持窗口模糊时退回不透明的 Sheet 面。
  * 进出场是**淡入淡出＋8dp 位移**：透明度走 [Motion.fade]、位移走 [Motion.spatial]，
@@ -205,14 +206,14 @@ fun FathomMenu(
                         .width(menuWidth)
                         .heightIn(max = MenuMaxHeight),
                     shape = RoundedCornerShape(MenuCorner),
-                    blurRadius = FathomGlass.sheetBlurRadius,
-                    // 雾跟主题：深色黑雾、浅色白雾，浓度按大面板那档
-                    mistAlpha = if (blurred) FathomGlass.panelMistAlpha() else 0f,
-                    // 糊底由窗口级模糊负责；它没糊上时同窗 backdrop 也采不到宿主，只能靠实底托字
-                    blurBackground = !blurred,
+                    // 雾跟主题：深色黑雾、浅色白雾，浓度走组件库默认档；没糊上时不叠雾
+                    mistAlpha = if (blurred) null else 0f,
+                    // 独立窗口的糊底由窗口级模糊负责，同窗 Haze 采不到宿主；
+                    // 窗口没糊上时退回不透明 Sheet 实底托字
+                    blurBackground = false,
                     tint = FathomColors.Sheet,
                     tintAlpha = if (blurred) 0f else 0.72f,
-                    fallback = FathomColors.Sheet,
+                    fallback = if (blurred) Color.Transparent else FathomColors.Sheet,
                 ) {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
                         items.forEach { item ->

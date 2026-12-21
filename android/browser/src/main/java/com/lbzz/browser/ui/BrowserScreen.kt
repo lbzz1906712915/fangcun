@@ -53,13 +53,14 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -74,11 +75,11 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -100,7 +101,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -137,6 +137,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.lbzz.guard.components.FathomBackdrop
+import com.lbzz.guard.components.FathomBarIndeterminate
 import com.lbzz.guard.components.FathomBreakpoint
 import com.lbzz.guard.components.AnimatedNumber
 import com.lbzz.guard.components.FathomButton
@@ -162,6 +164,10 @@ import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomPullRefresh
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.FathomSwipeRow
+import com.lbzz.guard.components.FathomTopBar
+import com.lbzz.guard.components.LocalFathomBackdrop
+import com.lbzz.guard.components.fathomBackdropSource
+import com.lbzz.guard.components.rememberFathomBackdrop
 import com.lbzz.guard.components.Haptics
 import com.lbzz.guard.components.LoadingHint
 import com.lbzz.guard.components.pressFeedback
@@ -320,6 +326,7 @@ fun BrowserScreen(
     var historyDeleting by remember { mutableStateOf(false) }
 
     val session = remember { BrowserSession(context, BrowserTheme.incognito) }
+    val pageBackdrop = rememberFathomBackdrop()
 
     // 全屏开关落到系统栏：进入时藏状态栏/导航栏（下滑可临时唤出），退出或离开页面时还回去
     LaunchedEffect(immersive) {
@@ -921,6 +928,7 @@ fun BrowserScreen(
 
     // 不挂左右滑动换页（2026-12-07 用户定）：网页里的横滑模块（轮播、表格、代码块）会被抢成
     // 前进/后退，前进后退只走地址条与系统返回。
+    CompositionLocalProvider(LocalFathomBackdrop provides pageBackdrop) {
     Box(modifier.fillMaxSize()) {
         Row(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize()) {
@@ -928,15 +936,18 @@ fun BrowserScreen(
                     showingWeb -> Column(
                         Modifier
                             .fillMaxSize()
-                            .background(FathomColors.Bg)
-                            .let { if (insetTop && !immersive) it.statusBarsPadding() else it },
+                            .background(FathomColors.Bg),
                     ) {
                         // 全屏时不占地址条这一行：整屏都交给网页
                         if (!immersive) {
-                            // 地址栏与加载条叠在同一个 Box 里：进度条贴下沿、不占布局高度，
-                            // 加载开始/结束时页面区不再被顶一下（以前它是 Column 里的一行，会推挤内容）。
-                            Box(Modifier.fillMaxWidth()) {
-                                AddressStrip(
+                            FathomTopBar(
+                                backdrop = pageBackdrop,
+                                statusBarInset = insetTop,
+                            ) {
+                                // 地址栏与加载条叠在同一个 Box 里：进度条贴下沿、不占布局高度，
+                                // 加载开始/结束时页面区不再被顶一下（以前它是 Column 里的一行，会推挤内容）。
+                                Box(Modifier.fillMaxWidth()) {
+                                    AddressStrip(
                                     value = address,
                                     onValueChange = { address = it },
                                     onFocus = { focus ->
@@ -978,16 +989,15 @@ fun BrowserScreen(
                                 // 悬浮细线：只画进度本身，没有轨道底色，也不占一行高度。
                                 // 不做淡入：页面几百毫秒就到位时，淡入等于整段动画都被吃掉。
                                 if (loadingShown || tapLoading) {
-                                    LinearProgressIndicator(
+                                    FathomBarIndeterminate(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(3.dp)
                                             .align(Alignment.BottomCenter),
                                         color = FathomColors.Accent,
                                         trackColor = Color.Transparent,
-                                        strokeCap = StrokeCap.Butt,
-                                        gapSize = 0.dp,
+                                        thickness = 3.dp,
                                     )
+                                }
                                 }
                             }
                         }
@@ -1030,52 +1040,20 @@ fun BrowserScreen(
                         },
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        Column(
-                            Modifier
-                                .fillMaxSize()
-                                .background(FathomColors.Bg)
-                                .let { if (insetTop) it.statusBarsPadding() else it },
-                        ) {
-                            // 首页顶栏与网页页同一套：地址输入 + 最右新建标签，一整排，不再分两行
-                            AddressStrip(
-                                value = address,
-                                onValueChange = { address = it },
-                                onFocus = { focus ->
-                                    addressFocused = focus
-                                },
-                                // 读的永远是"此刻"的地址，不是组合时捕获的旧值
-                                onSelectAll = {
-                                    if (address.text.isNotEmpty()) {
-                                        address = address.copy(selection = TextRange(0, address.text.length))
-                                    }
-                                },
-                                onGo = { go(address.text) },
-                                startInset = FathomDrawerHandleWidth + FathomSpace.sm,
-                                onAdd = null,
-                                onReload = null,
-                                onFullscreen = null,
-                                // 下载在侧栏下方常驻，首页不再挂这颗钮（避免两个入口）
-                                onDownloads = null,
-                                // 首页右上角那颗换成扫一扫；新建标签挪进侧栏右上角（2026-11-23 用户定）
-                                onNewTab = null,
-                                onScan = {
-                                    focus.clearFocus()
-                                    scanOpen = true
-                                },
-                                compactActions = !wide,
-                                suggestions = suggestions,
-                                onPickSuggestion = { go(it) },
-                                focusRequester = addressRequester,
+                        var homeTopBarHeight by remember { mutableStateOf(0.dp) }
+                        Box(Modifier.fillMaxSize().background(FathomColors.Bg)) {
+                            // 书签网格铺满整屏，从顶栏玻璃底下滚过去
+                            BookmarkList(
+                                bookmarks = bookmarks,
+                                loading = bookmarksLoading,
+                                error = bookmarksError,
+                                icons = bookmarkIcons,
+                                onOpen = { openExact(it) },
+                                onLongPress = { editing = it },
+                                topInset = homeTopBarHeight,
+                                backdrop = pageBackdrop,
+                                insetTop = insetTop,
                             )
-                            Box(Modifier.fillMaxWidth().weight(1f)) {
-                                BookmarkList(
-                                    bookmarks = bookmarks,
-                                    loading = bookmarksLoading,
-                                    error = bookmarksError,
-                                    icons = bookmarkIcons,
-                                    onOpen = { openExact(it) },
-                                    onLongPress = { editing = it },
-                                )
                                 // 历史 / 应用 / 下载都是整页子页面：走组件库页面层，
                                 // 按住返回时缩成纸卡露出书签页（2026-12-14 用户定）
                                 FathomPageLayer(
@@ -1084,24 +1062,26 @@ fun BrowserScreen(
                                         ({ homePanel = HomePanel.Bookmarks })
                                     } else null,
                                 ) {
-                                    HistoryPanel(
-                                        history = historyItems,
-                                        marked = historyMarked,
-                                        busy = historyBusy,
-                                        onOpen = { openOrMarkHistory(it) },
-                                        onMark = { markHistory(it) },
-                                        onSelectAll = {
-                                            historyMarked = if (historyMarked.size == historyItems.size) {
-                                                emptySet()
-                                            } else {
-                                                historyItems.map { it.url }.toSet()
-                                            }
-                                        },
-                                        onDelete = { historyDeleting = true },
-                                        onCancel = { historyMarked = emptySet() },
-                                        onClear = { clearHistory() },
-                                        onBack = { homePanel = HomePanel.Bookmarks },
-                                    )
+                                    Box(Modifier.fillMaxSize().padding(top = homeTopBarHeight)) {
+                                        HistoryPanel(
+                                            history = historyItems,
+                                            marked = historyMarked,
+                                            busy = historyBusy,
+                                            onOpen = { openOrMarkHistory(it) },
+                                            onMark = { markHistory(it) },
+                                            onSelectAll = {
+                                                historyMarked = if (historyMarked.size == historyItems.size) {
+                                                    emptySet()
+                                                } else {
+                                                    historyItems.map { it.url }.toSet()
+                                                }
+                                            },
+                                            onDelete = { historyDeleting = true },
+                                            onCancel = { historyMarked = emptySet() },
+                                            onClear = { clearHistory() },
+                                            onBack = { homePanel = HomePanel.Bookmarks },
+                                        )
+                                    }
                                 }
                                 FathomPageLayer(
                                     visible = homePanel == HomePanel.Apps,
@@ -1109,18 +1089,20 @@ fun BrowserScreen(
                                         ({ homePanel = HomePanel.Bookmarks })
                                     } else null,
                                 ) {
-                                    AppsPanel(
-                                        apps = apps,
-                                        busy = appsBusy,
-                                        downloaded = appsDownloaded,
-                                        updatable = appsUpdatable,
-                                        error = appsError,
-                                        onOpen = { openApp(it) },
-                                        onDownload = { downloadApp(it) },
-                                        onRemove = { removeApp(it) },
-                                        onReload = { scope.launch { loadApps() } },
-                                        onBack = { homePanel = HomePanel.Bookmarks },
-                                    )
+                                    Box(Modifier.fillMaxSize().padding(top = homeTopBarHeight)) {
+                                        AppsPanel(
+                                            apps = apps,
+                                            busy = appsBusy,
+                                            downloaded = appsDownloaded,
+                                            updatable = appsUpdatable,
+                                            error = appsError,
+                                            onOpen = { openApp(it) },
+                                            onDownload = { downloadApp(it) },
+                                            onRemove = { removeApp(it) },
+                                            onReload = { scope.launch { loadApps() } },
+                                            onBack = { homePanel = HomePanel.Bookmarks },
+                                        )
+                                    }
                                 }
                                 FathomPageLayer(
                                     visible = homePanel == HomePanel.Downloads,
@@ -1128,25 +1110,61 @@ fun BrowserScreen(
                                         ({ homePanel = HomePanel.Bookmarks })
                                     } else null,
                                 ) {
-                                    DownloadsPanel(
-                                        downloads = phoneDownloads,
-                                        tasks = downloadTasks,
-                                        marked = downloadMarked,
-                                        busy = downloadBusy,
-                                        onOpen = { openOrMarkDownload(it) },
-                                        onMark = { markDownload(it) },
-                                        onSelectAll = {
-                                            downloadMarked = if (downloadMarked.size == phoneDownloads.size) {
-                                                emptySet()
-                                            } else {
-                                                phoneDownloads.map { it.id }.toSet()
-                                            }
-                                        },
-                                        onDelete = { downloadDeleting = true },
-                                        onCancel = { downloadMarked = emptySet() },
-                                        onBack = { homePanel = HomePanel.Bookmarks },
-                                    )
+                                    Box(Modifier.fillMaxSize().padding(top = homeTopBarHeight)) {
+                                        DownloadsPanel(
+                                            downloads = phoneDownloads,
+                                            tasks = downloadTasks,
+                                            marked = downloadMarked,
+                                            busy = downloadBusy,
+                                            onOpen = { openOrMarkDownload(it) },
+                                            onMark = { markDownload(it) },
+                                            onToggleTask = { DownloadService.toggle(context, it.id) },
+                                            onSelectAll = {
+                                                downloadMarked = if (downloadMarked.size == phoneDownloads.size) {
+                                                    emptySet()
+                                                } else {
+                                                    phoneDownloads.map { it.id }.toSet()
+                                                }
+                                            },
+                                            onDelete = { downloadDeleting = true },
+                                            onCancel = { downloadMarked = emptySet() },
+                                            onBack = { homePanel = HomePanel.Bookmarks },
+                                        )
+                                    }
                                 }
+                            FathomTopBar(
+                                modifier = Modifier.align(Alignment.TopCenter),
+                                backdrop = pageBackdrop,
+                                statusBarInset = insetTop,
+                                onHeightChanged = { homeTopBarHeight = it },
+                            ) {
+                                AddressStrip(
+                                    value = address,
+                                    onValueChange = { address = it },
+                                    onFocus = { focus ->
+                                        addressFocused = focus
+                                    },
+                                    onSelectAll = {
+                                        if (address.text.isNotEmpty()) {
+                                            address = address.copy(selection = TextRange(0, address.text.length))
+                                        }
+                                    },
+                                    onGo = { go(address.text) },
+                                    startInset = FathomDrawerHandleWidth + FathomSpace.sm,
+                                    onAdd = null,
+                                    onReload = null,
+                                    onFullscreen = null,
+                                    onDownloads = null,
+                                    onNewTab = null,
+                                    onScan = {
+                                        focus.clearFocus()
+                                        scanOpen = true
+                                    },
+                                    compactActions = !wide,
+                                    suggestions = suggestions,
+                                    onPickSuggestion = { go(it) },
+                                    focusRequester = addressRequester,
+                                )
                             }
                         }
                     }
@@ -1287,6 +1305,7 @@ fun BrowserScreen(
                 session.cancelSavePrompt()
             },
         )
+    }
     }
 }
 
@@ -1811,7 +1830,16 @@ private fun BookmarkList(
     icons: Map<String, Bitmap?>,
     onOpen: (String) -> Unit,
     onLongPress: (BrowserBookmark) -> Unit,
+    topInset: Dp,
+    backdrop: FathomBackdrop?,
+    insetTop: Boolean = true,
 ) {
+    val density = LocalDensity.current
+    // 状态栏内不画内容：顶栏玻璃贴着窗口上沿，录区伸进状态栏会被窗口边界钳住，
+    // 滚动时最上方跟着跳色；列表视口从状态栏下沿开始，钳边只采到恒定底色。
+    val statusBarInset = with(density) {
+        if (insetTop) WindowInsets.statusBars.getTop(density).toDp() else 0.dp
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // 卡宽上限 60dp：favicon 原图只有 32~64px，卡再宽图标就被放大成糊的（2026-12-14 用户定）
         val gap = FathomSpace.groupGap.value
@@ -1825,10 +1853,13 @@ private fun BookmarkList(
         }
         LazyVerticalGrid(
             columns = GridCells.Fixed(cols),
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = statusBarInset)
+                .then(if (backdrop != null) Modifier.fathomBackdropSource(backdrop) else Modifier),
             contentPadding = PaddingValues(
                 start = FathomSpace.pageEdge,
-                top = FathomSpace.md,
+                top = (topInset - statusBarInset).coerceAtLeast(0.dp) + FathomSpace.md,
                 end = FathomSpace.pageEdge,
                 bottom = FathomSpace.xxl,
             ),
@@ -2046,6 +2077,7 @@ private fun DownloadsPanel(
     busy: Boolean,
     onOpen: (PhoneDownload) -> Unit,
     onMark: (PhoneDownload) -> Unit,
+    onToggleTask: (DownloadTask) -> Unit,
     onSelectAll: () -> Unit,
     onDelete: () -> Unit,
     onCancel: () -> Unit,
@@ -2088,7 +2120,7 @@ private fun DownloadsPanel(
                 }
             } else {
                 items(tasks, key = { "dl-task-" + it.id }) { task ->
-                    DownloadProgressRow(task)
+                    DownloadProgressRow(task, onClick = { onToggleTask(task) })
                 }
                 items(downloads, key = { "dl-" + it.id }) { item ->
                     DownloadRow(

@@ -11,7 +11,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.lbzz.componentlibrary.docs.DevTopBar
-import com.lbzz.componentlibrary.docs.DocsPageColumn
+import com.lbzz.componentlibrary.docs.DocsPageScaffold
 import com.lbzz.guard.components.FathomCatalog
 import com.lbzz.guard.components.FathomPageLayer
 
@@ -40,9 +40,23 @@ fun ComponentLibraryApp(
     // 外面不许再套一条——两层 pageEdge 叠起来就是两侧各 40dp，正文被往里挤一截
     // （2026-11-22 用户报「两侧距离不对」）。
     Box(modifier.fillMaxSize()) {
-        DocsPageColumn(Modifier.fillMaxSize()) {
-            DevTopBar(title = "组件库", onBack = onBack)
-            ComponentListScreen(onPick = { pickedName = it })
+        DocsPageScaffold(
+            modifier = Modifier.fillMaxSize(),
+            topBar = { backdrop, onHeightChanged ->
+                DevTopBar(
+                    title = "组件库",
+                    onBack = onBack,
+                    backdrop = backdrop,
+                    onHeightChanged = onHeightChanged,
+                )
+            },
+        ) { topInset, backdrop ->
+            ComponentListScreen(
+                onPick = { pickedName = it },
+                modifier = Modifier.fillMaxSize(),
+                topInset = topInset,
+                backdrop = backdrop,
+            )
         }
         FathomPageLayer(
             visible = picked != null,

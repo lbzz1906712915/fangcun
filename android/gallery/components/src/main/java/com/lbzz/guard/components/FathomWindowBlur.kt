@@ -24,7 +24,7 @@ import kotlin.math.roundToInt
 /**
  * 独立窗口（Popup / Dialog 里的浮层）的真模糊：窗口级「模糊身后」。
  *
- * [FathomGlassSurface] 走的是**同一窗口内**的原生 backdrop，采不到窗口外那一层；
+ * [FathomGlassSurface] 走的是**同一窗口内**的 Haze source，采不到独立窗口外那一层；
  * 菜单这类放在 Popup 里的浮层用它只会剩一块方角空底（2026-11-26 用户连报两次）。
  * Android 12（API 31）起系统另给了窗口级的路子：给窗口置
  * `FLAG_BLUR_BEHIND` + `blurBehindRadius`，由系统合成器把这块窗口**后面的真实画面**糊掉，

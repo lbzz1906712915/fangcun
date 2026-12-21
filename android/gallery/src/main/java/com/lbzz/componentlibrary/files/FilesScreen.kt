@@ -73,6 +73,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.lbzz.componentlibrary.AppIntents
 import com.lbzz.guard.components.FathomButtonShape
+import com.lbzz.guard.components.files.FathomFileScreen
 import com.lbzz.guard.components.FathomButtonTone
 import androidx.activity.compose.BackHandler
 import com.lbzz.componentlibrary.docs.DocsApi
@@ -91,6 +92,8 @@ import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomFonts
 import com.lbzz.guard.components.FathomGlassSurface
 import com.lbzz.guard.components.FathomInput
+import com.lbzz.guard.components.LocalFathomBackdrop
+import com.lbzz.guard.components.fathomBackdropSource
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.LoadingBlock
@@ -117,20 +120,21 @@ import java.net.URLEncoder
  * GET /api/v1/files、POST /api/v1/files/{rename,delete,compress}、GET /api/v1/files/{zip-list,zip-entry}。
  *
  * 阅读页（文本/网页/图片/SVG/PDF/音频）是独立路由 `reader:<path>`；
- * 点开非 zip 文件时在页内叠一层阅读器（[ReaderScreen]），返回仍落回当前目录。
+ * 点开非 zip 文件时在页内叠一层预览页（[FathomFileScreen]），返回仍落回当前目录。
  * `.apk` 不进阅读器：拉原始字节后直接调系统安装器。
  */
 @Composable
 fun FilesScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
-    /** 进页直接落的目录（仪表盘「文件」卡落在 `~/AI/.tmp`）；空串走守护默认落点。 */
+    /** 进页直接落的目录（仪表盘「文件」卡落在 `~/Project/.tmp`）；空串走守护默认落点。 */
     initialPath: String = "",
     /** 外部（别的 App「打开方式」）指定要打开的文件；打开后回调 [onOpenHandled] 清掉。 */
     openPath: String = "",
     onOpenHandled: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val pageBackdrop = LocalFathomBackdrop.current
     val prefs = remember { context.getSharedPreferences("file_view", android.content.Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
 
@@ -293,7 +297,7 @@ fun FilesScreen(
         }
     }
 
-    // 手机 → 电脑：系统文件器多选，逐个原样传给守护（落 ~/AI/.tmp/，重名自动加时分秒）
+    // 手机 → 电脑：系统文件器多选，逐个原样传给守护（落 ~/Project/.tmp/，重名自动加时分秒）
     val pickFiles = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris ->
@@ -307,7 +311,7 @@ fun FilesScreen(
             }
             notice = uploadToComputer(context, uris)
             uploading = false
-            // 落点就是 ~/AI/.tmp/：正在看那个目录时传完立刻能看到
+            // 落点就是 ~/Project/.tmp/：正在看那个目录时传完立刻能看到
             load(path)
         }
     }
@@ -335,7 +339,7 @@ fun FilesScreen(
         if (AppIntents.pendingLink != null) readerTarget = null
     }
     // 站外分享/「打开方式」把文件传到电脑后（Activity 里做的，不经过本页）：
-    // 正在看 ~/AI/.tmp/ 就自动重读，不用手动下拉
+    // 正在看 ~/Project/.tmp/ 就自动重读，不用手动下拉
     var seenUploads by remember { mutableStateOf(AppIntents.uploads) }
     LaunchedEffect(AppIntents.uploads) {
         if (AppIntents.uploads != seenUploads) {
@@ -392,7 +396,7 @@ fun FilesScreen(
                             )
                         }
                     }
-                    // 手机 → 电脑：系统文件器里选文件，传进电脑 ~/AI/.tmp/（2026-11-26 用户定）
+                    // 手机 → 电脑：系统文件器里选文件，传进电脑 ~/Project/.tmp/（2026-11-26 用户定）
                     IconChip(
                         icon = R.drawable.ic_upload,
                         description = "上传手机文件到电脑",
@@ -437,7 +441,7 @@ fun FilesScreen(
                     )
                 }
                 // 站外点链接进来（「打开方式」选了 AI资产）：一条待办，问一句要不要下载到电脑。
-                // AI资产不当浏览器：链接只交给守护代抓，落 ~/AI/.tmp/，与「浏览器」App 同一接口。
+                // AI资产不当浏览器：链接只交给守护代抓，落 ~/Project/.tmp/，与「浏览器」App 同一接口。
                 LinkDownloadBar(
                     onNotice = { notice = it },
                     modifier = Modifier.padding(top = FathomSpace.md),
@@ -492,7 +496,12 @@ fun FilesScreen(
                                 LazyVerticalGrid(
                                     columns = GridCells.Adaptive(minSize = 150.dp),
                                     state = gridState,
-                                    modifier = Modifier.fillMaxSize(),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .then(
+                                            if (pageBackdrop != null) Modifier.fathomBackdropSource(pageBackdrop)
+                                            else Modifier,
+                                        ),
                                     contentPadding = PaddingValues(
                                         start = 10.dp,
                                         top = 10.dp,
@@ -520,7 +529,12 @@ fun FilesScreen(
                             } else {
                                 LazyColumn(
                                     state = listState,
-                                    modifier = Modifier.fillMaxSize(),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .then(
+                                            if (pageBackdrop != null) Modifier.fathomBackdropSource(pageBackdrop)
+                                            else Modifier,
+                                        ),
                                     contentPadding = PaddingValues(bottom = bottomInset),
                                 ) {
                                     if (sorted.isEmpty() && loading) {
@@ -644,10 +658,10 @@ fun FilesScreen(
             predictiveBack = if (row != null) ({ readerTarget = null }) else null,
         ) {
             keptRow?.let { target ->
-                ReaderScreen(
+                FathomFileScreen(
                     path = target.path,
+                    source = remember(context) { docsFileSource(context) },
                     onBack = { readerTarget = null },
-                    modifier = Modifier,
                 )
             }
         }
@@ -1401,7 +1415,7 @@ private fun displayNameOf(context: Context, uri: Uri): String? = runCatching {
 }.getOrNull()?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
 
 /**
- * 手机 → 电脑：选中的 content URI 逐个落缓存，再流式交给守护写进电脑 `~/AI/.tmp/`。
+ * 手机 → 电脑：选中的 content URI 逐个落缓存，再流式交给守护写进电脑 `~/Project/.tmp/`。
  *
  * 重名由守护加时分秒后缀，这里不管；只汇总成功数与第一条错误，一次称手报完。
  * 缓存副本放 `cacheDir/upload/`，传给守护后立刻删，别攒着占手机空间。
@@ -1442,7 +1456,7 @@ private suspend fun uploadToComputer(context: Context, uris: List<Uri>): String 
  * 「下载到电脑」条：别的 App 点链接、在「打开方式」里选了「AI资产·下载到电脑」时挂在页头下方。
  *
  * AI资产不渲染网页、也不当浏览器：链接进来只是一件待办——点一下让守护去抓，
- * 落电脑 `~/AI/.tmp/`，回执与「浏览器」App 里点下载完全同一套（同一接口、同一句提示）。
+ * 落电脑 `~/Project/.tmp/`，回执与「浏览器」App 里点下载完全同一套（同一接口、同一句提示）。
  * 抓完自动收条；失败只把原因留在页面上，条不动，方便再点一次。
  */
 @Composable

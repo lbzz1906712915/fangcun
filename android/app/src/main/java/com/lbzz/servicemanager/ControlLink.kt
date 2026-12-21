@@ -54,6 +54,10 @@ object ControlLink {
     fun deviceId(context: Context): String =
         Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown"
 
+    // 局域网握手只需几十毫秒；给很短超时，不通就立刻退隧道，不抱着死地址白等。
+    private fun connectTimeoutFor(base: String, remoteMs: Int): Int =
+        if (GuardChannel.isLan(base)) 600 else remoteMs
+
     /** 探活：轻量的 /help（约 1ms），局域网成功时绝不被更快的隧道抢走。
      *
      *  只要拿到一个 HTTP 响应就算这个地址是通的：探活回答的是「连不连得上」，不是
@@ -63,7 +67,7 @@ object ControlLink {
     private fun ping(context: Context, base: String): Boolean {
         return try {
             val c = URL("$base/help").openConnection() as HttpURLConnection
-            c.connectTimeout = 1500
+            c.connectTimeout = connectTimeoutFor(base, 1500)
             c.readTimeout = 2500
             c.setRequestProperty("X-Device-ID", deviceId(context))
             // 响应码只用来把连接走完（不读会占着连接）；不参与可达判断
@@ -186,7 +190,7 @@ object ControlLink {
     ): JSONObject {
         val c = URL("$base$path").openConnection() as HttpURLConnection
         c.requestMethod = method
-        c.connectTimeout = 2500
+        c.connectTimeout = connectTimeoutFor(base, 2500)
         c.readTimeout = readTimeoutMs
         c.setRequestProperty("Accept", "application/json")
         c.setRequestProperty("X-Device-ID", deviceId(context))
@@ -269,7 +273,7 @@ object ControlLink {
                 c = URL("$base$path").openConnection() as HttpURLConnection
                 if (!handle.attach(c)) return@Thread
                 c.requestMethod = method
-                c.connectTimeout = 4000
+                c.connectTimeout = connectTimeoutFor(base, 4000)
                 c.readTimeout = 25_000   // 见 sseGet 注释：25 秒无字节=僵死，主动报错让调用方重连
                 c.setRequestProperty("Accept", "text/event-stream")
                 c.setRequestProperty("X-Device-ID", deviceId(context))

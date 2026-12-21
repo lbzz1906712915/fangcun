@@ -39,6 +39,7 @@ import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.servicemanager.R
 import com.lbzz.servicemanager.ui.data.ChatQuestion
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /**
@@ -127,14 +128,16 @@ internal fun PermissionCard(permission: ChatPermission, onError: (String) -> Uni
 internal fun QuestionCard(
     requestId: String,
     questions: List<ChatQuestion>,
-    onSubmit: (List<List<String>>) -> Unit,
-    onReject: () -> Unit,
+    onSubmit: suspend (List<List<String>>) -> Unit,
+    onReject: suspend () -> Unit,
+    onError: (String) -> Unit,
 ) {
     var index by remember(requestId) { mutableStateOf(0) }
     var answers by remember(requestId) {
         mutableStateOf(List(questions.size) { emptyList<String>() })
     }
     var submitted by remember(requestId) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     // 每题的勾选与自定义输入分开记：翻回上一题时按原样还原，没提交的草稿也不丢
     val selections = remember(requestId) { mutableStateMapOf<Int, Set<String>>() }
     val customs = remember(requestId, questions.size) { List(questions.size) { TextFieldState() } }
@@ -169,7 +172,20 @@ internal fun QuestionCard(
             goTo(index + 1)
         } else {
             submitted = true
-            if (next.all { it.isEmpty() }) onReject() else onSubmit(next)
+            val reject = next.all { it.isEmpty() }
+            // 交卷失败（守护没连上、提问已过期等）把卡片放回来重试，别一直卡在「已作答，等回复…」。
+            // 回答成功后守护会先广播 question 终态，卡片随即退场并取消本协程——那是正常收尾，不当失败。
+            scope.launch {
+                try {
+                    if (reject) onReject() else onSubmit(next)
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (error: Exception) {
+                    submitted = false
+                    val prefix = if (reject) "跳过失败：" else "回答失败："
+                    onError(prefix + (error.message ?: "守护没回应"))
+                }
+            }
         }
     }
 

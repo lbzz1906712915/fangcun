@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -31,6 +32,7 @@ import com.lbzz.guard.components.FathomFonts
 import com.lbzz.guard.components.FathomGlassPopover
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.update.GuardChannel
 import com.lbzz.servicemanager.ui.data.GuardModel
 import com.lbzz.servicemanager.ui.data.GuardModelGroup
 import com.lbzz.servicemanager.ui.data.ModelCatalog
@@ -41,7 +43,7 @@ import com.lbzz.servicemanager.ui.feature.quota.TopQuota
  * 顶栏模型选择器的悬浮面板（2026-11-25 用户定）。
  *
  * 点顶栏模型名不再进「模型」页，直接在模型名正下方弹这块面板：
- * - 分组只占一行字：组名靠左，这家的用量（b.ai 余额 / 订阅制百分比 / 免费）
+ * - 分组只占一行字：组名靠左，这家的用量（订阅制百分比 / 免费）
  *   压在同一行右端、靠右对齐；点这枚数字进余额页（顶栏那枚额度已撤，2026-11-25 用户定）；
  * - 组里的模型全部平铺列出，不再有折叠栏；点一行即选中并收起面板；
  * - 面板只摆组名与模型名，不显示单价（2026-11-25 用户定）；最宽 180dp、最高 300dp，
@@ -61,6 +63,10 @@ internal fun ModelPickerOverlay(
     onOpenBalance: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    // 白名单按当前连着的守机平台取（守护自述的 darwin/windows，不是手机系统）；
+    // 订阅 revision：抽屉里切 Mac/Windows 后平台要跟着换，不能停在上一台的口径上。
+    val deviceRevision = GuardChannel.revision
+    val platform = GuardChannel.activeDevice(LocalContext.current).platform
     FathomGlassPopover(
         open = open,
         onDismiss = onDismiss,
@@ -86,10 +92,11 @@ internal fun ModelPickerOverlay(
                     Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(vertical = FathomSpace.xxs),
                 ) {
-                    catalog.groups.forEach { group ->
+                    for (group in catalog.groups) {
+                        if (ModelPickHidden.groupHidden(group.id, platform)) continue
                         // 用户点名拿掉的模型不摆进列表（ModelPickHidden），库里仍留着
                         val enabled = group.models.filter {
-                            it.enabled && !ModelPickHidden.contains(group.id, it.id)
+                            it.enabled && !ModelPickHidden.contains(group.id, it.id, platform)
                         }
                         item(key = "group:${group.id}") {
                             ModelGroupLine(

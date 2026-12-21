@@ -6,11 +6,22 @@
 # 构建产物
 build/
 .gradle/
+.kotlin/
 dist/
 node_modules/
 target/
 *.apk
 *.aab
+*.dmg
+*.pkg
+*.msi
+*.exe
+*.app/
+
+# Windows 子机嵌入的第三方运行时（构建时从 assets/runtime 取，不进仓库）
+guard-exe/assets/*.exe.gz
+# Windows 资源对象（由 fangcun.ico 生成）
+guard-exe/rsrc_windows_amd64.syso
 
 # Python
 __pycache__/
@@ -20,3 +31,6 @@ venv/
 
 *.log
 .tmp/
+
+# 源码快照、热更包等打包中间产物不入库
+*.zip

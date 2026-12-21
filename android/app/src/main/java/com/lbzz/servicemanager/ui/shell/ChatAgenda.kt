@@ -22,6 +22,9 @@ object ChatAgenda {
     var locks by mutableStateOf<Set<String>>(emptySet())
     var error by mutableStateOf<String?>(null)
 
+    /** 正在按当前设备读会话清单：抽屉里给加载动画，读完置 false。 */
+    var loading by mutableStateOf(false)
+
     /** 抽屉点了条目："" 表示新建会话，其余是会话 id；聊天页消费后清空。 */
     var openRequest by mutableStateOf<String?>(null)
 
@@ -30,4 +33,7 @@ object ChatAgenda {
     var fork: (ChatSessionMeta) -> Unit = {}
     var remove: (ChatSessionMeta) -> Unit = {}
     var lock: (ChatSessionMeta, Boolean) -> Unit = { _, _ -> }
+
+    /** 切了设备：清单要按新设备重拉（每台机器的会话各不相干）。 */
+    var reload: () -> Unit = {}
 }

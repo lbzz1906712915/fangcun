@@ -146,7 +146,7 @@ class MainActivity : ComponentActivity() {
      * 站外入口分派（照方寸 [GuardComposeActivity] 同一套口径）。
      *
      * - `SEND` / `SEND_MULTIPLE`：别的 App「分享到 AI资产·传到电脑」，文件先落缓存再原样传给守护，
-     *   守护存进电脑 `~/AI/.tmp/`；纯文本分享不接，如实说明；
+     *   守护存进电脑 `~/Project/.tmp/`；纯文本分享不接，如实说明；
      * - `VIEW http(s)`：别的 App 点链接在「打开方式」里选到 AI资产，只登记一条待办，
      *   由界面问用户是否下载到电脑（AI资产不是浏览器，不自己渲染网页）；
      * - `VIEW content://|file://`：别的 App 点手机上的文件选到 AI资产，先传到电脑再进阅读页；
@@ -166,7 +166,7 @@ class MainActivity : ComponentActivity() {
                     AppIntents.offerLink(uri.toString())
                 } else if (linkEntry && uri != null && (scheme == "content" || scheme == "file")) {
                     // 别的 App「打开方式」选了 AI资产：手机上的文件先传到电脑，再进阅读页
-                    // （AI资产不存手机本地文件，一切以电脑 ~/AI/.tmp/ 那份为准；
+                    // （AI资产不存手机本地文件，一切以电脑 ~/Project/.tmp/ 那份为准；
                     //   linkEntry=false 是 Activity 重建重放的 Intent，不能重复上传）
                     handleOpenDocument(uri)
                 }
@@ -189,7 +189,7 @@ class MainActivity : ComponentActivity() {
             listOfNotNull(intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java))
         }
         if (uris.isEmpty()) {
-            toast("该分享没有携带文件，AI资产只接收文件分享")
+            toast("该分享没有携带文件，控制台只接收文件分享")
             return
         }
         toast(
@@ -230,7 +230,7 @@ class MainActivity : ComponentActivity() {
 
     /**
      * 「打开方式」选到 AI资产的文件：手机上的 content:// 或 file:// 先落到缓存，
-     * 再原样传到电脑 `~/AI/.tmp/`，然后登记一条待打开路径，让外壳切到文件页进阅读页。
+     * 再原样传到电脑 `~/Project/.tmp/`，然后登记一条待打开路径，让外壳切到文件页进阅读页。
      *
      * 不直接在本机预览——AI资产只认电脑上那份（与文件页其它一切同一口径），
      * 传完手机上那份缓存副本立刻删掉。

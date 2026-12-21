@@ -89,7 +89,7 @@ fun RulesScreen(
             refreshing = true
             scope.launch { load() }
         },
-    ) {
+    ) { topInset ->
         Box(Modifier.fillMaxSize()) {
             val list = rules
             if (list == null) {
@@ -105,7 +105,7 @@ fun RulesScreen(
                     Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         start = FathomSpace.pageEdge,
-                        top = FathomSpace.xs,
+                        top = topInset + FathomSpace.xs,
                         end = FathomSpace.pageEdge,
                         bottom = FathomSpace.xxl,
                     ),
@@ -113,11 +113,12 @@ fun RulesScreen(
                 ) {
                     itemsIndexed(list, key = { _, rule -> rule.id }) { index, rule ->
                         Column(Modifier.fillMaxWidth()) {
+                            val firstOfFile = list.indexOfFirst { it.file == rule.file }
                             // 文件变了才画一条文件标签：同一份文件的规则连在一起，不重复标。
-                            if (index == 0 || list[index - 1].file != rule.file) {
+                            if (index == firstOfFile) {
                                 FileLabel(rule.fileLabel, count = list.count { it.file == rule.file })
                             }
-                            RuleCard(rule = rule, onClick = { editing = rule })
+                            RuleCard(rule = rule, ordinal = index - firstOfFile + 1, onClick = { editing = rule })
                         }
                     }
                 }
@@ -132,9 +133,14 @@ fun RulesScreen(
 
     val target = editing
     if (target != null) {
+        // 弹窗里的条数与列表同一口径：这份文件里的第几条
+        val list = rules.orEmpty()
+        val at = list.indexOfFirst { it.id == target.id }
+        val ordinal = if (at < 0) 1 else at - list.indexOfFirst { it.file == target.file } + 1
         key(target.id) {
             RuleEditDialog(
                 rule = target,
+                ordinal = ordinal,
                 onDismiss = { editing = null },
                 onSaved = { text ->
                     editing = null
@@ -168,7 +174,7 @@ private fun FileLabel(label: String, count: Int) {
 
 /**
  * 一条规则一张卡：正文整段换行展示（规则是一句话约定，截成一行就分不清哪条），
- * 底下用单行小字标注「分区 · 第 N 行」。点卡进编辑弹窗——删除也在那里，列表上不摆第二个动作。
+ * 底下用单行小字标注「分区 · 第 N 条」。点卡进编辑弹窗——删除也在那里，列表上不摆第二个动作。
  *
  * 不用 [FathomListCard]：它只给一行标题 + 一行副标题，长规则会被截成省略号。
  * 卡面仍走 [FathomCard]，材质与其它列表页一致。
@@ -178,7 +184,7 @@ private fun FileLabel(label: String, count: Int) {
  * （2026-12-03 用户定：文件里不留 `**`，列表与编辑框都按原样显示）。
  */
 @Composable
-private fun RuleCard(rule: GuardRule, onClick: () -> Unit) {
+private fun RuleCard(rule: GuardRule, ordinal: Int, onClick: () -> Unit) {
     val body = rule.text.trim()
     FathomCard(onClick = onClick) {
         Column(
@@ -193,11 +199,29 @@ private fun RuleCard(rule: GuardRule, onClick: () -> Unit) {
             )
             Spacer(Modifier.height(FathomSpace.xs))
             Text(
-                text = "${rule.section.ifBlank { "未分组" }} · 第 ${rule.line} 行",
+                text = "${rule.section.ifBlank { "未分组" }} · 第${cnOrdinal(ordinal)}条",
                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
                 color = FathomColors.MutedDim,
             )
         }
+    }
+}
+
+/** 条数用中文（第一条、第十五条）：规则是人读的约定，阿拉伯数字读起来像行号。 */
+private fun cnOrdinal(n: Int): String {
+    val digits = "零一二三四五六七八九"
+    fun below100(v: Int): String = when {
+        v < 10 -> digits[v].toString()
+        v == 10 -> "十"
+        v < 20 -> "十" + digits[v - 10]
+        v % 10 == 0 -> digits[v / 10] + "十"
+        else -> digits[v / 10] + "十" + digits[v % 10]
+    }
+    return when {
+        n < 1 -> "零"
+        n < 100 -> below100(n)
+        n % 100 == 0 -> digits[n / 100] + "百"
+        else -> digits[n / 100] + "百" + (if (n % 100 < 10) "零" else "") + below100(n % 100)
     }
 }
 
@@ -210,6 +234,7 @@ private fun RuleCard(rule: GuardRule, onClick: () -> Unit) {
 @Composable
 private fun RuleEditDialog(
     rule: GuardRule,
+    ordinal: Int,
     onDismiss: () -> Unit,
     onSaved: (String) -> Unit,
     onDeleted: () -> Unit,
@@ -225,7 +250,7 @@ private fun RuleEditDialog(
     FathomDialog(
         onDismiss = onDismiss,
         title = if (rule.section.isBlank()) "编辑规则" else rule.section,
-        message = "${rule.fileLabel} · 第 ${rule.line} 行",
+        message = "${rule.fileLabel} · 第${cnOrdinal(ordinal)}条",
         confirm = FathomDialogAction(
             label = if (busy) "保存中…" else "保存",
             enabled = !busy && input.text.isNotBlank(),

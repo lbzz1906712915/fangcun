@@ -174,7 +174,7 @@ private fun NoticeShell(
             shape = NoticeShape,
             blurStrength = { fade.value },
             fade = { fade.value },
-            // 系统支持原生 backdrop 时是真玻璃；不支持（老设备、独立窗口）就退回原来的实心底
+            // 有可用录区时走 Haze 真玻璃；没有或系统不支持时退回原来的实心底
             fallback = FathomColors.Panel,
             content = {},
         )

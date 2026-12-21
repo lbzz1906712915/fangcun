@@ -16,15 +16,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import com.lbzz.guard.components.FathomBottomDrawer
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomPageLayer
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.LoadingBlock
+import com.lbzz.guard.components.files.FathomFileScreen
 import com.lbzz.servicemanager.ui.components.LocalGuardSubPageInDrawer
 import com.lbzz.servicemanager.ui.feature.quota.BalanceScreen
-import com.lbzz.servicemanager.ui.feature.reader.ReaderScreen
+import com.lbzz.servicemanager.ui.feature.reader.readerFileSource
 import com.lbzz.servicemanager.ui.feature.rules.RulesScreen
 import com.lbzz.servicemanager.ui.feature.skills.SkillsScreen
 import com.lbzz.servicemanager.ui.feature.schedule.ScheduleScreen
@@ -169,8 +171,10 @@ private fun GuardScreenHost(route: Route, onBack: () -> Unit) {
         // 返回就直接回聊天页，不管之前从哪一路进来；系统返回键同口径，
         // 否则按钮回主页、返回键退一层，两层行为对不上。
         route.id.startsWith(ReaderRoutePrefix) -> {
-            ReaderScreen(
+            val context = LocalContext.current
+            FathomFileScreen(
                 path = route.id.removePrefix(ReaderRoutePrefix),
+                source = remember(context) { readerFileSource(context) },
                 onBack = { nav.clearAll() },
             )
         }

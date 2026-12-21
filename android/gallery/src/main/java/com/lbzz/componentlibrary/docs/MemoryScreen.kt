@@ -28,8 +28,10 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.lbzz.componentlibrary.R
+import com.lbzz.guard.components.FathomBackdrop
 import com.lbzz.guard.components.FathomBreakpoint
 import com.lbzz.guard.components.FathomButtonShape
 import com.lbzz.guard.components.FathomButtonSize
@@ -41,6 +43,7 @@ import com.lbzz.guard.components.FathomIconButton
 import com.lbzz.guard.components.FathomPullRefresh
 import com.lbzz.guard.components.FathomSideNav
 import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.components.fathomBackdropSource
 import com.lbzz.guard.components.fathomSidebarSwipe
 import com.lbzz.guard.components.LoadingBlock
 import kotlinx.coroutines.launch
@@ -158,51 +161,54 @@ internal fun MemoryScreen(
     }
 
     val page: @Composable () -> Unit = {
-        DocsPageColumn(Modifier.fillMaxSize()) {
-            DevTopBar(
-                title = "记忆",
-                onBack = onBack,
-                actions = {
-                    // 平板上分类栏常驻，页头不再给入口；手机走右上角抽屉
-                    if (compact && sections.isNotEmpty()) {
-                        FathomIconButton(
-                            icon = painterResource(R.drawable.ic_list),
-                            contentDescription = if (tocOpen) "收起分类" else "展开分类",
-                            active = tocOpen,
-                            onClick = { tocOpen = !tocOpen },
-                            size = FathomButtonSize.Small,
-                            shape = FathomButtonShape.Square,
-                        )
-                    }
-                },
-            )
+        DocsPageScaffold(
+            modifier = Modifier.fillMaxSize(),
+            topBar = { backdrop, onHeightChanged ->
+                DevTopBar(
+                    title = "记忆",
+                    onBack = onBack,
+                    backdrop = backdrop,
+                    onHeightChanged = onHeightChanged,
+                    actions = {
+                        // 平板上分类栏常驻，页头不再给入口；手机走右上角抽屉
+                        if (compact && sections.isNotEmpty()) {
+                            FathomIconButton(
+                                icon = painterResource(R.drawable.ic_list),
+                                contentDescription = if (tocOpen) "收起分类" else "展开分类",
+                                active = tocOpen,
+                                onClick = { tocOpen = !tocOpen },
+                                size = FathomButtonSize.Small,
+                                shape = FathomButtonShape.Square,
+                            )
+                        }
+                    },
+                )
+            },
+        ) { topInset, backdrop ->
+            when {
+                error != null && catalog == null -> Text(
+                    text = "记忆读取失败：$error",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FathomColors.Red,
+                    modifier = Modifier.padding(top = topInset + DocsLayout.headerToBody),
+                )
 
-            Box(Modifier.fillMaxWidth().weight(1f)) {
-                when {
-                    error != null && catalog == null -> Text(
-                        text = "记忆读取失败：$error",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = FathomColors.Red,
-                        modifier = Modifier.padding(top = DocsLayout.headerToBody),
-                    )
+                catalog == null -> LoadingBlock("正在读取记忆…")
 
-                    catalog == null -> LoadingBlock("正在读取记忆…")
+                catalog?.entries.isNullOrEmpty() -> Text(
+                    text = "记忆目录是空的",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FathomColors.Muted,
+                    modifier = Modifier.padding(top = topInset + DocsLayout.headerToBody),
+                )
 
-                    catalog?.entries.isNullOrEmpty() -> Text(
-                        text = "记忆目录是空的",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = FathomColors.Muted,
-                        modifier = Modifier.padding(top = DocsLayout.headerToBody),
-                    )
-
-                    else -> {
-                        MemoryList(
-                            sections = sections,
-                            listState = listState,
-                            onOpen = onOpen,
-                        )
-                    }
-                }
+                else -> MemoryList(
+                    sections = sections,
+                    listState = listState,
+                    onOpen = onOpen,
+                    topInset = topInset,
+                    backdrop = backdrop,
+                )
             }
         }
     }
@@ -299,6 +305,8 @@ private fun MemoryList(
     sections: List<MemorySection>,
     listState: LazyListState,
     onOpen: (MemoryEntry) -> Unit,
+    topInset: Dp,
+    backdrop: FathomBackdrop?,
 ) {
     // 条目按分类重新取一份：sections 只带名字与篇数，具体条目仍在调用方那份目录里
     LazyColumn(
@@ -306,8 +314,11 @@ private fun MemoryList(
         modifier = Modifier
             .fillMaxSize()
             .fathomOverflowFade(listState)
-            .padding(top = DocsLayout.headerToBody),
-        contentPadding = PaddingValues(bottom = FathomSpace.huge),
+            .then(if (backdrop != null) Modifier.fathomBackdropSource(backdrop) else Modifier),
+        contentPadding = PaddingValues(
+            top = topInset + DocsLayout.headerToBody,
+            bottom = FathomSpace.huge,
+        ),
         verticalArrangement = Arrangement.spacedBy(FathomSpace.xs),
     ) {
         sections.forEach { section ->

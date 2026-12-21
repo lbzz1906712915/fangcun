@@ -19,9 +19,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,8 +31,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -42,8 +38,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 
 /**
  * 玻璃的两种雾面形态。
@@ -99,42 +97,43 @@ data class FathomRim(
 }
 
 /**
- * 玻璃材质：系统原生 backdrop 模糊 + 一层雾 + 着色 + 断光边，不是渐隐、也不是半透明实底。
+ * 玻璃材质：Haze 2.3 离屏重放 source 后模糊 + 一层雾 + 着色 + 断光边，不是渐隐、也不是半透明实底。
  *
- * 1. **不录不重放**：模糊由 `RenderNode.setBackdropRenderEffect` 交给合成器，
- *    让系统把这块后面的真实画面糊掉（[FathomNativeBackdrop]）。之前"录一帧再重放"
- *    的路线在 Compose 里实测画出来是空的，已废弃。
- * 2. **块自己负责坐标**：节点画在玻璃自己的 `drawBehind` 里，坐标系原点就是玻璃左上角，
- *    不需要按窗口坐标对位，也没有跨层采样。
- * 3. **雾面只有黑/白两档**（[FathomGlassMist]），并且必须跟主题走（2026-11-25 用户定，
- *    组件库标准规范）：所有玻璃面板一律用 [FathomGlassMist.Auto]（调用点直接不传 `mist`），
+ * 1. **唯一模糊路径**：页面根用 [rememberFathomBackdrop] + [LocalFathomBackdrop]，被糊的内容层
+ *    挂 [Modifier.fathomBackdropSource]；玻璃按 source 取像。系统原生 backdrop 路径已废弃。
+ * 2. **雾面只有黑/白两档**（[FathomGlassMist]），并且必须跟主题走（2026-11-25 用户定，
+ *    组件库标准规范）：所有玻璃面板默认 [FathomGlassMist.Auto]（调用点直接不传 `mist`），
  *    深色档黑雾、浅色档白雾；页面里不许写死 `Black` / `White`，构建前的设计闸门会拦。
  *    雾负责让下层后退、让文字可读，语义 wash 与断光边仍由调用点叠。
- * 4. **降级**：Android 16（API 36）以前、或低内存机，退回调用点给的实底色，
+ * 3. **降级**：低内存机、Android 12 以下，或录区没挂 source 时退回调用点给的实底色，
  *    版式、尺寸、交互一律不变，只是少了那层光学。
  *
  * 口径：玻璃只该压在**有内容的区域**上（列表、图片、视频）。压在纯色页面上看不到任何
  * 玻璃感，那就用普通按钮，别为了效果硬套。
  */
 object FathomGlass {
-    /**
-     * 面板类的模糊半径。玻璃的"厚"靠模糊把下面的文字糊成色块，
-     * 6dp 在手机上几乎看不出（用户 2026-11-21 指出"只看到容器透明"），面板给到可感知的一档。
-     * 圆形小钮用 [iconBlurRadius]，同一个半径糊 40dp 的圆就成了一坨。
-     */
-    val blurRadius: Dp = 14.dp
+    /** 面板类的模糊半径：组件库全部玻璃（面板、图标钮、把手、输入卡）统一 22dp（2026-12-18 用户定）。 */
+    val blurRadius: Dp = 22.dp
 
-    /** 圆形小件（图标钮）的模糊半径：尺寸小，模糊给大就只剩一团色块。 */
-    val iconBlurRadius: Dp = 8.dp
+    /** 玻璃叠在另一层玻璃上时的模糊半径：两层高斯叠加按 σ√2 算，比单层更糊。 */
+    val stackedBlurRadius: Dp get() = blurRadius * 1.414f
 
-    /** 抽屉这类整块大面板：底下的内容离得远，要更厚的磨砂才压得住白字。 */
+    /** 抽屉这类整块大面板：统一 22dp。 */
     val sheetBlurRadius: Dp = 22.dp
 
+    /** 压在封面光晕上的大面板（[FathomGlassHost.Aura]）：统一 22dp。 */
+    val auraSheetBlurRadius: Dp = 22.dp
+
     /**
-     * 压在封面光晕上的大面板（[FathomGlassHost.Aura]）：底下的画面是整片色块，
-     * 22dp 糊不成块，聆的抽屉一直用 40dp 这一档。
+     * 玻璃采样外扩量：跟着模糊半径走（2×，即 2σ）。
+     *
+     * 模糊半径就是核的标准差 σ：外扩 1.2σ 时边缘那一点还有约一成的权重采在节点外，
+     * 镜像回来的画面随底下内容滚动不停变，边缘就一圈亮闪（2026-12-19 用户报）。
+     * 盖到 2σ 后边界内九成八是真实邻域，闪烁基本压住；再大收益很小，只白涨合成开销。
+     * 节点/窗口外沿按镜像处理（MIRROR），所以贴着窗口底边的玻璃（输入卡被顶到键盘上沿）
+     * 下面没内容可采时也不会糊成半透明。单独传更大的 [blurRadius] 时要一并传 [blurExpand]。
      */
-    val auraSheetBlurRadius: Dp = 40.dp
+    val blurExpand: Dp get() = blurRadius * 2f
 
     /** 宿主底面落到具体雾形态：普通页面跟主题，封面光晕底一律白雾。 */
     fun mistFor(host: FathomGlassHost): FathomGlassMist = when (host) {
@@ -152,13 +151,13 @@ object FathomGlass {
     }
 
     /**
-     * 这台机器给不给真模糊：系统要支持原生 backdrop（Android 16 / API 36 起），
-     * 且不是低内存机（低内存机上模糊会把合成器拖死）。
+     * 这台机器给不给真模糊：唯一路径是 Haze（Android 12 / API 31 起），且不是低内存机
+     * （低内存机上模糊会把合成器拖死）。[haze] 表示页面提供了可用的 [FathomBackdrop]。
      */
-    fun canBlur(context: Context): Boolean {
-        if (!FathomNativeBackdrop.isSupported) return false
-        val am = context.getSystemService(ActivityManager::class.java) ?: return true
-        return !am.isLowRamDevice
+    fun canBlur(context: Context, haze: Boolean = true): Boolean {
+        val am = context.getSystemService(ActivityManager::class.java)
+        if (am?.isLowRamDevice == true) return false
+        return haze && HazeBlurSupported
     }
 
     /** 黑雾：把下层压深，白字才站得住。 */
@@ -173,10 +172,20 @@ object FathomGlass {
         else -> mist
     }
 
-    /** 雾的默认浓度：黑雾要压住画面但别压死，白雾要盖住彩底才看得清字，所以给得更厚。 */
+    /**
+     * 雾的默认浓度。雾是**玻璃的稳定器**：糊后的画面有多亮，雾就按 (1 − 浓度) 往下透，
+     * 浓度越低，底下内容滚过去时整块玻璃越跟着忽明忽暗（2026-12-18 用户报）。
+     * 主流材质（iOS materials、Haze materials）都是"中等模糊 + 有厚度的雾"，不是只靠模糊。
+     */
     fun defaultMistAlpha(mist: FathomGlassMist): Float = when (resolveMist(mist)) {
-        FathomGlassMist.White -> 0.24f
-        else -> 0.24f
+        FathomGlassMist.White -> 0.30f
+        else -> 0.26f
+    }
+
+    /** 通栏顶栏、工具条这类玻璃：和默认同一套浓度（黑 0.26 / 白 0.30）。 */
+    fun chromeMistAlpha(mist: FathomGlassMist = FathomGlassMist.Auto): Float = when (resolveMist(mist)) {
+        FathomGlassMist.White -> 0.30f
+        else -> 0.26f
     }
 
     /** 雾色。只有黑白两种，别在调用点自造第三种玻璃颜色。 */
@@ -186,13 +195,10 @@ object FathomGlass {
     }
 
     /**
-     * 白雾在**竖长一整条**面板（侧栏、底部抽屉）上的浓度：比默认白雾更淡。
-     * 面积越大，同浓度越显白；这一栏通常又压在深色正文上，浓一点就成了一块白板。
-     *
-     * 只作用于白雾；深色档的黑雾走 [defaultMistAlpha]，别拿这个值去下黑雾
-     * （黑雾本来就轻，再淡一档就只剩模糊、看不出是块玻璃）。
+     * 白雾在**竖长一整条**面板（侧栏、底部抽屉）上的浓度：和默认白雾统一为 0.30
+     * （2026-12-19 用户定：0.45 时底下内容看不清，减重到 0.30）。
      */
-    const val drawerMistAlpha = 0.10f
+    const val drawerMistAlpha = 0.30f
 
     /**
      * 大面板（侧栏、底部抽屉）的雾浓度：白雾按大面积调淡（[drawerMistAlpha]），
@@ -217,14 +223,13 @@ object FathomGlass {
 }
 
 /**
- * 一块"页面录制区"。原生 backdrop 生效以后不再需要录制，这里只保留位置与尺寸，
- * 供旧调用点继续传递（签名兼容），不再产生每帧重录的开销。
+ * 一块"页面录区"：页面里被玻璃糊住的那层内容。
+ *
+ * 内部持有一个 Haze 的 state：挂了 [Modifier.fathomBackdropSource] 的内容会被登记成 source，
+ * 页面里的玻璃据此走 Haze 模糊；页面没给录区或没挂 source 时玻璃退回调用点给的实底。
  */
 @Stable
-class FathomBackdrop internal constructor() {
-    internal var sourcePosition by mutableStateOf(Offset.Zero)
-    internal var sourceSize by mutableStateOf(IntSize.Zero)
-}
+class FathomBackdrop internal constructor(internal val hazeState: HazeState)
 
 /**
  * 当前页面录区。页根 `CompositionLocalProvider(LocalFathomBackdrop provides backdrop)` 挂一次，
@@ -254,23 +259,22 @@ val LocalFathomGlassMist = compositionLocalOf<FathomGlassMist?> { null }
 
 /** 建一块录区。和持有它的页面同生命周期，不额外起布局/动画/逐帧任务。 */
 @Composable
-fun rememberFathomBackdrop(): FathomBackdrop = remember { FathomBackdrop() }
+fun rememberFathomBackdrop(): FathomBackdrop {
+    val hazeState = rememberHazeState()
+    return remember(hazeState) { FathomBackdrop(hazeState) }
+}
 
 /**
- * 标出这一层是"玻璃背后的内容"。
+ * 标出这一层是"玻璃背后的内容"：玻璃按 Haze 的方式糊它。
  *
- * 原生 backdrop 由系统直接取真实背景，所以这里**不再录制**，只记位置尺寸；
- * 保留这个入口是为了让旧调用点不用改，新代码不必再挂——挂了也没有额外开销。
+ * 同一个 [backdrop] 可以挂多层（比如列表本体 + 浮在上面的图片），玻璃会把它们一起糊进去。
  */
-fun Modifier.fathomBackdropSource(backdrop: FathomBackdrop): Modifier = this
-    .onGloballyPositioned { coords ->
-        backdrop.sourcePosition = coords.positionInRoot()
-        backdrop.sourceSize = IntSize(coords.size.width, coords.size.height)
-    }
+fun Modifier.fathomBackdropSource(backdrop: FathomBackdrop): Modifier =
+    this.hazeSource(backdrop.hazeState)
 
 /**
  * 玻璃面板：任意形状（卡片圆角、胶囊、底部抽屉顶弧）的一层"液态玻璃"，
- * 与 [FathomGlassIconButton] 同一套光学——系统原生 backdrop 模糊 + 着色 + 断光边。
+ * 与 [FathomGlassIconButton] 同一套光学——Haze 模糊 + 着色 + 断光边。
  *
  * 透明主题（[FathomThemeState.applyTransparent]）下的卡片、工具条、浮层都用它：
  * 页面自己画的背景（封面光晕、壁纸、视频）从这里透上来，面板只表示"这里有块玻璃"。
@@ -279,10 +283,11 @@ fun Modifier.fathomBackdropSource(backdrop: FathomBackdrop): Modifier = this
  * 想要压得更深或更亮用 [mistAlpha]；只有"独立窗口里取不到下层画面"这种情形才用
  * [tint] / [tintAlpha] 叠实色。
  *
- * @param backdrop 旧口径的录区参数，仅为调用点兼容保留；原生 backdrop 不再需要它。
- * @param blurBackground 是否做真模糊。列表里成片的卡片必须关掉：原生 backdrop 由合成器
- *        直接取真实背景，不是画布内容，列表的 clip 与渐隐图层都盖不住它，滚动时会溢到
- *        列表上边界外；关掉后用 [fallback] 传调用点原本的薄底，再靠雾面成板。
+ * @param backdrop 页面录区，不传取 [LocalFathomBackdrop]。玻璃走 Haze 模糊（Android 12 起
+ *        真糊）；没给录区、或录区里没挂 [Modifier.fathomBackdropSource] 时铺 [fallback] 实底，
+ *        不会整块消失。
+ * @param blurBackground 是否做真模糊。列表里成片的卡片必须关掉：Haze 会跟着列表滚动重放，
+ *        成片卡片每帧重糊开销大；关掉后用 [fallback] 传调用点原本的底色，再靠雾面成板。
  * @param mist 雾面形态。标准规范：一律不传（`null`）——先跟外层玻璃的雾
  *        （[LocalFathomGlassMist]），没有外层就按主题自动（深色档黑雾、浅色档白雾）。
  *        页面里不许写死 `Black` / `White`（2026-11-25 用户定，设计闸门会拦）。
@@ -299,7 +304,7 @@ fun Modifier.fathomBackdropSource(backdrop: FathomBackdrop): Modifier = this
 @Composable
 fun FathomGlassSurface(
     modifier: Modifier = Modifier,
-    @Suppress("UNUSED_PARAMETER") backdrop: FathomBackdrop? = LocalFathomBackdrop.current,
+    backdrop: FathomBackdrop? = LocalFathomBackdrop.current,
     blurBackground: Boolean = true,
     blurRadius: Dp = FathomGlass.blurRadius,
     /**
@@ -331,11 +336,25 @@ fun FathomGlassSurface(
     tintAlpha: Float = 0f,
     wash: Color = Color.Transparent,
     rim: FathomRim = FathomRim.All,
+    /**
+     * 边光下面垫一条不透明雾色细带。半透明边光直接叠在模糊画面上时，底下内容一滚，
+     * 边缘那条线就跟着忽明忽暗；垫上固定色后边光亮度与底下内容无关（2026-12-18 用户报）。
+     */
+    rimSolid: Boolean = false,
+    /**
+     * 历史兼容参数：原生 backdrop 路径已移除，Haze 的采样外扩由 `expandLayerBounds`
+     * 按半径自己处理，不再读这个值。
+     */
+    blurExpand: Dp = FathomGlass.blurExpand,
     fallback: Color = FathomColors.GlassFallback,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val context = LocalContext.current
-    val blurAllowed = remember(context) { FathomGlass.canBlur(context) }
+    // 唯一路径是 Haze：页面没给录区时不糊，走 fallback 实底。
+    val hazeBackdrop = backdrop?.takeIf { HazeBlurSupported }
+    val blurAllowed = remember(context, hazeBackdrop != null) {
+        FathomGlass.canBlur(context, haze = hazeBackdrop != null)
+    }
     // 雾：自己点名了用自己那档；没点名就沿用它外面那层玻璃（面板里的卡片跟面板同一套材质），
     // 外面也没有玻璃时按宿主底面取（没指定宿主才按主题自动）。
     val inheritedMist = LocalFathomGlassMist.current
@@ -368,6 +387,8 @@ fun FathomGlassSurface(
             fallback = fallback.copy(alpha = fallback.alpha * fadeAmount),
             blurStrength = blurStrength,
             shape = shape,
+            blurExpand = blurExpand,
+            hazeBackdrop = hazeBackdrop,
         )
         // 雾：玻璃的材质本体。黑雾压深托白字，白雾提亮托深字。
         if (mistNow > 0f) {
@@ -388,6 +409,7 @@ fun FathomGlassSurface(
             rim = rim,
             color = rimColor,
             shape = shape,
+            base = if (rimSolid) mistColor else null,
             // 边光也要跟着淡：只淡糊底和雾的话，收起最后一段只剩一圈亮线，很突兀
             // （2026-12-02 用户定）
             fade = fadeAmount,
@@ -407,15 +429,27 @@ fun FathomGlassSurface(
  *
  * 只描上沿要连顶角弧线一起留：整圈照描一遍、把上沿以下裁掉，而不是拿直线从弧线上切过去
  * （底部抽屉的顶肩是圆的）。其余几档是贴屏幕边的方角侧栏用的，只走直线。
+ *
+ * [base] 非空时先垫一条同宽的不透明细带，边光叠在固定色上：否则半透明边光透在模糊画面上，
+ * 底下内容一滚边缘就忽明忽暗。
  */
 @Composable
-private fun GlassRim(modifier: Modifier, rim: FathomRim, color: Color, shape: Shape, fade: Float = 1f) {
+private fun GlassRim(
+    modifier: Modifier,
+    rim: FathomRim,
+    color: Color,
+    shape: Shape,
+    fade: Float = 1f,
+    base: Color? = null,
+) {
     val brush = Brush.verticalGradient(
         0f to color.copy(alpha = FathomGlass.edgeAlphaTop * fade),
         0.45f to color.copy(alpha = FathomGlass.edgeAlphaMid * fade),
         1f to color.copy(alpha = FathomGlass.edgeAlphaBottom * fade),
     )
+    val baseColor = base?.copy(alpha = fade)
     if (rim == FathomRim.All) {
+        if (baseColor != null) Box(modifier.border(width = 1.dp, color = baseColor, shape = shape))
         Box(modifier.border(width = 1.dp, brush = brush, shape = shape))
         return
     }
@@ -430,6 +464,9 @@ private fun GlassRim(modifier: Modifier, rim: FathomRim, color: Color, shape: Sh
                 clipRect(bottom = corner + stroke) { this@drawWithContent.drawContent() }
             },
         ) {
+            if (baseColor != null) {
+                Box(Modifier.fillMaxSize().border(width = 1.dp, color = baseColor, shape = shape))
+            }
             Box(Modifier.fillMaxSize().border(width = 1.dp, brush = brush, shape = shape))
         }
         return
@@ -445,34 +482,28 @@ private fun GlassRim(modifier: Modifier, rim: FathomRim, color: Color, shape: Sh
                 startY = 0f,
                 endY = size.height,
             )
+            fun line(from: Offset, to: Offset) {
+                if (baseColor != null) drawLine(baseColor, from, to, stroke)
+                drawLine(lineBrush, from, to, stroke)
+            }
             if (rim.top) {
-                drawLine(lineBrush, Offset(inset, inset), Offset(size.width - inset, inset), stroke)
+                line(Offset(inset, inset), Offset(size.width - inset, inset))
             }
             if (rim.bottom) {
-                drawLine(
-                    lineBrush,
-                    Offset(inset, size.height - inset),
-                    Offset(size.width - inset, size.height - inset),
-                    stroke,
-                )
+                line(Offset(inset, size.height - inset), Offset(size.width - inset, size.height - inset))
             }
             if (rim.left) {
-                drawLine(lineBrush, Offset(inset, inset), Offset(inset, size.height - inset), stroke)
+                line(Offset(inset, inset), Offset(inset, size.height - inset))
             }
             if (rim.right) {
-                drawLine(
-                    lineBrush,
-                    Offset(size.width - inset, inset),
-                    Offset(size.width - inset, size.height - inset),
-                    stroke,
-                )
+                line(Offset(size.width - inset, inset), Offset(size.width - inset, size.height - inset))
             }
         },
     )
 }
 
 /**
- * 面板的玻璃底：一块铺满面板的系统原生 backdrop 模糊。
+ * 面板的玻璃底：一块铺满面板的 Haze 模糊。
  *
  * 形状由 [shape] 在绘制时自己裁（不能只靠外层 `clip`，那层裁剪会被合成器忽略）。
  */
@@ -484,25 +515,26 @@ private fun GlassPanelFill(
     fallback: Color,
     blurStrength: () -> Float,
     shape: Shape? = null,
+    @Suppress("UNUSED_PARAMETER") blurExpand: Dp = FathomGlass.blurExpand,
+    hazeBackdrop: FathomBackdrop? = null,
 ) {
-    val density = LocalDensity.current
-    val blurPx = with(density) { blurRadius.roundToPx() }
-    // 系统不支持原生 backdrop（Android 16 以前）就铺调用点原本的实心底，观感退回改造前。
-    if (!blurAllowed || !FathomNativeBackdrop.isSupported) {
-        Box(modifier.background(fallback))
+    // 页面给了录区：走 Haze，采样外扩交给它自己的 expandLayerBounds。
+    // Haze 采不到内容时（页面没挂 source、source 还没录到层）什么都不画，所以先铺调用点的实底：
+    // 糊底盖在实底之上，采不到时玻璃退回改造前的实底，而不是整块消失。
+    if (hazeBackdrop != null && blurAllowed) {
+        val floor = if (shape != null) modifier.background(fallback, shape) else modifier.background(fallback)
+        Box(floor.fathomHazeBlur(hazeBackdrop, blurRadius, blurStrength, shape))
         return
     }
-    // 模糊半径按像素传。面板这类大块给到 48px 左右最像磨砂，再大就成了糊墙，
-    // 所以上限收在 64px；半径小时（卡片）按原值。
-    val radiusPx = blurPx.toFloat().coerceIn(1f, 64f)
-    Box(modifier.fathomBackdropBlur(radiusPx, blurStrength, shape))
+    // 没有可用录区、或低内存机关掉模糊时铺调用点原本的实心底。
+    Box(modifier.background(fallback))
 }
 
 /**
  * 玻璃图标按钮：外观是"透出下层内容的一小块玻璃"，尺寸、按压、触觉、涟漪、读屏与
  * [FathomIconButtonSlot] 同一口径，图标仍然由调用方画。
  *
- * 设备不支持原生 backdrop 时自动退回半透明实底，调用点不用分两套写。
+ * 没有可用录区或设备不支持 Haze 时自动退回实底，调用点不用分两套写。
  *
  * @param mist 雾面形态，默认跟着外层玻璃的雾，没有外层再按主题自动（深色黑雾、浅色白雾），
  *        和 [FathomGlassSurface] 同一套。
@@ -514,7 +546,7 @@ fun FathomGlassIconButton(
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    @Suppress("UNUSED_PARAMETER") backdrop: FathomBackdrop? = LocalFathomBackdrop.current,
+    backdrop: FathomBackdrop? = LocalFathomBackdrop.current,
     edge: Dp = 44.dp,
     tint: Color = FathomColors.Accent,
     mist: FathomGlassMist? = null,
@@ -529,14 +561,18 @@ fun FathomGlassIconButton(
     val interaction = remember { MutableInteractionSource() }
     val alpha by animateFloatAsState(if (enabled) 1f else 0.45f, label = "glassIconAlpha")
 
-    val blurAllowed = remember(context) { FathomGlass.canBlur(context) }
+    val hazeBackdrop = backdrop?.takeIf { HazeBlurSupported }
+    val blurAllowed = remember(context, hazeBackdrop != null) {
+        FathomGlass.canBlur(context, haze = hazeBackdrop != null)
+    }
     val sidePx = with(density) { edge.roundToPx() }
     // 雾跟外层玻璃同一套（面板里的圆钮不再自成一档）
     val surfaceMist = mist ?: LocalFathomGlassMist.current ?: FathomGlassMist.Auto
+    val stacked = LocalFathomGlassMist.current != null
     val mistColor = FathomGlass.mistColor(surfaceMist)
-    // 小圆钮按面板的 8 成给雾，盖太满就看不见图标了；不支持模糊时同样不叠
+    // 统一雾浓度，不再单独打折；不支持模糊时不叠
     val mistStrength = if (blurAllowed) {
-        mistAlpha ?: (FathomGlass.defaultMistAlpha(surfaceMist) * 0.8f)
+        mistAlpha ?: FathomGlass.defaultMistAlpha(surfaceMist)
     } else 0f
 
     Box(
@@ -557,7 +593,12 @@ fun FathomGlassIconButton(
             .semantics { this.contentDescription = contentDescription },
         contentAlignment = Alignment.Center,
     ) {
-        GlassFill(blurAllowed = blurAllowed, sidePx = sidePx)
+        GlassFill(
+            blurAllowed = blurAllowed,
+            sidePx = sidePx,
+            hazeBackdrop = hazeBackdrop,
+            blurRadius = if (stacked) FathomGlass.stackedBlurRadius else FathomGlass.blurRadius,
+        )
         if (mistStrength > 0f) {
             Box(Modifier.matchParentSize().background(mistColor.copy(alpha = mistStrength)))
         }
@@ -584,20 +625,29 @@ fun FathomGlassIconButton(
 }
 
 /**
- * 圆形按钮的玻璃底：一小块系统原生 backdrop 模糊，四边由按钮的圆形裁掉。
+ * 圆形按钮的玻璃底：一小块模糊，四边由按钮的圆形裁掉。
  *
- * 半径给面板的一半左右：同一条半径糊 44dp 的圆会连边缘一起化成一坨色块。
+ * 页面给了录区时走 Haze，否则退回实底。
  */
 @Composable
-private fun GlassFill(blurAllowed: Boolean, sidePx: Int) {
+private fun GlassFill(
+    blurAllowed: Boolean,
+    sidePx: Int,
+    hazeBackdrop: FathomBackdrop? = null,
+    blurRadius: Dp = FathomGlass.blurRadius,
+) {
     val density = LocalDensity.current
-    val blurPx = with(density) { FathomGlass.iconBlurRadius.roundToPx() }
     val sideDp = with(density) { sidePx.toDp() }
 
-    val radiusPx = (blurPx.toFloat() * 2.5f).coerceIn(1f, 64f)
-    if (!blurAllowed || !FathomNativeBackdrop.isSupported) {
-        Box(Modifier.size(sideDp).background(FathomColors.GlassFallback))
+    if (hazeBackdrop != null && blurAllowed) {
+        // 与面板同一套：Haze 采不到内容时退回实底，不让圆钮整块消失。
+        Box(
+            Modifier
+                .size(sideDp)
+                .background(FathomColors.GlassFallback, CircleShape)
+                .fathomHazeBlur(hazeBackdrop, blurRadius, shape = CircleShape),
+        )
         return
     }
-    Box(Modifier.size(sideDp).fathomBackdropBlur(radiusPx, shape = CircleShape))
+    Box(Modifier.size(sideDp).background(FathomColors.GlassFallback))
 }

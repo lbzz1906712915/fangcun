@@ -16,13 +16,15 @@ import com.lbzz.browser.MainActivity
 import com.lbzz.browser.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
- * 下载前台服务：文件照旧落手机「下载」目录，服务只负责两件事——
- * 切到后台也把这次下载跑完，并在通知栏挂一条带进度条的常驻通知。
+ * 下载前台服务：文件照旧落手机「下载」目录，服务只负责三件事——
+ * 切到后台也把这次下载跑完、在通知栏挂一条带进度条的常驻通知、
+ * 听列表里的点按在「暂停 / 继续」之间切换。
  *
  * 进度同时写进 [PhoneDownloads.tasks]，主页「下载」列表照着画同一份进度。
  */
@@ -31,11 +33,13 @@ class DownloadService : Service() {
     companion object {
         private const val CHANNEL = "browser_download_progress"
         private const val NOTIF_ID = 4101
+        private const val ACTION_TOGGLE = "com.lbzz.browser.TOGGLE_DOWNLOAD"
         private const val EXTRA_URL = "url"
         private const val EXTRA_UA = "ua"
         private const val EXTRA_DISPOSITION = "disposition"
         private const val EXTRA_MIME = "mime"
         private const val EXTRA_COOKIE = "cookie"
+        private const val EXTRA_ID = "id"
 
         /** 从当前页发起一次下载；WebView 的 UA/Cookie 一并带过去，登录态才下得到真文件。 */
         fun start(
@@ -55,10 +59,40 @@ class DownloadService : Service() {
             }
             ContextCompat.startForegroundService(context, intent)
         }
+
+        /** 下载列表里点一下那一行：正在下就暂停，已暂停就接着下。 */
+        fun toggle(context: Context, id: String) {
+            val intent = Intent(context, DownloadService::class.java).apply {
+                action = ACTION_TOGGLE
+                putExtra(EXTRA_ID, id)
+            }
+            ContextCompat.startForegroundService(context, intent)
+        }
+    }
+
+    /** 一条下载的全部现场：暂停后要靠它原样续上。 */
+    private class Entry(
+        val id: String,
+        val url: String,
+        val ua: String?,
+        val disposition: String?,
+        val mime: String?,
+        val cookie: String?,
+        val name: String,
+    ) {
+        val handle = Handle()
+
+        /** 用户这一条的意图：暂停还是继续。 */
+        @Volatile var paused = false
+
+        @Volatile var job: Job? = null
+
+        /** 上一轮还没收尾就点了继续：等它退出再起新一轮，避免两条连接写同一个文件。 */
+        @Volatile var resumeWhenStopped = false
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val running = LinkedHashMap<String, DownloadTask>()
+    private val running = LinkedHashMap<String, Entry>()
     private var seq = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -69,8 +103,17 @@ class DownloadService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // 先挂上前台通知，系统才肯让下载在后台接着跑
+        startForeground(NOTIF_ID, buildNotification())
+
+        if (intent?.action == ACTION_TOGGLE) {
+            toggle(intent.getStringExtra(EXTRA_ID))
+            return START_NOT_STICKY
+        }
+
         val url = intent?.getStringExtra(EXTRA_URL)
         if (url.isNullOrBlank()) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -81,36 +124,90 @@ class DownloadService : Service() {
         val id = "${System.currentTimeMillis().toString(36)}-${seq++}"
         val name = URLUtil.guessFileName(url, disposition, mime)
             .takeIf { it.isNotBlank() } ?: "文件"
-        val task = DownloadTask(id, name, 0, 0)
+        val entry = Entry(id, url, userAgent, disposition, mime, cookie, name)
 
-        synchronized(running) { running[id] = task }
+        synchronized(running) { running[id] = entry }
         PhoneDownloads.beginTask(id, name)
-        // 先挂上前台通知，系统才肯让下载在后台接着跑
-        startForeground(NOTIF_ID, buildNotification())
+        run(entry)
+        return START_NOT_STICKY
+    }
 
-        scope.launch {
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    // ---- 暂停 / 继续 ---------------------------------------------------------
+
+    private fun toggle(id: String?) {
+        val entry = synchronized(running) { running[id] }
+        if (entry == null) {
+            // 进程被杀过、任务早没了：别留一条空通知挂着
+            if (synchronized(running) { running.isEmpty() }) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+            return
+        }
+        if (entry.paused) resume(entry) else pause(entry)
+    }
+
+    private fun pause(entry: Entry) {
+        entry.paused = true
+        entry.handle.pause()
+        PhoneDownloads.setPaused(entry.id, true)
+        notify(buildNotification())
+    }
+
+    private fun resume(entry: Entry) {
+        entry.paused = false
+        PhoneDownloads.setPaused(entry.id, false)
+        if (entry.job?.isActive == true) {
+            entry.resumeWhenStopped = true
+        } else {
+            run(entry)
+        }
+        notify(buildNotification())
+    }
+
+    private fun run(entry: Entry) {
+        entry.resumeWhenStopped = false
+        entry.job = scope.launch {
+            entry.handle.begin()
+            if (entry.paused) {
+                // 暂停比这一轮起跑先到：直接不下了
+                entry.handle.pause()
+                PhoneDownloads.setPaused(entry.id, true)
+                notify(buildNotification())
+                return@launch
+            }
             val result = runCatching {
                 PhoneDownloads.download(
                     context = this@DownloadService,
-                    url = url,
-                    userAgent = userAgent,
-                    contentDisposition = disposition,
-                    mimeType = mime,
-                    cookie = cookie,
+                    url = entry.url,
+                    userAgent = entry.ua,
+                    contentDisposition = entry.disposition,
+                    mimeType = entry.mime,
+                    cookie = entry.cookie,
+                    handle = entry.handle,
                 ) { read, total ->
-                    synchronized(running) {
-                        running[id]?.let { running[id] = it.copy(read = read, total = total) }
-                    }
-                    PhoneDownloads.updateTask(id, read, total)
+                    PhoneDownloads.updateTask(entry.id, read, total)
                     notify(buildNotification())
                 }
             }
 
-            val last: DownloadTask?
-            synchronized(running) {
-                last = running.remove(id)
+            // 暂停打断的连接一律按暂停收场：条目留着，等列表里再点一下
+            val paused = result.isFailure &&
+                (entry.handle.torn || result.exceptionOrNull() is DownloadPaused)
+            if (paused) {
+                PhoneDownloads.setPaused(entry.id, true)
+                notify(buildNotification())
+                if (entry.resumeWhenStopped) run(entry)
+                return@launch
             }
-            PhoneDownloads.endTask(id)
+
+            synchronized(running) { running.remove(entry.id) }
+            PhoneDownloads.endTask(entry.id)
             result.onSuccess { item ->
                 PhoneDownloads.emitEvent(
                     if (InstallPackages.isApk(item)) "已下载安装包：${item.name}，点它即可安装"
@@ -128,12 +225,6 @@ class DownloadService : Service() {
                 notify(buildNotification())
             }
         }
-        return START_NOT_STICKY
-    }
-
-    override fun onDestroy() {
-        scope.cancel()
-        super.onDestroy()
     }
 
     // ---- 通知 ----------------------------------------------------------------
@@ -157,14 +248,16 @@ class DownloadService : Service() {
 
     /** 常驻通知：一条显示正在下（多条时显示整体进度），进度条跟着字节走。 */
     private fun buildNotification(): Notification {
-        val tasks = synchronized(running) { running.values.toList() }
-        val count = tasks.size
-        val name = tasks.lastOrNull()?.name ?: "文件"
-        val read = tasks.sumOf { it.read }
-        val total = tasks.sumOf { it.total }
+        val entries = synchronized(running) { running.values.toList() }
+        val count = entries.size
+        val name = entries.lastOrNull()?.name ?: "文件"
+        val read = entries.sumOf { it.handle.read }
+        val total = entries.sumOf { it.handle.total }
+        val allPaused = entries.isNotEmpty() && entries.all { it.paused }
         val title = if (count <= 1) name else "正在下载 $count 个文件"
         val percent = if (total > 0) ((read * 100) / total).toInt().coerceIn(0, 100) else 0
         val text = when {
+            allPaused -> "已暂停 · 在下载列表里点一下继续"
             total > 0 -> "${H5Apps.fmtBytes(read)} / ${H5Apps.fmtBytes(total)} · $percent%"
             read > 0 -> "已下载 ${H5Apps.fmtBytes(read)}"
             else -> "正在连接…"
@@ -177,7 +270,7 @@ class DownloadService : Service() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .setProgress(100, percent, total <= 0)
+            .setProgress(100, percent, total <= 0 && !allPaused)
             .build()
     }
 

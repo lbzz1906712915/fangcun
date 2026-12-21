@@ -5,17 +5,25 @@ import android.net.Uri
 import android.provider.Settings
 import com.lbzz.guard.update.GuardChannel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedReader
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Collections
 import kotlin.concurrent.thread
 
 /**
@@ -39,8 +47,17 @@ object GuardApi {
 
     private const val LAN_PROBE_INTERVAL_MS = 30_000L
 
+    // 局域网握手只需几十毫秒；超短超时保证出门/换网后立刻退隧道，不每轮白等 2.5 秒。
+    private const val LAN_CONNECT_TIMEOUT_MS = 600
+    private const val REMOTE_CONNECT_TIMEOUT_MS = 2500
+    // 守护 15 秒一次 : ping，留 5 秒余量判死链。
+    private const val SSE_READ_TIMEOUT_MS = 20_000
+
     @Volatile
     private var androidId: String = "unknown"
+
+    private fun connectTimeoutFor(url: String): Int =
+        if (GuardChannel.isLan(url)) LAN_CONNECT_TIMEOUT_MS else REMOTE_CONNECT_TIMEOUT_MS
 
     private fun currentBases(): List<String> {
         // 整张表（局域网 + 隧道）来自 GuardChannel 的 discovery 缓存，顺序即优先级。
@@ -88,7 +105,7 @@ object GuardApi {
         // 先把首选地址试一遍，失败换另一个，成功后把首选固定下来
         val list = currentBases()
         val start = preferred.coerceIn(0, (list.size - 1).coerceAtLeast(0))
-        val order = listOf(start, (start + 1) % list.size).distinct()
+        val order = list.indices.map { (start + it) % list.size }
         var lastError: Exception? = null
         for (index in order) {
             val base = list[index]
@@ -127,7 +144,7 @@ object GuardApi {
     suspend fun upload(name: String, file: File): String = withContext(Dispatchers.IO) {
         val list = currentBases()
         val start = preferred.coerceIn(0, (list.size - 1).coerceAtLeast(0))
-        val order = listOf(start, (start + 1) % list.size).distinct()
+        val order = list.indices.map { (start + it) % list.size }
         var lastError: Exception? = null
         for (index in order) {
             try {
@@ -145,7 +162,7 @@ object GuardApi {
     private fun sendFile(url: String, file: File): String {
         val c = URL(url).openConnection() as HttpURLConnection
         c.requestMethod = "POST"
-        c.connectTimeout = 2500
+        c.connectTimeout = connectTimeoutFor(url)
         c.readTimeout = 120000
         c.doOutput = true
         c.setFixedLengthStreamingMode(file.length())
@@ -173,7 +190,7 @@ object GuardApi {
     suspend fun download(path: String, sink: java.io.OutputStream): Unit = withContext(Dispatchers.IO) {
         val list = currentBases()
         val start = preferred.coerceIn(0, (list.size - 1).coerceAtLeast(0))
-        val order = listOf(start, (start + 1) % list.size).distinct()
+        val order = list.indices.map { (start + it) % list.size }
         var lastError: Exception? = null
         for (index in order) {
             try {
@@ -191,9 +208,11 @@ object GuardApi {
     private fun receiveFile(url: String, sink: java.io.OutputStream) {
         val c = URL(url).openConnection() as HttpURLConnection
         c.requestMethod = "GET"
-        c.connectTimeout = 2500
+        c.connectTimeout = connectTimeoutFor(url)
         c.readTimeout = 120000
         c.setRequestProperty("X-Device-ID", androidId)
+        // 二进制回包不与后续 JSON 请求共用连接（理由见 ChatImages.loadChatImage）。
+        c.setRequestProperty("Connection", "close")
         try {
             val code = c.responseCode
             if (code !in 200..299) {
@@ -218,7 +237,7 @@ object GuardApi {
         withContext(Dispatchers.IO) {
             val list = currentBases()
             val start = preferred.coerceIn(0, (list.size - 1).coerceAtLeast(0))
-            val order = listOf(start, (start + 1) % list.size).distinct()
+            val order = list.indices.map { (start + it) % list.size }
             var lastError: Exception? = null
             for (index in order) {
                 val base = list[index]
@@ -241,7 +260,7 @@ object GuardApi {
     private fun postPcm(url: String, pcm: ByteArray, readTimeoutMs: Int): String {
         val c = URL(url).openConnection() as HttpURLConnection
         c.requestMethod = "POST"
-        c.connectTimeout = 2500
+        c.connectTimeout = connectTimeoutFor(url)
         c.readTimeout = readTimeoutMs
         c.doOutput = true
         c.setFixedLengthStreamingMode(pcm.size)
@@ -293,7 +312,7 @@ object GuardApi {
             val list = currentBases()
             if (list.isEmpty()) return@thread
             val start = preferred.coerceIn(0, list.size - 1)
-            for (index in listOf(start, (start + 1) % list.size).distinct()) {
+            for (index in list.indices.map { (start + it) % list.size }) {
                 if (runCatching { call("${list[index]}/api/v1/asr/warm", "POST", "{}", 3000) }.isSuccess) {
                     preferred = index
                     return@thread
@@ -317,12 +336,48 @@ object GuardApi {
     val deviceId: String get() = androidId
 
     private fun call(url: String, method: String, body: String?, readTimeoutMs: Int): String {
+        var attempt = exchange(url, method, body, readTimeoutMs, false)
+        if (attempt.code in 200..299 && !isJsonObject(attempt.text)) {
+            // 长连接上读到别处的字节（图片残留）才会走到这里：记一条日志留证据，
+            // 读操作换一条干净连接重取一次；写操作不重发，避免同一笔操作执行两遍。
+            android.util.Log.e(
+                "GuardApi",
+                "非 JSON 回包 url=$url status=${attempt.code} type=${attempt.type} head=${attempt.text.take(80)}",
+            )
+            if (method == "GET") {
+                attempt = exchange(url, method, body, readTimeoutMs, true)
+            }
+            if (attempt.code in 200..299 && !isJsonObject(attempt.text)) {
+                throw IllegalStateException(
+                    "守护回的不是 JSON（HTTP ${attempt.code}，${attempt.type.ifBlank { "类型未知" }}）",
+                )
+            }
+        }
+        if (attempt.code in 200..299) return attempt.text
+        // 守护把失败原因写在 message 里（如 pinned 通道必须指定版本），别只回一个裸状态码
+        val message = runCatching { JSONObject(attempt.text).optString("message") }.getOrDefault("")
+        throw IllegalStateException(if (message.isNotBlank()) message else "HTTP ${attempt.code}")
+    }
+
+    private class Exchange(val code: Int, val text: String, val type: String)
+
+    /** JSONObject() 只认对象：正文首字符不是 `{` 时它会把整段当字面量报「cannot be converted」。 */
+    private fun isJsonObject(text: String): Boolean = text.trimStart().startsWith("{")
+
+    private fun exchange(
+        url: String,
+        method: String,
+        body: String?,
+        readTimeoutMs: Int,
+        close: Boolean,
+    ): Exchange {
         val c = URL(url).openConnection() as HttpURLConnection
         c.requestMethod = method
-        c.connectTimeout = 2500
+        c.connectTimeout = connectTimeoutFor(url)
         c.readTimeout = readTimeoutMs
         c.setRequestProperty("Accept", "application/json")
         c.setRequestProperty("X-Device-ID", androidId)
+        if (close) c.setRequestProperty("Connection", "close")
         if (body != null) {
             c.doOutput = true
             c.setRequestProperty("Content-Type", "application/json")
@@ -331,44 +386,95 @@ object GuardApi {
         val code = c.responseCode
         val stream = if (code in 200..299) c.inputStream else c.errorStream
         val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
-        if (code in 200..299) return text
-        // 守护把失败原因写在 message 里（如 pinned 通道必须指定版本），别只回一个裸状态码
-        val message = runCatching { JSONObject(text).optString("message") }.getOrDefault("")
-        throw IllegalStateException(if (message.isNotBlank()) message else "HTTP $code")
+        val type = c.contentType.orEmpty()
+        if (close) c.disconnect()
+        return Exchange(code, text, type)
     }
 
     /** /help 里声明过的接口版本号，用于界面标注"接口自述版本"。 */
     suspend fun helpVersion(): String = runCatching { json("/help").optString("version") }.getOrDefault("")
 
+    private class SseOpen(
+        val index: Int,
+        val base: String,
+        val conn: HttpURLConnection,
+        val reader: BufferedReader,
+    )
+
     /**
      * SSE 逐行读取：只 emit `data:` 行（心跳注释与 event 行由调用方忽略）。
      *
-     * 生命周期口径：读超时 25 秒（守护每 15 秒必然写一次 ping，超时＝连接真死了），
-     * 出错就抛给调用方，由调用方带 `since` 重连——这里不做静默换地址，
-     * 因为已经推送过的事件换条连接会重复、丢一条就少一条。
+     * 局域网与隧道同时起跑（Happy Eyeballs），谁先完成握手用谁：局域网不通时隧道立刻胜出，
+     * 不再每轮先在死地址上耗 connectTimeout/readTimeout；输掉的连接立即断开。
+     * 连上之后断开就抛给调用方带 `since` 续传，不在单条流内静默换地址（换连接会重复推送）。
+     * 读超时 20 秒（守护每 15 秒必然写一次 ping，超时＝连接真死了）。
      */
     fun sseLines(path: String, onOpen: () -> Unit = {}, onAlive: () -> Unit = {}): Flow<String> = flow {
         val list = currentBases()
+        if (list.isEmpty()) throw IllegalStateException("无法连接守护")
         val start = preferred.coerceIn(0, (list.size - 1).coerceAtLeast(0))
-        val order = listOf(start, (start + 1) % list.size).distinct()
-        var lastError: Exception? = null
-        for (index in order) {
-            val conn = URL("${list[index]}$path").openConnection() as HttpURLConnection
-            var connected = false
+        val order = list.indices.map { (start + it) % list.size }
+        coroutineScope {
+            val results = Channel<Any>(Channel.UNLIMITED)
+            val conns = Collections.synchronizedSet(HashSet<HttpURLConnection>())
+            val attempts = ArrayList<Job>(order.size)
+            var winner: SseOpen? = null
+            var closer: Job? = null
             try {
-                conn.requestMethod = "GET"
-                conn.connectTimeout = 2500
-                conn.readTimeout = 25000
-                conn.setRequestProperty("Accept", "text/event-stream")
-                conn.setRequestProperty("X-Device-ID", androidId)
-                if (conn.responseCode !in 200..299) throw IllegalStateException("HTTP ${conn.responseCode}")
-                connected = true
-                preferred = index
-                appContext?.let { GuardChannel.refreshAsync(it, list[index]) }
+                for (index in order) {
+                    attempts += launch(Dispatchers.IO) {
+                        val conn = URL("${list[index]}$path").openConnection() as HttpURLConnection
+                        conns.add(conn)
+                        try {
+                            conn.requestMethod = "GET"
+                            conn.connectTimeout = connectTimeoutFor(list[index])
+                            conn.readTimeout = SSE_READ_TIMEOUT_MS
+                            conn.setRequestProperty("Accept", "text/event-stream")
+                            conn.setRequestProperty("X-Device-ID", androidId)
+                            val code = conn.responseCode
+                            if (code !in 200..299) throw IllegalStateException("HTTP $code")
+                            val reader = conn.inputStream.bufferedReader()
+                            results.trySend(SseOpen(index, list[index], conn, reader))
+                        } catch (e: Exception) {
+                            conns.remove(conn)
+                            runCatching { conn.disconnect() }
+                            results.trySend(e)
+                        }
+                    }
+                }
+                var lastError: Exception? = null
+                var failed = 0
+                while (winner == null && failed < order.size) {
+                    when (val r = results.receive()) {
+                        is SseOpen -> winner = r
+                        is Exception -> {
+                            lastError = r
+                            failed++
+                        }
+                    }
+                }
+                val open = winner ?: throw lastError ?: IllegalStateException("无法连接守护")
+                // 输掉的连接立刻断，别留着占线程与守护侧订阅
+                attempts.forEach { it.cancel() }
+                synchronized(conns) {
+                    conns.remove(open.conn)
+                    conns.forEach { runCatching { it.disconnect() } }
+                    conns.clear()
+                }
+                preferred = open.index
+                appContext?.let { GuardChannel.refreshAsync(it, open.base) }
                 // 只是握手成功，不代表业务链路已恢复：交给调用方用真数据（快照/首条事件）
                 // 确认后再撤「正在重连」，别让等待条一闪就没。
                 onOpen()
-                conn.inputStream.bufferedReader().use { reader ->
+                // 离开页面/回前台重建流时立刻断开 socket，把卡在 readLine 的协程放出来
+                closer = launch(Dispatchers.IO) {
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        runCatching { open.conn.disconnect() }
+                    }
+                }
+                open.reader.use { reader ->
                     while (currentCoroutineContext().isActive) {
                         val line = reader.readLine() ?: throw IllegalStateException("事件流已结束")
                         if (line.startsWith("data:")) {
@@ -381,16 +487,22 @@ object GuardApi {
                         }
                     }
                 }
-                return@flow
+                throw IllegalStateException("事件流已结束")
             } catch (e: Exception) {
-                lastError = e
-                // 已经连上过就别换地址重来：重复推送比重连更糟，交给调用方带 seq 续传
-                if (connected) throw e
+                // 主动取消流（离开页面/重建）时 socket 被 closer 断开，会把 IOException 抛到这里；
+                // 恢复取消语义，别让调用方当成断线去挂「正在重连」。
+                currentCoroutineContext().ensureActive()
+                throw e
             } finally {
-                conn.disconnect()
+                attempts.forEach { it.cancel() }
+                closer?.cancel()
+                synchronized(conns) {
+                    conns.forEach { runCatching { it.disconnect() } }
+                    conns.clear()
+                }
+                winner?.let { runCatching { it.conn.disconnect() } }
             }
         }
-        throw lastError ?: IllegalStateException("无法连接守护")
     }.flowOn(Dispatchers.IO)
 
 }
@@ -448,18 +560,49 @@ data class GuardModelGroup(
 )
 
 /**
- * 选择列表里不摆的模型（2026-11-25 用户点名拿掉：DeepSeek V4 Pro、Qwen3.8-Flash）。
+ * 选择列表里只放行的分组与模型（2026-12-18 用户定白名单）。
  *
  * 只从「可选」里拿掉：模型库里还留着，已选中的照样显示名称、发送照样按它走，
- * 余额/用量口径也不动。要再加就把 `providerId/modelId` 往 [keys] 里添一行。
+ * 余额/用量口径也不动。不在对应白名单里的分组整组不摆；组里不在白名单里的模型也不摆。
+ * 要再加就按 `providerId/modelId` 往对应集合里添一行。
+ *
+ * 白名单按**当前连着的守机平台**取（GuardChannel.activeDevice().platform，守护自述的
+ * darwin/windows），不是手机系统：两台守机的 /api/v1/models 分组 id 不一样，
+ * 同一份白名单套到另一台上会整列表空掉（2026-12-19 Windows lite 就是这么空的）。
+ * - Mac：opengo-deepseek 的 Flash、opencode-free 的 Free Flash、Command Code 的 Flash、TokenHub 的 M4。
+ * - Windows lite：provider id 是 opencode-go / opencode，只放行 OpenCode Go 的普通 Flash。
  */
 object ModelPickHidden {
-    private val keys = setOf(
-        "opengo-deepseek/deepseek-v4-pro",
-        "bai/qwen3.8-flash",
+    private val macGroups = setOf(
+        "opengo-deepseek",
+        "opencode-free",
+        "cmd",
+        "tokenhub",
+    )
+    private val macModels = setOf(
+        "opengo-deepseek/deepseek-v4.1-flash",
+        "opencode-free/deepseek-v4.1-flash-free",
+        "cmd/deepseek/deepseek-v4.1-flash",
+        "tokenhub/MiniMax-M4",
+    )
+    private val windowsGroups = setOf(
+        "opencode-go",
+    )
+    private val windowsModels = setOf(
+        "opencode-go/deepseek-v4.1-flash",
     )
 
-    fun contains(provider: String, model: String): Boolean = "$provider/$model" in keys
+    private fun platformAllowedGroups(platform: String): Set<String> =
+        if (platform == "darwin") macGroups else windowsGroups
+
+    private fun platformAllowedModels(platform: String): Set<String> =
+        if (platform == "darwin") macModels else windowsModels
+
+    fun groupHidden(provider: String, platform: String): Boolean =
+        provider !in platformAllowedGroups(platform)
+
+    fun contains(provider: String, model: String, platform: String): Boolean =
+        groupHidden(provider, platform) || "$provider/$model" !in platformAllowedModels(platform)
 }
 
 /**

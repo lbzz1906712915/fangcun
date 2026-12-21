@@ -1,12 +1,12 @@
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
 android {
     namespace = "com.lbzz.servicemanager"
-    compileSdk = 36
+    compileSdk = 37
+    compileSdkMinor = 1
     defaultConfig {
         applicationId = "com.lbzz.servicemanager"
         minSdk = 26
@@ -14,8 +14,8 @@ android {
         // 版本号由构建链路推（2026-12-18 用户定）：POST /v1/android/build 构建前把
         // versionCode +1、versionName 末尾换成构建时间戳，更新中心只比 versionCode。
         // 不要手改这两行。
-        versionCode = 96
-        versionName = "1.4.0.202612180803"
+        versionCode = 178
+        versionName = "1.23.0.202612211100"
         // 只装 arm64：两台手机都是 arm64，别的 ABI 白占体积
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -49,7 +49,7 @@ dependencies {
     // 设计系统与共享组件（tokens / 字体 / 基础组件）归属组件库 App（:gallery:components），
     // 方寸只是消费者；页面只允许引用这里的东西，不许自己写色值和字重
     implementation(project(":gallery:components"))
-    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.core:core-ktx:1.20.0")
     // activity-ktx 已去掉：App 只用 ComponentActivity 和 registerForActivityResult（activity-compose 里都有），
     // by viewModels 之类的 ktx 扩展一个没用（2026-11-29 核对）。
 
@@ -58,17 +58,17 @@ dependencies {
     // MarkdownView，音频用 android.media.MediaPlayer，PDF/大图用自家 PdfPageView）——
     // 白白往包里塞了约 6MB 的类。要用时再按需加回，别整包挂进来。
 
-    // Compose：新界面统一走这套。BOM 2026.03.01 = Compose 1.10.6。
-    // compileSdk 36 的上限是 BOM 2026.06.01（Compose 1.11.4，minCompileSdk 35），2026.08.00 起要 37 / AGP 9.1
-    implementation(platform("androidx.compose:compose-bom:2026.03.01"))
+    // Compose：新界面统一走这套。BOM 2026.12.00 = Compose 1.13.1（要 compileSdk 37.1 / AGP 9.1+）。
+    // 升上来是为了接 Haze 2.3（同样卡 37.1），2026-12-19 用户定。
+    implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.animation:animation")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.activity:activity-compose:1.12.4")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
-    implementation("androidx.navigation:navigation-compose:2.9.8")
+    implementation("androidx.activity:activity-compose:1.13.1")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
+    implementation("androidx.navigation:navigation-compose:2.10.2")
     // ui-tooling 是 IDE 预览/布局检查器用的，运行期不参与界面；debugImplementation 把它塞进
     // 日常装机包只会加体积与类初始化开销（2026-11-15 起去掉）。要用预览时临时加回本地依赖。
 }

@@ -68,7 +68,7 @@ fun BrowserSettingsPage(
         context.findActivity()?.recreate()
     }
 
-    GuardSubPage(title = "设置", onBack = onBack, insetTop = insetTop) {
+    GuardSubPage(title = "设置", onBack = onBack, insetTop = insetTop) { topInset ->
         val scroll = rememberScrollState()
         Column(
             Modifier
@@ -78,7 +78,7 @@ fun BrowserSettingsPage(
                 .verticalScroll(scroll)
                 .padding(horizontal = FathomSpace.pageEdge),
         ) {
-            Spacer(Modifier.height(FathomSpace.md))
+            Spacer(Modifier.height(topInset + FathomSpace.md))
             FathomCard {
                 SearchEngineRow(selected = engine, onSelect = { BrowserTheme.updateSearchEngine(it) })
                 RowDivider()

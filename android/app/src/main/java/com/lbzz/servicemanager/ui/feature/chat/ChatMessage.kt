@@ -200,7 +200,19 @@ internal fun ChatLine(
         Modifier.springIn(enabled = enter, key = line.key, origin = TransformOrigin(0f, 1f)),
     ) {
         when (line.role) {
-            "assistant" -> StreamingBody(line.text, live = live, onLink = openLink)
+            "assistant" -> {
+                val (body, images) = remember(line.text) { ChatImages.split(line.text) }
+                Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.sm)) {
+                    if (body.isNotBlank()) StreamingBody(body, live = live, onLink = openLink)
+                    images.forEach { ref ->
+                        ChatInlineImage(
+                            path = ref.path,
+                            alt = ref.alt,
+                            onOpen = { openLink(ref.path) },
+                        )
+                    }
+                }
+            }
             "tool" -> if (line.title.isBlank()) {
                 // 历史里的工具行已由守护拼好（⚙ 动作：目标 · 完成/出错），直接照原文显示
                 Text(
@@ -494,13 +506,24 @@ internal fun UserBubble(
             }
         }
         marks.forEach { mark ->
-            SentAttachmentChip(
-                name = mark.name,
-                image = mark.image,
-                onClick = mark.path?.let { path ->
-                    { nav.push(Route("reader:$path", mark.name.ifBlank { path.substringAfterLast('/') })) }
-                },
-            )
+            val path = mark.path
+            if (mark.image && path != null) {
+                ChatInlineImage(
+                    path = path,
+                    alt = mark.name,
+                    onOpen = {
+                        nav.push(Route("reader:$path", mark.name.ifBlank { path.substringAfterLast('/') }))
+                    },
+                )
+            } else {
+                SentAttachmentChip(
+                    name = mark.name,
+                    image = mark.image,
+                    onClick = path?.let { file ->
+                        { nav.push(Route("reader:$file", mark.name.ifBlank { file.substringAfterLast('/') })) }
+                    },
+                )
+            }
         }
     }
 }

@@ -1,0 +1,119 @@
+package envs
+
+import (
+	"archive/zip"
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"fangcun-guard/internal/kernel"
+	"net/http"
+	"net/http/httptest"
+)
+
+func zipBytes(t *testing.T, name, content string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, err := zw.Create(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write([]byte(content)); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestInstallUpdateRollback(t *testing.T) {
+	pkg1 := zipBytes(t, "opencode", "v1")
+	pkg2 := zipBytes(t, "opencode", "v2")
+	sum := func(b []byte) string {
+		h := sha256.Sum256(b)
+		return hex.EncodeToString(h[:])
+	}
+	var manifest Manifest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/dl/runtime/opencode/manifest.json":
+			_ = json.NewEncoder(w).Encode(manifest)
+		case "/pkg/opencode-1.zip":
+			_, _ = w.Write(pkg1)
+		case "/pkg/opencode-2.zip":
+			_, _ = w.Write(pkg2)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	log := kernel.NewLogger(filepath.Join(dir, "test.log"))
+	svc, err := New(filepath.Join(dir, "envs.json"), filepath.Join(dir, "runtime"), filepath.Join(dir, "update"),
+		func() string { return srv.URL }, kernel.NewBus(), log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, _ := svc.store.Get("opencode")
+	rt.ManifestURL = srv.URL + "/dl/runtime/opencode/manifest.json"
+	if err := svc.store.Upsert(rt); err != nil {
+		t.Fatal(err)
+	}
+	manifest = Manifest{ID: "opencode", Latest: Release{Version: "1.0", URL: "/pkg/opencode-1.zip",
+		SHA256: sum(pkg1), Size: int64(len(pkg1)), BinPath: "opencode"}}
+	res, err := svc.install(&rt, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res["version"] != "1.0" {
+		t.Fatalf("unexpected install result: %v", res)
+	}
+	bin, ver, ok := svc.Resolve("opencode")
+	if !ok || ver != "1.0" {
+		t.Fatalf("resolve after install: ok=%v ver=%q bin=%q", ok, ver, bin)
+	}
+	if raw, _ := os.ReadFile(bin); string(raw) != "v1" {
+		t.Fatalf("installed content = %q", raw)
+	}
+
+	manifest = Manifest{ID: "opencode", Latest: Release{Version: "2.0", URL: "/pkg/opencode-2.zip",
+		SHA256: sum(pkg2), Size: int64(len(pkg2)), BinPath: "opencode"}}
+	rt, _ = svc.store.Get("opencode")
+	if _, err := svc.install(&rt, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, ver, ok := svc.Resolve("opencode"); !ok || ver != "2.0" {
+		t.Fatalf("resolve after update: ok=%v ver=%q", ok, ver)
+	}
+
+	// rollback path
+	rt, _ = svc.store.Get("opencode")
+	if rt.Previous != "1.0" {
+		t.Fatalf("previous = %q", rt.Previous)
+	}
+	rt.Current, rt.Previous = rt.Previous, rt.Current
+	if err := svc.store.Upsert(rt); err != nil {
+		t.Fatal(err)
+	}
+	if bin, ver, ok := svc.Resolve("opencode"); !ok || ver != "1.0" {
+		t.Fatalf("resolve after rollback: ok=%v ver=%q bin=%q", ok, ver, bin)
+	}
+}
+
+func TestExtractRejectsTraversal(t *testing.T) {
+	dir := t.TempDir()
+	pkg := filepath.Join(dir, "bad.zip")
+	if err := os.WriteFile(pkg, zipBytes(t, "../evil", "x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := extractArchive(pkg, filepath.Join(dir, "out")); err == nil {
+		t.Fatal("expected traversal rejection")
+	}
+}

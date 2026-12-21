@@ -48,7 +48,7 @@ private class FathomPalette(
     val amber: Color,
     val amberSoft: Color,
     val track: Color,
-    /** 玻璃在设备不支持原生 backdrop 时的兜底面：中性暗纱，不是主题的卡面色。 */
+    /** 玻璃没有可用录区、或设备不支持 Haze 时的兜底面：中性暗纱，不是主题的卡面色。 */
     val glassFallback: Color,
     val sheet: Color,
     val heatIce: Color,

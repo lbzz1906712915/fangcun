@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 上传：Lucide upload（向上箭头 + 托盘，ISC 开源），描边走主题次要色（运行时再着色）。
-     与「下载到手机」方向相反：这个是把手机文件送到电脑 ~/AI/.tmp。 -->
+     与「下载到手机」方向相反：这个是把手机文件送到电脑 ~/Project/.tmp。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"

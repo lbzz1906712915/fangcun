@@ -14,14 +14,13 @@ import java.util.concurrent.atomic.AtomicReferenceArray
  * 额度页数据源：手机自己直连各家供应商接口，不经守护、不留缓存、不轮询。
  *
  * 调用信息原先在守护 snapshot.py 里，为了喂额度页还挂了一个每 5 分钟的预取线程，
- * 结果就是"刷新"永远读内存旧数（2026-09-18 排查）。现在守护只当密钥仓库：
- * App 首次进额度页取一次 /api/v1/providers/credentials（只在内存里），之后每次都是真打供应商。
+ * 结果就是"刷新"永远读内存旧数（2026-09-18 排查）。现在凭据随 /api/v1/models 的模型配置列表下发
+ * （只在内存里缓存一次），之后每次都是真打供应商。
  *
  * 2026-11-15 定口径：三家全部只由手机本机直连，不借 Mac 的局域网代理，也不经守护取数。
  * 手机网络自己能不能通由手机承担；读不到就如实写读不到，不绕道。
  *
- * 换算口径与守护旧实现逐条对齐，两处都改必然对不上，所以钉在这里：
- *  - b.ai：1 USD = 1,500,000 Credits，人民币按本次实付 ¥75.10 / $10 = 7.51 折算，Credits 不直接等同人民币。
+ * b.ai 2026-12-18 按用户要求整组删除（额度卡、密钥口径与直连读取一并摘掉）。
  */
 object QuotaDirect {
     private const val UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36"
@@ -31,16 +30,15 @@ object QuotaDirect {
     // 几家供应商并发读取。
     private val pool = Executors.newFixedThreadPool(8)
 
-    /** creds = 守护 provider_credentials 的回包；done 回的就是额度页原来那套 providers 结构。 */
+    /** creds = 从模型配置列表各分组 quota 段拼出的凭据；done 回的就是额度页原来那套 providers 结构。 */
     fun fetchAll(creds: JSONObject, done: (JSONObject) -> Unit) {
         val providers = creds.optJSONObject("providers") ?: JSONObject()
-        val slots = AtomicReferenceArray<JSONObject>(3)
-        val latch = CountDownLatch(3)
-        val ids = arrayOf("bai", "opencode-go", "cmd")
+        val slots = AtomicReferenceArray<JSONObject>(2)
+        val latch = CountDownLatch(2)
+        val ids = arrayOf("opencode-go", "cmd")
         val jobs = arrayOf(
-            { slots.set(0, bai(providers.optJSONObject("bai"))) },
-            { slots.set(1, openCodeGo(providers.optJSONObject("opencode-go"))) },
-            { slots.set(2, commandCode(providers.optJSONObject("cmd"))) })
+            { slots.set(0, openCodeGo(providers.optJSONObject("opencode-go"))) },
+            { slots.set(1, commandCode(providers.optJSONObject("cmd"))) })
         for (i in ids.indices) {
             val id = ids[i]
             pool.execute {
@@ -69,9 +67,8 @@ object QuotaDirect {
      */
     fun fetchEach(creds: JSONObject, onOne: (JSONObject) -> Unit, onAll: (Boolean) -> Unit = {}) {
         val providers = creds.optJSONObject("providers") ?: JSONObject()
-        val ids = arrayOf("bai", "opencode-go", "cmd", "tokenhub")
+        val ids = arrayOf("opencode-go", "cmd", "tokenhub")
         val jobs = arrayOf(
-            { bai(providers.optJSONObject("bai")) },
             { openCodeGo(providers.optJSONObject("opencode-go")) },
             { commandCode(providers.optJSONObject("cmd")) },
             { tokenHub(providers.optJSONObject("tokenhub")) })
@@ -96,7 +93,6 @@ object QuotaDirect {
         pool.execute {
             val r = try {
                 when (id) {
-                    "bai" -> bai(providers.optJSONObject("bai"))
                     "opencode-go" -> openCodeGo(providers.optJSONObject("opencode-go"))
                     "cmd" -> commandCode(providers.optJSONObject("cmd"))
                     else -> failure(id, "没有这家的额度口径")
@@ -105,11 +101,6 @@ object QuotaDirect {
             onOne(r)
         }
     }
-
-    /** b.ai 官方结算口径（docs.b.ai Pricing and Usage）：1 USD = 1,000,000 Credits。
-     *  新用户首充有 1.5 倍赠送，那是首月一次性优惠，不能当长期汇率——按 1.5M 折会让余额虚少三分之一。 */
-    private const val BAI_CREDITS_PER_USD = 1_000_000.0
-    private const val BAI_RMB_PER_USD = 75.10 / 10.0
 
     // ---- 各家一次调用 -------------------------------------------------
 
@@ -223,65 +214,6 @@ object QuotaDirect {
             .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
             .format(java.util.Date(ms))
 
-    /**
-     * b.ai 回包 → 可读余额（Credits）：个人 Key 读 personal_balance，团队 Key 按角色/成员限额折算。
-     *
-     * 守护侧 b.ai 每日基线（/api/v1/quota/baseline 回包里的 data）也走这一处折算：
-     * 同一套口径只留一份，两边各写一份必然漂移。
-     */
-    fun creditsOf(data: JSONObject?): Long? {
-        if (data == null) return null
-        val team = data.optJSONObject("team") ?: JSONObject()
-        var credits = numOrNull(data.opt("personal_balance"))
-        if (data.optString("api_key_type") == "team") {
-            if (team.optString("team_role") == "admin") {
-                credits = numOrNull(team.opt("team_balance"))
-            } else if (team.optString("quota_limit_type") == "limited") {
-                val limit = numOrNull(team.opt("member_quota_limit"))
-                val used = numOrNull(team.opt("member_quota_used")) ?: 0.0
-                credits = if (limit != null) limit - used else null
-            }
-        }
-        return credits?.toLong()
-    }
-
-    /**
-     * b.ai：API Key 读 /v1/balance，只由手机本机直连这一条路。
-     *
-     * 2026-09-18 在 Mac 上实测直连不通（本机 DNS 被污染，TLS 握手失败），所以旧实现在同一局域网时借道
-     * Mac 的代理端口。2026-11-15 用户定：余额统计全部由 App 本机直连供应商，不经 Mac 取数——借道一并去掉。
-     * 手机自己的网络（含手机上的代理/VPN）通就通，不通就如实写读不到，这不是 bug。
-     */
-    private fun bai(cfg: JSONObject?): JSONObject {
-        val id = "bai"; val name = "b.ai"
-        val key = cfg?.optString("apiKey").orEmpty()
-        if (key.isBlank()) return failure(id, name, "未配置 API Token")
-        val base = cfg?.optString("base")?.ifBlank { null } ?: "https://api.b.ai"
-        val (d, err) = getJsonE("$base/v1/balance", mapOf("Authorization" to "Bearer $key"))
-        if (d != null) return baiResult(name, d)
-        return failure(id, name, "本机直连不到 api.b.ai（${err ?: "无响应"}）")
-    }
-
-    /** 上游 /v1/balance 回包 → 卡片结构。折算只走 creditsOf 一处。 */
-    private fun baiResult(name: String, d: JSONObject): JSONObject {
-        val data = d.optJSONObject("data")
-        if (data == null || d.optBoolean("success") != true) {
-            return failure("bai", name, d.optString("message").ifBlank { "额度读取失败" })
-        }
-        val kind = data.optString("api_key_type")
-        val team = data.optJSONObject("team") ?: JSONObject()
-        val credits = creditsOf(data)
-        if (credits == null) return failure("bai", name, "接口未返回可读额度字段").put("apiKeyType", kind)
-        return ok("bai", name).put("credits", credits)
-            .put("usd", round(credits / BAI_CREDITS_PER_USD, 2))
-            .put("apiKeyType", kind)
-            // 字段缺了就不写：写成 JSON null 会被渲染侧的 optString 读成字符串 "null"
-            .also {
-                data.opt("active_status")?.takeIf { v -> v != JSONObject.NULL }?.let { v -> it.put("activeStatus", v) }
-                team.opt("quota_reset_at")?.takeIf { v -> v != JSONObject.NULL }?.let { v -> it.put("quotaResetAt", v) }
-            }
-    }
-
     // ---- HTTP 小工具（一次调用一个连接，绝不用守护那条通道） ----------------
 
     private fun open(url: String, method: String, headers: Map<String, String>): HttpURLConnection {
@@ -348,5 +280,5 @@ object QuotaDirect {
             .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
             .format(java.util.Date())
 
-    private val NAMES = mapOf("bai" to "b.ai", "opencode-go" to "OpenCode Go", "cmd" to "Command Code")
+    private val NAMES = mapOf("opencode-go" to "OpenCode Go", "cmd" to "Command Code")
 }

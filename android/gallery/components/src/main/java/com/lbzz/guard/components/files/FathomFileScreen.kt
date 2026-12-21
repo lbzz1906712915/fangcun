@@ -1,0 +1,106 @@
+package com.lbzz.guard.components.files
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import com.lbzz.guard.components.FathomButtonShape
+import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomButtonSize
+import com.lbzz.guard.components.FathomIconButton
+import com.lbzz.guard.components.FathomIconToggleButton
+import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.components.FathomSubPage
+import com.lbzz.guard.components.R
+
+/**
+ * 文件预览页：页头 + 内容区一整套，App 只给路径、连接层和「整页退出去」的回调。
+ *
+ * 页头动作对所有 App 同一份：编辑/保存（正文可编辑时）、分享（文档/图片/SVG）。
+ * 打印不单摆按钮：分享面板里本来就有系统的打印项，多一颗钮只是重复。
+ * 格式分流在 [FathomFileOpener] 里，链接落点在 [resolveFileLink] / [openExternalLink] 里，
+ * 都不留给 App 各写一份。
+ *
+ * 正文里的目录项与本地文件链接在页内换文件：自己记一摞，返回先退这一摞，退完才调 [onBack]。
+ *
+ * @param source 各 App 自己的连接层（基址解析口径不同，组件不统一实现）
+ * @param insetTop 是否自己让开状态栏；嵌在已经让过状态栏的外壳里时传 false
+ */
+@Composable
+fun FathomFileScreen(
+    path: String,
+    source: FathomFileSource,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    insetTop: Boolean = true,
+) {
+    val context = LocalContext.current
+    var stack by remember(path) { mutableStateOf(listOf(path)) }
+    val opener = rememberFathomFileOpener(
+        path = stack.last(),
+        source = source,
+        onOpenPath = { target -> stack = stack + target },
+        onOpenLink = { url, text ->
+            val local = resolveFileLink(url, inlineFilePaths(text))
+            if (local != null) stack = stack + local else openExternalLink(context, url)
+        },
+    )
+    // 系统返回与页头返回钮同一口径：先退页内这一摞，退完才把整页交回 App
+    BackHandler(enabled = stack.size > 1) { stack = stack.dropLast(1) }
+
+    FathomSubPage(
+        title = opener.name,
+        // 文件名不占两排：一排放不下就尾部省略，字号也比页头标题降一档
+        titleContent = {
+            Text(
+                text = opener.name,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = FathomColors.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        onBack = { if (stack.size > 1) stack = stack.dropLast(1) else onBack() },
+        modifier = modifier,
+        insetTop = insetTop,
+        actions = {
+            if (opener.canEdit) {
+                // 编辑与保存是同一颗钮：未进编辑态显示铅笔，进去显示对勾；保存中置灰点不动。
+                FathomIconToggleButton(
+                    offIcon = painterResource(R.drawable.ic_pencil),
+                    onIcon = painterResource(R.drawable.ic_check),
+                    checked = opener.isEditing,
+                    contentDescription = if (opener.isEditing) "保存" else "编辑",
+                    enabled = !opener.isSaving,
+                    size = FathomButtonSize.Small,
+                    onClick = opener::toggleEdit,
+                )
+            }
+            if (opener.canShare) {
+                if (opener.canEdit) Spacer(Modifier.width(FathomSpace.sm))
+                FathomIconButton(
+                    icon = painterResource(R.drawable.ic_share),
+                    contentDescription = "分享",
+                    enabled = !opener.isSharing,
+                    size = FathomButtonSize.Small,
+                    shape = FathomButtonShape.Square,
+                    onClick = opener::share,
+                )
+            }
+        },
+    ) { topInset ->
+        FathomFileOpener(opener, Modifier.weight(1f).padding(top = topInset))
+    }
+}

@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,6 +30,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.lbzz.guard.components.FathomBar
+import com.lbzz.guard.components.FathomBarIndeterminate
 import com.lbzz.guard.components.FathomCard
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomSpace
@@ -192,12 +193,9 @@ fun FathomUpdateGate(content: @Composable () -> Unit) {
                 is UpdateState.Downloading -> {
                     val total = state.total
                     if (total > 0) {
-                        LinearProgressIndicator(
-                            progress = { state.received.toFloat() / total },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                        FathomBar(progress = state.received.toFloat() / total)
                     } else {
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        FathomBarIndeterminate()
                     }
                     Text(
                         text = if (total > 0) "正在下载 ${state.received * 100 / total}%" else "正在下载…",

@@ -37,6 +37,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,10 +46,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -65,17 +70,24 @@ import com.lbzz.guard.components.FathomDuration
 import com.lbzz.guard.components.FathomMenu
 import com.lbzz.guard.components.FathomMenuAlign
 import com.lbzz.guard.components.FathomMenuItem
+import com.lbzz.guard.components.FathomMenuSide
+import com.lbzz.guard.components.LocalFathomGlassMenu
 import com.lbzz.guard.components.FathomRadius
+import com.lbzz.guard.components.FathomSegmented
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.FathomSwipeRow
 import com.lbzz.guard.components.Haptics
 import com.lbzz.guard.components.Motion
 import com.lbzz.guard.components.pressFeedback
+import com.lbzz.guard.update.GuardChannel
 import com.lbzz.servicemanager.R
 import com.lbzz.servicemanager.ui.data.GuardApi
 import com.lbzz.servicemanager.ui.data.parseTools
 import com.lbzz.servicemanager.ui.feature.chat.ChatSessionMeta
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -270,12 +282,20 @@ private fun SessionList(
     val list = ChatAgenda.sessions
     val error = ChatAgenda.error
     val locks = ChatAgenda.locks
+    // 订阅设备版本：切到 Windows 后入口要跟着变（那边没有定时任务与归档）
+    GuardChannel.revision
+    val context = LocalContext.current
+    val lite = GuardChannel.isLite(context)
+    // 切设备时清单在后台重读：顶上一行加载提示，别让人以为点了没反应
+    val loading = ChatAgenda.loading
+    val deviceName = if (GuardChannel.activeDevice(context).platform == "windows") "Windows" else "Mac"
     // 会话只留两天（2026-12-03 用户定）：今天的照常列，不是今天的收进「归档」折叠区；
     // 超过两天的由凌晨提炼班删掉，这里也不再摆（点开只会是一条已不存在的会话）。
+    // 精简版没有归档：所有会话直接平铺，否则隔天的会话在那边就彻底看不见了。
     val today = dayKey(Date())
     var archiveOpen by remember { mutableStateOf(false) }
-    val fresh = list.filter { sessionDay(it.updatedAt)?.let { it == today } != false }
-    val archived = list.filter { sessionDay(it.updatedAt) != null && sessionDay(it.updatedAt) != today }
+    val fresh = if (lite) list else list.filter { sessionDay(it.updatedAt)?.let { it == today } != false }
+    val archived = if (lite) emptyList() else list.filter { sessionDay(it.updatedAt) != null && sessionDay(it.updatedAt) != today }
     val row: @Composable (ChatSessionMeta, Boolean) -> Unit = { meta, dimmed ->
         SessionDrawerRow(
             meta = meta,
@@ -289,15 +309,17 @@ private fun SessionList(
         )
     }
     Column(modifier.fillMaxWidth()) {
-        // 新建会话独占最上面一整排（2026-12-05 用户定：放回 2×2 上方）。
-        // 行尾不给进入箭头，点了就是新开一条会话，与抽屉点空 id 同一条路。
-        DrawerShortcutRow(
-            icon = R.drawable.ic_plus,
-            label = "新建会话",
-            count = null,
-            showChevron = false,
-            onClick = onNew,
-        )
+        // 顶排：左侧「新会话」带底按钮，右侧紧凑设备开关（2026-12-18 用户定）。
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = FathomSpace.sm, vertical = FathomSpace.xs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm),
+        ) {
+            NewSessionButton(onClick = onNew, modifier = Modifier.weight(1f))
+            DeviceSwitch()
+        }
         // 固定入口排 2×2 宫格（2026-12-05 用户定，原来是竖着四行）：
         // 一屏放下四个常用入口，会话列表不用为此往下滚。
         // 数量取守护现算（定时任务=在排班数，规则=条目总数），不在端上另算。
@@ -307,54 +329,77 @@ private fun SessionList(
                 .padding(horizontal = FathomSpace.sm, vertical = FathomSpace.xs),
             verticalArrangement = Arrangement.spacedBy(FathomSpace.sm),
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm)) {
-                DrawerShortcutTile(
-                    icon = R.drawable.ic_tools_schedule,
-                    label = "定时任务",
-                    count = SidebarDock.schedule,
-                    failed = SidebarDock.scheduleFailed,
-                    onClick = onSchedule,
-                    modifier = Modifier.weight(1f),
-                )
-                DrawerShortcutTile(
-                    icon = R.drawable.ic_tools_rules,
-                    label = "规则",
-                    count = SidebarDock.rules,
-                    onClick = onRules,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm)) {
-                DrawerShortcutTile(
-                    icon = R.drawable.ic_tools_skills,
-                    label = "技能",
-                    count = SidebarDock.skills,
-                    onClick = onSkills,
-                    modifier = Modifier.weight(1f),
-                )
-                // 归档和技能并排（2026-12-05 用户定）：它是入口不是会话分组，
-                // 之前沉在列表尾巴上，会话一多就要滑到底才找得到。
-                if (archived.isNotEmpty()) {
+            // 精简版（Windows）没有定时任务与归档：少摆两格，剩下的并排铺满一行。
+            // 第 1 排规则与技能、第 2 排定时任务与归档（2026-12-18 用户定）。
+            val tiles = buildList<@Composable (Modifier) -> Unit> {
+                add { m ->
                     DrawerShortcutTile(
-                        icon = R.drawable.ic_archive,
-                        label = "归档",
-                        count = archived.size,
-                        expanded = archiveOpen,
-                        onClick = { archiveOpen = !archiveOpen },
-                        modifier = Modifier.weight(1f),
+                        icon = R.drawable.ic_tools_rules,
+                        label = "规则",
+                        count = SidebarDock.rules,
+                        onClick = onRules,
+                        modifier = m,
                     )
-                } else {
-                    Spacer(Modifier.weight(1f))
+                }
+                add { m ->
+                    DrawerShortcutTile(
+                        icon = R.drawable.ic_tools_skills,
+                        label = "技能",
+                        count = SidebarDock.skills,
+                        onClick = onSkills,
+                        modifier = m,
+                    )
+                }
+                if (!lite) {
+                    add { m ->
+                        DrawerShortcutTile(
+                            icon = R.drawable.ic_tools_schedule,
+                            label = "定时任务",
+                            count = SidebarDock.schedule,
+                            failed = SidebarDock.scheduleFailed,
+                            onClick = onSchedule,
+                            modifier = m,
+                        )
+                    }
+                }
+                // 归档和定时任务同一排：它是入口不是会话分组，
+                // 之前沉在列表尾巴上，会话一多就要滑到底才找得到。
+                if (!lite && archived.isNotEmpty()) {
+                    add { m ->
+                        DrawerShortcutTile(
+                            icon = R.drawable.ic_archive,
+                            label = "归档",
+                            count = archived.size,
+                            expanded = archiveOpen,
+                            onClick = { archiveOpen = !archiveOpen },
+                            modifier = m,
+                        )
+                    }
+                }
+            }
+            tiles.chunked(2).forEach { cells ->
+                Row(horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm)) {
+                    cells.forEach { tile -> tile(Modifier.weight(1f)) }
+                    if (cells.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
         }
+        AnimatedVisibility(
+            visible = loading,
+            enter = expandVertically(animationSpec = Motion.spatialSizeStrict) + fadeIn(animationSpec = Motion.fade),
+            exit = shrinkVertically(animationSpec = Motion.spatialSizeStrict) + fadeOut(animationSpec = Motion.fade),
+        ) {
+            DrawerLoadingRow("正在读取 $deviceName 会话…")
+        }
         if (list.isEmpty()) {
-            Text(
-                text = if (error != null) "会话读取失败：$error" else "暂无会话",
-                style = MaterialTheme.typography.bodySmall,
-                color = if (error != null) FathomColors.Red else FathomColors.MutedDim,
-                modifier = Modifier.padding(horizontal = FathomSpace.lg, vertical = FathomSpace.sm),
-            )
+            if (!loading) {
+                Text(
+                    text = if (error != null) "会话读取失败：$error" else "暂无会话",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (error != null) FathomColors.Red else FathomColors.MutedDim,
+                    modifier = Modifier.padding(horizontal = FathomSpace.lg, vertical = FathomSpace.sm),
+                )
+            }
             Spacer(Modifier.weight(1f))
         } else {
             LazyColumn(
@@ -388,6 +433,45 @@ private fun SessionList(
     }
 }
 
+/** 切设备时的加载提示：三个点顺着亮，后面跟一句在读哪台机器的清单。 */
+@Composable
+private fun DrawerLoadingRow(label: String) {
+    val transition = rememberInfiniteTransition(label = "drawerLoading")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(FathomDuration.breath, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "drawerLoadingPhase",
+    )
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = FathomSpace.lg, end = FathomSpace.lg, top = FathomSpace.xs, bottom = FathomSpace.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        repeat(3) { i ->
+            val p = (phase + i * 0.18f) % 1f
+            val lit = 1f - kotlin.math.abs(2f * p - 1f)
+            Box(
+                Modifier
+                    .padding(end = 5.dp)
+                    .size(5.dp)
+                    .graphicsLayer { alpha = 0.25f + 0.75f * lit }
+                    .background(FathomColors.Accent, CircleShape),
+            )
+        }
+        Spacer(Modifier.width(FathomSpace.sm))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = FathomColors.MutedDim,
+        )
+    }
+}
+
 /** 侧栏入口的按压反馈：组件库同一套弹簧缩放 + 强调色涟漪 + 轻触觉，不再裸 clickable。 */
 @Composable
 private fun Modifier.sidebarPress(onClick: () -> Unit): Modifier {
@@ -405,52 +489,96 @@ private fun Modifier.sidebarPress(onClick: () -> Unit): Modifier {
         }
 }
 
-/** 侧栏最上面的固定入口一格：图标 + 名称 + 右侧数量/箭头，整排可点。 */
+/** 顶排「新会话」按钮：强调浅底 + 图标文字，按下去有弹簧反馈与涟漪。 */
 @Composable
-private fun DrawerShortcutRow(
-    icon: Int,
-    label: String,
-    count: Int?,
-    showChevron: Boolean = true,
-    onClick: () -> Unit,
-) {
+private fun NewSessionButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val view = LocalView.current
+    val interaction = remember { MutableInteractionSource() }
     Row(
-        Modifier
-            .fillMaxWidth()
-            .sidebarPress(onClick)
-            .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.sm),
+        modifier
+            .clip(RoundedCornerShape(FathomRadius.row))
+            .background(FathomColors.AccentSoft)
+            .pressFeedback(interaction)
+            .clickable(
+                interactionSource = interaction,
+                indication = ripple(color = FathomColors.Accent),
+                role = Role.Button,
+            ) {
+                Haptics.tap(view)
+                onClick()
+            }
+            .padding(horizontal = FathomSpace.md, vertical = FathomSpace.sm),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
     ) {
         Image(
-            painter = painterResource(icon),
+            painter = painterResource(R.drawable.ic_plus),
             contentDescription = null,
-            modifier = Modifier.size(18.dp),
-            colorFilter = ColorFilter.tint(FathomColors.Muted),
+            modifier = Modifier.size(15.dp),
+            colorFilter = ColorFilter.tint(FathomColors.AccentHi),
         )
-        Spacer(Modifier.width(FathomSpace.sm))
+        Spacer(Modifier.width(FathomSpace.xs))
         Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = FathomColors.White,
+            text = "新会话",
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = FathomColors.AccentHi,
         )
-        Spacer(Modifier.weight(1f))
-        if (count != null) {
-            Text(
-                text = "$count",
-                style = MaterialTheme.typography.bodySmall,
-                color = FathomColors.MutedDim,
-            )
-            Spacer(Modifier.width(FathomSpace.xs))
-        }
-        if (showChevron) {
-            Image(
-                painter = painterResource(R.drawable.ic_chevron_right),
-                contentDescription = null,
-                modifier = Modifier.size(14.dp),
-                colorFilter = ColorFilter.tint(FathomColors.MutedDim),
-            )
+    }
+}
+
+/**
+ * 设备开关：左 Mac、右 Windows。
+ *
+ * 只是一次「在哪台机器上聊」的选择，不带开/关语义：两台机器都常驻，切换只换地址表。
+ * 两台地址都在 [GuardChannel] 里内置好了，和在设置里加没加过设备无关。
+ */
+@Composable
+private fun DeviceSwitch() {
+    val context = LocalContext.current
+    val view = LocalView.current
+    // 订阅设备表版本：discovery 认出真实机器后，开关要换成认出来的那份地址。
+    GuardChannel.revision
+    val devices = GuardChannel.devices(context)
+    val mac = devices.firstOrNull { it.platform == "darwin" } ?: return
+    val windows = devices.firstOrNull { it.platform == "windows" } ?: return
+    val targets = listOf(mac, windows)
+    val active = GuardChannel.activeDevice(context).id
+    // 设备在线状态：自己这台先用着当然算在线，另一台后台探活；离线的那格灰掉、点不动。
+    var online by remember { mutableStateOf(mapOf(active to true)) }
+    LaunchedEffect(GuardChannel.revision) {
+        while (true) {
+            val latest = withContext(Dispatchers.IO) {
+                coroutineScope {
+                    targets.map { device ->
+                        async { device.id to GuardChannel.probe(context, device) }
+                    }.awaitAll().toMap()
+                }
+            }
+            online = online + latest
+            delay(15_000)
         }
     }
+    FathomSegmented(
+        items = targets,
+        selected = targets.firstOrNull { it.id == active } ?: mac,
+        label = { if (it.platform == "windows") "Win" else "Mac" },
+        enabled = { online[it.id] == true },
+        onSelect = { device ->
+            if (online[device.id] != true) return@FathomSegmented
+            if (device.id == GuardChannel.activeDevice(context).id) return@FathomSegmented
+            Haptics.tap(view)
+            // 这一刻就摆上加载提示：新清单要等后台按新设备读回来
+            ChatAgenda.loading = true
+            GuardChannel.selectDevice(context, device.id)
+            // 会话清单每台机器各一份：聊天页订阅了设备版本，切过去先用那台机器的缓存摆上再刷新，
+            // 这里只负责换地址，不再清空列表（清了会被聊天页每帧同步回来，反而闪一下旧内容）
+            ChatAgenda.openRequest = ""
+        },
+        // 顶栏那颗钮不铺玻璃（整屏没有可采画面），这里同理只用一层内嵌底
+        track = FathomColors.CardInner,
+        compact = true,
+        modifier = Modifier.width(92.dp),
+    )
 }
 
 /**
@@ -560,66 +688,79 @@ private fun SessionDrawerRow(
         )
     }
 
-    FathomMenu(
-        open = menu,
-        onDismiss = { menu = false },
-        items = items,
-        align = FathomMenuAlign.Start,
-        anchor = {
-            FathomSwipeRow(
-                locked = locked,
-                onLockToggle = { ChatAgenda.lock(meta, !locked) },
-                onDelete = { ChatAgenda.remove(meta) },
-                active = active,
-                onClick = onOpen,
-                onLongClick = { menu = true },
-            ) {
-                // 锁标贴在行首：锁住的会话夜里提炼不会被删
-                if (locked) {
-                    Image(
-                        painter = painterResource(R.drawable.ic_lock),
-                        contentDescription = "已锁定",
-                        modifier = Modifier.size(12.dp),
-                        colorFilter = ColorFilter.tint(FathomColors.Muted),
-                    )
-                    Spacer(Modifier.width(FathomSpace.xxs))
-                }
-                if (waiting || running) {
-                    SessionDot(
-                        color = if (waiting) FathomColors.Amber else FathomColors.Accent,
-                        breathing = running && !waiting,
-                    )
-                    Spacer(Modifier.width(FathomSpace.xs))
-                }
-                Text(
-                    text = if (compacting) "压缩中…$title" else title,
-                    // 与聊天页正文同字号（bodyMedium 13.5sp），抽屉里不再是更小一档
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                    ),
-                    color = when {
-                        active -> FathomColors.AccentHi
-                        dimmed -> FathomColors.MutedDim
-                        else -> FathomColors.FgSoft
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    // 给右侧时间留位：名字占满剩余宽度后省略，时间始终贴右不被挤走
-                    modifier = Modifier.weight(1f),
+    val pane = LocalFathomGlassMenu.current
+    var anchor by remember { mutableStateOf(Rect.Zero) }
+    val openMenu: () -> Unit = {
+        if (pane != null) {
+            pane.show(items, anchor, side = FathomMenuSide.Below, align = FathomMenuAlign.Start)
+        } else {
+            menu = true
+        }
+    }
+    val row: @Composable () -> Unit = {
+        FathomSwipeRow(
+            locked = locked,
+            onLockToggle = { ChatAgenda.lock(meta, !locked) },
+            onDelete = { ChatAgenda.remove(meta) },
+            active = active,
+            onClick = onOpen,
+            onLongClick = openMenu,
+        ) {
+            // 锁标贴在行首：锁住的会话夜里提炼不会被删
+            if (locked) {
+                Image(
+                    painter = painterResource(R.drawable.ic_lock),
+                    contentDescription = "已锁定",
+                    modifier = Modifier.size(12.dp),
+                    colorFilter = ColorFilter.tint(FathomColors.Muted),
                 )
-                val stamp = sessionStamp(meta.updatedAt)
-                if (stamp.isNotBlank()) {
-                    Spacer(Modifier.width(FathomSpace.xs))
-                    Text(
-                        text = stamp,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (dimmed) FathomColors.MutedDim.copy(alpha = 0.55f) else FathomColors.MutedDim,
-                        maxLines = 1,
-                    )
-                }
+                Spacer(Modifier.width(FathomSpace.xxs))
             }
-        },
-    )
+            if (waiting || running) {
+                SessionDot(
+                    color = if (waiting) FathomColors.Amber else FathomColors.Accent,
+                    breathing = running && !waiting,
+                )
+                Spacer(Modifier.width(FathomSpace.xs))
+            }
+            Text(
+                text = if (compacting) "压缩中…$title" else title,
+                // 与聊天页正文同字号（bodyMedium 13.5sp），抽屉里不再是更小一档
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                ),
+                color = when {
+                    active -> FathomColors.AccentHi
+                    dimmed -> FathomColors.MutedDim
+                    else -> FathomColors.FgSoft
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                // 给右侧时间留位：名字占满剩余宽度后省略，时间始终贴右不被挤走
+                modifier = Modifier.weight(1f),
+            )
+            val stamp = sessionStamp(meta.updatedAt)
+            if (stamp.isNotBlank()) {
+                Spacer(Modifier.width(FathomSpace.xs))
+                Text(
+                    text = stamp,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (dimmed) FathomColors.MutedDim.copy(alpha = 0.55f) else FathomColors.MutedDim,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+    if (pane != null) {
+        Box(Modifier.onGloballyPositioned { anchor = it.boundsInWindow() }) { row() }
+    } else {
+        FathomMenu(
+            open = menu,
+            onDismiss = { menu = false },
+            items = items,
+            align = FathomMenuAlign.Start,
+        ) { row() }
+    }
 }
 
 /**

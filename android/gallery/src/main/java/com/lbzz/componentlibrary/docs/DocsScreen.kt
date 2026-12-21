@@ -40,8 +40,10 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.lbzz.componentlibrary.R
+import com.lbzz.guard.components.FathomBackdrop
 import com.lbzz.guard.components.FathomBreakpoint
 import com.lbzz.guard.components.FathomCard
 import com.lbzz.guard.components.FathomColors
@@ -54,6 +56,7 @@ import com.lbzz.guard.components.FathomSideNav
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.FathomToggleSwitch
+import com.lbzz.guard.components.fathomBackdropSource
 import com.lbzz.guard.components.fathomSidebarSwipe
 import com.lbzz.guard.components.FathomButtonShape
 import com.lbzz.guard.components.FathomButtonSize
@@ -192,40 +195,45 @@ internal fun ApiDocsScreen(
     }
 
     val page: @Composable () -> Unit = {
-        DocsPageColumn(Modifier.fillMaxSize()) {
-            DevTopBar(
-                title = "中枢",
-                onBack = if (depth > 0) goBack else onBack,
-                actions = {
-                    if (compact) {
-                        FathomIconButton(
-                            icon = painterResource(R.drawable.ic_list),
-                            contentDescription = if (phoneNav) "收起功能模块目录" else "展开功能模块目录",
-                            active = phoneNav,
-                            onClick = { phoneNav = !phoneNav },
-                            size = FathomButtonSize.Small,
-                            shape = FathomButtonShape.Square,
-                        )
-                    }
-                },
-            )
-
-            Box(Modifier.fillMaxWidth().weight(1f)) {
-                ApiArticle(
-                    modules = modules,
-                    error = error,
-                    pick = pick,
-                    scroll = articleScroll,
-                    routeDocs = routeDocs,
-                    routeDocErrors = routeDocErrors,
-                    onPickModule = { pick = ApiPick.Module(it) },
-                    onPickRoute = { module, route -> pick = ApiPick.Route(module, route) },
-                    onOpenCalls = { calls = it },
-                    onTunnel = onTunnel,
-                    tunnelBusy = tunnelBusy,
-                    tunnelError = tunnelError,
+        DocsPageScaffold(
+            modifier = Modifier.fillMaxSize(),
+            topBar = { backdrop, onHeightChanged ->
+                DevTopBar(
+                    title = "中枢",
+                    onBack = if (depth > 0) goBack else onBack,
+                    backdrop = backdrop,
+                    onHeightChanged = onHeightChanged,
+                    actions = {
+                        if (compact) {
+                            FathomIconButton(
+                                icon = painterResource(R.drawable.ic_list),
+                                contentDescription = if (phoneNav) "收起功能模块目录" else "展开功能模块目录",
+                                active = phoneNav,
+                                onClick = { phoneNav = !phoneNav },
+                                size = FathomButtonSize.Small,
+                                shape = FathomButtonShape.Square,
+                            )
+                        }
+                    },
                 )
-            }
+            },
+        ) { topInset, backdrop ->
+            ApiArticle(
+                modules = modules,
+                error = error,
+                pick = pick,
+                scroll = articleScroll,
+                routeDocs = routeDocs,
+                routeDocErrors = routeDocErrors,
+                onPickModule = { pick = ApiPick.Module(it) },
+                onPickRoute = { module, route -> pick = ApiPick.Route(module, route) },
+                onOpenCalls = { calls = it },
+                onTunnel = onTunnel,
+                tunnelBusy = tunnelBusy,
+                tunnelError = tunnelError,
+                topInset = topInset,
+                backdrop = backdrop,
+            )
         }
     }
 
@@ -461,6 +469,8 @@ private fun ApiArticle(
     onTunnel: (ApiRoute, Boolean) -> Unit,
     tunnelBusy: String?,
     tunnelError: String?,
+    topInset: Dp,
+    backdrop: FathomBackdrop?,
 ) {
     when {
         modules == null && error == null -> LoadingBlock("正在读取接口清单…")
@@ -469,7 +479,7 @@ private fun ApiArticle(
                 text = "接口文档加载失败：$error",
                 style = MaterialTheme.typography.bodySmall,
                 color = FathomColors.Red,
-                modifier = Modifier.padding(start = FathomSpace.pageEdge, top = FathomSpace.md),
+                modifier = Modifier.padding(start = FathomSpace.pageEdge, top = topInset + FathomSpace.md),
             )
         }
         else -> Column(
@@ -477,7 +487,8 @@ private fun ApiArticle(
                 .fillMaxSize()
                 .fathomOverflowFade(scroll)
                 .verticalScroll(scroll)
-                .padding(top = DocsLayout.headerToBody, bottom = FathomSpace.huge),
+                .then(if (backdrop != null) Modifier.fathomBackdropSource(backdrop) else Modifier)
+                .padding(top = topInset + DocsLayout.headerToBody, bottom = FathomSpace.huge),
             verticalArrangement = Arrangement.spacedBy(FathomSpace.md),
         ) {
             if (tunnelError != null) {

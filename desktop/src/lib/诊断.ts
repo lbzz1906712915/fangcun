@@ -1,5 +1,5 @@
 /**
- * 原生窗口启动排查用：把前端异常写进 ~/AI/.tmp/fangcun-diag.log。
+ * 原生窗口启动排查用：把前端异常写进 ~/Project/.tmp/fangcun-diag.log。
  * 打包版没有 devtools，窗口里的报错只能靠这条通道带回文件系统。
  */
 export function 报(msg: string): void {

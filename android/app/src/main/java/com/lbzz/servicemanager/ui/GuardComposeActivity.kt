@@ -127,7 +127,7 @@ class GuardComposeActivity : ComponentActivity() {
      *
      * 浏览页 2026-11-17 已搬到独立的「浏览器」App，方寸不再当浏览器：普通链接照旧交给
      * 系统默认浏览器；方寸只接「别的 App 点链接 → 打开方式里选方寸」这一路，
-     * 进来后在聊天页底部给一条「下载到电脑」，把文件抓到电脑 ~/AI/.tmp/。
+     * 进来后在聊天页底部给一条「下载到电脑」，把文件抓到电脑 ~/Project/.tmp/。
      *
      * @param linkEntry 这条链接认不认：`false` = Activity 重建时系统重放的 Intent，不重复挂条。
      */

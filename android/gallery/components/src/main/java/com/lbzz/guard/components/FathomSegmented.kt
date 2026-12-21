@@ -36,32 +36,39 @@ fun <T> FathomSegmented(
     modifier: Modifier = Modifier,
     label: (T) -> String = { it.toString() },
     track: Color? = null,
+    compact: Boolean = false,
+    enabled: (T) -> Boolean = { true },
 ) {
     val cells: @Composable (Modifier) -> Unit = { rowModifier ->
         Row(
             rowModifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) FathomSpace.xxs else FathomSpace.sm),
         ) {
             items.forEach { item ->
                 val active = item == selected
+                val usable = enabled(item)
                 Text(
                     text = label(item),
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = if (active) FathomColors.AccentHi else FathomColors.FgSoft,
+                    color = when {
+                        !usable -> FathomColors.MutedDim
+                        active -> FathomColors.AccentHi
+                        else -> FathomColors.FgSoft
+                    },
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(if (track != null) FathomRadius.pill else FathomRadius.row))
                         .background(
                             when {
-                                active -> FathomColors.AccentSoft
+                                active && usable -> FathomColors.AccentSoft
                                 // 整排已经有底：未选中的格子不再铺实底
                                 track != null -> Color.Transparent
                                 else -> FathomColors.CardInner
                             }
                         )
-                        .clickable(role = Role.Tab) { onSelect(item) }
-                        .padding(vertical = FathomSpace.sm),
+                        .clickable(enabled = usable, role = Role.Tab) { onSelect(item) }
+                        .padding(vertical = if (compact) FathomSpace.xs else FathomSpace.sm),
                 )
             }
         }

@@ -1,18 +1,18 @@
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
 android {
     namespace = "com.lbzz.componentlibrary"
-    compileSdk = 36
+    compileSdk = 37
+    compileSdkMinor = 1
     defaultConfig {
         applicationId = "com.lbzz.componentlibrary"
         minSdk = 26
         targetSdk = 34
-        versionCode = 74
-        versionName = "0.8.0.202612180822"
+        versionCode = 88
+        versionName = "0.15.0.202612210954"
     }
     buildTypes {
         debug {
@@ -35,10 +35,9 @@ kotlin {
 dependencies {
     // 组件本体仍然只有一份，就挂在本 App 下面（:gallery:components）
     implementation(project(":gallery:components"))
-    implementation("androidx.activity:activity-compose:1.12.4")
+    implementation("androidx.activity:activity-compose:1.13.1")
 
-    // 2.11 起要求 compileSdk 37 / AGP 9，项目还在 36 / 8.12，停在 2.10（刚好要 compileSdk 35）
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
 }
 
 // 构建前先过设计闸门：组件库 App 也是界面代码，裸颜色/裸字号一样不让过

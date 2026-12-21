@@ -52,7 +52,7 @@ fun FathomBackToBottom(
         derivedStateOf {
             val info = state.layoutInfo
             val last = info.visibleItemsInfo.lastOrNull() ?: return@derivedStateOf false
-            last.offset + last.size > info.viewportEndOffset + slackPx
+            last.offset + last.size > info.viewportEndOffset - info.afterContentPadding + slackPx
         }
     }
     AnimatedVisibility(

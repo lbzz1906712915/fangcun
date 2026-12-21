@@ -168,7 +168,7 @@ fun ScheduleScreen(
                 }
             }
         },
-    ) {
+    ) { topInset ->
         Box(Modifier.fillMaxSize()) {
             val list = tasks
             if (list == null) {
@@ -188,7 +188,7 @@ fun ScheduleScreen(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
                             start = FathomSpace.pageEdge,
-                            top = FathomSpace.xs,
+                            top = topInset + FathomSpace.xs,
                             end = FathomSpace.pageEdge,
                             bottom = FathomSpace.xxl,
                         ),

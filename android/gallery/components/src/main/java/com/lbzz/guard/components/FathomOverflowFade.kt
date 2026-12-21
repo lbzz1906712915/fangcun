@@ -156,7 +156,7 @@ fun Modifier.fathomOverflowFade(
  *
  * 判据同源：量首/末一项真的越出视口多少（留 1dp 余量），不用 `canScrollForward/Backward`。
  *
- * 注意：列表里的玻璃卡片要关掉原生 backdrop 模糊（`blurBackground = false`）——
+ * 注意：列表里的玻璃卡片要关掉模糊（`blurBackground = false`）——
  * 那种模糊由合成器直接取真实背景，不是普通画布内容，会跑出这里的渐隐图层。
  */
 fun Modifier.fathomScrollEdgeFade(
@@ -179,7 +179,7 @@ fun Modifier.fathomScrollEdgeFade(
         derivedStateOf {
             val info = state.layoutInfo
             val last = info.visibleItemsInfo.lastOrNull() ?: return@derivedStateOf false
-            last.offset + last.size > info.viewportEndOffset + slackPx
+            last.offset + last.size > info.viewportEndOffset - info.afterContentPadding + slackPx
         }
     }
 
@@ -244,7 +244,7 @@ fun Modifier.fathomOverflowFade(
         derivedStateOf {
             val info = state.layoutInfo
             val last = info.visibleItemsInfo.lastOrNull() ?: return@derivedStateOf false
-            last.offset + last.size > info.viewportEndOffset + slackPx
+            last.offset + last.size > info.viewportEndOffset - info.afterContentPadding + slackPx
         }
     }
     return fathomOverflowFade(

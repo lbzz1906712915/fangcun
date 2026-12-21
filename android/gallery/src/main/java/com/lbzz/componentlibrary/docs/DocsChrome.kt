@@ -9,11 +9,13 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -32,12 +34,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.lbzz.componentlibrary.R
+import com.lbzz.guard.components.FathomBackdrop
 import com.lbzz.guard.components.FathomButtonShape
 import com.lbzz.guard.components.FathomButtonSize
 import com.lbzz.guard.components.FathomColors
@@ -46,8 +50,11 @@ import com.lbzz.guard.components.FathomDrawerHandleHeight
 import com.lbzz.guard.components.FathomDrawerSide
 import com.lbzz.guard.components.FathomDrawerWidth
 import com.lbzz.guard.components.FathomIconButton
+import com.lbzz.guard.components.LocalFathomBackdrop
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.components.FathomTopBar
+import com.lbzz.guard.components.rememberFathomBackdrop
 import kotlinx.coroutines.delay
 
 /** 正文最大阅读宽度：文档、记忆、接口各页同一档，超宽居中限宽。 */
@@ -112,6 +119,51 @@ internal fun DocsPageColumn(
                 .padding(start = edge, end = edge),
             content = content,
         )
+    }
+}
+
+/**
+ * 带标准顶栏的页面骨架：顶栏是通栏玻璃、浮在整屏内容之上，内容层拿顶栏实测高度与录区，
+ * 自己挂录区并给滚动内容留上内边距，正文才会从玻璃底下滚过去。
+ */
+@Composable
+internal fun DocsPageScaffold(
+    modifier: Modifier = Modifier,
+    edge: Dp = FathomSpace.pageEdge,
+    maxWidth: Dp? = DocsTextMax,
+    topBar: @Composable (FathomBackdrop, (Dp) -> Unit) -> Unit,
+    content: @Composable (Dp, FathomBackdrop) -> Unit,
+) {
+    // 优先用 App 根的共享录区，侧栏/抽屉等叠层和正文玻璃才采同一份 source
+    val inheritedBackdrop = LocalFathomBackdrop.current
+    val ownBackdrop = rememberFathomBackdrop()
+    val backdrop = inheritedBackdrop ?: ownBackdrop
+    var topBarHeight by remember { mutableStateOf(0.dp) }
+    val density = LocalDensity.current
+    // 状态栏内不画内容：顶栏玻璃贴着窗口上沿，录区伸进状态栏会被窗口边界钳住，
+    // 滚动时最上方跟着跳色；正文视口从状态栏下沿开始，钳边只采到恒定底色。
+    val statusBarInset = with(density) { WindowInsets.statusBars.getTop(density).toDp() }
+    Box(
+        modifier
+            .fillMaxSize()
+            .navigationBarsPadding(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Box(
+            Modifier
+                .then(
+                    if (maxWidth != null) Modifier.widthIn(max = maxWidth + edge * 2)
+                    else Modifier.fillMaxWidth(),
+                )
+                .fillMaxSize()
+                .padding(top = statusBarInset)
+                .padding(start = edge, end = edge),
+        ) {
+            content((topBarHeight - statusBarInset).coerceAtLeast(0.dp), backdrop)
+        }
+        Box(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
+            topBar(backdrop) { topBarHeight = it }
+        }
     }
 }
 
@@ -188,28 +240,68 @@ internal fun DevTopBar(
     title: String,
     modifier: Modifier = Modifier,
     onBack: (() -> Unit)? = null,
+    subtitle: String? = null,
+    backdrop: FathomBackdrop? = LocalFathomBackdrop.current,
+    onHeightChanged: (Dp) -> Unit = {},
     actions: @Composable RowScope.() -> Unit = {},
 ) {
-    DevHeaderRow(modifier) {
-        if (onBack != null) {
-            FathomIconButton(
-                icon = painterResource(R.drawable.ic_back),
-                contentDescription = "返回上一层级",
-                onClick = onBack,
-                size = FathomButtonSize.Small,
-                shape = FathomButtonShape.Square,
-            )
-            Spacer(Modifier.width(FathomSpace.sm))
+    FathomTopBar(
+        modifier = modifier,
+        backdrop = backdrop,
+        onHeightChanged = onHeightChanged,
+    ) {
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+            Row(
+                Modifier
+                    .widthIn(max = DocsTextMax + FathomSpace.pageEdge * 2)
+                    .fillMaxWidth()
+                    .padding(
+                        start = FathomSpace.pageEdge,
+                        top = FathomSpace.sm,
+                        end = FathomSpace.pageEdge,
+                        bottom = FathomSpace.md,
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (onBack != null) {
+                    FathomIconButton(
+                        icon = painterResource(R.drawable.ic_back),
+                        contentDescription = "返回上一层级",
+                        onClick = onBack,
+                        size = FathomButtonSize.Small,
+                        shape = FathomButtonShape.Square,
+                    )
+                    Spacer(Modifier.width(FathomSpace.sm))
+                }
+                if (subtitle != null) {
+                    Column(Modifier.weight(1f)) {
+                        Box(
+                            Modifier.heightIn(min = FathomDrawerHandleHeight),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = FathomColors.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        DocsSubtitle(subtitle)
+                    }
+                } else {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = FathomColors.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                actions()
+            }
         }
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = FathomColors.White,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        actions()
     }
 }
 

@@ -90,7 +90,7 @@ import org.json.JSONObject
  * 「下载到电脑」条：别的 App 点链接、在「打开方式」里选了「方寸·下载到电脑」时挂在输入区上方。
  *
  * 方寸不渲染网页，也不当浏览器：链接进来只是一件待办——点一下让守护去抓，
- * 落电脑 ~/AI/.tmp/，回执与「浏览器」App 里点下载完全同一套（同一接口、同一句提示）。
+ * 落电脑 ~/Project/.tmp/，回执与「浏览器」App 里点下载完全同一套（同一接口、同一句提示）。
  * 抓完自动收条；失败只把原因留在页面上，条不动，方便再点一次。
  */
 @Composable
@@ -211,6 +211,8 @@ internal fun ChatComposerCard(
     onSend: () -> Unit,
     onStop: () -> Unit,
     onTopPositioned: (Int) -> Unit,
+    /** lite 设备没有语音识别：关掉长按说话，输入框只负责打字。 */
+    voiceEnabled: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val view = LocalView.current
@@ -257,7 +259,8 @@ internal fun ChatComposerCard(
             }
             .fathomResize()
             .clip(shape)
-            .background(FathomColors.Panel, shape)
+            // 底气交给外层通栏玻璃（2026-12-18 用户定：输入区做成像顶栏一样的玻璃面板），
+            // 这里只留一圈状态描边，不再铺实底把玻璃盖住
             .border(1.dp, edge, shape),
     ) {
         // 点阵波形铺满整张卡（含左边那颗钮的位置），2026-12-02 用户定：
@@ -307,9 +310,8 @@ internal fun ChatComposerCard(
                             onClick = onToggleTools,
                             edge = BUTTON_EDGE,
                             tint = FathomColors.Accent,
-                            // 不做玻璃（2026-12-02 用户定）：卡面上这一小块玻璃只会
-                            // 糊成一块发白的圆，看着像贴上去的；实底才和整张卡是一体
-                            glass = false,
+                            // 卡本身已经是玻璃面板，这颗钮走玻璃就是双层叠加：
+                            // 组件库按叠层加一档模糊（2026-12-21 用户定）
                         ) { tint, _ ->
                             Icon(
                                 painter = painterResource(R.drawable.ic_plus),
@@ -333,7 +335,7 @@ internal fun ChatComposerCard(
             Modifier
                 .weight(1f)
                 .onGloballyPositioned { gestureOrigin = it.positionInRoot() }
-                .pointerInput(transcribing) {
+                .pointerInput(transcribing, voiceEnabled) {
                     if (transcribing) {
                         awaitPointerEventScope {
                             while (true) {
@@ -341,6 +343,7 @@ internal fun ChatComposerCard(
                             }
                         }
                     }
+                    if (!voiceEnabled) return@pointerInput
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                         // 先只等「有没有跨过长按时限」：这期间松手或开始滑动都不算长按，
@@ -412,7 +415,7 @@ internal fun ChatComposerCard(
                     }
                 },
         ) {
-            if (holding) {
+            if (holding && voiceEnabled) {
                 // 已认定成语音：这块原位换成语音条，不再走输入框
                 HoldToTalkBar(
                     listening = voiceOn,

@@ -1,6 +1,7 @@
 package com.lbzz.browser.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,14 +13,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -29,6 +29,8 @@ import androidx.compose.ui.unit.dp
 import com.lbzz.browser.data.DownloadTask
 import com.lbzz.browser.data.H5Apps
 import com.lbzz.browser.data.PhoneDownload
+import com.lbzz.guard.components.FathomBar
+import com.lbzz.guard.components.FathomBarIndeterminate
 import com.lbzz.guard.components.FathomButton
 import com.lbzz.guard.components.FathomButtonSize
 import com.lbzz.guard.components.FathomButtonTone
@@ -119,16 +121,21 @@ fun DownloadRow(
 
 /**
  * 正在下载的一行：和已下完的行同一套外观，只是右侧换成进度。
- * 总量未知（对方没报 Content-Length）时画不定量进度条，只报已下体积。
+ * 点一下暂停、再点一下继续；总量未知（对方没报 Content-Length）时画不定量进度条，只报已下体积。
  */
 @Composable
-fun DownloadProgressRow(item: DownloadTask) {
+fun DownloadProgressRow(item: DownloadTask, onClick: () -> Unit) {
+    val view = LocalView.current
     val fraction = if (item.total > 0) (item.read.toFloat() / item.total).coerceIn(0f, 1f) else null
     Row(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(FathomRadius.pill))
             .background(FathomColors.Card)
+            .clickable {
+                Haptics.tap(view)
+                onClick()
+            }
             .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.sm + FathomSpace.xxs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -166,36 +173,29 @@ fun DownloadProgressRow(item: DownloadTask) {
                 }
             }
             if (fraction != null) {
-                LinearProgressIndicator(
-                    progress = { fraction },
+                FathomBar(
+                    progress = fraction,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = FathomSpace.xs)
-                        .height(3.dp)
-                        .clip(RoundedCornerShape(FathomRadius.row)),
-                    color = FathomColors.Accent,
-                    trackColor = FathomColors.Track,
-                    strokeCap = StrokeCap.Butt,
-                    gapSize = 0.dp,
+                        // 暂停的下载整条压暗：进度没在走，不该和正在下的一个亮度
+                        .alpha(if (item.paused) 0.45f else 1f),
+                    thickness = 3.dp,
                 )
-            } else {
-                LinearProgressIndicator(
+            } else if (!item.paused) {
+                FathomBarIndeterminate(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = FathomSpace.xs)
-                        .height(3.dp)
-                        .clip(RoundedCornerShape(FathomRadius.row)),
-                    color = FathomColors.Accent,
-                    trackColor = FathomColors.Track,
-                    strokeCap = StrokeCap.Butt,
-                    gapSize = 0.dp,
+                        .padding(top = FathomSpace.xs),
+                    thickness = 3.dp,
                 )
             }
             Text(
-                text = if (item.total > 0) {
-                    "${H5Apps.fmtBytes(item.read)} / ${H5Apps.fmtBytes(item.total)} · 正在下载"
-                } else {
-                    "已下载 ${H5Apps.fmtBytes(item.read)} · 正在下载"
+                text = when {
+                    item.paused -> "${H5Apps.fmtBytes(item.read)} · 已暂停，点一下继续"
+                    item.total > 0 ->
+                        "${H5Apps.fmtBytes(item.read)} / ${H5Apps.fmtBytes(item.total)} · 正在下载，点一下暂停"
+                    else -> "已下载 ${H5Apps.fmtBytes(item.read)} · 正在下载，点一下暂停"
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = FathomColors.MutedDim,

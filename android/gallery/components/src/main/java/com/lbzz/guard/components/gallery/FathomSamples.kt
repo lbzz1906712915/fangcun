@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,6 +30,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -40,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
@@ -63,6 +66,8 @@ import com.lbzz.guard.components.DocKeyValue
 import com.lbzz.guard.components.EmptyHint
 import com.lbzz.guard.components.ExpandableCard
 import com.lbzz.guard.components.FathomBar
+import com.lbzz.guard.components.FathomBarIndeterminate
+import com.lbzz.guard.components.FathomSeekBar
 import com.lbzz.guard.components.fathomLevelOf
 import com.lbzz.guard.components.FathomButton
 import com.lbzz.guard.components.FathomButtonShape
@@ -133,11 +138,14 @@ import com.lbzz.guard.components.FathomIconButtonSlot
 import com.lbzz.guard.components.FathomListCard
 import com.lbzz.guard.components.FathomSubPage
 import com.lbzz.guard.components.FathomSubPageHint
+import com.lbzz.guard.components.FathomTopBar
 import com.lbzz.guard.components.SheetTable
 import com.lbzz.guard.components.fathomHorizontalSwipe
 import com.lbzz.guard.components.fathomScrollEdgeFade
 import com.lbzz.guard.components.fathomSidebarSwipe
 import com.lbzz.guard.components.rememberFathomBackdrop
+import com.lbzz.guard.components.LocalFathomBackdrop
+import com.lbzz.guard.components.fathomBackdropSource
 import kotlinx.coroutines.launch
 
 /**
@@ -160,6 +168,8 @@ val FathomSamples: Map<String, @Composable () -> Unit> = mapOf(
     "FathomToggleSwitch" to { FathomToggleSwitchSample() },
     "ExpandableCard" to { ExpandableCardSample() },
     "FathomBar" to { FathomBarSample() },
+    "FathomBarIndeterminate" to { FathomBarIndeterminateSample() },
+    "FathomSeekBar" to { FathomSeekBarSample() },
     "FathomSlider" to { FathomSliderSample() },
     "FathomFontSizeRow" to { FathomFontSizeRowSample() },
     "FathomPageLayer" to { FathomPageLayerSample() },
@@ -200,6 +210,7 @@ val FathomSamples: Map<String, @Composable () -> Unit> = mapOf(
     "FathomListCard" to { FathomListCardSample() },
     "FathomSubPage" to { FathomSubPageSample() },
     "FathomSubPageHint" to { FathomSubPageHintSample() },
+    "FathomTopBar" to { FathomTopBarSample() },
     "SheetTable" to { SheetTableSample() },
     "FathomBackToBottom" to { FathomBackToBottomSample() },
     "fathomHorizontalSwipe" to { FathomHorizontalSwipeSample() },
@@ -453,6 +464,34 @@ private fun FathomBarSample() {
                 FathomBar(progress = (percent / 100.0).toFloat(), level = fathomLevelOf(percent))
             }
         }
+    }
+}
+
+/** 不定长进度条：总量未知时的一扫。 */
+@Composable
+private fun FathomBarIndeterminateSample() {
+    Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.md)) {
+        Text("总量未知（刚开始下载）", style = MaterialTheme.typography.bodySmall, color = FathomColors.Muted)
+        FathomBarIndeterminate()
+        Text("页面加载细线", style = MaterialTheme.typography.bodySmall, color = FathomColors.Muted)
+        FathomBarIndeterminate(thickness = 3.dp, trackColor = Color.Transparent)
+    }
+}
+
+/** 可跳转进度条：点哪儿滑到哪儿，拖动跟手。 */
+@Composable
+private fun FathomSeekBarSample() {
+    var fraction by remember { mutableFloatStateOf(0.2f) }
+    Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.xs)) {
+        Text(
+            "位置 ${(fraction * 100).toInt()}%",
+            style = MaterialTheme.typography.bodySmall,
+            color = FathomColors.Muted,
+        )
+        FathomSeekBar(
+            progress = { fraction },
+            onSeek = { fraction = it },
+        )
     }
 }
 
@@ -1697,34 +1736,37 @@ private fun FathomGlassIconButtonSample() {
     }
 }
 
-/** 页面录区：原生 backdrop 已直接取下层画面，新代码不用挂。 */
+/** 页面录区：挂了 source 的那层，玻璃按 Haze 糊；页面没给录区时退回实底。 */
 @Composable
 private fun FathomBackdropSample() {
-    // 旧调用点还在把它传给 LocalFathomBackdrop；新页面拿到也别再挂 fathomBackdropSource。
-    rememberFathomBackdrop()
+    val backdrop = rememberFathomBackdrop()
     Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.md)) {
         Text(
-            text = "兼容入口：玻璃已经不依赖录区，新页面不用再挂；下面这块玻璃没有任何录区也有透光。",
+            text = "下面这块玻璃压在挂了 source 的底上，走 Haze 模糊（Android 12 起）；页面没给录区或录区里没挂 source 时退回实底。",
             style = MaterialTheme.typography.bodySmall,
             color = FathomColors.Muted,
         )
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(120.dp)
-                .clip(RoundedCornerShape(FathomRadius.card))
-                .background(FathomColors.GreenSoft),
-        ) {
-            FathomGlassSurface(
-                modifier = Modifier.fillMaxWidth().height(96.dp).align(Alignment.Center),
-                shape = RoundedCornerShape(FathomRadius.card),
-            ) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        "这块玻璃没有挂录区也有透光",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = FathomColors.White,
-                    )
+        CompositionLocalProvider(LocalFathomBackdrop provides backdrop) {
+            Box(Modifier.fillMaxWidth().height(120.dp)) {
+                // source 与玻璃是兄弟：玻璃不能挂在 source 里面（Haze 不采祖先 source）
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(FathomRadius.card))
+                        .background(FathomColors.GreenSoft)
+                        .fathomBackdropSource(backdrop),
+                )
+                FathomGlassSurface(
+                    modifier = Modifier.fillMaxWidth().height(96.dp).align(Alignment.Center),
+                    shape = RoundedCornerShape(FathomRadius.card),
+                ) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            "这块玻璃走 Haze",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = FathomColors.White,
+                        )
+                    }
                 }
             }
         }
@@ -1801,13 +1843,63 @@ private fun FathomSubPageSample() {
             insetTop = false,
             actions = { FathomChip("3 项", tone = FathomChipTone.Accent) },
             modifier = Modifier.fillMaxSize(),
-        ) {
+        ) { topInset ->
             Column(
-                Modifier.fillMaxSize().padding(FathomSpace.pageEdge),
+                Modifier
+                    .fillMaxSize()
+                    .padding(top = topInset)
+                    .padding(FathomSpace.pageEdge),
                 verticalArrangement = Arrangement.spacedBy(FathomSpace.groupGap),
             ) {
                 FathomListCard(title = "列表项一", subtitle = "同一底子，只换内容", onClick = {})
                 FathomListCard(title = "列表项二", subtitle = "页头与返回钮不用重写", onClick = {})
+            }
+        }
+    }
+}
+
+/** 顶栏模板：通栏玻璃浮在滚动内容上，正文按实测高度让出顶栏并滚到玻璃底下。 */
+@Composable
+private fun FathomTopBarSample() {
+    val backdrop = rememberFathomBackdrop()
+    var topInset by remember { mutableStateOf(0.dp) }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(220.dp)
+            .clip(RoundedCornerShape(FathomRadius.card))
+            .background(FathomColors.AccentSoft),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().fathomBackdropSource(backdrop),
+            contentPadding = PaddingValues(top = topInset + FathomSpace.md, bottom = FathomSpace.md),
+        ) {
+            items(24) { index ->
+                Text(
+                    text = "第 ${index + 1} 行从顶栏玻璃底下滚过去",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FathomColors.White,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.xs),
+                )
+            }
+        }
+        FathomTopBar(
+            backdrop = backdrop,
+            onHeightChanged = { topInset = it },
+            statusBarInset = false,
+        ) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("顶栏", style = MaterialTheme.typography.titleMedium, color = FathomColors.White)
+                Spacer(Modifier.weight(1f))
+                Text("标准模板", style = MaterialTheme.typography.labelSmall, color = FathomColors.Muted)
             }
         }
     }

@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -35,15 +35,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.lbzz.componentlibrary.docs.DevHeaderRow
+import com.lbzz.componentlibrary.docs.DevTopBar
 import com.lbzz.componentlibrary.docs.DocsLayout
+import com.lbzz.componentlibrary.docs.DocsPageScaffold
 import com.lbzz.guard.components.fathomOverflowFade
-import com.lbzz.componentlibrary.docs.DocsPageColumn
-import com.lbzz.componentlibrary.docs.DocsSubtitle
+import com.lbzz.guard.components.fathomBackdropSource
 import com.lbzz.guard.components.FathomCard
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomComponentEntry
-import com.lbzz.guard.components.FathomDrawerHandleHeight
 import com.lbzz.guard.components.FathomFonts
 import com.lbzz.guard.components.FathomParam
 import com.lbzz.guard.components.FathomRadius
@@ -71,22 +70,27 @@ fun ComponentDetailScreen(
         var notesOpen by rememberSaveable { mutableStateOf(false) }
         var descOpen by rememberSaveable { mutableStateOf(true) }
 
-        // 页头、副标题、正文同一条左栏；正文从标题（或副标题）下 [DocsLayout.headerToBody] 起
-        DocsPageColumn(modifier) {
-            PageHeader(
-                // 与清单页同口径：中文名当标题，英文名作次要标题跟在下面
-                title = entry.zh.ifEmpty { entry.name },
-                subtitle = entry.name.takeIf { entry.zh.isNotEmpty() },
-                onBack = onBack,
-            )
+        DocsPageScaffold(
+            modifier = modifier,
+            topBar = { backdrop, onHeightChanged ->
+                DevTopBar(
+                    // 与清单页同口径：中文名当标题，英文名作次要标题跟在下面
+                    title = entry.zh.ifEmpty { entry.name },
+                    subtitle = entry.name.takeIf { entry.zh.isNotEmpty() },
+                    onBack = onBack,
+                    backdrop = backdrop,
+                    onHeightChanged = onHeightChanged,
+                )
+            },
+        ) { topInset, backdrop ->
             val scroll = rememberScrollState()
             Column(
                 Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
+                    .fillMaxSize()
                     .fathomOverflowFade(scroll)
                     .verticalScroll(scroll)
-                    .padding(top = DocsLayout.headerToBody),
+                    .then(if (backdrop != null) Modifier.fathomBackdropSource(backdrop) else Modifier)
+                    .padding(top = topInset + DocsLayout.headerToBody),
             ) {
                 val sample = FathomSamples[entry.name]
                 if (sample != null) {
@@ -161,37 +165,6 @@ fun ComponentDetailScreen(
                 }
                 Spacer(Modifier.height(FathomSpace.huge))
             }
-        }
-    }
-}
-
-/** 页头：返回 chip + 组件名（中文主标题、英文名作副标题），横向栏由 [DocsPageColumn] 给；
- *  让位与中线对齐交给 [DevHeaderRow]，跟其余页头一致。 */
-@Composable
-private fun PageHeader(
-    title: String,
-    onBack: () -> Unit,
-    subtitle: String? = null,
-) {
-    DevHeaderRow {
-        BackChip(onBack)
-        Spacer(Modifier.width(FathomSpace.md))
-        Column(Modifier.weight(1f)) {
-            // 标题单独占一行高，副标题另起一行：带副标题时标题中线仍与返回键对齐
-            Box(
-                Modifier.height(FathomDrawerHandleHeight),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = FathomColors.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            // 副标题紧贴标题下方，与正文同栏（[DocsLayout.titleToSubtitle]）
-            if (subtitle != null) DocsSubtitle(subtitle)
         }
     }
 }
@@ -337,23 +310,4 @@ private fun Missing(text: String) {
     )
 }
 
-/** 返回 chip：与主 App 页头同款，不引矢量图，用「‹」画箭头。 */
-@Composable
-private fun BackChip(onBack: () -> Unit) {
-    Box(
-        Modifier
-            .defaultMinSize(minWidth = 28.dp, minHeight = 28.dp)
-            .clip(RoundedCornerShape(FathomRadius.row))
-            .background(FathomColors.Panel)
-            .clickable(role = Role.Button) { onBack() }
-            .semantics { contentDescription = "返回" },
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = "‹",
-            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-            color = FathomColors.FgSoft,
-            modifier = Modifier.padding(horizontal = FathomSpace.xs, vertical = 1.dp),
-        )
-    }
-}
+

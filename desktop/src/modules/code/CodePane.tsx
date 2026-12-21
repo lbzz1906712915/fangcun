@@ -41,7 +41,7 @@ import { api, type DirListing, type Entry, type FileContent } from "../../lib/ap
 import { 当前色板, type 色板 } from "../../theme/pierre";
 import 方寸标 from "../../components/方寸标";
 
-const 默认根 = "/Users/mac/AI";
+const 默认根 = "/Users/mac/Project";
 
 /** 聊天里点文件路径时传进来的定位请求；序每点一次变一次，同一个文件也能再跳。 */
 export type 定位请求 = { 路径: string; 序: number };

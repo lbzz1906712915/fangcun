@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -33,6 +34,7 @@ import com.lbzz.guard.components.FathomFontSizeRow
 import com.lbzz.guard.components.FathomFonts
 import com.lbzz.guard.components.FathomIconButton
 import com.lbzz.guard.components.FathomNoticeHost
+import com.lbzz.guard.components.fathomBackdropSource
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.rememberFathomNotice
@@ -124,31 +126,25 @@ private fun SettingsScaffold(
     modifier: Modifier = Modifier,
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
-    // 页头与正文一起放进 [DocsPageColumn]：标题行让开把手、中线对齐，正文从 pageEdge 起
-    DocsPageColumn(modifier) {
+    DocsPageScaffold(
+        modifier = modifier,
+        topBar = { backdrop, onHeightChanged ->
+            DevTopBar(
+                title = title,
+                onBack = onBack,
+                backdrop = backdrop,
+                onHeightChanged = onHeightChanged,
+            )
+        },
+    ) { topInset, backdrop ->
         val scroll = rememberScrollState()
-        DevHeaderRow {
-            FathomIconButton(
-                icon = painterResource(R.drawable.ic_back),
-                contentDescription = "返回",
-                onClick = onBack,
-                size = FathomButtonSize.Small,
-                shape = FathomButtonShape.Square,
-            )
-            Spacer(Modifier.width(FathomSpace.sm))
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = FathomColors.White,
-            )
-        }
         Column(
             Modifier
-                .fillMaxWidth()
-                .weight(1f)
+                .fillMaxSize()
                 .fathomOverflowFade(scroll)
                 .verticalScroll(scroll)
-                .padding(top = DocsLayout.headerToBody, bottom = FathomSpace.xxl),
+                .then(if (backdrop != null) Modifier.fathomBackdropSource(backdrop) else Modifier)
+                .padding(top = topInset + DocsLayout.headerToBody, bottom = FathomSpace.xxl),
             verticalArrangement = Arrangement.spacedBy(FathomSpace.md),
         ) {
             content()

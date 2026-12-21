@@ -596,7 +596,7 @@ private fun inlineMarkdown(text: String): MdInline {
                             append(code)
                         }
                         codeRanges.add(start until length)
-                        // 反引号里的绝对路径/网址也当链接：回答里常把产物写成 `~/AI/output/x.md`，
+                        // 反引号里的绝对路径/网址也当链接：回答里常把产物写成 `~/Project/output/x.md`，
                         // 用户点它就是"打开这份文件"，和 Markdown 链接同一个落点。
                         if (looksLikeLink(code)) {
                             links.add(MdLink(code, start, start + code.length))
@@ -712,7 +712,7 @@ private val FILE_SUFFIXES = setOf(
 )
 
 /**
- * 正文里没有 Markdown 语法的链接：`https://…`、`file:///…`、`~/AI/…`、`/Users/…`。
+ * 正文里没有 Markdown 语法的链接：`https://…`、`file:///…`、`~/Project/…`、`/Users/…`。
  *
  * 只在词首认（前面不是西文词的一部分），遇到空白或右引号/句读就截断，末尾的句点冒号不算网址。
  * 回答里大量链接是裸写的；不补这一条，用户点了只会看到"没反应"（2026-11-19 报聊天页链接不可点）。

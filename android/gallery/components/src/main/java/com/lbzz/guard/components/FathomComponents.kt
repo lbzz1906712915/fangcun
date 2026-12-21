@@ -2,8 +2,14 @@ package com.lbzz.guard.components
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -11,10 +17,13 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -41,15 +50,25 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
@@ -58,6 +77,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.toggleable
 
@@ -76,14 +96,14 @@ private val PillCorner = RoundedCornerShape(FathomRadius.pill)
  * 卡片：1px 描边 + 18dp 圆角。
  *
  * 透明主题（[FathomThemeState.applyTransparent]）下整张卡就是一块真玻璃：
- * 走 [FathomGlassSurface]——系统原生 backdrop 模糊 + 一层雾 + 断光边。雾默认跟主题走
+ * 走 [FathomGlassSurface]——Haze 模糊 + 一层雾 + 断光边。雾默认跟主题走
  * （深色档黑雾、浅色档白雾），所以看上去就是透过一块磨砂玻璃看到后面的封面光晕。
  *
  * 画在玻璃面板里（[LocalFathomGlassPanel]：底部抽屉、侧栏）时也自动切玻璃面，
  * 雾同样跟主题走，卡片不会在面板上落成一块实心贴纸。
  *
- * @param solid 给独立窗口（Dialog / Popup）用：原生 backdrop 只在同一窗口内取到下层画面，
- *              跨窗口会退化成不明底色的薄纱，改用近不透明的 Sheet 面。
+ * @param solid 给独立窗口（Dialog / Popup）用：Haze 取不到跨窗口的下层画面，
+ *              会退化成不明底色的薄纱，改用近不透明的 Sheet 面。
  */
 @Composable
 fun FathomCard(
@@ -267,7 +287,6 @@ fun FathomButton(
         FathomGlassSurface(
             modifier = frame.then(tap),
             shape = corner,
-            blurRadius = FathomGlass.iconBlurRadius,
             fallback = bg,
         ) {
             // 内容自己量宽，靠 align 居中到固定高度里；不要用 matchParentSize，
@@ -423,7 +442,7 @@ private fun IconButtonShell(
     val alpha by animateFloatAsState(if (enabled) 1f else 0.45f, label = "iconAlpha")
     val bg = background ?: if (active) FathomColors.AccentSoft else FathomColors.Panel
     val fg = tint ?: if (active) FathomColors.AccentHi else FathomColors.FgSoft
-    // 默认那一档（Panel / 选中态柔色）就是"面"：默认走原生 backdrop 玻璃，不支持时退回原底色。
+    // 默认那一档（Panel / 选中态柔色）就是"面"：默认走 Haze 玻璃，没有可用录区时退回原底色。
     // 调用点显式给了别的底色（透明、危险色这类）仍然是平涂——那是语义色，不是玻璃。
     val useGlass = glass && (background == null || background == FathomColors.Panel)
     // 带 onLongClick 的按钮走 combinedClickable：长按阈值固定用系统那档（500ms），
@@ -466,10 +485,12 @@ private fun IconButtonShell(
         .semantics { this.contentDescription = contentDescription }
 
     if (useGlass) {
+        // 压在另一块玻璃面板上就是双层玻璃叠加：模糊按 σ√2 加一档，不是和底下那层一样糊
+        val stacked = LocalFathomGlassMist.current != null
         FathomGlassSurface(
             modifier = modifier.defaultMinSize(minWidth = side, minHeight = side).pressFeedback(interaction),
             shape = corner,
-            blurRadius = FathomGlass.iconBlurRadius,
+            blurRadius = if (stacked) FathomGlass.stackedBlurRadius else FathomGlass.blurRadius,
             blurStrength = fade,
             fade = fade,
             fallback = bg,
@@ -758,19 +779,178 @@ fun ExpandableCard(
     }
 }
 
-/** 细进度条（服务占用、额度这类）：高度固定 6dp，别用 Material 大号。
- *  [level] 按额度分档换色（警告黄 / 危险红，见 [FathomLevel]），默认正常走强调色。 */
+/**
+ * 细进度条（下载、占比、额度这类）：高度默认 6dp，别用 Material 大号。
+ *
+ * 进度变化不硬跳：目标值变了就由弹簧从当前位置滑过去，前进后退都一样；
+ * 调用方只管把最新进度传进来，不用自己算差值。
+ * [level] 按额度分档换色（警告黄 / 危险红，见 [FathomLevel]），默认正常走强调色。
+ * 总量还未知（刚开始下载）用 [FathomBarIndeterminate]；要点击/拖动跳转用 [FathomSeekBar]。
+ */
 @Composable
-fun FathomBar(progress: Float, modifier: Modifier = Modifier, level: FathomLevel = FathomLevel.Normal) {
-    val color = level.barTone
-    androidx.compose.foundation.Canvas(modifier.fillMaxWidth().height(6.dp)) {
+fun FathomBar(
+    progress: Float,
+    modifier: Modifier = Modifier,
+    level: FathomLevel = FathomLevel.Normal,
+    thickness: Dp = 6.dp,
+) {
+    ProgressTrack(
+        progress = { progress },
+        color = level.barTone,
+        trackColor = FathomColors.Track,
+        thickness = thickness,
+        modifier = modifier,
+    )
+}
+
+/**
+ * 总量未知的进度条（刚开始下载、页面加载）：一段亮条从左扫到右，循环播放。
+ *
+ * 已知总量就换 [FathomBar]：有确定终点的进度条不该一直扫。
+ */
+@Composable
+fun FathomBarIndeterminate(
+    modifier: Modifier = Modifier,
+    color: Color = FathomColors.Accent,
+    trackColor: Color = FathomColors.Track,
+    thickness: Dp = 6.dp,
+) {
+    val phase by rememberInfiniteTransition(label = "fathomBar").animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(FathomDuration.breath, easing = LinearEasing)),
+        label = "phase",
+    )
+    Canvas(modifier.fillMaxWidth().height(thickness)) {
         val r = size.height / 2
-        drawRoundRect(color = FathomColors.Track, cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r))
+        if (trackColor != Color.Transparent) {
+            drawRoundRect(color = trackColor, cornerRadius = CornerRadius(r, r))
+        }
+        // 亮条两端都滑出轨道外再折返，不在两端"卡"一下
+        val seg = size.width * 0.32f
+        val x = (size.width + seg) * phase - seg
         drawRoundRect(
             color = color,
-            size = androidx.compose.ui.geometry.Size(size.width * progress.coerceIn(0f, 1f), size.height),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r),
+            topLeft = Offset(x, 0f),
+            size = Size(seg, size.height),
+            cornerRadius = CornerRadius(r, r),
         )
+    }
+}
+
+/**
+ * 可跳转的进度条（播放进度这类）：点哪儿就滑到哪儿，不硬跳；按住拖动时跟手走。
+ *
+ * [progress] 传 lambda：只在绘制与动画里读，播放位置每几百毫秒变一次时不拖累整页重组。
+ * 拖动过程持续回报 [onSeek]，松手不再补一次；调用方要"松手才生效"就自己记最后一次的值。
+ */
+@Composable
+fun FathomSeekBar(
+    progress: () -> Float,
+    onSeek: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    color: Color = FathomColors.Accent,
+    trackColor: Color = FathomColors.Track,
+    thickness: Dp = 6.dp,
+    touchHeight: Dp = 22.dp,
+) {
+    val source = rememberUpdatedState(progress)
+    val seek = rememberUpdatedState(onSeek)
+    val scope = rememberCoroutineScope()
+    val shown = remember { Animatable(0f) }
+    var dragging by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        snapshotFlow { source.value().coerceIn(0f, 1f) }.collect { target ->
+            // 拖动中由手指说了算，外部进度不该把条拽回去
+            if (!dragging) shown.animateTo(target, Motion.progress)
+        }
+    }
+
+    fun fractionAt(x: Float, width: Float): Float =
+        if (width > 0f) (x / width).coerceIn(0f, 1f) else 0f
+
+    Canvas(
+        modifier
+            .fillMaxWidth()
+            .height(touchHeight)
+            .pointerInput(Unit) {
+                detectTapGestures { pos ->
+                    val target = fractionAt(pos.x, size.width.toFloat())
+                    scope.launch { shown.animateTo(target, Motion.progress) }
+                    seek.value(target)
+                }
+            }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { pos ->
+                        dragging = true
+                        val target = fractionAt(pos.x, size.width.toFloat())
+                        scope.launch { shown.snapTo(target) }
+                        seek.value(target)
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        val target = fractionAt(change.position.x, size.width.toFloat())
+                        scope.launch { shown.snapTo(target) }
+                        seek.value(target)
+                    },
+                    onDragEnd = { dragging = false },
+                    onDragCancel = { dragging = false },
+                )
+            }
+    ) {
+        val barHeight = thickness.toPx()
+        val top = (size.height - barHeight) / 2f
+        val r = barHeight / 2f
+        drawRoundRect(
+            color = trackColor,
+            topLeft = Offset(0f, top),
+            size = Size(size.width, barHeight),
+            cornerRadius = CornerRadius(r, r),
+        )
+        val filled = size.width * shown.value.coerceIn(0f, 1f)
+        if (filled > 0f) {
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(0f, top),
+                size = Size(filled, barHeight),
+                cornerRadius = CornerRadius(r, r),
+            )
+        }
+    }
+}
+
+/**
+ * 进度条本体：一条圆角轨道 + 一段已完成的亮条，亮条长度由弹簧追着 [progress] 走。
+ *
+ * [progress] 必须是 lambda：值在动画与绘制阶段读，进度变化不触发重组。
+ */
+@Composable
+private fun ProgressTrack(
+    progress: () -> Float,
+    color: Color,
+    trackColor: Color,
+    thickness: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val source = rememberUpdatedState(progress)
+    val shown = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        snapshotFlow { source.value().coerceIn(0f, 1f) }.collect { target ->
+            shown.animateTo(target, Motion.progress)
+        }
+    }
+    Canvas(modifier.fillMaxWidth().height(thickness)) {
+        val r = size.height / 2
+        drawRoundRect(color = trackColor, cornerRadius = CornerRadius(r, r))
+        val filled = size.width * shown.value.coerceIn(0f, 1f)
+        if (filled > 0f) {
+            drawRoundRect(
+                color = color,
+                size = Size(filled, size.height),
+                cornerRadius = CornerRadius(r, r),
+            )
+        }
     }
 }
 

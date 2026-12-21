@@ -10,6 +10,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
 import com.lbzz.guard.components.FathomSubPage
 import com.lbzz.guard.components.FathomSpace
 
@@ -31,7 +32,7 @@ fun GuardSubPage(
     refreshing: Boolean = false,
     /** 传了就启用下拉刷新；不传的页面（如纯表单）不挂手势。 */
     onRefresh: (() -> Unit)? = null,
-    content: @Composable ColumnScope.() -> Unit,
+    content: @Composable ColumnScope.(topInset: Dp) -> Unit,
 ) {
     FathomSubPage(
         title = title,

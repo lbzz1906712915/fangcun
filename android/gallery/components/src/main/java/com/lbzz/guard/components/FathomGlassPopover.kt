@@ -38,10 +38,9 @@ private val PopoverSlide = 8.dp
  * [Motion.spatial] 弹簧 8dp，展开从锚点方向滑到位、收起沿原路滑回并淡掉，跑完才摘浮层。
  * 不缩放、不弹簧改高度：这两样在玻璃上都会把圆角和模糊拖出细节，看着一顿一顿的。
  *
- * **玻璃照旧是真模糊，但模糊强度跟着淡入淡出一起收**（`blurStrength = 进度`）：糊底由系统
- * 合成器采真实背景画，不跟着整层 `alpha` 淡，只压 `alpha` 会先剩一块**方角**糊底
- * （2026-11-26 用户连报两次「先变成没有圆角的玻璃面板」）。半径收到 0 时糊底就等于背景本身，
- * 一点痕迹都没有。
+ * **玻璃照旧是真模糊，但模糊强度跟着淡入淡出一起收**（`blurStrength = 进度`）：Haze 糊底
+ * 不跟着整层 `alpha` 淡，只压 `alpha` 会先剩一块**方角**糊底（2026-11-26 用户连报两次
+ * 「先变成没有圆角的玻璃面板」）。半径收到 0 时糊底就等于背景本身，一点痕迹都没有。
  *
  * **玻璃和内容必须分层**：玻璃只做位移（`graphicsLayer` 不带 alpha），内容单独一层淡。
  * 只要整块套了 `alpha` 就成了离屏图层，糊底会丢掉这一层的圆角裁剪、露出方角
@@ -58,13 +57,6 @@ fun FathomGlassPopover(
     offset: IntOffset,
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(FathomRadius.card),
-    /**
-     * 玻璃的模糊半径与雾浓度：不传就走玻璃默认档。
-     * 要和 [FathomMenu] 的菜单面板同一套材质时传 `FathomGlass.sheetBlurRadius` 与
-     * `FathomGlass.panelMistAlpha()`；只用来对齐两种浮层，别在调用点另调一个数当第三种玻璃。
-     */
-    blurRadius: Dp = FathomGlass.blurRadius,
-    mistAlpha: Float? = null,
     /**
      * 展开那一下要不要震。默认震：面板是被点开出来的，手里得有一点"开了"的回执
      * （2026-11-28 用户定）。对象是纯程序化弹出（首屏自动展开一类）时传 false。
@@ -127,8 +119,6 @@ fun FathomGlassPopover(
                 FathomGlassSurface(
                     modifier = Modifier.matchParentSize(),
                     shape = shape,
-                    blurRadius = blurRadius,
-                    mistAlpha = mistAlpha,
                     // 糊底不跟着层透明度走，只能靠半径一起收（见类注释）
                     blurStrength = { fade.value },
                     fade = { fade.value },

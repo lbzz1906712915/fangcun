@@ -2,6 +2,7 @@ package com.lbzz.componentlibrary
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,8 +18,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.lbzz.componentlibrary.docs.DocsLayout
 import com.lbzz.guard.components.fathomOverflowFade
+import com.lbzz.guard.components.FathomBackdrop
 import com.lbzz.guard.components.FathomCard
 import com.lbzz.guard.components.FathomCatalog
 import com.lbzz.guard.components.FathomColors
@@ -26,6 +30,7 @@ import com.lbzz.guard.components.FathomComponentEntry
 import com.lbzz.guard.components.FathomGroup
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.SectionLabel
+import com.lbzz.guard.components.fathomBackdropSource
 
 /**
  * 组件库清单：按 [FathomGroup] 分组，组内顺序与 [FathomCatalog.entries] 一致，不另排。
@@ -36,28 +41,30 @@ import com.lbzz.guard.components.SectionLabel
 fun ComponentListScreen(
     onPick: (String) -> Unit,
     modifier: Modifier = Modifier,
+    topInset: Dp = 0.dp,
+    backdrop: FathomBackdrop? = null,
 ) {
-    Column(
-        modifier
-            .fillMaxSize(),
+    val listState = rememberLazyListState()
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .then(if (backdrop != null) Modifier.fathomBackdropSource(backdrop) else Modifier)
+            .fathomOverflowFade(listState),
+        state = listState,
+        contentPadding = PaddingValues(
+            top = topInset + DocsLayout.headerToBody,
+            bottom = FathomSpace.huge,
+        ),
+        verticalArrangement = Arrangement.spacedBy(FathomSpace.sm),
     ) {
-        // 页头在上一层（[ComponentLibraryApp]）：正文从标题下 [DocsLayout.headerToBody] 起，横向栏已由它给
-        Spacer(Modifier.height(DocsLayout.headerToBody))
-        val listState = rememberLazyListState()
-        LazyColumn(
-            modifier = Modifier.weight(1f).fathomOverflowFade(listState),
-            state = listState,
-            verticalArrangement = Arrangement.spacedBy(FathomSpace.sm),
-        ) {
-            FathomGroup.values().forEach { group ->
-                val members = FathomCatalog.entries.filter { it.group == group }
-                if (members.isEmpty()) return@forEach
-                item(key = "group-${group.name}") {
-                    SectionLabel(text = group.zh, modifier = Modifier.padding(top = FathomSpace.md))
-                }
-                items(members, key = { it.name }) { entry ->
-                    CandidateRow(entry = entry, onClick = { onPick(entry.name) })
-                }
+        FathomGroup.values().forEach { group ->
+            val members = FathomCatalog.entries.filter { it.group == group }
+            if (members.isEmpty()) return@forEach
+            item(key = "group-${group.name}") {
+                SectionLabel(text = group.zh, modifier = Modifier.padding(top = FathomSpace.md))
+            }
+            items(members, key = { it.name }) { entry ->
+                CandidateRow(entry = entry, onClick = { onPick(entry.name) })
             }
         }
     }

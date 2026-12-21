@@ -27,7 +27,7 @@ object AppIntents {
      * 站外往电脑传过文件的次数。
      *
      * 「分享到 AI资产」在 Activity 里直接传，不经过文件页；页面只要盯着这个数变了就重读目录，
-     * 正在看 `~/AI/.tmp/` 时分享完立刻能看到新文件，不用手动下拉。
+     * 正在看 `~/Project/.tmp/` 时分享完立刻能看到新文件，不用手动下拉。
      */
     var uploads by mutableStateOf(0)
         private set

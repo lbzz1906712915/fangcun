@@ -47,11 +47,8 @@ import com.lbzz.guard.components.fathomResize
 import com.lbzz.guard.components.LoadingHint
 import com.lbzz.servicemanager.QuotaDirect
 import com.lbzz.servicemanager.ui.components.GuardSubPage
-import com.lbzz.servicemanager.ui.data.GuardApi
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -65,30 +62,27 @@ import kotlin.coroutines.resume
  * 口径照旧：
  * - 只报额度，不选模型（2026-11-05 用户定）；三段一进来就摆出来，每家回包单独填那一段，
  *   先到先展示，全到齐才收下拉态；整页总超时 40 秒，超时的那段如实写「读取超时」。
- * - 密钥只在内存里缓存一次（GET /api/v1/providers/credentials），额度由手机直连各家，不经守护、不预取。
- * - b.ai 只报余额（1 USD = 1,000,000 Credits，按 ¥7.51 折算）；
+ * - 密钥随模型配置列表（GET /api/v1/models 各分组的 quota 段）下发，内存里缓存一次，额度由手机直连各家，不经守护、不预取。
  *   OpenCode Go 是订阅制，只报本周/本月两个周期的已用百分比与重置时刻。
  *   Command Code 同样只报本周/本月（2026-11-23 用户定，两家都不再显示短周期窗口）。
- * - TokenHub 卡 2026-11-14 按用户要求整组删除（模型分组、密钥下发、opencode provider 一并摘掉）。
+ * - TokenHub 卡 2026-11-14、b.ai 卡 2026-12-18 按用户要求整组删除（模型分组、密钥下发、opencode provider 一并摘掉）。
  */
 
-/** 额度页的卡序：TokenHub 2026-11-14 整组删除，2026-11-15 加入 Command Code（cmd）。 */
-private val QuotaOrder = listOf("bai", "opencode-go", "cmd")
+/** 额度页的卡序：TokenHub 2026-11-14、b.ai 2026-12-18 整组删除，2026-11-15 加入 Command Code（cmd）。 */
+private val QuotaOrder = listOf("opencode-go", "cmd")
 
-/** 额度密钥的内存缓存（旧 quotaCreds）：冷启动后第一次进页面取一次，之后各家直连。 */
+/** 额度密钥的内存缓存（旧 quotaCreds）：从模型配置列表拼出一次，之后各家直连。 */
 private var quotaCreds: JSONObject? = null
 
 /**
  * 模型浮层里各分组右端那枚额度（2026-11-25 用户定；原来摆在聊天页顶栏，同日撤下）：
- * 口径随分组走——b.ai 是余额（¥），OpenCode Go 与 Command Code 是总额度（本月）已用百分比，
+ * 口径随分组走——OpenCode Go 与 Command Code 是总额度（本月）已用百分比，
  * TokenHub 是套餐已用百分比（(总额度 − 剩余) ÷ 总额度），Free 分组没有额度卡。点这枚数字进余额页。
  * 百分比只摆数字、前面不带字（2026-11-25 用户定：看总额度，不要周额度）。
- * 与余额页同一份密钥缓存、同一折算口径（[baiRmb]）：读不到就摆「--」，不拿 0 冒充。
+ * 与余额页同一份模型配置缓存：读不到就摆「--」，不拿 0 冒充。
  * 额度是即时量，只在聊天页起来、从余额页返回时各取一次，不轮询。
  */
 internal object TopQuota {
-    var baiCredits by mutableStateOf<Long?>(null)
-        private set
     var percents by mutableStateOf<Map<String, Int>>(emptyMap())
         private set
 
@@ -96,27 +90,31 @@ internal object TopQuota {
     var expired by mutableStateOf<Set<String>>(emptySet())
         private set
 
-    /** 三家全没读到：顶栏那枚数字变灰，不假装还有数。 */
+    /** 各家全没读到：顶栏那枚数字变灰，不假装还有数。 */
     var failed by mutableStateOf(false)
         private set
 
     private var loading = false
     private val main = Handler(Looper.getMainLooper())
 
-    /** 模型库分组 id → 额度卡 id（[modelProviderId] 的反向）；没有额度卡的分组返回 null。 */
-    private fun quotaIdOf(provider: String?): String? = when (provider) {
-        "bai" -> "bai"
-        "cmd" -> "cmd"
-        "opengo-deepseek" -> "opencode-go"
-        "tokenhub" -> "tokenhub"
-        else -> null
-    }
+    /** 模型配置列表里划分组 id → 额度卡 id；随模型清单刷新。 */
+    @Volatile
+    private var groupQuotaIds: Map<String, String> = emptyMap()
 
-    /** 顶栏文本：b.ai 摆「¥12.34」，订阅制摆「42%」（总额度已用，不带字），到期摆「过期」，Free 分组摆「免费」，未读到摆 null。 */
+    /** 模型库分组 id → 额度卡 id；没有额度卡的分组返回 null。 */
+    private fun quotaIdOf(provider: String?): String? =
+        provider?.let { groupQuotaIds[it] } ?: when (provider) {
+            "cmd" -> "cmd"
+            "opengo-deepseek" -> "opencode-go"
+            "opencode-go" -> "opencode-go"
+            "tokenhub" -> "tokenhub"
+            else -> null
+        }
+
+    /** 顶栏文本：订阅制摆「42%」（总额度已用，不带字），到期摆「过期」，Free 分组摆「免费」，未读到摆 null。 */
     fun text(provider: String?): String? {
         if (provider == "opencode-free") return "免费"
         return when (val id = quotaIdOf(provider)) {
-            "bai" -> baiCredits?.let { "¥" + String.format("%.2f", baiRmb(it)) }
             null -> null
             else -> if (id in expired) "过期" else percents[id]?.let { "$it%" }
         }
@@ -126,9 +124,19 @@ internal object TopQuota {
         if (loading) return
         loading = true
         try {
-            val creds = quotaCreds ?: withContext(Dispatchers.IO) {
-                runCatching { GuardApi.json("/api/v1/providers/credentials") }.getOrNull()
-            }?.also { quotaCreds = it }
+            var ready = quotaCreds
+            if (ready == null) {
+                val root = ModelsCache.root ?: refreshModelsCache()
+                val quota = quotaConfigFromModels(root)
+                if (quota != null) {
+                    groupQuotaIds = quota.groupQuotaId
+                    ready = quota.credentials
+                    quotaCreds = ready
+                }
+            } else {
+                quotaConfigFromModels(ModelsCache.root)?.let { groupQuotaIds = it.groupQuotaId }
+            }
+            val creds = ready
             if (creds == null) {
                 failed = true
                 return
@@ -138,9 +146,6 @@ internal object TopQuota {
                     creds,
                     onOne = { provider ->
                         val id = provider.optString("id")
-                        val credits = if (id == "bai" && provider.optBoolean("ok")) {
-                            provider.optLong("credits", -1L).takeIf { it >= 0 }
-                        } else null
                         // TokenHub 摆套餐已用百分比（(总额度 − 剩余) ÷ 总额度）；其余订阅制看总额度已用：
                         // 先取本月，本月没有数再退回本周，两条都没有就是读不到
                         val percent = if (id == "tokenhub") {
@@ -153,15 +158,14 @@ internal object TopQuota {
                         }
                         val isExpired = provider.optBoolean("expired")
                         main.post {
-                            if (credits != null) baiCredits = credits
                             if (percent != null) percents = percents + (id to percent)
                             if (isExpired) expired = expired + id
-                            failed = baiCredits == null && percents.isEmpty() && expired.isEmpty()
+                            failed = percents.isEmpty() && expired.isEmpty()
                         }
                     },
                     onAll = { _ ->
                         main.post {
-                            failed = baiCredits == null && percents.isEmpty() && expired.isEmpty()
+                            failed = percents.isEmpty() && expired.isEmpty()
                             if (cont.isActive) cont.resume(Unit)
                         }
                     },
@@ -235,37 +239,29 @@ fun BalanceScreen(
         arriveStamp = ""
         msgOverridden = false
         message = "正在读取供应商额度…"
-        // 名字以配置为准：清单是本地读，不等额度
-        scope.launch {
-            refreshModelsCache()
-            if (my == serial) rows = rows.map { it.copy(name = configuredProviderName(it.id, it.name)) }
+        // 模型配置列表同时带分组显示名与各家额度凭据；拿不到就如实报错
+        val root = ModelsCache.root ?: refreshModelsCache()
+        if (my == serial && root != null) {
+            rows = rows.map { it.copy(name = configuredProviderName(it.id, it.name)) }
         }
 
         var creds = quotaCreds
         if (creds == null) {
-            val fetched = runCatching { GuardApi.json("/api/v1/providers/credentials") }
-            if (fetched.isFailure) {
-                if (my == serial) {
-                    rows = emptyList()
-                    message = "拿不到额度密钥（守护未响应）：${fetched.exceptionOrNull()?.message ?: "无响应"}"
-                    msgOverridden = true
-                    loading = false
-                    refreshing = false
-                }
-                return
+            val quota = quotaConfigFromModels(root)
+            if (quota != null) {
+                creds = quota.credentials
+                quotaCreds = creds
             }
-            creds = fetched.getOrNull()
-            quotaCreds = creds
-            if (creds == null) {
-                if (my == serial) {
-                    rows = emptyList()
-                    message = "额度密钥回包解析失败"
-                    msgOverridden = true
-                    loading = false
-                    refreshing = false
-                }
-                return
+        }
+        if (creds == null) {
+            if (my == serial) {
+                rows = emptyList()
+                message = if (root == null) "拿不到模型配置（守护未响应）" else "模型配置里没有各家额度密钥"
+                msgOverridden = true
+                loading = false
+                refreshing = false
             }
+            return
         }
 
         // 各家并行、各自回包：回包线程切回主线程再写界面
@@ -294,14 +290,14 @@ fun BalanceScreen(
                 scope.launch { load() }
             }
         },
-    ) {
+    ) { topInset ->
         Text(
             text = message,
             style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
             color = FathomColors.MutedDim,
             modifier = Modifier.padding(
                 start = FathomSpace.pageEdge + FathomSpace.xs,
-                top = FathomSpace.xs,
+                top = topInset + FathomSpace.xs,
                 end = FathomSpace.pageEdge,
                 bottom = FathomSpace.xxs,
             ),
@@ -372,10 +368,6 @@ private fun QuotaSection(row: QuotaRow, last: Boolean) {
                 QuotaBody.Skeleton -> {
                     Spacer(Modifier.height(FathomSpace.lg))
                     LoadingHint("正在读取额度…")
-                }
-                is QuotaBody.Bai -> {
-                    Spacer(Modifier.height(FathomSpace.sm))
-                    BaiBlock(body.credits)
                 }
                 is QuotaBody.Subscriptions -> {
                     Spacer(Modifier.height(FathomSpace.xs))
@@ -468,18 +460,6 @@ private fun MeterRow(label: String, percent: Int?, note: String = "", value: Str
             )
         }
     }
-}
-
-/** b.ai：只报余额一行（2026-11-15 用户定：不显示已用），读不到只摆「--」。 */
-@Composable
-private fun BaiBlock(credits: Long?) {
-    val total = BAI_TOTAL_CREDITS
-    val percent = credits?.let { (it * 100 / total).toInt().coerceIn(0, 100) }
-    MeterRow(
-        label = "余额",
-        percent = percent,
-        value = credits?.let { "¥" + String.format("%.2f", baiRmb(it)) },
-    )
 }
 
 /** OpenCode Go：订阅制，只报本周 / 本月两个周期的已用百分比（2026-11-23 用户定，不再显示滚动窗口）。 */
@@ -575,7 +555,6 @@ private fun skeletonRow(id: String): QuotaRow = QuotaRow(
 
 private sealed interface QuotaBody {
     data object Skeleton : QuotaBody
-    data class Bai(val credits: Long?) : QuotaBody
     data class Subscriptions(
         val ok: Boolean,
         val monthly: Cycle,
@@ -603,7 +582,7 @@ private data class Cycle(val percent: Int?, val reset: String) {
 
 private fun toQuotaRow(id: String, provider: JSONObject, name: String): QuotaRow {
     val ok = provider.optBoolean("ok")
-    // 2026-11-15 起三家都是手机本机直连，没有"借代理"这一态：读不到就是不可用，原因写在文案里
+    // 2026-11-15 起各家都是手机本机直连，没有"借代理"这一态：读不到就是不可用，原因写在文案里
     val expired = ok && provider.optBoolean("expired")
     val pill = when {
         !ok -> QuotaPill.Fail
@@ -611,17 +590,7 @@ private fun toQuotaRow(id: String, provider: JSONObject, name: String): QuotaRow
         else -> QuotaPill.Ok
     }
     return when (id) {
-        "bai" -> QuotaRow(
-            id = id,
-            name = name,
-            pill = pill,
-            body = QuotaBody.Bai(
-                credits = if (ok && provider.has("credits") && !provider.isNull("credits")) {
-                    provider.optLong("credits").coerceAtLeast(0)
-                } else null,
-            ),
-        )
-        // TokenHub 2026-11-14 整组删除后剩 b.ai / OpenCode Go / Command Code；其余 id 按订阅口径兜底
+        // TokenHub 2026-11-14、b.ai 2026-12-18 整组删除后剩 OpenCode Go / Command Code；其余 id 按订阅口径兜底
         "cmd" -> QuotaRow(
             id = id,
             name = name,
@@ -670,12 +639,6 @@ private fun resetOf(obj: JSONObject?): String {
         if (at == null) iso.take(10) else SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(at)
     }.getOrElse { iso.take(10) }
 }
-
-/** b.ai：1 USD = 1,000,000 Credits，按实际汇率 ¥7.51 / $1 折算成人民币。 */
-private fun baiRmb(credits: Long): Double = credits / 1_000_000.0 * 7.51
-
-/** b.ai 进度条基准＝首充实付那笔：¥75.10 按正常汇率＝10,000,000 Credits（首月赠送不计入）。 */
-private const val BAI_TOTAL_CREDITS = 10_000_000L
 
 // ---- 文案 -----------------------------------------------------------------
 

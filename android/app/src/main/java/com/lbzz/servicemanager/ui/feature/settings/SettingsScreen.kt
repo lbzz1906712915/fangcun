@@ -101,6 +101,9 @@ fun SettingsScreen(
     val scale = GuardSettings.fontScale
     val theme = GuardSettings.themeMode
     val context = LocalContext.current
+    // 设备切换后刷新一次：lite 子机不显示语音热词入口。
+    var deviceRevision by remember { mutableStateOf(0) }
+    val isLite = remember(deviceRevision) { GuardChannel.isLite(context) }
     // 字号是资源级配置，只能重建 Activity 才生效；重建后外壳会把用户送回这一页。
     fun pick(value: Float) {
         if (value == scale) return
@@ -116,7 +119,7 @@ fun SettingsScreen(
     }
     // 检查更新的结果走屏幕下侧的提示条，不弹系统 Toast、也不占页面版面
     val notice = rememberFathomNotice()
-    GuardSubPage(title = "设置", onBack = onBack, modifier = modifier, insetTop = insetTop) {
+    GuardSubPage(title = "设置", onBack = onBack, modifier = modifier, insetTop = insetTop) { topInset ->
         Box(Modifier.fillMaxSize()) {
             Column(
                 Modifier
@@ -124,7 +127,7 @@ fun SettingsScreen(
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = FathomSpace.pageEdge),
             ) {
-                Spacer(Modifier.height(FathomSpace.md))
+                Spacer(Modifier.height(topInset + FathomSpace.md))
                 FathomCard {
                     ThemeRow(selected = theme, onSelect = ::pickTheme)
                     Box(
@@ -147,9 +150,11 @@ fun SettingsScreen(
                     AutoCompactRow()
                 }
                 Spacer(Modifier.height(FathomSpace.md))
-                DevicesCard(notice)
-                Spacer(Modifier.height(FathomSpace.md))
-                HotwordsCard(notice)
+                DevicesCard(notice) { deviceRevision++ }
+                if (!isLite) {
+                    Spacer(Modifier.height(FathomSpace.md))
+                    HotwordsCard(notice)
+                }
                 Spacer(Modifier.height(FathomSpace.md))
                 FathomUpdateCard(onNotice = { notice.show(it) })
                 Spacer(Modifier.height(FathomSpace.xxxl))
@@ -242,7 +247,7 @@ private fun AutoCompactRow() {
  * App 手上没有它的任何地址，mDNS 也不是每个路由器都放行。
  */
 @Composable
-private fun DevicesCard(notice: FathomNoticeState) {
+private fun DevicesCard(notice: FathomNoticeState, onDeviceChanged: () -> Unit = {}) {
     val context = LocalContext.current
     var devices by remember { mutableStateOf(GuardChannel.devices(context)) }
     var active by remember { mutableStateOf(GuardChannel.activeId(context)) }
@@ -265,6 +270,7 @@ private fun DevicesCard(notice: FathomNoticeState) {
                 val device = withContext(Dispatchers.IO) { GuardChannel.addDevice(context, value) }
                 input.clearText()
                 refresh()
+                onDeviceChanged()
                 notice.show("已添加 ${device.title}")
             } catch (t: Throwable) {
                 notice.show(t.message?.takeIf { it.isNotBlank() } ?: "连不上这台设备", true)
@@ -300,6 +306,7 @@ private fun DevicesCard(notice: FathomNoticeState) {
                         .clickable(enabled = !selected) {
                             GuardChannel.selectDevice(context, device.id)
                             refresh()
+                            onDeviceChanged()
                             notice.show("已切到 ${device.title}")
                         }
                         .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.sm),
@@ -334,6 +341,9 @@ private fun DevicesCard(notice: FathomNoticeState) {
                             style = MaterialTheme.typography.labelMedium,
                             color = FathomColors.AccentHi,
                         )
+                    } else if (GuardChannel.isBuiltin(device.id)) {
+                        // 内置的两台守机删不掉：开关里永远有它，这里也给个能对齐的占位。
+                        Spacer(Modifier.size(24.dp))
                     } else {
                         Box(
                             Modifier
@@ -342,6 +352,7 @@ private fun DevicesCard(notice: FathomNoticeState) {
                                 .clickable(onClickLabel = "删除 ${device.title}") {
                                     GuardChannel.removeDevice(context, device.id)
                                     refresh()
+                                    onDeviceChanged()
                                 },
                             contentAlignment = Alignment.Center,
                         ) {

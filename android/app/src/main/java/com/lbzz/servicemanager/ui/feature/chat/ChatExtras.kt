@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.lbzz.guard.update.GuardChannel
 import com.lbzz.servicemanager.ui.data.ChatHistoryLine
 import com.lbzz.servicemanager.ui.data.ChatQuestion
 import com.lbzz.servicemanager.ui.data.parseHistory
@@ -92,8 +93,33 @@ data class QueuedMessage(
 object ChatExtras {
     private const val MAX_UPLOAD_BYTES = 128L * 1024 * 1024
 
-    suspend fun sessions(limit: Int = 50): ChatSessions = withContext(Dispatchers.IO) {
+    private const val SESSIONS_PREFS = "chat_sessions"
+
+    /**
+     * 上次拿到的会话清单，按设备各存一份。
+     *
+     * 隧道首包要几百毫秒，切设备或冷启动时空着列表会让人以为会话丢了；
+     * 先摆缓存再后台刷新，会话本身的正文仍以守护为准。
+     */
+    suspend fun cachedSessions(context: Context): ChatSessions? = withContext(Dispatchers.IO) {
+        val prefs = context.applicationContext.getSharedPreferences(SESSIONS_PREFS, Context.MODE_PRIVATE)
+        val raw = prefs.getString(sessionsKey(context), null) ?: return@withContext null
+        runCatching { parseSessions(JSONObject(raw)) }.getOrNull()
+    }
+
+    private fun sessionsKey(context: Context) = "device:${GuardChannel.activeId(context)}"
+
+    suspend fun sessions(context: Context, limit: Int = 50): ChatSessions = withContext(Dispatchers.IO) {
+        // 请求发出前定好缓存键：回包时可能已经切了设备，不能写到新设备名下
+        val key = sessionsKey(context)
         val data = GuardApi.json("/api/v1/bridge/sessions?limit=$limit").body()
+        val out = parseSessions(data)
+        context.applicationContext.getSharedPreferences(SESSIONS_PREFS, Context.MODE_PRIVATE)
+            .edit().putString(key, data.toString()).apply()
+        return@withContext out
+    }
+
+    private fun parseSessions(data: JSONObject): ChatSessions {
         val out = ArrayList<ChatSessionMeta>()
         data.optJSONArray("sessions")?.let { arr ->
             for (i in 0 until arr.length()) {
@@ -121,7 +147,7 @@ object ChatExtras {
                 )
             }
         }
-        return@withContext ChatSessions(out, data.optInt("compactThreshold", 10))
+        return ChatSessions(out, data.optInt("compactThreshold", 10))
     }
 
     /**

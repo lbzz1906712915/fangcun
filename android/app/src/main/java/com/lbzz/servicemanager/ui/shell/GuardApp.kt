@@ -19,7 +19,12 @@ import androidx.compose.ui.unit.dp
 import com.lbzz.guard.components.FathomBreakpoint
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomDrawerWidth
+import com.lbzz.guard.components.FathomGlassMenuHost
+import com.lbzz.guard.components.FathomGlassMenuState
+import com.lbzz.guard.components.LocalFathomBackdrop
+import com.lbzz.guard.components.LocalFathomGlassMenu
 import com.lbzz.guard.components.fathomSidebarSwipe
+import com.lbzz.guard.components.rememberFathomBackdrop
 import com.lbzz.servicemanager.ui.feature.chat.ChatScreen
 import kotlinx.coroutines.delay
 
@@ -48,7 +53,13 @@ fun GuardApp(modifier: Modifier = Modifier) {
         }
     }
 
-    CompositionLocalProvider(LocalGuardNav provides nav) {
+    val rootBackdrop = rememberFathomBackdrop()
+    val glassMenu = remember { FathomGlassMenuState() }
+    CompositionLocalProvider(
+        LocalGuardNav provides nav,
+        LocalFathomBackdrop provides rootBackdrop,
+        LocalFathomGlassMenu provides glassMenu,
+    ) {
         BoxWithConstraints(modifier.fillMaxSize().background(FathomColors.Bg)) {
             val wide = maxWidth >= FathomBreakpoint.tablet
             // 抽屉宽：手机档按屏宽 70%（2026-11-25 用户定，方寸专属），
@@ -162,6 +173,9 @@ fun GuardApp(modifier: Modifier = Modifier) {
                     drawer = false
                 }
             }
+
+            // 会话行长按菜单画在页面这一层，玻璃只糊菜单底下那一块
+            FathomGlassMenuHost(state = glassMenu, modifier = Modifier.fillMaxSize())
 
             // 返回：抽屉开着先收抽屉；子页面的返回由 GuardNavHost 的预测性返回接管
             // （2026-12-02 用户定：按住返回要能看到返回预览，这里不能再抢先注册一个普通返回）。

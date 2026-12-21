@@ -2,6 +2,9 @@ package com.lbzz.guard.update
 
 import android.content.Context
 import android.provider.Settings
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -70,6 +73,27 @@ object GuardChannel {
         Route("http://8.137.212.122:16178", "frp"),
     )
 
+    private const val BUILTIN_MAC = "builtin:mac"
+    private const val BUILTIN_WINDOWS = "builtin:windows"
+
+    /**
+     * 两台常驻守机的内置地址：抽屉里的 Mac ｜ Windows 开关一上来就两台都在，
+     * 不用先去设置里加设备。discovery 认出同平台的机器时用认出来的那份（带 instanceId 与真实路由），
+     * 内置这份只补缺位。
+     */
+    private val BUILTIN = listOf(
+        Device(BUILTIN_MAC, "Mac", "darwin", "full", BOOTSTRAP),
+        Device(
+            // 那台机器只跑隧道（可能连自己的局域网都没有），所以内置地址只给公网入口：
+            // 它自述里的 192.168.1.13 是它自己的网段，在家这边连不通，先试只会白等一次超时。
+            BUILTIN_WINDOWS, "Windows", "windows", "lite",
+            listOf(Route("http://8.137.212.122:57313", "frp")),
+        ),
+    )
+
+    /** 内置的两台守机：设置里删不掉，也不落盘。 */
+    fun isBuiltin(id: String) = id == BUILTIN_MAC || id == BUILTIN_WINDOWS
+
     @Volatile
     private var devicesCache: List<Device>? = null
 
@@ -81,11 +105,27 @@ object GuardChannel {
     var generation = 0
         private set
 
+    /**
+     * 设备表版本：加/删/切设备后 +1，供 Compose 订阅。
+     * [generation] 是给 ControlLink 判失效的普通变量，改了不会触发重组。
+     */
+    var revision by mutableStateOf(0)
+        private set
+
     fun devices(context: Context): List<Device> {
         val cached = devicesCache ?: synchronized(this) {
             devicesCache ?: load(context).also { devicesCache = it }
         }
-        return cached
+        val active = activeId(context)
+        val mac = cached.firstOrNull { it.platform == "darwin" && it.id == active }
+            ?: cached.firstOrNull { it.platform == "darwin" }
+            ?: BUILTIN.firstOrNull { it.id == BUILTIN_MAC }
+        val windows = cached.firstOrNull { it.platform == "windows" && it.id == active }
+            ?: cached.firstOrNull { it.platform == "windows" }
+            ?: BUILTIN.firstOrNull { it.id == BUILTIN_WINDOWS }
+        // Mac 在前、Windows 在后，开关的左右就是这两台；其他平台（如果有）排在后面。
+        return listOfNotNull(mac, windows) +
+            cached.filter { it.platform != "darwin" && it.platform != "windows" }
     }
 
     private fun fallbackDevice(): Device {
@@ -108,8 +148,20 @@ object GuardChannel {
     fun routes(context: Context): List<Route> =
         activeDevice(context).routes.ifEmpty { BOOTSTRAP }
 
-    /** 可连候选地址（按优先级）：所有 App 只认这张表。 */
-    fun candidates(context: Context): List<String> = routes(context).map { it.base }
+    /** 可连候选地址（按优先级）：缓存表在前，自举地址只作最后兜底（缓存被旧地址污染时仍能连回来自愈）。 */
+    fun candidates(context: Context): List<String> =
+        (routes(context).map { it.base } + BOOTSTRAP.map { it.base }).distinct()
+
+    /**
+     * 某台设备现在连不连得上：只打它的 discovery，按自己的路由表逐条试。
+     * 开关用它把离线设备灰掉，避免切过去才发现连不上。
+     */
+    fun probe(context: Context, device: Device, connectMs: Int = 1200, readMs: Int = 2000): Boolean {
+        val bases = device.routes.ifEmpty { BOOTSTRAP }.map { it.base }
+        return bases.any { base ->
+            getJson("$base/api/v1/discovery", context, connectMs, readMs) != null
+        }
+    }
 
     /** 当前该用的公网隧道地址：缓存优先，没有缓存才落到自举种子。 */
     fun current(context: Context): String =
@@ -141,6 +193,7 @@ object GuardChannel {
             prefs(context).edit().putString(KEY_ACTIVE, id).apply()
             activeCache = id
             generation += 1
+            revision += 1
         }
     }
 
@@ -163,8 +216,9 @@ object GuardChannel {
         return device
     }
 
-    /** 去掉设备记录；删的是当前设备时退回第一台。 */
+    /** 去掉设备记录；删的是当前设备时退回第一台。内置的两台删不掉。 */
     fun removeDevice(context: Context, id: String) {
+        if (id.isBlank() || isBuiltin(id)) return
         synchronized(this) {
             val wasActive = activeId(context) == id
             val left = devices(context).filterNot { it.id == id }
@@ -220,7 +274,9 @@ object GuardChannel {
         if (routes.isEmpty()) return
         synchronized(this) {
             val current = activeDevice(context)
-            save(context, devices(context).map {
+            val real = devices(context).filterNot { isBuiltin(it.id) }
+            if (real.none { it.id == current.id }) return
+            save(context, real.map {
                 if (it.id == current.id) it.copy(routes = sortRoutes(routes)) else it
             }, activeId(context))
             generation += 1
@@ -241,38 +297,73 @@ object GuardChannel {
         rememberDiscovery(context, discovery, base)
     }
 
+    private data class DiscoveredRoute(val route: Route, val priority: Int, val healthy: Boolean)
+
     private fun rememberDiscovery(context: Context, discovery: JSONObject, base: String): Device? {
         val arr = discovery.optJSONObject("services")
             ?.optJSONObject("daemon-gateway")
             ?.optJSONArray("routes") ?: return null
-        val routes = (0 until arr.length()).mapNotNull { i ->
+        val parsed = (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
             val url = o.optString("baseUrl").trim().trimEnd('/')
             if (!url.startsWith("http")) return@mapNotNull null
-            Route(url, o.optString("transport").ifBlank { if (isLan(url)) "lan" else "frp" }) to
-                o.optInt("priority", 100)
-        }.sortedWith(compareBy({ if (it.first.transport == "lan") 0 else 1 }, { it.second }))
-            .map { it.first }
-        if (routes.isEmpty()) {
-            // 只有一条路由是常态（Windows 没有隧道）：用刚连通的地址补上。
-            if (!base.startsWith("http")) return null
+            DiscoveredRoute(
+                Route(url, o.optString("transport").ifBlank { if (isLan(url)) "lan" else "frp" }),
+                o.optInt("priority", 100),
+                if (o.has("healthy")) o.optBoolean("healthy", true) else true,
+            )
         }
+        if (parsed.isEmpty() && !base.startsWith("http")) return null
         val id = discovery.optString("instanceId").ifBlank { base }
         val name = discovery.optString("host").ifBlank { runCatching { URL(base).host }.getOrNull().orEmpty() }
-        val device = Device(
-            id = id,
-            name = name,
-            platform = discovery.optString("platform"),
-            edition = discovery.optString("edition"),
-            routes = sortRoutes(routes.ifEmpty { listOf(Route(base, if (isLan(base)) "lan" else "frp")) }),
-        )
-        synchronized(this) {
-            val all = devices(context).toMutableList()
-            val index = all.indexOfFirst { it.id == id }
+        val edition = discovery.optString("edition")
+        val platform = discovery.optString("platform")
+        return synchronized(this) {
+            val all = devices(context).filterNot { isBuiltin(it.id) }.toMutableList()
+            val byId = all.indexOfFirst { it.id == id }
+            val index = if (byId >= 0) byId else if (platform == "darwin" || platform == "windows") {
+                all.indexOfFirst { it.platform == platform }
+            } else -1
+            val existing = if (index >= 0) all[index].routes else emptyList()
+            // 不健康的路由不能冲掉已知可用的同类路由（例如后端刚启动、隧道还没起来时报的旧端口）。
+            val byTransport = parsed.groupBy { it.route.transport }
+            val routes = mutableListOf<Route>()
+            for (transport in listOf("lan", "frp")) {
+                val healthy = byTransport[transport]
+                    ?.filter { it.healthy }
+                    ?.sortedBy { it.priority }
+                    ?.firstOrNull()?.route
+                if (healthy != null) {
+                    routes.add(healthy)
+                } else if (byTransport.containsKey(transport)) {
+                    existing.firstOrNull { it.transport == transport }?.let { routes.add(it) }
+                }
+            }
+            parsed.filter { it.route.transport != "lan" && it.route.transport != "frp" && it.healthy }
+                .sortedBy { it.priority }
+                .forEach { routes.add(it.route) }
+            if (routes.isEmpty()) {
+                routes.add(Route(base, if (isLan(base)) "lan" else "frp"))
+            }
+            val device = Device(
+                id = id,
+                name = name,
+                platform = platform,
+                edition = edition,
+                routes = sortRoutes(routes),
+            )
+            val replacedId = if (index >= 0) all[index].id else null
             if (index >= 0) all[index] = device else all.add(device)
-            save(context, all, activeId(context).ifBlank { id })
+            val activeNow = activeId(context)
+            val nextActive = if (replacedId != null && replacedId != id && activeNow == replacedId) {
+                generation += 1
+                id
+            } else {
+                activeNow.ifBlank { id }
+            }
+            save(context, all, nextActive)
+            device
         }
-        return device
     }
 
     private fun sortRoutes(routes: List<Route>): List<Route> =
@@ -311,25 +402,48 @@ object GuardChannel {
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     private fun save(context: Context, devices: List<Device>, active: String?) {
-        if (devices.isEmpty()) return
-        val arr = JSONArray()
-        for (device in devices) {
-            val routes = JSONArray()
-            for (route in device.routes) {
-                routes.put(JSONObject().put("baseUrl", route.base).put("transport", route.transport))
-            }
-            arr.put(JSONObject()
-                .put("id", device.id)
-                .put("name", device.name)
-                .put("platform", device.platform)
-                .put("edition", device.edition)
-                .put("routes", routes))
+        // 内置的两台不落盘：它们来自代码里的地址表，落盘只会让「删了又回来」更费解。
+        // 同平台只留一台（旧 instanceId 迁移后会短暂出现两台 Mac），避免真实设备被内置项挡住。
+        val seenPlatforms = HashSet<String>()
+        val persist = devices.filterNot { isBuiltin(it.id) }.filter { d ->
+            d.platform != "darwin" && d.platform != "windows" || seenPlatforms.add(d.platform)
         }
-        val editor = prefs(context).edit().putString(KEY_DEVICES, arr.toString())
-        if (!active.isNullOrBlank()) editor.putString(KEY_ACTIVE, active)
+        // 认出来的真实机器会顶掉同平台的内置/旧记录：当前正指在旧 id 上时要迁过去，
+        // 否则这个 id 一消失，activeDevice 就退回第一台，用户刚从 Windows 切过去又被弹回 Mac。
+        var nextActive = active
+        if (nextActive != null && persist.none { it.id == nextActive }) {
+            val platform = devices.firstOrNull { it.id == nextActive }?.platform
+                ?: BUILTIN.firstOrNull { it.id == nextActive }?.platform
+            val real = persist.firstOrNull { it.platform == platform && platform.isNotBlank() }
+            if (real != null) {
+                nextActive = real.id
+                generation += 1
+            }
+        }
+        val editor = prefs(context).edit()
+        if (persist.isEmpty()) {
+            editor.remove(KEY_DEVICES)
+        } else {
+            val arr = JSONArray()
+            for (device in persist) {
+                val routes = JSONArray()
+                for (route in device.routes) {
+                    routes.put(JSONObject().put("baseUrl", route.base).put("transport", route.transport))
+                }
+                arr.put(JSONObject()
+                    .put("id", device.id)
+                    .put("name", device.name)
+                    .put("platform", device.platform)
+                    .put("edition", device.edition)
+                    .put("routes", routes))
+            }
+            editor.putString(KEY_DEVICES, arr.toString())
+        }
+        if (!nextActive.isNullOrBlank()) editor.putString(KEY_ACTIVE, nextActive)
         editor.apply()
-        devicesCache = devices
-        activeCache = active
+        devicesCache = persist
+        activeCache = nextActive
+        revision += 1
     }
 
     private fun load(context: Context): List<Device> {

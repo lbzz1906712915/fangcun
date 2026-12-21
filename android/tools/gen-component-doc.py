@@ -18,7 +18,7 @@ import sys
 import component_doc as cd
 
 ASSETS = pathlib.Path(os.environ.get('GUARD_ASSETS_DIR',
-                                     pathlib.Path(__file__).resolve().parents[4] / 'assets'))
+                                     pathlib.Path(__file__).resolve().parents[3] / 'assets'))
 INDEX = ASSETS / 'components.json'
 
 

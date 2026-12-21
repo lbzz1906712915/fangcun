@@ -100,7 +100,7 @@ fun SkillsScreen(
                 refreshing = true
                 scope.launch { load() }
             },
-        ) {
+        ) { topInset ->
             Box(Modifier.fillMaxSize()) {
                 val data = groups
                 if (data == null) {
@@ -116,7 +116,7 @@ fun SkillsScreen(
                         Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
                             start = FathomSpace.pageEdge,
-                            top = FathomSpace.xs,
+                            top = topInset + FathomSpace.xs,
                             end = FathomSpace.pageEdge,
                             bottom = FathomSpace.xxl,
                         ),
@@ -234,7 +234,7 @@ private fun SkillDetail(
             refreshing = true
             scope.launch { load() }
         },
-    ) {
+    ) { topInset ->
         val data = detail
         when {
             data == null && error == null -> LoadingBlock("正在读取正文…")
@@ -248,7 +248,7 @@ private fun SkillDetail(
                     .verticalScroll(rememberScrollState())
                     .padding(
                         start = FathomSpace.lg,
-                        top = FathomSpace.lg,
+                        top = topInset + FathomSpace.lg,
                         end = FathomSpace.lg,
                         bottom = FathomSpace.huge,
                     ),

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 组件库矢量图自带的兜底色：宿主 App 定义同名色时以宿主为准（资源合并时 App 覆盖库）。
+         库里的 drawable 不该依赖某个宿主一定有这份颜色，缺了就构建不过。 -->
+    <color name="muted">#91A2AF</color>
+</resources>

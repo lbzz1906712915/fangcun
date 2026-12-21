@@ -55,7 +55,7 @@ object FathomBottomDrawerHeight {
  * 与侧边栏（[FathomDrawer]）的分工：侧栏是模块自己的常驻/半常驻导航；
  * 这里是一次性的内容层——点遮罩或系统返回就整块退下去，不占正文宽度。
  *
- * 材质与侧栏同一套：系统原生 backdrop 模糊 + 一层雾 + 断光边，顶部两个圆角
+ * 材质与侧栏同一套：Haze 模糊 + 一层雾 + 断光边，顶部两个圆角
  * （[FathomRadius.sheet]）；不透实底色，底下的页面要能看见，玻璃才有得采。
  *
  * 雾跟主题走（2026-11-22 用户定）：浅色主题白雾、深色主题黑雾，不写死某一档；
@@ -78,7 +78,7 @@ fun FathomBottomDrawer(
     predictiveBack: (() -> Unit)? = null,
     /** 宿主底面：普通页面跟主题；封面光晕/近黑底传 [FathomGlassHost.Aura]（整块改白雾）。 */
     host: FathomGlassHost = FathomGlassHost.Themed,
-    /** 面板模糊半径；一般不用传，[FathomGlassHost.Aura] 自动用厚一档。 */
+    /** 面板模糊半径；统一走组件库默认档，页面不要传覆盖值。 */
     blurRadius: Dp = FathomGlass.sheetBlurRadius,
     /** 面板宽度占屏宽的比例；null 铺满。平板上收窄居中时传 0.5f 这类值。 */
     widthFraction: Float? = null,
@@ -194,10 +194,9 @@ fun FathomBottomDrawer(
                     topStart = FathomRadius.sheet,
                     topEnd = FathomRadius.sheet,
                 ),
-                blurRadius = if (host == FathomGlassHost.Aura) FathomGlass.auraSheetBlurRadius else blurRadius,
-                // 雾面跟宿主底面走：普通页面按主题（浅色白雾、深色黑雾），封面光晕底一律白雾
-                mist = FathomGlass.mistFor(host),
-                mistAlpha = FathomGlass.panelMistAlphaFor(host),
+                blurRadius = blurRadius,
+                // 宿主底面交给组件按统一口径取雾（普通页面跟主题，封面光晕底整块白雾）
+                host = host,
                 // 背板：里层的卡片、幽灵按钮自动切玻璃，雾沿用面板这一档
                 panel = true,
                 // 面板贴着屏幕左、右、下三边，只描上沿：描一整圈等于在面板里再套一个框

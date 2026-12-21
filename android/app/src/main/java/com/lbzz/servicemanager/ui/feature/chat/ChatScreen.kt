@@ -1,8 +1,13 @@
 package com.lbzz.servicemanager.ui.feature.chat
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -39,12 +44,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -61,6 +69,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
@@ -91,8 +100,11 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -108,9 +120,13 @@ import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomDrawerHandleWidth
 import com.lbzz.guard.components.FathomDuration
 import com.lbzz.guard.components.FathomFonts
+import com.lbzz.guard.components.FathomGlassSurface
+import com.lbzz.guard.components.FathomRim
 import com.lbzz.guard.components.FathomIconButton
-import com.lbzz.guard.components.FathomIconButtonSlot
 import com.lbzz.guard.components.FathomInput
+import com.lbzz.guard.components.Haptics
+import com.lbzz.guard.components.FathomTopBar
+import com.lbzz.guard.components.LocalFathomBackdrop
 import com.lbzz.guard.components.FathomNoticeHost
 import com.lbzz.guard.components.FathomOverflowFade
 import com.lbzz.guard.components.FathomRadius
@@ -122,6 +138,7 @@ import com.lbzz.guard.components.fathomBackdropSource
 import com.lbzz.guard.components.prewarmMarkdown
 import com.lbzz.guard.components.rememberFathomBackdrop
 import com.lbzz.guard.components.springIn
+import com.lbzz.guard.update.GuardChannel
 import com.lbzz.servicemanager.R
 import com.lbzz.servicemanager.ui.data.ChatApi
 import com.lbzz.servicemanager.ui.data.ChatEvent
@@ -140,6 +157,7 @@ import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -148,6 +166,12 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.PI
 import kotlin.math.sin
+
+/** 重连退避：首轮 300ms 逐次翻倍封顶 4 秒，带 0~150ms 抖动避免多端同时撞车。 */
+private fun reconnectDelayMs(retry: Int): Long {
+    val base = (300L shl retry.coerceAtMost(4)).coerceAtMost(4_000L)
+    return base + kotlin.random.Random.nextLong(0L, 150L)
+}
 
 /**
  * 聊天页骨架：顶栏、消息流、提问卡、附件条、输入行的装配，以及发送/停止/答题这些用户动作。
@@ -175,15 +199,22 @@ fun ChatScreen(
     handleInset: Boolean = false,
 ) {
     val context = LocalContext.current
+    // lite（Windows 子机）没有语音识别：不显示语音入口，长按输入框只当普通文本操作。
+    val voiceEnabled = !GuardChannel.isLite(context)
     val nav = LocalGuardNav.current
     val scope = rememberCoroutineScope()
     val chat = remember { ChatSession() }
     val listState = rememberLazyListState()
     // 玻璃采样源：消息区录一次，「回到最新」那枚玻璃取正下方的一段来透出（见 FathomGlass）
-    val glassBackdrop = rememberFathomBackdrop()
+    // 页面录区优先用外壳提供的根录区，抽屉/浮层和聊天页的玻璃共用同一份 source
+    val inheritedBackdrop = LocalFathomBackdrop.current
+    val ownBackdrop = rememberFathomBackdrop()
+    val glassBackdrop = inheritedBackdrop ?: ownBackdrop
     // 跟随=锁存开关：滑到真底就打开，用户把内容滑离底部就关。程序化落底期间不按位置改开关。
     var follow by remember { mutableStateOf(true) }
     val autoScrollDepth = remember { java.util.concurrent.atomic.AtomicInteger(0) }
+    // 底部玻璃输入区的实测高度（含底部小条与导航栏留白）：列表下内边距按它走
+    var bottomBarHeightPx by remember { mutableIntStateOf(0) }
 
     /**
      * 滚到真底（旧版 force 路径同口径）：大额滚动让列表自己钳到该帧滚动范围的真底，
@@ -235,8 +266,17 @@ fun ChatScreen(
             if (!follow || listState.isScrollInProgress) continue
             val info = listState.layoutInfo
             val last = info.visibleItemsInfo.lastOrNull() ?: continue
-            val overflow = last.offset + last.size - info.viewportEndOffset
-            if (overflow > 0) listState.scrollBy(overflow.toFloat())
+            // 悬浮输入卡盖住的那截不算可见区：真实底是视口下沿再扣掉底部内容内边距
+            val visibleBottom = info.viewportEndOffset - info.afterContentPadding
+            val overflow = last.offset + last.size - visibleBottom
+            if (overflow > 0) {
+                autoScrollDepth.incrementAndGet()
+                try {
+                    listState.scrollBy(overflow.toFloat() + 1f)
+                } finally {
+                    autoScrollDepth.decrementAndGet()
+                }
+            }
         }
     }
 
@@ -461,7 +501,10 @@ fun ChatScreen(
     val density = LocalDensity.current
     val lastEventAt = remember { mutableLongStateOf(System.currentTimeMillis()) }
 
+    // 订阅设备版本：切 Mac/Windows 后会话清单、模型清单都要重新按新设备读。
+    val deviceRevision = GuardChannel.revision
     var modelCatalog by remember { mutableStateOf<com.lbzz.servicemanager.ui.data.ModelCatalog?>(null) }
+    var catalogDevice by remember { mutableStateOf(GuardChannel.activeId(context)) }
     // 落盘那份（chat_model prefs）= 新对话的默认；同步灌进进程内状态（不能等 LaunchedEffect，
     // 否则首帧顶栏会空一下），之后每次在新对话里选模型再同步更新
     remember {
@@ -840,12 +883,21 @@ fun ChatScreen(
     }
 
     suspend fun loadSessions(openDefault: Boolean = false) {
-        runCatching { ChatExtras.sessions() }
+        // 冷启动时清单还是空的：先把上次那份摆上（同一份解析格式），网络回来再覆盖。
+        // 切设备由上面那个 LaunchedEffect 负责，这里只管「进程刚起来」这一种。
+        if (sessions.isEmpty()) {
+            ChatExtras.cachedSessions(context)?.let { data ->
+                sessions = data.list
+                locks = data.list.filter { it.locked }.map { it.id }.toSet()
+            }
+        }
+        runCatching { ChatExtras.sessions(context) }
             .onSuccess { data ->
                 sessions = data.list
                 locks = data.list.filter { it.locked }.map { it.id }.toSet()
                 sessionsError = null
                 sessionsLoaded = true
+                ChatAgenda.loading = false
                 val current = chat.sessionId
                 if (current != null && data.list.none { it.id == current }) {
                     if (missingSid != current) {
@@ -890,6 +942,7 @@ fun ChatScreen(
                 // 刷新失败：已有清单就保留（数据是真的，只是可能过时）；从没读到才如实报错
                 if (sessions.isEmpty()) sessionsError = error.message ?: "未连接守护"
                 sessionsLoaded = true
+                ChatAgenda.loading = false
             }
     }
 
@@ -1372,8 +1425,27 @@ fun ChatScreen(
         if (granted) takePhoto() else notice = "没给相机权限，没法拍照"
     }
 
+    // 换网/网络恢复时立刻重建事件流：不等读超时，也不等上一轮的退避计时走完。
+    DisposableEffect(Unit) {
+        val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val main = Handler(Looper.getMainLooper())
+        // 注册时系统会为当前网络补一次 onAvailable，那一次不算换网。
+        var current: Network? = cm?.activeNetwork
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                main.post {
+                    if (current == network) return@post
+                    current = network
+                    streamGen++
+                }
+            }
+        }
+        if (cm != null) runCatching { cm.registerDefaultNetworkCallback(callback) }
+        onDispose { runCatching { cm?.unregisterNetworkCallback(callback) } }
+    }
+
     // 进页先取快照，再拉会话清单（默认打开最近一段），最后挂常驻事件流。
-    // 键是 streamGen：回前台补数时改一次，这条流连同重连循环一起重建；
+    // 键是 streamGen：回前台补数或换网时改一次，这条流连同重连循环一起重建；
     // 首屏那趟取数只在 booting 还立着时跑一次，重建流不重跑。
     LaunchedEffect(streamGen) {
         if (booting) {
@@ -1387,17 +1459,21 @@ fun ChatScreen(
             booting = false
         }
         val host = this
+        var retries = 0
         while (true) {
+            var openedAt = 0L
             try {
                 ChatApi.events(
                     chat.lastSeq.takeIf { it > 0 },
                     // 连接建立只代表 SSE 握手成功，不算恢复：真等到守护回一份快照
                     // （闲置会话不会有新事件）或首条事件，才撤掉「正在重连」。
                     onConnected = {
+                        openedAt = System.currentTimeMillis()
                         if (reconnecting) {
                             host.launch {
                                 runCatching { ChatApi.snapshot() }.onSuccess {
                                     reconnecting = false
+                                    retries = 0
                                 }
                             }
                         }
@@ -1407,6 +1483,7 @@ fun ChatScreen(
                     // 重连，其实没断"）。撤条后补一次快照扳回断线期间错过的终态；快照失败也不
                     // 再挂死，等下一跳心跳重试。
                     onAlive = {
+                        retries = 0
                         if (reconnecting) {
                             reconnecting = false
                             lastEventAt.longValue = System.currentTimeMillis()
@@ -1415,6 +1492,7 @@ fun ChatScreen(
                     },
                 ).collect { event ->
                     reconnecting = false
+                    retries = 0
                     lastEventAt.longValue = System.currentTimeMillis()
                     if (event.type == "resync") {
                         rebuild()
@@ -1424,16 +1502,19 @@ fun ChatScreen(
                     }
                 }
             } catch (cancel: CancellationException) {
-                // 回前台重建流、离开页面都会取消这条流：那不是断线，别把重连条挂上去。
+                // 回前台重建流、换网、离开页面都会取消这条流：那不是断线，别把重连条挂上去。
                 throw cancel
             } catch (error: Exception) {
+                ensureActive()
                 // 留一行给 logcat：断线原因（读超时/HTTP 码/对端关闭）只有端上知道，
                 // 下次再报"一直重连"时不用靠猜（排查：adb logcat -s ChatSSE）。
                 android.util.Log.i("ChatSSE", "事件流断开，准备重连：$error")
                 reconnecting = true
+                if (openedAt > 0 && System.currentTimeMillis() - openedAt > 5_000) retries = 0
             }
-            // 断线后抓紧重连：守护侧心跳 15 秒一跳，失败一轮就立刻再来，别让「正在重连」白等
-            delay(700)
+            // 首几次快速重试（闪断/切网很快恢复），持续连不上再翻倍退避封顶 4 秒，避免空转耗电。
+            delay(reconnectDelayMs(retries))
+            retries++
         }
     }
 
@@ -1500,6 +1581,14 @@ fun ChatScreen(
             .onSuccess { catalog -> modelCatalog = catalog }
     }
     LaunchedEffect(Unit) { refreshCatalog() }
+    // 切了设备：上一台的模型库不属于这一台，清掉并按新设备重新拉取
+    LaunchedEffect(deviceRevision) {
+        val device = GuardChannel.activeId(context)
+        if (device == catalogDevice) return@LaunchedEffect
+        catalogDevice = device
+        modelCatalog = null
+        refreshCatalog()
+    }
     // 模型库到得比会话晚：打开会话时没能翻成分组 id 的，等清单回来再补一次
     LaunchedEffect(modelCatalog, sessionModelRaw, chat.sessionId) {
         val raw = sessionModelRaw ?: return@LaunchedEffect
@@ -1563,7 +1652,9 @@ fun ChatScreen(
     // 自动跟随底部：开关打开时，内容一变化就落到真底；用户把列表滑上去后不再拽。
     // 落底统一走 scrollToBottom 的大额自钳，不按行号顶对齐——长回复顶对齐只跟到开头。
     LaunchedEffect(Unit) {
-        snapshotFlow { chat.lines.size to (chat.lines.lastOrNull()?.text?.length ?: 0) }
+        snapshotFlow {
+            Triple(chat.lines.size, chat.lines.lastOrNull()?.text?.length ?: 0, bottomBarHeightPx)
+        }
             .collect {
                 if (chat.lines.isEmpty() || !follow) return@collect
                 scrollToBottom()
@@ -1584,8 +1675,9 @@ fun ChatScreen(
                         return@collect
                     }
                     val last = info.visibleItemsInfo.lastOrNull() ?: return@collect
-                    // 最后一项真的露出来了（没被视口下沿切掉）才算落到底
-                    if (last.offset + last.size <= info.viewportEndOffset + 1) landing = false
+                    // 最后一项真的露出来了（没被视口下沿或底部玻璃切掉）才算落到底
+                    val visibleBottom = info.viewportEndOffset - info.afterContentPadding
+                    if (last.offset + last.size <= visibleBottom + 1) landing = false
                 }
         }
         // 兜底只管落底失败；正文没回来就接着等它回来（读失败那条路自己会撤遮罩）
@@ -1656,6 +1748,21 @@ fun ChatScreen(
         label = "chatReveal",
     )
 
+    // 切了设备：清单属于上一台机器，先换成新设备的缓存（没有就空着），再后台刷新。
+    // 用上面订阅的 deviceRevision——activeId 是普通变量，不订阅就永远是第一次读到的那个。
+    var shownDevice by remember { mutableStateOf(GuardChannel.activeId(context)) }
+    LaunchedEffect(deviceRevision) {
+        val device = GuardChannel.activeId(context)
+        if (device == shownDevice) return@LaunchedEffect
+        shownDevice = device
+        val cached = ChatExtras.cachedSessions(context)
+        sessions = cached?.list ?: emptyList()
+        locks = cached?.list?.filter { it.locked }?.map { it.id }?.toSet() ?: emptySet()
+        sessionsLoaded = false
+        ChatAgenda.loading = true
+        loadSessions()
+    }
+
     // 抽屉读会话清单：聊天页每帧同步一份，菜单动作再回到这里执行
     SideEffect {
         ChatAgenda.sessions = sessions
@@ -1669,6 +1776,7 @@ fun ChatScreen(
         ChatAgenda.fork = ::forkSession
         ChatAgenda.remove = ::deleteSession
         ChatAgenda.lock = ::lockSession
+        ChatAgenda.reload = { scope.launch { loadSessions() } }
     }
 
     // 抽屉点条目："" 是新建会话，其余按 id 打开
@@ -1707,6 +1815,8 @@ fun ChatScreen(
     // 不再跟着被输入框挤小的消息区底边走。
     var plusTopPx by remember { mutableIntStateOf(0) }
     var pageBottomPx by remember { mutableIntStateOf(0) }
+    // 顶栏玻璃的实际高度（含状态栏与「正在重连」那一行）：消息列表的上内边距按它走
+    var topBarHeight by remember { mutableStateOf(0.dp) }
     Box(
         modifier
             .fillMaxSize()
@@ -1732,185 +1842,35 @@ fun ChatScreen(
         Column(
             Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
                 .imePadding()
                 .navigationBarsPadding(),
         ) {
-            // ---- 顶栏：左边抽屉入口（手机才给，平板会话栏常驻），中间模型选择器，右端 b.ai 余额 + 思考构建切换 ----
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(
-                        start = FathomSpace.md,
-                        top = FathomSpace.sm,
-                        end = FathomSpace.pageEdge,
-                        bottom = FathomSpace.md,
-                    ),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (showDrawerButton) {
-                    DrawerButton(onClick = onOpenDrawer)
-                    Spacer(Modifier.width(FathomSpace.sm))
-                } else if (handleInset) {
-                    // 侧栏把手浮在这一带上，标题从把手右边开始，不压在把手上
-                    Spacer(Modifier.width(FathomDrawerHandleWidth + FathomSpace.sm))
-                }
-                // 会话标题换成模型选择器（2026-11-25 用户定）：点开不再跳「模型」页，
-                // 就地在这行正下方弹悬浮面板挑（2026-11-25 用户定），挑完写 chat_model 偏好
-                // 并推守护，下一发聊天即生效。顶栏摆模型名，厂商看分组（2026-12-14 用户定：
-                // 名称精简成 Flash/Pro 这类后缀后，顶栏跟着显示模型名，不再显示分组名）。
-                // 2026-12-02 用户定：模型是会话自己的——有会话按会话的（ChatModelSelection
-                // 在 openSession 里已绑定），新对话才用落盘默认。
-                val shownModel = sendSelection()
-                // 会话模型可能是引擎口径（cmd/opencode-go），先翻回分组 id 才能查到显示名
-                val shownSelection = shownModel?.let { (provider, model) ->
-                    modelCatalog?.sessionSelection(provider, model) ?: (provider to model)
-                }
-                val modelLabel = shownSelection?.let { (provider, model) ->
-                    modelCatalog?.modelName(provider, model) ?: model.substringAfterLast('/')
-                } ?: "选择模型"
-                // 当前模型支持的思考强度档位（OpenCode variant）；空=这枚模型不支持选，
-                // 顶栏不摆「思考」那颗（不拿不存在的档位骗人）。
-                val variantOptions = shownModel
-                    ?.let { (provider, model) -> modelCatalog?.variantsOf(provider, model) }
-                    .orEmpty()
-                // 会话自己的档位优先；新对话才用落盘那份
-                val savedVariant = ChatModelSelection.effectiveVariant
-                val shownVariant = savedVariant?.takeIf { it in variantOptions }
-                Row(
-                    Modifier
-                        // 触发区只占模型名本身的宽度，不占满整排（2026-11-30 用户定）：
-                        // 去掉 weight，右边留 spacer 把这行推开；长模型名限个上限，防撑破顶栏。
-                        .widthIn(max = ModelLabelMaxWidth)
-                        .clip(RoundedCornerShape(FathomRadius.row))
-                        .clickable {
-                            // 展开面板那一下的触觉由 FathomGlassPopover 自己出，这里不再手写
-                            modelPickerOpen = true
-                            effortPickerOpen = false
-                            // 打开时顺手刷新一次各家用量（有缓存密钥，不回包也不挡面板）
-                            scope.launch { TopQuota.load() }
-                        }
-                        // 只报位置：面板贴着这一格的下沿弹出
-                        .onGloballyPositioned { coords ->
-                            pickerLeftPx = coords.positionInRoot().x.toInt()
-                            pickerBottomPx =
-                                (coords.positionInRoot().y + coords.size.height).toInt()
-                        }
-                        .padding(vertical = FathomSpace.xxs),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = modelLabel,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = FathomColors.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.width(FathomSpace.xxs))
-                    // 模型选择器右端是「切换」图标，不是向下箭头（2026-11-26 用户定）：
-                    // 点它不是展开一个下拉，而是把模型/档位面板就地切出来，所以给互换箭头。
-                    Image(
-                        painter = painterResource(R.drawable.ic_model_switch),
-                        contentDescription = "选择模型",
-                        modifier = Modifier.size(14.dp),
-                        colorFilter = ColorFilter.tint(FathomColors.MutedDim),
-                    )
-                }
-                // 「思考」档位：模型支持才摆，紧挨模型名右侧（2026-11-25 用户定）。
-                // 只显示当前档位（default / low / high / max，照 OpenCode 原样），不写「思考」二字（同日用户定：
-                // 更紧凑）。点它弹一列档位，与模型浮层同样的交互。
-                if (variantOptions.isNotEmpty()) {
-                    Spacer(Modifier.width(FathomSpace.xxs))
-                    Row(
-                        Modifier
-                            .clip(RoundedCornerShape(FathomRadius.row))
-                            .clickable {
-                                // 同模型选择器：展开触觉由浮层自己出
-                                effortPickerOpen = true
-                                modelPickerOpen = false
-                            }
-                            .onGloballyPositioned { coords ->
-                                effortLeftPx = coords.positionInRoot().x.toInt()
-                                effortBottomPx =
-                                    (coords.positionInRoot().y + coords.size.height).toInt()
-                            }
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = thinkingLabel(shownVariant),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = FathomFonts.Mono,
-                            ),
-                            color = if (shownVariant != null) FathomColors.Accent
-                            else FathomColors.MutedDim,
-                            maxLines = 1,
-                        )
-                    }
-                }
-                // 额度不再摆在选择器右侧（2026-11-25 用户定）：各家用量挪进模型浮层的
-                // 分组行右端，点那枚数字才进余额页看三家明细。
-                // 模型名与思考档位都靠左自然排，空出来的地方由这条 spacer 吃掉，
-                // 右端的执行/规划按钮仍然贴右边（2026-11-30 用户定）。
-                Spacer(Modifier.weight(1f))
-                Spacer(Modifier.width(FathomSpace.xs))
-                // 「思考构建」切换（执行／规划）：原在输入框左侧工具区，2026-11-25 用户定挪到
-                // 原「新建会话」的位置（顶栏最右）；新建会话改到侧栏独占一整排。
-                AgentModeButton(sessionId = chat.sessionId, running = chat.busy)
-            }
-
-            // 顶栏状态行：只在「正在重连」时占位，回到常态就把这一行的高度收掉。
-            // 加载中不再摆这一行：整屏点阵已经在消息区说清楚了（2026-12-07 用户定）。
-            // 2026-11-15 用户报「重连成功后占位没撤，上方留一条空白」——常驻留白不合格。
-            // 收起走弹簧而不是硬消失：列表已经在底部时视口从上方长出来、正在看的消息不动，
-            // 只有短会话/空态会跟着上移一点，弹簧收比硬跳干净。
-            val statusText = if (reconnecting) "连接断开，正在重连…" else null
-            // 退出动画期间 statusText 已经是 null，留住最后一次非空的那句，别在淡出时闪成空行。
-            val lastStatus = remember { mutableStateOf("") }
-            SideEffect { if (statusText != null) lastStatus.value = statusText }
-            AnimatedVisibility(
-                visible = statusText != null,
-                enter = expandVertically(animationSpec = Motion.spatialSizeStrict) +
-                    fadeIn(animationSpec = Motion.fade),
-                exit = shrinkVertically(animationSpec = Motion.spatialSizeStrict) +
-                    fadeOut(animationSpec = Motion.fade),
-            ) {
-                Text(
-                    text = lastStatus.value,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = FathomColors.Amber,
-                    maxLines = 1,
-                    modifier = Modifier.padding(
-                        horizontal = FathomSpace.pageEdge,
-                        vertical = FathomSpace.xxs,
-                    ),
-                )
-            }
-
             // ---- 消息区 ----
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 // 上下边缘渐隐走组件库同一套：内容贴着顶栏 / 输入区时先淡出，不让文字硬切在边界上。
                 // 判据不用 canScrollForward：它把内容内边距、键盘动画留下的几像素也算成"还有"，
                 // 内容明明都露着底边却一直挂一道糊影。改成量首/末一项真的越出视口多少。
-                val fadeSlackPx = with(LocalDensity.current) { CHAT_FADE_SLACK.toPx() }
+                val density = LocalDensity.current
+                // 状态栏内不画内容：顶栏玻璃贴着窗口上沿，backdrop 无法往上外扩取样（窗口外没有像素），
+                // 上边缘会被钳住跟着滚动内容跳；列表视口从状态栏下沿开始，那里只剩纯背景，钳边采到恒定色。
+                val statusBarInset = with(density) { WindowInsets.statusBars.getTop(density).toDp() }
+                // 底部玻璃伸到屏幕底（导航栏留白画在玻璃里面），列表视口已让出导航栏，这里扣掉不重复计
+                val navBarInset = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
+                val fadeSlackPx = with(density) { CHAT_FADE_SLACK.toPx() }
+                val topBarInset = topBarHeight
+                val bottomBarInset = (with(density) { bottomBarHeightPx.toDp() } - navBarInset).coerceAtLeast(0.dp)
                 val chatHasContent = chat.lines.isNotEmpty()
-                val chatHiddenAbove by remember(fadeSlackPx) {
-                    derivedStateOf {
-                        val info = listState.layoutInfo
-                        val first = info.visibleItemsInfo.firstOrNull() ?: return@derivedStateOf false
-                        first.offset < info.viewportStartOffset - fadeSlackPx
-                    }
-                }
                 val chatHiddenBelow by remember(fadeSlackPx) {
                     derivedStateOf {
                         val info = listState.layoutInfo
                         val last = info.visibleItemsInfo.lastOrNull() ?: return@derivedStateOf false
-                        last.offset + last.size > info.viewportEndOffset + fadeSlackPx
+                        last.offset + last.size > info.viewportEndOffset - info.afterContentPadding + fadeSlackPx
                     }
                 }
                 FathomOverflowFade(
-                    moreAbove = chatHasContent && !blank && chatHiddenAbove,
-                    moreBelow = chatHasContent && !blank && chatHiddenBelow,
+                    // 上下边缘渐隐都撤掉：两条边现在都压在玻璃后面，渐隐只会把玻璃底压黑
+                    moreAbove = false,
+                    moreBelow = false,
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     LazyColumn(
@@ -1920,13 +1880,19 @@ fun ChatScreen(
                         // 渐隐是黑底上的一层遮罩，录进去会把玻璃压成一片黑
                         modifier = Modifier
                             .fillMaxSize()
+                            .padding(top = statusBarInset)
                             // 换会话装历史期间先藏着：等落到底再露，不去闪最旧那几条；
                             // 漩涡球在场上时整块空着，球收成一点才淡进来
                             .graphicsLayer { alpha = if (blank) 0f else reflowAlpha * revealAlpha }
                             .fathomBackdropSource(glassBackdrop),
                         contentPadding = PaddingValues(
-                            horizontal = FathomSpace.pageEdge,
-                            vertical = FathomSpace.md,
+                            start = FathomSpace.pageEdge,
+                            end = FathomSpace.pageEdge,
+                            // 顶栏玻璃实测高度：进会话第一条消息落在玻璃下面，往上滑才钻到底下。
+                            // 视口本身已让出状态栏，这里扣掉，第一条消息仍落在玻璃下沿下面。
+                            top = (topBarInset - statusBarInset).coerceAtLeast(0.dp) + FathomSpace.md,
+                            // 底部玻璃实测高度：停在底部时最后一条消息落在卡片上方，继续滚才钻下去
+                            bottom = bottomBarInset + FathomSpace.md,
                         ),
                         verticalArrangement = Arrangement.spacedBy(FathomSpace.md),
                     ) {
@@ -2033,134 +1999,316 @@ fun ChatScreen(
                         onClick = { scope.launch { scrollToBottom() } },
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(FathomSpace.lg)
+                            .padding(start = FathomSpace.lg, end = FathomSpace.lg, top = FathomSpace.lg, bottom = FathomSpace.lg + bottomBarInset)
                             .graphicsLayer { alpha = revealAlpha },
                         backdrop = glassBackdrop,
                     )
                 }
                 // 工具区浮层画在页面级（见函数收尾）：消息区只管消息与提示
-                // 提示浮在消息区底部居中：不占行、不顶消息，也不压输入框
+                // 提示浮在底部玻璃上方居中：不占行、不顶消息，也不压输入框
                 FathomNoticeHost(
                     text = notice,
                     onDismiss = { notice = null },
-                    modifier = Modifier.align(Alignment.BottomCenter),
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottomBarInset),
                 )
             }
 
-            // 一次请求可能带好几题：按请求分组，卡里一题一题过，答完整组按题序一起交回。
-            // 只认当前会话的题：快照里混着别的会话的待答项，串过来就会答错窗口。
-            val questionGroup = chat.pending
-                .filter { it.sessionId.isBlank() || it.sessionId == chat.sessionId }
-                .groupBy { it.requestId }.entries.firstOrNull()
-            if (questionGroup != null) {
-                QuestionCard(
-                    requestId = questionGroup.key,
-                    questions = questionGroup.value,
-                    onSubmit = { answers ->
-                        val requestId = questionGroup.key
-                        scope.launch {
-                            runCatching { ChatApi.replyQuestion(requestId, answers) }
-                                .onFailure { chat.addError("回答失败：${it.message ?: "守护没回应"}") }
-                        }
-                    },
-                    onReject = {
-                        val requestId = questionGroup.key
-                        scope.launch {
-                            runCatching { ChatApi.rejectQuestion(requestId) }
-                                .onFailure { chat.addError("跳过失败：${it.message ?: "守护没回应"}") }
-                        }
-                    },
-                )
-            }
+        }
 
-            chat.permissions.forEach { permission ->
-                PermissionCard(permission = permission, onError = { message -> notice = message })
-            }
-
-            // ---- 别的 App 点链接选方寸进来：底部给一条「下载到电脑」 ----
-            LinkDownloadBar(onNotice = { notice = it })
-
-            // ---- 待发附件条 ----
-            if (ChatAttachments.items.isNotEmpty()) {
-                LazyRow(
-                    Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = FathomSpace.pageEdge),
-                    horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm),
-                ) {
-                    items(ChatAttachments.items, key = { it.id }) { item ->
-                        AttachmentChip(item = item, onRemove = { ChatAttachments.remove(item) })
-                    }
-                }
-            }
-
-            // ---- 待发排队条（2026-11-30）：任务在跑时发的话排在引擎收件箱里，
-            // 这里逐条列出、可单条撤销；轮次跑完自动投递，投出去这条自己就消失了 ----
-            if (queued.isNotEmpty()) {
-                LazyRow(
-                    Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = FathomSpace.pageEdge),
-                    horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm),
-                ) {
-                    items(queued, key = { it.id }) { item ->
-                        QueuedChip(item = item, onCancel = { cancelQueued(item) })
-                    }
-                }
-            }
-
-            // ---- 输入卡片：一张圆角卡装住文字和底部操作条（2026-12-02 用户定）----
-            // 加号/发送收进卡内底栏；中间那块不分模式——轻点弹输入法、按住说话。
-            // 卡片顶边量给工具托盘，卡长高时托盘不跟着滑。
-            ChatComposerCard(
-                state = input,
-                placeholder = when {
-                    // 转写中不摆字：整卡交给扫描点阵（2026-12-02 用户定）
-                    voiceBusy -> ""
-                    voiceOn -> "正在听…"
-                    else -> "点按打字，按住说话"
-                },
-                voiceOn = voiceOn,
-                voiceLevel = voiceLevel,
-                voiceText = voiceText,
-                transcribing = voiceBusy,
-                busy = chat.busy,
-                queuing = chat.busy && (
-                    input.text.isNotBlank() || ChatAttachments.readyItems.isNotEmpty()
-                    ),
-                toolsOpen = toolsOpen,
-                onToggleTools = { toolsOpen = !toolsOpen },
-                onHoldStart = {
-                    // 按住就开始录：松手后由 onHoldEnd 收尾并直接发出去
-                    holding = true
-                    holdRequested = true
-                    if (!voiceOn) {
-                        // 新的一轮从干净状态开始：上一轮的取消标记不能带进来
-                        discardVoice = false
-                        sendAfterVoice = true
-                        voiceArm++
-                    }
-                },
-                onHoldEnd = { cancelled ->
-                    android.util.Log.i("VoiceGesture", "hold end cancelled=$cancelled voiceOn=$voiceOn")
-                    holding = false
-                    // 上滑取消：这一次说的话整段丢掉，既不发送，也把框里的字撤回。
-                    // 同时让录音循环立刻收尾、跳过上传，界面马上能接下一次按压。
-                    if (cancelled) {
-                        discardVoice = true
-                        mic?.discard = true
-                    } else if (voiceOn) {
-                        voiceBusy = true
-                    }
-                    // 抬手就收：voiceOn 还没起来也照样设 stopped，
-                    // listen 一开始就会看到 stopped 立刻收尾，不会白占一次麦克风。
-                    stopVoice()
-                },
-                onSend = { send() },
-                onStop = { abortTurn() },
-                onTopPositioned = { plusTopPx = it },
-                modifier = Modifier
+        // ---- 底部输入区：玻璃只包输入卡这一张圆角卡，四周透明（2026-12-18 用户定）----
+        // 像顶栏一样让正文从卡片底下滚过去，列表下内边距按底部实测高度走，
+        // 停在底部时最后一条消息落在卡片上方，继续滚才钻到卡片下面。
+        Box(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .imePadding(),
+        ) {
+            Column(
+                Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = FathomSpace.pageEdge, vertical = FathomSpace.md),
-            )
+                    .onGloballyPositioned { coords -> bottomBarHeightPx = coords.size.height },
+            ) {
+                // 一次请求可能带好几题：按请求分组，卡里一题一题过，答完整组按题序一起交回。
+                // 只认当前会话的题：快照里混着别的会话的待答项，串过来就会答错窗口。
+                val questionGroup = chat.pending
+                    .filter { it.sessionId.isBlank() || it.sessionId == chat.sessionId }
+                    .groupBy { it.requestId }.entries.firstOrNull()
+                if (questionGroup != null) {
+                    QuestionCard(
+                        requestId = questionGroup.key,
+                        questions = questionGroup.value,
+                        onSubmit = { answers -> ChatApi.replyQuestion(questionGroup.key, answers) },
+                        onReject = { ChatApi.rejectQuestion(questionGroup.key) },
+                        onError = { message -> chat.addError(message) },
+                    )
+                }
+
+                chat.permissions.forEach { permission ->
+                    PermissionCard(permission = permission, onError = { message -> notice = message })
+                }
+
+                // ---- 别的 App 点链接选方寸进来：底部给一条「下载到电脑」 ----
+                LinkDownloadBar(onNotice = { notice = it })
+                Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
+                        // ---- 待发附件条 ----
+                        if (ChatAttachments.items.isNotEmpty()) {
+                            LazyRow(
+                                Modifier.fillMaxWidth(),
+                                contentPadding = PaddingValues(horizontal = FathomSpace.pageEdge),
+                                horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm),
+                            ) {
+                                items(ChatAttachments.items, key = { it.id }) { item ->
+                                    AttachmentChip(item = item, onRemove = { ChatAttachments.remove(item) })
+                                }
+                            }
+                        }
+
+                        // ---- 待发排队条（2026-11-30）：任务在跑时发的话排在引擎收件箱里，
+                        // 这里逐条列出、可单条撤销；轮次跑完自动投递，投出去这条自己就消失了 ----
+                        if (queued.isNotEmpty()) {
+                            LazyRow(
+                                Modifier.fillMaxWidth(),
+                                contentPadding = PaddingValues(horizontal = FathomSpace.pageEdge),
+                                horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm),
+                            ) {
+                                items(queued, key = { it.id }) { item ->
+                                    QueuedChip(item = item, onCancel = { cancelQueued(item) })
+                                }
+                            }
+                        }
+
+                        // ---- 输入卡片：玻璃只包这一张圆角卡，四周不铺底，像悬浮在聊天上方 ----
+                        // 加号/发送收进卡内底栏；中间那块不分模式——轻点弹输入法、按住说话。
+                        // 卡片顶边量给工具托盘，卡长高时托盘不跟着滑。
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = FathomSpace.pageEdge, vertical = FathomSpace.md),
+                        ) {
+                            FathomGlassSurface(
+                                modifier = Modifier.fillMaxWidth(),
+                                backdrop = glassBackdrop,
+                                shape = RoundedCornerShape(FathomRadius.sheet),
+                                rim = FathomRim.None,
+                                fallback = FathomColors.Panel,
+                            ) {
+                        ChatComposerCard(
+                            state = input,
+                            placeholder = when {
+                                // 转写中不摆字：整卡交给扫描点阵（2026-12-02 用户定）
+                                voiceBusy -> ""
+                                voiceOn -> "正在听…"
+                                voiceEnabled -> "点按打字，按住说话"
+                                else -> "点按打字"
+                            },
+                            voiceOn = voiceOn,
+                            voiceLevel = voiceLevel,
+                            voiceText = voiceText,
+                            transcribing = voiceBusy,
+                            busy = chat.busy,
+                            queuing = chat.busy && (
+                                input.text.isNotBlank() || ChatAttachments.readyItems.isNotEmpty()
+                                ),
+                            toolsOpen = toolsOpen,
+                            onToggleTools = { toolsOpen = !toolsOpen },
+                            onHoldStart = {
+                                if (!voiceEnabled) return@ChatComposerCard
+                                // 按住就开始录：松手后由 onHoldEnd 收尾并直接发出去
+                                holding = true
+                                holdRequested = true
+                                if (!voiceOn) {
+                                    // 新的一轮从干净状态开始：上一轮的取消标记不能带进来
+                                    discardVoice = false
+                                    sendAfterVoice = true
+                                    voiceArm++
+                                }
+                            },
+                            onHoldEnd = { cancelled ->
+                                android.util.Log.i("VoiceGesture", "hold end cancelled=$cancelled voiceOn=$voiceOn")
+                                holding = false
+                                // 上滑取消：这一次说的话整段丢掉，既不发送，也把框里的字撤回。
+                                // 同时让录音循环立刻收尾、跳过上传，界面马上能接下一次按压。
+                                if (cancelled) {
+                                    discardVoice = true
+                                    mic?.discard = true
+                                } else if (voiceOn) {
+                                    voiceBusy = true
+                                }
+                                // 抬手就收：voiceOn 还没起来也照样设 stopped，
+                                // listen 一开始就会看到 stopped 立刻收尾，不会白占一次麦克风。
+                                stopVoice()
+                            },
+                            onSend = { send() },
+                            onStop = { abortTurn() },
+                            onTopPositioned = { plusTopPx = it },
+                            voiceEnabled = voiceEnabled,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                            }
+                        }
+                }
+            }
+        }
+
+        // ---- 顶栏：组件库标准模板（通栏玻璃，浮在消息区之上）----
+        // 正文从它底下滚过去，玻璃糊到认不出字；消息列表的上内边距按实测高度走，
+        // 所以进会话第一条消息落在玻璃下面，只有往上滑才钻到底下。
+        FathomTopBar(
+            modifier = Modifier.align(Alignment.TopCenter),
+            backdrop = glassBackdrop,
+            onHeightChanged = { topBarHeight = it },
+        ) {
+                    // ---- 顶栏：左边抽屉入口（手机才给，平板会话栏常驻），中间模型选择器，右端思考构建切换 ----
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                start = FathomSpace.md,
+                                top = FathomSpace.sm,
+                                end = FathomSpace.pageEdge,
+                                bottom = FathomSpace.md,
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (showDrawerButton) {
+                            DrawerButton(onClick = onOpenDrawer)
+                            Spacer(Modifier.width(FathomSpace.sm))
+                        } else if (handleInset) {
+                            // 侧栏把手浮在这一带上，标题从把手右边开始，不压在把手上
+                            Spacer(Modifier.width(FathomDrawerHandleWidth + FathomSpace.sm))
+                        }
+                        // 会话标题换成模型选择器（2026-11-25 用户定）：点开不再跳「模型」页，
+                        // 就地在这行正下方弹悬浮面板挑（2026-11-25 用户定），挑完写 chat_model 偏好
+                        // 并推守护，下一发聊天即生效。顶栏摆模型名，厂商看分组（2026-12-14 用户定：
+                        // 名称精简成 Flash/Pro 这类后缀后，顶栏跟着显示模型名，不再显示分组名）。
+                        // 2026-12-02 用户定：模型是会话自己的——有会话按会话的（ChatModelSelection
+                        // 在 openSession 里已绑定），新对话才用落盘默认。
+                        val shownModel = sendSelection()
+                        // 会话模型可能是引擎口径（cmd/opencode-go），先翻回分组 id 才能查到显示名
+                        val shownSelection = shownModel?.let { (provider, model) ->
+                            modelCatalog?.sessionSelection(provider, model) ?: (provider to model)
+                        }
+                        val modelLabel = shownSelection?.let { (provider, model) ->
+                            modelCatalog?.modelName(provider, model) ?: model.substringAfterLast('/')
+                        } ?: "选择模型"
+                        // 当前模型支持的思考强度档位（OpenCode variant）；空=这枚模型不支持选，
+                        // 顶栏不摆「思考」那颗（不拿不存在的档位骗人）。
+                        val variantOptions = shownModel
+                            ?.let { (provider, model) -> modelCatalog?.variantsOf(provider, model) }
+                            .orEmpty()
+                        // 会话自己的档位优先；新对话才用落盘那份
+                        val savedVariant = ChatModelSelection.effectiveVariant
+                        val shownVariant = savedVariant?.takeIf { it in variantOptions }
+                        Row(
+                            Modifier
+                                // 触发区只占模型名本身的宽度，不占满整排（2026-11-30 用户定）：
+                                // 去掉 weight，右边留 spacer 把这行推开；长模型名限个上限，防撑破顶栏。
+                                .widthIn(max = ModelLabelMaxWidth)
+                                .clip(RoundedCornerShape(FathomRadius.row))
+                                .clickable {
+                                    // 展开面板那一下的触觉由 FathomGlassPopover 自己出，这里不再手写
+                                    modelPickerOpen = true
+                                    effortPickerOpen = false
+                                    // 打开时顺手刷新一次各家用量（有缓存密钥，不回包也不挡面板）
+                                    scope.launch { TopQuota.load() }
+                                }
+                                // 只报位置：面板贴着这一格的下沿弹出
+                                .onGloballyPositioned { coords ->
+                                    pickerLeftPx = coords.positionInRoot().x.toInt()
+                                    pickerBottomPx =
+                                        (coords.positionInRoot().y + coords.size.height).toInt()
+                                }
+                                .padding(vertical = FathomSpace.xxs),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = modelLabel,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = FathomColors.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(Modifier.width(FathomSpace.xxs))
+                            // 模型选择器右端是「切换」图标，不是向下箭头（2026-11-26 用户定）：
+                            // 点它不是展开一个下拉，而是把模型/档位面板就地切出来，所以给互换箭头。
+                            Image(
+                                painter = painterResource(R.drawable.ic_model_switch),
+                                contentDescription = "选择模型",
+                                modifier = Modifier.size(14.dp),
+                                colorFilter = ColorFilter.tint(FathomColors.MutedDim),
+                            )
+                        }
+                        // 「思考」档位：模型支持才摆，紧挨模型名右侧（2026-11-25 用户定）。
+                        // 只显示当前档位（default / low / high / max，照 OpenCode 原样），不写「思考」二字（同日用户定：
+                        // 更紧凑）。点它弹一列档位，与模型浮层同样的交互。
+                        if (variantOptions.isNotEmpty()) {
+                            Spacer(Modifier.width(FathomSpace.xxs))
+                            Row(
+                                Modifier
+                                    .clip(RoundedCornerShape(FathomRadius.row))
+                                    .clickable {
+                                        // 同模型选择器：展开触觉由浮层自己出
+                                        effortPickerOpen = true
+                                        modelPickerOpen = false
+                                    }
+                                    .onGloballyPositioned { coords ->
+                                        effortLeftPx = coords.positionInRoot().x.toInt()
+                                        effortBottomPx =
+                                            (coords.positionInRoot().y + coords.size.height).toInt()
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = thinkingLabel(shownVariant),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = FathomFonts.Mono,
+                                    ),
+                                    color = if (shownVariant != null) FathomColors.Accent
+                                    else FathomColors.MutedDim,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                        // 额度不再摆在选择器右侧（2026-11-25 用户定）：各家用量挪进模型浮层的
+                        // 分组行右端，点那枚数字才进余额页看三家明细。
+                        // 模型名与思考档位都靠左自然排，空出来的地方由这条 spacer 吃掉，
+                        // 右端的执行/规划按钮仍然贴右边（2026-11-30 用户定）。
+                        Spacer(Modifier.weight(1f))
+                        Spacer(Modifier.width(FathomSpace.xs))
+                        // 「思考构建」切换（执行／规划）：原在输入框左侧工具区，2026-11-25 用户定挪到
+                        // 原「新建会话」的位置（顶栏最右）；新建会话改到侧栏独占一整排。
+                        AgentModeButton(sessionId = chat.sessionId, running = chat.busy)
+                    }
+
+                    // 顶栏状态行：只在「正在重连」时占位，回到常态就把这一行的高度收掉。
+                    // 加载中不再摆这一行：整屏点阵已经在消息区说清楚了（2026-12-07 用户定）。
+                    // 2026-11-15 用户报「重连成功后占位没撤，上方留一条空白」——常驻留白不合格。
+                    // 收起走弹簧而不是硬消失：列表已经在底部时视口从上方长出来、正在看的消息不动，
+                    // 只有短会话/空态会跟着上移一点，弹簧收比硬跳干净。
+                    val statusText = if (reconnecting) "连接断开，正在重连…" else null
+                    // 退出动画期间 statusText 已经是 null，留住最后一次非空的那句，别在淡出时闪成空行。
+                    val lastStatus = remember { mutableStateOf("") }
+                    SideEffect { if (statusText != null) lastStatus.value = statusText }
+                    AnimatedVisibility(
+                        visible = statusText != null,
+                        enter = expandVertically(animationSpec = Motion.spatialSizeStrict) +
+                            fadeIn(animationSpec = Motion.fade),
+                        exit = shrinkVertically(animationSpec = Motion.spatialSizeStrict) +
+                            fadeOut(animationSpec = Motion.fade),
+                    ) {
+                        Text(
+                            text = lastStatus.value,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = FathomColors.Amber,
+                            maxLines = 1,
+                            modifier = Modifier.padding(
+                                horizontal = FathomSpace.pageEdge,
+                                vertical = FathomSpace.xxs,
+                            ),
+                        )
+                    }
         }
 
         // 工具区展开时，页面其它地方先接一次点击：点哪儿都把这列圆钮收起来（2026-11-24 用户定）。
@@ -2290,21 +2438,29 @@ fun ChatScreen(
 @Composable
 internal fun AgentModeButton(sessionId: String?, running: Boolean) {
     val planning = GuardSettings.agentMode == AgentMode.Plan
-    FathomIconButtonSlot(
-        contentDescription =
-            if (planning) "规划模式，切换到执行模式" else "执行模式，切换到规划模式",
-        // 先记在本会话的草稿里，发送时随 agent 带给守护落到会话上
-        onClick = {
-            GuardSettings.updateAgentMode(
-                if (planning) AgentMode.Build else AgentMode.Plan,
-                sessionId = sessionId,
-            )
-        },
-        edge = 38.dp,
-        shape = FathomButtonShape.Pill,
-        // 顶栏这颗不铺玻璃：整屏没有可采的画面，玻璃只剩一层白雾（2026-11-22 用户定）
-        glass = false,
-    ) { tint, _ ->
+    val label = if (planning) "规划模式，切换到执行模式" else "执行模式，切换到规划模式"
+    val view = LocalView.current
+    val tint = FathomColors.FgSoft
+    // 只做图标切换，不再包按钮壳：无底色、无边框、无按压涟漪（2026-12-21 用户定）
+    Box(
+        modifier = Modifier
+            .size(38.dp)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                role = Role.Button,
+                onClickLabel = label,
+            ) {
+                Haptics.tap(view)
+                // 先记在本会话的草稿里，发送时随 agent 带给守护落到会话上
+                GuardSettings.updateAgentMode(
+                    if (planning) AgentMode.Build else AgentMode.Plan,
+                    sessionId = sessionId,
+                )
+            }
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
         AnimatedContent(
             targetState = planning,
             transitionSpec = {
