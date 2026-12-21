@@ -83,12 +83,13 @@ internal sealed interface ApiPick {
  * 调用地址只在标题行露路径（不写基址：地址由守护下发，局域网优先、失败退隧道）；
  * 标题行的「复制地址」点完会变蓝提示「已复制」。
  *
- * 接口行右侧的外网开关是服务端状态（`POST /api/v1/tunnel/route`），不是端上偏好：
- * 开着这条接口带设备标识就能从外网直接调，关着只在本机回环与局域网可用。
+ * 接口行右侧的外网开关只出现在接口列表（总览与模块详情）上，是服务端状态
+ * （`POST /api/v1/tunnel/route`），不是端上偏好：开着这条接口带设备标识就能从外网直接调，
+ * 关着只在本机回环与局域网可用；右侧目录只做层级导航，不放开关。
  *
  * 会变的数据不进静态文件：调用频率在标题行右侧，调用情况是文末卡片，都取 `/api/v1/api-docs`。
  *
- * 从首页「中枢」卡进来是总览：模块默认收起，点了再展开。
+ * 从首页「中枢」卡进来直接按模块分组展示全部接口，模块目录仍可从右侧栏按模块展开。
  */
 @Composable
 internal fun ApiDocsScreen(
@@ -225,7 +226,6 @@ internal fun ApiDocsScreen(
                 scroll = articleScroll,
                 routeDocs = routeDocs,
                 routeDocErrors = routeDocErrors,
-                onPickModule = { pick = ApiPick.Module(it) },
                 onPickRoute = { module, route -> pick = ApiPick.Route(module, route) },
                 onOpenCalls = { calls = it },
                 onTunnel = onTunnel,
@@ -277,8 +277,6 @@ internal fun ApiDocsScreen(
                                 pick = ApiPick.Route(module, route)
                                 openModules = openModules + module
                             },
-                            onTunnel = onTunnel,
-                            tunnelBusy = tunnelBusy,
                         )
                     },
                     content = page,
@@ -308,8 +306,6 @@ internal fun ApiDocsScreen(
                             openModules = openModules + module
                             phoneNav = false
                         },
-                        onTunnel = onTunnel,
-                        tunnelBusy = tunnelBusy,
                     )
                 },
             )
@@ -329,8 +325,6 @@ private fun ApiNavPane(
     openModules: Set<String>,
     onModule: (String) -> Unit,
     onRoute: (String, ApiRoute) -> Unit,
-    onTunnel: (ApiRoute, Boolean) -> Unit,
-    tunnelBusy: String?,
 ) {
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -357,10 +351,6 @@ private fun ApiNavPane(
                             selected = (pick as? ApiPick.Route)?.route?.key == route.key,
                             depth = 1,
                             mono = true,
-                            tunnel = route.tunnel,
-                            tunnelBusy = tunnelBusy == route.key,
-                            tunnelLocked = route.tunnelLocked,
-                            onTunnel = { on -> onTunnel(route, on) },
                             onClick = { onRoute(module.name, route) },
                         )
                     }
@@ -389,11 +379,6 @@ private fun NavRow(
     mono: Boolean = false,
     trailingCount: Int? = null,
     opened: Boolean? = null,
-    /** 非 null 就是接口行：右侧摆一个外网开关（点它不选中这一行，只切这条接口）。 */
-    tunnel: Boolean? = null,
-    tunnelBusy: Boolean = false,
-    tunnelLocked: Boolean = false,
-    onTunnel: ((Boolean) -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     Row(
@@ -439,15 +424,6 @@ private fun NavRow(
                 color = FathomColors.Muted,
             )
         }
-        if (tunnel != null) {
-            Spacer(Modifier.width(FathomSpace.xs))
-            FathomToggleSwitch(
-                checked = tunnel,
-                // 连接/自述入口固定开（关了就再也连不回来）；正在切的那一条先按住
-                onCheckedChange = if (tunnelLocked || tunnelBusy) null else onTunnel,
-                enabled = !tunnelLocked && !tunnelBusy,
-            )
-        }
     }
 }
 
@@ -463,7 +439,6 @@ private fun ApiArticle(
     scroll: androidx.compose.foundation.ScrollState,
     routeDocs: Map<String, String>,
     routeDocErrors: Map<String, String>,
-    onPickModule: (String) -> Unit,
     onPickRoute: (String, ApiRoute) -> Unit,
     onOpenCalls: (ApiRoute) -> Unit,
     onTunnel: (ApiRoute, Boolean) -> Unit,
@@ -499,10 +474,10 @@ private fun ApiArticle(
                 )
             }
             when (pick) {
-                null -> ApiOverview(modules, onPickModule, onPickRoute)
+                null -> ApiOverview(modules, onPickRoute, onTunnel, tunnelBusy)
                 is ApiPick.Module -> {
                     val module = modules.firstOrNull { it.name == pick.name }
-                    if (module == null) ApiOverview(modules, onPickModule, onPickRoute)
+                    if (module == null) ApiOverview(modules, onPickRoute, onTunnel, tunnelBusy)
                     else ApiModuleDetail(module, onPickRoute, onTunnel, tunnelBusy)
                 }
                 is ApiPick.Route -> ApiRouteArticle(
@@ -519,8 +494,9 @@ private fun ApiArticle(
 @Composable
 private fun ApiOverview(
     modules: List<ApiModule>,
-    onPickModule: (String) -> Unit,
     onPickRoute: (String, ApiRoute) -> Unit,
+    onTunnel: (ApiRoute, Boolean) -> Unit,
+    tunnelBusy: String?,
 ) {
     val total = modules.sumOf { it.routes.size }
     val managed = modules.sumOf { m -> m.routes.count { it.plane == "管理面" } }
@@ -531,83 +507,22 @@ private fun ApiOverview(
         color = FathomColors.Muted,
     )
     Text(
-        text = "左边按功能模块分组，点模块展开看它下面的接口；点具体接口看它的调用地址、入参、出参与调用示例。" +
-            "调用量按功能模块统计，不给单条接口排热度。",
-        style = MaterialTheme.typography.bodyMedium,
-        color = FathomColors.FgSoft,
-    )
-    Text(
-        text = "每条接口右边的开关是它的外网开关：开着，带着设备标识就能从外网直接调这一条；" +
-            "关着，只在本机或家里局域网能用。连接探测、接口清单与开关接口固定开着，免得在外网改错一条就再也连不回来。",
+        text = "按功能模块分组列出全部接口；点接口看它的调用地址、入参、出参与调用示例。" +
+            "每条接口右边的开关是它的外网开关：开着，带着设备标识就能从外网直接调这一条；" +
+            "关着，只在本机或家里局域网能用。",
         style = MaterialTheme.typography.bodySmall,
         color = FathomColors.Muted,
     )
-    // 功能维度统计：模块近 7 天调用量排序，条长按最高者取比例；没调用过的模块不进榜
-    val ranked = modules
-        .map { m -> m to m.routes.sumOf { it.recent7 } }
-        .filter { it.second > 0 }
-        .sortedByDescending { it.second }
-    if (ranked.isNotEmpty()) {
-        val peak = ranked.first().second
-        SectionLabel("近 7 天功能使用")
-        ranked.forEach { (module, recent) ->
-            ModuleStatRow(module, recent, peak) { onPickModule(module.name) }
-        }
-    }
-}
-
-@Composable
-private fun ModuleStatRow(
-    module: ApiModule,
-    recent: Int,
-    peak: Int,
-    onClick: () -> Unit,
-) {
-    val total = module.routes.sumOf { it.total }
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(FathomRadius.row))
-            .background(FathomColors.Card)
-            .clickable(onClick = onClick)
-            .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md),
-        verticalArrangement = Arrangement.spacedBy(FathomSpace.xs),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = module.name,
-                style = MaterialTheme.typography.bodyMedium,
-                color = FathomColors.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = "近 7 天 $recent 次",
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = FathomColors.Accent,
+    modules.forEach { module ->
+        SectionLabel("${module.name} · ${module.routes.size} 条")
+        module.routes.forEach { route ->
+            RouteRow(
+                route = route,
+                tunnelBusy = tunnelBusy == route.key,
+                onTunnel = { on -> onTunnel(route, on) },
+                onClick = { onPickRoute(module.name, route) },
             )
         }
-        // 条长＝该模块占榜首的比例，只做体量对比，不引入热度分级
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(3.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(FathomColors.Track),
-        ) {
-            Box(
-                Modifier
-                    .fillMaxWidth(if (peak > 0) recent.toFloat() / peak else 0f)
-                    .height(3.dp)
-                    .background(FathomColors.Accent),
-            )
-        }
-        Text(
-            text = "${module.routes.size} 条接口 · 累计 $total 次",
-            style = MaterialTheme.typography.labelSmall,
-            color = FathomColors.Muted,
-        )
     }
 }
 
