@@ -196,6 +196,38 @@ func (s *Service) Stop() error {
 	return nil
 }
 
+// CheckOpenCode 验证方寸 App 依赖的 OpenCode 服务：鉴权后的会话清单与模型清单接口必须可用。
+func (s *Service) CheckOpenCode() error {
+	for _, endpoint := range []string{"/api/session", "/api/model"} {
+		code, raw, err := s.call(http.MethodGet, endpoint, nil, 4*time.Second)
+		if err != nil {
+			return fmt.Errorf("%s 不可达：%v", endpoint, err)
+		}
+		if code < 200 || code >= 300 {
+			return fmt.Errorf("%s 返回 HTTP %d", endpoint, code)
+		}
+		if len(raw) == 0 || !json.Valid(raw) {
+			return fmt.Errorf("%s 回包不是有效 JSON", endpoint)
+		}
+	}
+	return nil
+}
+
+// CheckChatStream 验证守护订阅 OpenCode /api/event 的上游事件流仍连着；断了 App 会收不到回复。
+func (s *Service) CheckChatStream() error {
+	if s.chatHub == nil {
+		return errors.New("聊天事件流未启动")
+	}
+	ok, reason := s.chatHub.upstreamStatus()
+	if ok {
+		return nil
+	}
+	if strings.TrimSpace(reason) == "" {
+		reason = "尚未连接"
+	}
+	return errors.New(reason)
+}
+
 func (s *Service) Status() units.Status {
 	code, _, err := s.call(http.MethodGet, "/api/session", nil, 2*time.Second)
 	healthy := err == nil && code >= 200 && code < 300

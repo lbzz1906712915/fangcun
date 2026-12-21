@@ -373,23 +373,41 @@ func registerBuiltins(scheduleSvc *schedule.Service, paths kernel.Paths, port in
 		st := tunnelSvc.Status()
 		if !st.Running {
 			if err := tunnelSvc.Start(); err != nil {
-				return nil, err
+				logger.Printf("android_keepalive 启动隧道失败: %v", err)
 			}
 		}
-		for i := 0; i < 10; i++ {
-			if tunnelSvc.Status().Running {
-				break
-			}
+		for i := 0; i < 10 && !tunnelSvc.Status().Running; i++ {
 			select {
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			case <-time.After(300 * time.Millisecond):
 			}
 		}
-		if !tunnelSvc.Status().Running {
-			return nil, errors.New("隧道未运行")
+		if err := registry.Action("opencode-serve", "start"); err != nil {
+			logger.Printf("android_keepalive 启动 OpenCode 失败: %v", err)
 		}
-		return "隧道运行中，连接保活完成", nil
+		issues := []string{}
+		if !tunnelSvc.Status().Running {
+			issues = append(issues, "隧道未运行")
+		}
+		issues = append(issues, keepaliveCheckApp(ctx, port, bridgeSvc)...)
+		if len(issues) > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(3 * time.Second):
+			}
+			issues = issues[:0]
+			if !tunnelSvc.Status().Running {
+				issues = append(issues, "隧道未运行")
+			}
+			issues = append(issues, keepaliveCheckApp(ctx, port, bridgeSvc)...)
+		}
+		if len(issues) == 0 {
+			return "隧道运行中，OpenCode 与方寸 App 依赖链路正常", nil
+		}
+		report := reportKeepaliveToAI(ctx, bridgeSvc, logger, paths, port, issues)
+		return nil, errors.New("链路检查未通过：" + strings.Join(issues, "；") + "；" + report)
 	})
 	scheduleSvc.RegisterBuiltin("opencode.distill", func(ctx context.Context) (any, error) {
 		room := memSvc.MakeRoom()

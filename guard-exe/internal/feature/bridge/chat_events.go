@@ -50,6 +50,11 @@ type ChatHub struct {
 	toolName    map[string]string
 	forms       map[string]*questionForm
 	formsSynced bool
+	// OpenCode /api/event 上游连接状态：App 的聊天实时事件全靠这条流，
+	// 断流时页面看着还在线但回复永远不会来，所以巡检必须能读到它。
+	upstreamOK    bool
+	upstreamErr   string
+	upstreamSince time.Time
 }
 
 func newChatHub(svc *Service) *ChatHub {
@@ -105,6 +110,24 @@ func (h *ChatHub) broadcast(ev map[string]any) {
 			sub.ch <- map[string]any{"contractVersion": chatContractVersion, "type": "resync", "reason": "overflow"}
 		}
 	}
+}
+
+func (h *ChatHub) setUpstream(ok bool, errText string) {
+	h.mu.Lock()
+	h.upstreamOK = ok
+	h.upstreamErr = errText
+	if ok {
+		h.upstreamSince = time.Now()
+	} else {
+		h.upstreamSince = time.Time{}
+	}
+	h.mu.Unlock()
+}
+
+func (h *ChatHub) upstreamStatus() (bool, string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.upstreamOK, h.upstreamErr
 }
 
 func (h *ChatHub) publishResync(reason string) {
@@ -596,9 +619,11 @@ func (h *ChatHub) unsubscribe(sub *chatSub) {
 }
 
 func (h *ChatHub) run() {
+	h.setUpstream(false, "未连接 OpenCode 事件流")
 	for {
 		err := h.consume()
 		if err != nil {
+			h.setUpstream(false, err.Error())
 			h.svc.log.Printf("聊天事件流断开: %v", err)
 		}
 		h.publishResync("bridge-down")
@@ -621,6 +646,7 @@ func (h *ChatHub) consume() error {
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("OpenCode /api/event HTTP %d", resp.StatusCode)
 	}
+	h.setUpstream(true, "")
 	// 事件流已接上：先用 /api/form 对齐一次待答提问，补回断线/重启期间错过的表单。
 	h.syncPendingForms()
 	sc := bufio.NewScanner(resp.Body)
