@@ -180,10 +180,31 @@ func seedRuntimes(runtimeDir string) []Runtime {
 		if sp.Dir == "" {
 			sp.Dir = filepath.ToSlash(filepath.Join(sp.ID, sp.Version))
 		}
-		if fileExists(filepath.Join(runtimeDir, filepath.FromSlash(sp.Dir), filepath.FromSlash(sp.Bin))) {
-			rt.Current = sp.Version
+		dir, ver := sp.Dir, sp.Version
+		if !fileExists(filepath.Join(runtimeDir, filepath.FromSlash(dir), filepath.FromSlash(sp.Bin))) {
+			if entries, err := os.ReadDir(filepath.Join(runtimeDir, sp.ID)); err == nil {
+				best := ""
+				for _, e := range entries {
+					if !e.IsDir() || strings.HasPrefix(e.Name(), ".staging") || strings.Contains(e.Name(), ".prev-") {
+						continue
+					}
+					rel := filepath.ToSlash(filepath.Join(sp.ID, e.Name()))
+					if !fileExists(filepath.Join(runtimeDir, filepath.FromSlash(rel), filepath.FromSlash(sp.Bin))) {
+						continue
+					}
+					if best == "" || compareVersions(strings.TrimPrefix(best, "v"), strings.TrimPrefix(e.Name(), "v")) < 0 {
+						best = e.Name()
+					}
+				}
+				if best != "" {
+					dir, ver = filepath.ToSlash(filepath.Join(sp.ID, best)), best
+				}
+			}
+		}
+		if fileExists(filepath.Join(runtimeDir, filepath.FromSlash(dir), filepath.FromSlash(sp.Bin))) {
+			rt.Current = ver
 			rt.Installed = []Installed{{
-				Version: sp.Version, Dir: sp.Dir, BinPath: sp.Bin, InstalledAt: now,
+				Version: ver, Dir: dir, BinPath: sp.Bin, InstalledAt: now,
 			}}
 		}
 		out = append(out, rt)
@@ -219,7 +240,7 @@ func New(registryPath, runtimeDir, updateDir string, baseURL func() string, bus 
 		if old.Bin == "" && rt.Bin != "" {
 			old.Bin, changed = rt.Bin, true
 		}
-		if old.TargetVersion != rt.TargetVersion && rt.TargetVersion != "" {
+		if old.TargetVersion == "" && rt.TargetVersion != "" {
 			old.TargetVersion, changed = rt.TargetVersion, true
 		}
 		if old.Channel == "" && rt.Channel != "" {
@@ -245,6 +266,7 @@ func (s *Service) Register(g *gateway.Gateway) {
 	g.POST("/api/v1/envs/{id}/check", "检查环境包更新", s.handleCheck)
 	g.POST("/api/v1/envs/{id}/update", "下载校验并安装环境包更新", s.handleUpdate)
 	g.POST("/api/v1/envs/{id}/rollback", "回滚环境包到上一版本", s.handleRollback)
+	g.POST("/api/v1/envs/{id}/cleanup", "清理旧版本目录与残留安装包", s.handleCleanup)
 	g.POST("/api/v1/envs/{id}/channel", "切换环境包更新通道", s.handleChannel)
 }
 
@@ -743,35 +765,82 @@ func (s *Service) install(rt *Runtime, wanted string) (map[string]any, error) {
 
 func (s *Service) finishInstall(rt *Runtime, rel Release, binRel, sum string) (map[string]any, error) {
 	old := rt.Current
-	rt.Previous = old
-	if old == rel.Version {
-		rt.Previous = ""
-	}
 	rt.Current = rel.Version
+	rt.TargetVersion = rel.Version
+	rt.Previous = ""
 	entry := Installed{
 		Version: rel.Version, Dir: filepath.ToSlash(filepath.Join(rt.ID, rel.Version)),
 		BinPath: binRel, SHA256: sum, InstalledAt: time.Now().Format(time.RFC3339),
 	}
-	replaced := false
-	for i := range rt.Installed {
-		if rt.Installed[i].Version == rel.Version {
-			rt.Installed[i] = entry
-			replaced = true
-			break
-		}
-	}
-	if !replaced {
-		rt.Installed = append(rt.Installed, entry)
-	}
+	rt.Installed = []Installed{entry}
 	if err := s.store.Upsert(*rt); err != nil {
 		return nil, err
 	}
+	s.cleanupOld(rt)
 	s.bus.Publish("envs.changed", map[string]any{"id": rt.ID, "from": old, "to": rt.Current})
-	s.log.Printf("环境包 %s 已更新 %s -> %s sha256=%s", rt.ID, displayVersion(old), rt.Current, sum)
+	s.log.Printf("环境包 %s 已更新 %s -> %s sha256=%s（已清理旧版本）", rt.ID, displayVersion(old), rt.Current, sum)
 	return map[string]any{
-		"id": rt.ID, "version": rt.Current, "previous": rt.Previous, "changed": true,
+		"id": rt.ID, "version": rt.Current, "previous": old, "changed": true,
 		"restartRequired": rt.ID == "opencode", "env": s.view(*rt),
 	}, nil
+}
+
+// cleanupOld 在新版本通过自检并切换后清掉旧版本目录与残留安装包。
+func (s *Service) cleanupOld(rt *Runtime) {
+	keep := filepath.ToSlash(filepath.Join(rt.ID, rt.Current))
+	if inst := s.installedEntry(*rt, rt.Current); inst != nil && inst.Dir != "" {
+		keep = inst.Dir
+	}
+	if entries, err := os.ReadDir(filepath.Join(s.runtimeDir, rt.ID)); err == nil {
+		for _, e := range entries {
+			if !e.IsDir() {
+				continue
+			}
+			rel := filepath.ToSlash(filepath.Join(rt.ID, e.Name()))
+			if rel == keep {
+				continue
+			}
+			_ = os.RemoveAll(filepath.Join(s.runtimeDir, filepath.FromSlash(rel)))
+		}
+	}
+	if entries, err := os.ReadDir(s.updateDir); err == nil {
+		for _, e := range entries {
+			name := e.Name()
+			if strings.HasPrefix(name, rt.ID+"-") && strings.HasSuffix(name, ".download") {
+				_ = os.Remove(filepath.Join(s.updateDir, name))
+			}
+		}
+	}
+}
+
+func (s *Service) Cleanup(id string) (map[string]any, error) {
+	rt, ok := s.store.Get(id)
+	if !ok {
+		return nil, errors.New("没有这个环境")
+	}
+	if rt.Current != "" {
+		var kept []Installed
+		for _, inst := range rt.Installed {
+			if inst.Version == rt.Current {
+				kept = append(kept, inst)
+			}
+		}
+		if len(kept) == 0 {
+			dir := filepath.Join(rt.ID, rt.Current)
+			if inst := s.installedEntry(rt, rt.Current); inst != nil && inst.Dir != "" {
+				dir = inst.Dir
+			}
+			kept = []Installed{{Version: rt.Current, Dir: filepath.ToSlash(dir), BinPath: rt.Bin}}
+		}
+		rt.Installed = kept
+		rt.TargetVersion = rt.Current
+	}
+	rt.Previous = ""
+	if err := s.store.Upsert(rt); err != nil {
+		return nil, err
+	}
+	s.cleanupOld(&rt)
+	return s.view(rt), nil
 }
 
 func (s *Service) download(rawURL, dest string) (string, int64, error) {
@@ -838,6 +907,15 @@ func (s *Service) handleRollback(w http.ResponseWriter, r *http.Request) {
 	s.bus.Publish("envs.changed", map[string]any{"id": rt.ID, "from": from, "to": rt.Current, "rollback": true})
 	s.log.Printf("环境包 %s 已回滚 %s -> %s", rt.ID, from, rt.Current)
 	gateway.OK(w, map[string]any{"version": rt.Current, "env": s.view(rt)})
+}
+
+func (s *Service) handleCleanup(w http.ResponseWriter, r *http.Request) {
+	view, err := s.Cleanup(gateway.Param(r, "id"))
+	if err != nil {
+		gateway.Fail(w, http.StatusNotFound, "not-found", err.Error())
+		return
+	}
+	gateway.OK(w, map[string]any{"env": view})
 }
 
 func (s *Service) handleChannel(w http.ResponseWriter, r *http.Request) {

@@ -1,7 +1,6 @@
 package com.lbzz.componentlibrary.docs
 
 import android.content.Context
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -53,7 +52,6 @@ import com.lbzz.componentlibrary.tunnel.TunnelScreen
 import com.lbzz.guard.components.AnimatedNumber
 import com.lbzz.guard.components.FathomBar
 import com.lbzz.guard.components.FathomBreakpoint
-import com.lbzz.guard.components.FathomBottomDrawer
 import com.lbzz.guard.components.FathomButton
 import com.lbzz.guard.components.FathomButtonSize
 import com.lbzz.guard.components.FathomButtonTone
@@ -74,6 +72,7 @@ import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomReorderGrid
 import com.lbzz.guard.components.FathomSlider
 import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.components.FathomSubPage
 import com.lbzz.guard.components.FathomToggleSwitch
 import com.lbzz.guard.components.FathomWarnAt
 import com.lbzz.guard.components.LocalFathomBackdrop
@@ -95,8 +94,8 @@ import kotlin.math.roundToInt
  * Mac 指标、服务、环境。
  *
  * 页面形态与方寸首页一致（2026-11-25 用户定）：Mac 指标常驻，服务与环境各占入口卡的一格，
- * 只报「几项 / 全部正常」这类汇总数；清单默认收起，点格子从屏幕底部滑出抽屉看（服务含
- * 自动重启总开关与逐行启停，环境含版本与检查）。页面本身不再平铺两条长清单。
+ * 只报「几项 / 全部正常」这类汇总数；清单默认收起，点格子进对应子页面看（服务含
+ * 自动重启总开关与逐行启停，环境含版本与检查，Mac 含音量与进程）。页面本身不再平铺两条长清单。
  *
  * 侧边栏去掉后（2026-12-04 用户定），中枢 / 组件库 / 文件 / 记忆都做成首页卡片，
  * 组件库卡上的数就是登记表里的组件条数，点卡进清单页。
@@ -399,21 +398,21 @@ internal fun DashboardScreen(
     var busy by remember { mutableStateOf<Set<String>>(emptySet()) }
     var envBusy by remember { mutableStateOf<Set<String>>(emptySet()) }
     var checkingAll by remember { mutableStateOf(false) }
-    // Mac 进程抽屉：打开时才去取（与方寸原来的 Mac 进程页同一接口、同一过滤口径）。
+    // Mac 进程页：打开时才去取（与方寸原来的 Mac 进程页同一接口、同一过滤口径）。
     var procs by remember { mutableStateOf<List<DashProc>?>(null) }
     var procsError by remember { mutableStateOf<String?>(null) }
     var procsLoading by remember { mutableStateOf(false) }
     var closingProc by remember { mutableStateOf<DashProc?>(null) }
-    // 系统音量：点进 Mac 卡后抽屉顶部的滑条，拖动只改显示、松手才提交（与字号滑条同一条口径）。
+    // 系统音量：点进 Mac 卡后页顶部的滑条，拖动只改显示、松手才提交（与字号滑条同一条口径）。
     var volume by remember { mutableStateOf<DashVolume?>(null) }
     var volumeDraft by remember { mutableStateOf<Float?>(null) }
     var volumeBusy by remember { mutableStateOf(false) }
-    // 当前打开的抽屉：null 收着，"mac" / "services" / "env" 各一个。
-    var sheet by rememberSaveable { mutableStateOf<String?>(null) }
-    // 退场动画里 sheet 已经是 null，内容还得再画一帧，所以另记一份最后打开的。
-    var keptSheet by remember { mutableStateOf("services") }
-    // 从服务抽屉里点进去的两页：服务日志（按服务看实时流）与隧道流量明细。
-    // 都压在仪表盘这一层里，返回就回仪表盘（2026-11-25 从方寸搬过来的子页面）。
+    // 首页三张卡各自进一层子页面：Mac 进程、服务、环境。
+    var macOpen by rememberSaveable { mutableStateOf(false) }
+    var servicesOpen by rememberSaveable { mutableStateOf(false) }
+    var envOpen by rememberSaveable { mutableStateOf(false) }
+    // 从服务页点进去的两层：服务日志（按服务看实时流）与隧道流量明细。
+    // 都压在服务页这一层上面，返回先回服务页。
     var logService by remember { mutableStateOf<DashService?>(null) }
     var tunnelOpen by rememberSaveable { mutableStateOf(false) }
     val checks = remember { mutableStateMapOf<String, CheckInfo>() }
@@ -473,17 +472,13 @@ internal fun DashboardScreen(
     }
 
     LaunchedEffect(Unit) { load(); loadVolume() }
-    LaunchedEffect(sheet) {
-        sheet?.let { keptSheet = it }
-        // 每次拉开 Mac 抽屉都取一份新读数：进程占用与音量都是即时量，不该拿上次的
-        if (sheet == "mac") {
+    LaunchedEffect(macOpen) {
+        // 每次进 Mac 进程页都取一份新读数：进程占用与音量都是即时量，不该拿上次的
+        if (macOpen) {
             loadProcs()
             loadVolume()
         }
     }
-
-    // 抽屉开着时返回键先收抽屉（与方寸同口径），不直接退出页面。
-    BackHandler(enabled = sheet != null) { sheet = null }
 
     fun setAutoRelaunch(want: Boolean) {
         if (autoBusy) return
@@ -559,8 +554,8 @@ internal fun DashboardScreen(
 
     val services = snapshot?.services.orEmpty()
 
-    // 从服务抽屉点进去的两层：先隧道明细、再服务日志；两层都是叠在仪表盘上的子页面，
-    // 返回走同一套页面转场（按住能看纸卡预览）。退场期间日志页的 service 不能清空，留一份。
+    // 从服务页点进去的两层：先隧道明细、再服务日志；两层都叠在服务页上，
+    // 返回先回服务页，走同一套页面转场（按住能看纸卡预览）。退场期间日志页的 service 不能清空，留一份。
     var keptLog by remember { mutableStateOf<DashService?>(null) }
     LaunchedEffect(logService) { if (logService != null) keptLog = logService }
     val logTarget = logService
@@ -653,16 +648,16 @@ internal fun DashboardScreen(
                                 "mac" -> MacCard(
                                     snapshot = snapshot,
                                     error = error,
-                                    onOpen = { if (!editing) sheet = "mac" },
+                                    onOpen = { if (!editing) macOpen = true },
                                 )
                                 "services" -> ServiceCard(
                                     snapshot = snapshot,
                                     error = error,
-                                    onClick = if (editing) null else { { sheet = "services" } },
+                                    onClick = if (editing) null else { { servicesOpen = true } },
                                 )
                                 "env" -> EnvCard(
                                     runtimes = runtimes,
-                                    onClick = if (editing) null else { { sheet = "env" } },
+                                    onClick = if (editing) null else { { envOpen = true } },
                                 )
                                 "hub" -> DashStatCard(
                                     icon = R.drawable.ic_layout_grid,
@@ -733,48 +728,55 @@ internal fun DashboardScreen(
             }
         }
 
-        FathomBottomDrawer(
-            visible = sheet != null,
-            onDismiss = { sheet = null },
-            predictiveBack = { sheet = null },
+        FathomPageLayer(
+            visible = macOpen,
+            predictiveBack = if (macOpen) ({ macOpen = false }) else null,
         ) {
-            when (sheet ?: keptSheet) {
-                "mac" -> MacSheet(
-                    procs = procs,
-                    error = procsError,
-                    loading = procsLoading,
-                    onRefresh = { scope.launch { loadProcs(); loadVolume() } },
-                    onClose = { closingProc = it },
-                    volume = volume,
-                    volumeDraft = volumeDraft,
-                    volumeBusy = volumeBusy,
-                    onVolumeChange = { volumeDraft = it },
-                    onVolumeCommit = ::commitVolume,
-                )
-                "services" -> ServicesSheet(
-                    snapshot = snapshot,
-                    autoBusy = autoBusy,
-                    busy = busy,
-                    onToggleAuto = ::setAutoRelaunch,
-                    onToggle = ::toggleService,
-                    onTunnel = { sheet = null; tunnelOpen = true },
-                    onLogs = { service -> sheet = null; logService = service },
-                )
-                "env" -> EnvSheet(
-                    runtimes = runtimes,
-                    checks = checks,
-                    checkingAll = checkingAll,
-                    busy = envBusy,
-                    onCheckAll = ::checkAll,
-                    onInstall = ::installRuntime,
-                )
-            }
+            MacPage(
+                procs = procs,
+                error = procsError,
+                loading = procsLoading,
+                onRefresh = { scope.launch { loadProcs(); loadVolume() } },
+                onClose = { closingProc = it },
+                volume = volume,
+                volumeDraft = volumeDraft,
+                volumeBusy = volumeBusy,
+                onVolumeChange = { volumeDraft = it },
+                onVolumeCommit = ::commitVolume,
+                onBack = { macOpen = false },
+            )
         }
 
-        FathomNoticeHost(
-            state = notice,
-            modifier = Modifier.align(Alignment.BottomCenter),
-        )
+        FathomPageLayer(
+            visible = servicesOpen,
+            predictiveBack = if (servicesOpen) ({ servicesOpen = false }) else null,
+        ) {
+            ServicesPage(
+                snapshot = snapshot,
+                autoBusy = autoBusy,
+                busy = busy,
+                onToggleAuto = ::setAutoRelaunch,
+                onToggle = ::toggleService,
+                onTunnel = { tunnelOpen = true },
+                onLogs = { service -> logService = service },
+                onBack = { servicesOpen = false },
+            )
+        }
+
+        FathomPageLayer(
+            visible = envOpen,
+            predictiveBack = if (envOpen) ({ envOpen = false }) else null,
+        ) {
+            EnvPage(
+                runtimes = runtimes,
+                checks = checks,
+                checkingAll = checkingAll,
+                busy = envBusy,
+                onCheckAll = ::checkAll,
+                onInstall = ::installRuntime,
+                onBack = { envOpen = false },
+            )
+        }
 
         FathomPageLayer(
             visible = tunnelOpen,
@@ -798,6 +800,12 @@ internal fun DashboardScreen(
                 )
             }
         }
+
+        // 提示条压在所有子页面之上，子页面里操作失败也能看见
+        FathomNoticeHost(
+            state = notice,
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
     }
 
     // 关进程先问一句（与方寸原来的 Mac 进程页同一句话、同一个确认按钮）
@@ -827,7 +835,7 @@ internal fun DashboardScreen(
 }
 
 /**
- * 服务卡：只报正常/总数与一句说明，清单点开走底部抽屉（2026-11-25 用户定：与环境拆成两张卡）。
+ * 服务卡：只报正常/总数与一句说明，清单点开进服务子页面（2026-11-25 用户定：与环境拆成两张卡）。
  */
 @Composable
 private fun ServiceCard(snapshot: DashSnapshot?, error: String?, onClick: (() -> Unit)?) {
@@ -850,7 +858,7 @@ private fun ServiceCard(snapshot: DashSnapshot?, error: String?, onClick: (() ->
 }
 
 /**
- * 环境卡：只报运行时个数，清单点开走底部抽屉（2026-11-25 用户定：与服务拆成两张卡）。
+ * 环境卡：只报运行时个数，清单点开进环境子页面（2026-11-25 用户定：与服务拆成两张卡）。
  */
 @Composable
 private fun EnvCard(runtimes: List<DashRuntime>?, onClick: (() -> Unit)?) {
@@ -943,9 +951,9 @@ private fun DashStatCard(
     }
 }
 
-/** 服务抽屉：最上面是自动重启总开关，下面逐条服务；托管关掉时行尾给单独启停。 */
+/** 服务页：最上面是自动重启总开关，下面逐条服务；托管关掉时行尾给单独启停。 */
 @Composable
-private fun ServicesSheet(
+private fun ServicesPage(
     snapshot: DashSnapshot?,
     autoBusy: Boolean,
     busy: Set<String>,
@@ -953,120 +961,125 @@ private fun ServicesSheet(
     onToggle: (DashService, Boolean) -> Unit,
     onTunnel: () -> Unit,
     onLogs: (DashService) -> Unit,
+    onBack: () -> Unit,
 ) {
     val services = snapshot?.services.orEmpty()
-    val normal = services.count { it.running }
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            start = FathomSpace.pageEdge,
-            top = FathomSpace.md,
-            end = FathomSpace.pageEdge,
-            bottom = FathomSpace.xxxl,
-        ),
-        verticalArrangement = Arrangement.spacedBy(FathomSpace.xs),
-    ) {
-        item(key = "auto") {
-            FathomListCard(
-                title = "守护托管",
-                subtitle = when (snapshot?.autoRelaunch) {
-                    true -> "AI 自动拉起服务，行上不给单独开关"
-                    false -> "未托管：每行可以自己启停"
-                    null -> "读取中…"
-                },
-                trailing = {
-                    when (val auto = snapshot?.autoRelaunch) {
-                        null -> Text(
-                            "读取中…",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = FathomColors.MutedDim,
-                        )
-                        else -> FathomToggleSwitch(
-                            checked = auto,
-                            onCheckedChange = onToggleAuto,
-                            enabled = !autoBusy,
-                        )
-                    }
-                },
-            )
-        }
-        items(services, key = { it.id }) { service ->
-            ServiceRow(
-                service = service,
-                autoRelaunch = snapshot?.autoRelaunch,
-                busy = service.id in busy,
-                onToggle = { want -> onToggle(service, want) },
-                // 隧道点开看流量明细，其余服务（有端口）点开看日志：
-                // 原来是服务详情页里的两个按钮，服务页删掉后从这一行接着进（2026-11-25 用户定）。
-                onOpen = when {
-                    service.id == "tunnel" -> onTunnel
-                    service.hasLogs && service.port > 0 -> { { onLogs(service) } }
-                    else -> null
-                },
-            )
+    FathomSubPage(title = "服务", onBack = onBack) { topInset ->
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = FathomSpace.pageEdge,
+                top = topInset + FathomSpace.sm,
+                end = FathomSpace.pageEdge,
+                bottom = FathomSpace.xxxl,
+            ),
+            verticalArrangement = Arrangement.spacedBy(FathomSpace.xs),
+        ) {
+            item(key = "auto") {
+                FathomListCard(
+                    title = "守护托管",
+                    subtitle = when (snapshot?.autoRelaunch) {
+                        true -> "AI 自动拉起服务，行上不给单独开关"
+                        false -> "未托管：每行可以自己启停"
+                        null -> "读取中…"
+                    },
+                    trailing = {
+                        when (val auto = snapshot?.autoRelaunch) {
+                            null -> Text(
+                                "读取中…",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = FathomColors.MutedDim,
+                            )
+                            else -> FathomToggleSwitch(
+                                checked = auto,
+                                onCheckedChange = onToggleAuto,
+                                enabled = !autoBusy,
+                            )
+                        }
+                    },
+                )
+            }
+            items(services, key = { it.id }) { service ->
+                ServiceRow(
+                    service = service,
+                    autoRelaunch = snapshot?.autoRelaunch,
+                    busy = service.id in busy,
+                    onToggle = { want -> onToggle(service, want) },
+                    // 隧道点开看流量明细，其余服务（有端口）点开看日志：
+                    // 原来是服务详情页里的两个按钮，服务页删掉后从这一行接着进（2026-11-25 用户定）。
+                    onOpen = when {
+                        service.id == "tunnel" -> onTunnel
+                        service.hasLogs && service.port > 0 -> { { onLogs(service) } }
+                        else -> null
+                    },
+                )
+            }
         }
     }
 }
 
-/** 环境抽屉：顶部一行汇总 + 「检查全部」，下面逐条运行时。 */
+/** 环境页：顶部一行汇总 + 「检查全部」，下面逐条运行时。 */
 @Composable
-private fun EnvSheet(
+private fun EnvPage(
     runtimes: List<DashRuntime>?,
     checks: Map<String, CheckInfo>,
     checkingAll: Boolean,
     busy: Set<String>,
     onCheckAll: () -> Unit,
     onInstall: (DashRuntime) -> Unit,
+    onBack: () -> Unit,
 ) {
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            start = FathomSpace.pageEdge,
-            top = FathomSpace.md,
-            end = FathomSpace.pageEdge,
-            bottom = FathomSpace.xxxl,
-        ),
-        verticalArrangement = Arrangement.spacedBy(FathomSpace.xs),
-    ) {
-        item(key = "summary") {
-            Row(
-                Modifier.fillMaxWidth().padding(vertical = FathomSpace.xxs),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = runtimes?.let { "${it.count { r -> !r.missing }}/${it.size} 已安装" } ?: "读取中…",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = FathomColors.MutedDim,
-                )
-                Spacer(Modifier.weight(1f))
-                FathomButton(
-                    text = if (checkingAll) "检查中…" else "检查全部",
-                    onClick = onCheckAll,
-                    size = FathomButtonSize.Small,
-                    tone = FathomButtonTone.Ghost,
-                    enabled = !checkingAll && runtimes.orEmpty().any { !it.missing },
+    FathomSubPage(title = "环境", onBack = onBack) { topInset ->
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = FathomSpace.pageEdge,
+                top = topInset + FathomSpace.sm,
+                end = FathomSpace.pageEdge,
+                bottom = FathomSpace.xxxl,
+            ),
+            verticalArrangement = Arrangement.spacedBy(FathomSpace.xs),
+        ) {
+            item(key = "summary") {
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = FathomSpace.xxs),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = runtimes?.let { "${it.count { r -> !r.missing }}/${it.size} 已安装" } ?: "读取中…",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = FathomColors.MutedDim,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    FathomButton(
+                        text = if (checkingAll) "检查中…" else "检查全部",
+                        onClick = onCheckAll,
+                        size = FathomButtonSize.Small,
+                        tone = FathomButtonTone.Ghost,
+                        enabled = !checkingAll && runtimes.orEmpty().any { !it.missing },
+                    )
+                }
+            }
+            items(runtimes.orEmpty(), key = { it.id }) { runtime ->
+                RuntimeRow(
+                    runtime = runtime,
+                    check = checks[runtime.id],
+                    busy = runtime.id in busy,
+                    onInstall = { onInstall(runtime) },
                 )
             }
-        }
-        items(runtimes.orEmpty(), key = { it.id }) { runtime ->
-            RuntimeRow(
-                runtime = runtime,
-                check = checks[runtime.id],
-                busy = runtime.id in busy,
-                onInstall = { onInstall(runtime) },
-            )
         }
     }
 }
 
 /**
- * Mac 抽屉：进程级清单（一个 PID 一条），点「关闭」先确认再发关闭请求。
+ * Mac 进程页：进程级清单（一个 PID 一条），点「关闭」先确认再发关闭请求。
  *
  * 与方寸原来的 Mac 进程页同一口径：`closable=false` 的系统/守护进程不列，
  * CPU+内存合计不到 1% 的不列，按合计降序。
  */
 @Composable
-private fun MacSheet(
+private fun MacPage(
     procs: List<DashProc>?,
     error: String?,
     loading: Boolean,
@@ -1077,88 +1090,91 @@ private fun MacSheet(
     volumeBusy: Boolean,
     onVolumeChange: (Float) -> Unit,
     onVolumeCommit: (Float) -> Unit,
+    onBack: () -> Unit,
 ) {
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            start = FathomSpace.pageEdge,
-            top = FathomSpace.md,
-            end = FathomSpace.pageEdge,
-            bottom = FathomSpace.xxxl,
-        ),
-        verticalArrangement = Arrangement.spacedBy(FathomSpace.xs),
-    ) {
-        // 音量在抽屉第一项（2026-11-28 用户定）：点进 Mac 卡就能调，卡面只报指标
-        item(key = "volume") {
-            VolumeRow(
-                volume = volume,
-                draft = volumeDraft,
-                busy = volumeBusy,
-                onChange = onVolumeChange,
-                onCommit = onVolumeCommit,
-            )
-        }
-        item(key = "caption") {
-            Row(
-                Modifier.fillMaxWidth().padding(vertical = FathomSpace.xxs),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = when {
-                        error != null -> "读取失败：$error"
-                        procs == null -> "正在读取 Mac 进程…"
-                        else -> "${procs.size} 个进程 · CPU+内存合计降序"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (error != null) FathomColors.Amber else FathomColors.MutedDim,
-                )
-                Spacer(Modifier.weight(1f))
-                FathomButton(
-                    text = if (loading) "刷新中…" else "刷新",
-                    onClick = onRefresh,
-                    size = FathomButtonSize.Small,
-                    tone = FathomButtonTone.Ghost,
-                    enabled = !loading,
+    FathomSubPage(title = "Mac 进程", onBack = onBack) { topInset ->
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = FathomSpace.pageEdge,
+                top = topInset + FathomSpace.sm,
+                end = FathomSpace.pageEdge,
+                bottom = FathomSpace.xxxl,
+            ),
+            verticalArrangement = Arrangement.spacedBy(FathomSpace.xs),
+        ) {
+            // 音量在第一项（2026-11-28 用户定）：点进 Mac 卡就能调，卡面只报指标
+            item(key = "volume") {
+                VolumeRow(
+                    volume = volume,
+                    draft = volumeDraft,
+                    busy = volumeBusy,
+                    onChange = onVolumeChange,
+                    onCommit = onVolumeCommit,
                 )
             }
-        }
-        val list = procs.orEmpty()
-        items(list, key = { it.pid }) { proc ->
-            FathomListCard(
-                title = proc.name,
-                subtitle = "pid ${proc.pid}",
-                subtitleColor = FathomColors.MutedDim,
-                trailing = {
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(
-                            text = "CPU ${proc.cpu.toInt()}%",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = FathomColors.Accent,
-                        )
-                        Text(
-                            text = "内存 ${proc.memory.toInt()}%",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = FathomColors.Muted,
-                        )
-                    }
-                    Spacer(Modifier.width(FathomSpace.md))
-                    FathomButton(
-                        text = "关闭",
-                        onClick = { onClose(proc) },
-                        size = FathomButtonSize.Small,
-                        tone = FathomButtonTone.Danger,
+            item(key = "caption") {
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = FathomSpace.xxs),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = when {
+                            error != null -> "读取失败：$error"
+                            procs == null -> "正在读取 Mac 进程…"
+                            else -> "${procs.size} 个进程"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (error != null) FathomColors.Amber else FathomColors.MutedDim,
                     )
-                },
-            )
-        }
-        if (procs != null && list.isEmpty() && error == null) {
-            item(key = "empty") {
-                Text(
-                    text = "没有占用超过 1% 的进程",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = FathomColors.MutedDim,
-                    modifier = Modifier.padding(vertical = FathomSpace.md),
+                    Spacer(Modifier.weight(1f))
+                    FathomButton(
+                        text = if (loading) "刷新中…" else "刷新",
+                        onClick = onRefresh,
+                        size = FathomButtonSize.Small,
+                        tone = FathomButtonTone.Ghost,
+                        enabled = !loading,
+                    )
+                }
+            }
+            val list = procs.orEmpty()
+            items(list, key = { it.pid }) { proc ->
+                FathomListCard(
+                    title = proc.name,
+                    subtitle = "pid ${proc.pid}",
+                    subtitleColor = FathomColors.MutedDim,
+                    trailing = {
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = "CPU ${proc.cpu.toInt()}%",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = FathomColors.Accent,
+                            )
+                            Text(
+                                text = "内存 ${proc.memory.toInt()}%",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = FathomColors.Muted,
+                            )
+                        }
+                        Spacer(Modifier.width(FathomSpace.md))
+                        FathomButton(
+                            text = "关闭",
+                            onClick = { onClose(proc) },
+                            size = FathomButtonSize.Small,
+                            tone = FathomButtonTone.Danger,
+                        )
+                    },
                 )
+            }
+            if (procs != null && list.isEmpty() && error == null) {
+                item(key = "empty") {
+                    Text(
+                        text = "没有占用超过 1% 的进程",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = FathomColors.MutedDim,
+                        modifier = Modifier.padding(vertical = FathomSpace.md),
+                    )
+                }
             }
         }
     }
@@ -1230,7 +1246,7 @@ private fun VolumeRow(
  * Mac 指标卡：CPU / 内存 / 磁盘 / 电量四格铺满（与方寸首页同一排布、同一分档线），最上方是音量。
  *
  * 电量是剩余量、越低越糟，阈值要反过来；其余三项越高越警告。
- * 整卡可点：从底部抽屉看进程（2026-11-25 用户定），卡面本身只报指标。
+ * 整卡可点：进 Mac 进程子页面看进程（2026-11-25 用户定），卡面本身只报指标。
  */
 @Composable
 private fun MacCard(
@@ -1261,7 +1277,7 @@ private fun MacCard(
                         color = FathomColors.MutedDim,
                     )
                 }
-                // 卡可点进抽屉看进程：给一个小箭头，别让人靠猜
+                // 卡可点进子页面看进程：给一个小箭头，别让人靠猜
                 Image(
                     painter = painterResource(R.drawable.ic_chevron_right),
                     contentDescription = "查看进程",
