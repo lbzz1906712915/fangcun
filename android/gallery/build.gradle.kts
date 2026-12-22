@@ -11,8 +11,8 @@ android {
         applicationId = "com.lbzz.componentlibrary"
         minSdk = 26
         targetSdk = 34
-        versionCode = 89
-        versionName = "0.15.1.202612211905"
+        versionCode = 90
+        versionName = "0.15.2.202612220800"
     }
     buildTypes {
         debug {

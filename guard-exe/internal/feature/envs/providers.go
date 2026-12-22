@@ -127,7 +127,10 @@ func providerRelease(rt Runtime) (Release, string, error) {
 			return Release{}, "", err
 		}
 		majorMinor := rt.Current
-		if parts := strings.Split(rt.Current, "."); len(parts) >= 2 {
+		if majorMinor == "" {
+			majorMinor = rt.TargetVersion
+		}
+		if parts := strings.Split(majorMinor, "."); len(parts) >= 2 {
 			majorMinor = parts[0] + "." + parts[1]
 		}
 		var best Release

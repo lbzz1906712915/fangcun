@@ -181,7 +181,7 @@ func (s *Service) handleStocks(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) handleComponent(w http.ResponseWriter, r *http.Request) {
 	name, _ := url.PathUnescape(gateway.Param(r, "name"))
-	raw, err := os.ReadFile(filepath.Join(s.aiRoot, "assets", "components.json"))
+	raw, err := os.ReadFile(filepath.Join(s.aiRoot, "agent", "assets", "components.json"))
 	if err != nil {
 		gateway.Fail(w, http.StatusInternalServerError, "component-index-missing", "组件索引不存在")
 		return

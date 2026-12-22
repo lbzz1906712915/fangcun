@@ -309,7 +309,7 @@ private fun SessionList(
         )
     }
     Column(modifier.fillMaxWidth()) {
-        // 顶排：左侧「新会话」带底按钮，右侧紧凑设备开关（2026-12-18 用户定）。
+        // 顶排：左侧「新会话」带底按钮（居中加号），右侧紧凑设备开关（2026-12-18 用户定）。
         Row(
             Modifier
                 .fillMaxWidth()
@@ -489,12 +489,12 @@ private fun Modifier.sidebarPress(onClick: () -> Unit): Modifier {
         }
 }
 
-/** 顶排「新会话」按钮：强调浅底 + 图标文字，按下去有弹簧反馈与涟漪。 */
+/** 顶排「新会话」按钮：强调浅底 + 居中加号，按下去有弹簧反馈与涟漪。 */
 @Composable
 private fun NewSessionButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
     val view = LocalView.current
     val interaction = remember { MutableInteractionSource() }
-    Row(
+    Box(
         modifier
             .clip(RoundedCornerShape(FathomRadius.row))
             .background(FathomColors.AccentSoft)
@@ -508,20 +508,13 @@ private fun NewSessionButton(onClick: () -> Unit, modifier: Modifier = Modifier)
                 onClick()
             }
             .padding(horizontal = FathomSpace.md, vertical = FathomSpace.sm),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
+        contentAlignment = Alignment.Center,
     ) {
         Image(
             painter = painterResource(R.drawable.ic_plus),
-            contentDescription = null,
+            contentDescription = "新会话",
             modifier = Modifier.size(15.dp),
             colorFilter = ColorFilter.tint(FathomColors.AccentHi),
-        )
-        Spacer(Modifier.width(FathomSpace.xs))
-        Text(
-            text = "新会话",
-            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = FathomColors.AccentHi,
         )
     }
 }

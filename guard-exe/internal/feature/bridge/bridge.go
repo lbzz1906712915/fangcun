@@ -117,11 +117,32 @@ func PrepareOpenCode(paths kernel.Paths) (string, error) {
 			},
 		},
 	}
+	if files := opencodeInstructions(); len(files) > 0 {
+		doc["instructions"] = files
+	}
 	raw, _ := json.MarshalIndent(doc, "", "  ")
 	if err := os.WriteFile(cfgPath, append(raw, '\n'), 0o644); err != nil {
 		return "", err
 	}
 	return pw, nil
+}
+
+// 方寸自己生成的 opencode.json 会覆盖用户配置，这里带上规则文件，否则新会话读不到 AGENTS.md。
+func opencodeInstructions() []string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return nil
+	}
+	var out []string
+	for _, p := range []string{
+		filepath.Join(home, "Project", "agent", "AGENTS.md"),
+		filepath.Join(home, "Project", "agents", "opencode", "rules", "execution-loop-fuses.md"),
+	} {
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func OpenCodeEnv(paths kernel.Paths, password string) map[string]string {

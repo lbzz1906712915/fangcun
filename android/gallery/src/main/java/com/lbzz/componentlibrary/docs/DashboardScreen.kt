@@ -144,6 +144,7 @@ internal data class DashRuntime(
     val id: String,
     val label: String,
     val version: String,
+    val targetVersion: String,
     val channel: String,
     val provider: String,
     val missing: Boolean,
@@ -317,6 +318,7 @@ private fun parseRuntimes(root: JSONObject): List<DashRuntime> {
             id = id,
             label = RuntimeNames[id] ?: id,
             version = o.optString("version").ifBlank { status },
+            targetVersion = o.optString("targetVersion"),
             channel = o.optString("channel").ifBlank { "stable" },
             provider = o.optString("provider").ifBlank { "manual" },
             missing = status == "missing",
@@ -395,6 +397,7 @@ internal fun DashboardScreen(
     var refreshing by remember { mutableStateOf(false) }
     var autoBusy by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var envBusy by remember { mutableStateOf<Set<String>>(emptySet()) }
     var checkingAll by remember { mutableStateOf(false) }
     // Mac 进程抽屉：打开时才去取（与方寸原来的 Mac 进程页同一接口、同一过滤口径）。
     var procs by remember { mutableStateOf<List<DashProc>?>(null) }
@@ -520,6 +523,24 @@ internal fun DashboardScreen(
                 )
             }
             .onFailure { notice.show("${runtime.label} 检查失败：${it.message ?: "无响应"}", isError = true) }
+    }
+
+    fun installRuntime(runtime: DashRuntime) {
+        if (runtime.id in envBusy) return
+        envBusy = envBusy + runtime.id
+        scope.launch {
+            val result = runCatching {
+                DocsApi.post("/api/v1/units/${runtime.id}/actions/update", timeoutMs = 20 * 60 * 1000)
+            }
+            envBusy = envBusy - runtime.id
+            result.onSuccess {
+                checks.remove(runtime.id)
+                load()
+                notice.show("${runtime.label} 已安装")
+            }.onFailure {
+                notice.show("${runtime.label} 下载失败：${it.message ?: "无响应"}", isError = true)
+            }
+        }
     }
 
     fun checkAll() {
@@ -743,7 +764,9 @@ internal fun DashboardScreen(
                     runtimes = runtimes,
                     checks = checks,
                     checkingAll = checkingAll,
+                    busy = envBusy,
                     onCheckAll = ::checkAll,
+                    onInstall = ::installRuntime,
                 )
             }
         }
@@ -991,7 +1014,9 @@ private fun EnvSheet(
     runtimes: List<DashRuntime>?,
     checks: Map<String, CheckInfo>,
     checkingAll: Boolean,
+    busy: Set<String>,
     onCheckAll: () -> Unit,
+    onInstall: (DashRuntime) -> Unit,
 ) {
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -1024,7 +1049,12 @@ private fun EnvSheet(
             }
         }
         items(runtimes.orEmpty(), key = { it.id }) { runtime ->
-            RuntimeRow(runtime = runtime, check = checks[runtime.id])
+            RuntimeRow(
+                runtime = runtime,
+                check = checks[runtime.id],
+                busy = runtime.id in busy,
+                onInstall = { onInstall(runtime) },
+            )
         }
     }
 }
@@ -1385,28 +1415,42 @@ private fun ServiceRow(
     )
 }
 
-/** 运行时行：名字 + 状态副行，右侧版本；检查结果只在副行说（与方寸环境页同一句口径）。 */
+/** 运行时行：名字 + 状态副行，右侧版本；缺失时右侧改成下载按钮，点击走守护安装。 */
 @Composable
-private fun RuntimeRow(runtime: DashRuntime, check: CheckInfo?) {
+private fun RuntimeRow(runtime: DashRuntime, check: CheckInfo?, busy: Boolean, onInstall: () -> Unit) {
     val hint = runtimeHint(runtime, check)
     FathomListCard(
         title = runtime.label,
         subtitle = hint.first,
         subtitleColor = hint.second,
         trailing = {
-            Text(
-                text = if (runtime.missing) "未安装" else runtime.version,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (runtime.missing) FathomColors.Amber else FathomColors.Muted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (runtime.missing) {
+                FathomButton(
+                    text = if (busy) "下载中…" else "下载",
+                    onClick = onInstall,
+                    size = FathomButtonSize.Small,
+                    tone = FathomButtonTone.Primary,
+                    enabled = !busy,
+                )
+            } else {
+                Text(
+                    text = runtime.version,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = FathomColors.Muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         },
     )
 }
 
 private fun runtimeHint(runtime: DashRuntime, check: CheckInfo?): Pair<String, Color> {
-    if (runtime.missing) return "目录里还没有这个运行时" to FathomColors.Amber
+    if (runtime.missing) {
+        val target = runtime.targetVersion.takeIf { it.isNotBlank() }
+        val text = if (target != null) "目录里还没有这个运行时，可下载 $target" else "目录里还没有这个运行时"
+        return text to FathomColors.Amber
+    }
     if (check != null) {
         if (check.updateAvailable && check.latest != null) {
             return "可更新到 ${check.latest}" to FathomColors.AccentHi

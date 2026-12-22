@@ -54,9 +54,10 @@ type Runtime struct {
 	Channel     string      `json:"channel"`
 	ManifestURL string      `json:"manifestUrl,omitempty"`
 	Bin         string      `json:"bin"`
-	Current     string      `json:"currentVersion,omitempty"`
-	Previous    string      `json:"previousVersion,omitempty"`
-	Installed   []Installed `json:"installed,omitempty"`
+	Current       string      `json:"currentVersion,omitempty"`
+	Previous      string      `json:"previousVersion,omitempty"`
+	TargetVersion string      `json:"targetVersion,omitempty"`
+	Installed     []Installed `json:"installed,omitempty"`
 }
 
 type Service struct {
@@ -92,33 +93,82 @@ func validate(rt Runtime) error {
 
 // seedSpec 描述一个受管运行时的标准安装位置（相对运行时根目录）。
 type seedSpec struct {
-	id, name, kind, provider, version, dir, bin, binRel string
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Kind     string `json:"kind"`
+	Provider string `json:"provider"`
+	Channel  string `json:"channel"`
+	Version  string `json:"version"`
+	Dir      string `json:"dir"`
+	Bin      string `json:"bin"`
 }
 
 var seedSpecs = []seedSpec{
-	{"android-sdk", "Android SDK", "android-sdk", "android-sdkmanager", "16111833", "android-sdk/16111833", "platform-tools/adb", "platform-tools/adb"},
-	{"frpc", "frpc", "frpc", "github-release", "0.72.0", "frpc/0.72.0", "frpc", "frpc"},
-	{"go", "Go", "go", "golang", "1.27.5", "go/go", "bin/go", "bin/go"},
-	{"gradle", "Gradle", "gradle", "gradle-services", "9.9.2", "gradle/9.9.2", "bin/gradle", "bin/gradle"},
-	{"jdk", "JDK", "jdk", "temurin", "17.0.21.1+2", "jdk/temurin-17.0.21.1+2", "Contents/Home/bin/java", "Contents/Home/bin/java"},
-	{"node", "Node.js", "node", "nodejs-dist", "26.13.1", "node/v26.13.1", "bin/node", "bin/node"},
-	{"opencode", "OpenCode", "opencode", "opencode-npm", "2.6.3", "opencode/2.6.3", "bin/opencode", "bin/opencode"},
-	{"python", "Python", "python", "python-build-standalone", "3.14.10", "python/cpython-3.14.10", "bin/python3.14", "bin/python3.14"},
-	{"uv", "uv", "uv", "github-release", "0.13.9", "uv/0.13.9", "uv", "uv"},
+	{ID: "android-sdk", Name: "Android SDK", Kind: "android-sdk", Provider: "android-sdkmanager", Channel: "stable", Version: "16111833", Dir: "android-sdk/16111833", Bin: "platform-tools/adb"},
+	{ID: "frpc", Name: "frpc", Kind: "frpc", Provider: "github-release", Channel: "stable", Version: "0.72.0", Dir: "frpc/0.72.0", Bin: "frpc"},
+	{ID: "go", Name: "Go", Kind: "go", Provider: "golang", Channel: "stable", Version: "1.27.5", Dir: "go/go", Bin: "bin/go"},
+	{ID: "gradle", Name: "Gradle", Kind: "gradle", Provider: "gradle-services", Channel: "stable", Version: "9.9.2", Dir: "gradle/9.9.2", Bin: "bin/gradle"},
+	{ID: "jdk", Name: "JDK", Kind: "jdk", Provider: "temurin", Channel: "stable", Version: "17.0.21.1+2", Dir: "jdk/temurin-17.0.21.1+2", Bin: "Contents/Home/bin/java"},
+	{ID: "node", Name: "Node.js", Kind: "node", Provider: "nodejs-dist", Channel: "stable", Version: "26.13.1", Dir: "node/v26.13.1", Bin: "bin/node"},
+	{ID: "opencode", Name: "OpenCode", Kind: "opencode", Provider: "opencode-npm", Channel: "stable", Version: "2.6.3", Dir: "opencode/2.6.3", Bin: "bin/opencode"},
+	{ID: "python", Name: "Python", Kind: "python", Provider: "python-build-standalone", Channel: "stable", Version: "3.14.10", Dir: "python/cpython-3.14.10", Bin: "bin/python3.14"},
+	{ID: "uv", Name: "uv", Kind: "uv", Provider: "github-release", Channel: "stable", Version: "0.13.9", Dir: "uv/0.13.9", Bin: "uv"},
+}
+
+func agentRoot() string {
+	for _, k := range []string{"FANGCUN_AGENT_ROOT", "GUARD_AGENT_ROOT"} {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			return v
+		}
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, "Project", "agent")
+}
+
+// loadSeedSpecs 优先读 Agent 仓库的环境声明表，读不到时回落到内置清单。
+func loadSeedSpecs() []seedSpec {
+	raw, err := os.ReadFile(filepath.Join(agentRoot(), "assets", "runtimes.json"))
+	if err != nil {
+		return seedSpecs
+	}
+	var doc struct {
+		Runtimes []seedSpec `json:"runtimes"`
+	}
+	if json.Unmarshal(raw, &doc) != nil || len(doc.Runtimes) == 0 {
+		return seedSpecs
+	}
+	out := make([]seedSpec, 0, len(doc.Runtimes))
+	for _, sp := range doc.Runtimes {
+		if strings.TrimSpace(sp.ID) == "" || strings.TrimSpace(sp.Name) == "" || strings.TrimSpace(sp.Bin) == "" {
+			continue
+		}
+		if sp.Channel == "" {
+			sp.Channel = "stable"
+		}
+		out = append(out, sp)
+	}
+	if len(out) == 0 {
+		return seedSpecs
+	}
+	return out
 }
 
 func seedRuntimes(runtimeDir string) []Runtime {
 	now := time.Now().Format(time.RFC3339)
-	out := make([]Runtime, 0, len(seedSpecs))
-	for _, sp := range seedSpecs {
+	specs := loadSeedSpecs()
+	out := make([]Runtime, 0, len(specs))
+	for _, sp := range specs {
 		rt := Runtime{
-			ID: sp.id, Name: sp.name, Kind: sp.kind, Provider: sp.provider,
-			Channel: "stable", Bin: sp.bin,
+			ID: sp.ID, Name: sp.Name, Kind: sp.Kind, Provider: sp.Provider,
+			Channel: sp.Channel, Bin: sp.Bin, TargetVersion: sp.Version,
 		}
-		if fileExists(filepath.Join(runtimeDir, filepath.FromSlash(sp.dir), filepath.FromSlash(sp.binRel))) {
-			rt.Current = sp.version
+		if sp.Dir == "" {
+			sp.Dir = filepath.ToSlash(filepath.Join(sp.ID, sp.Version))
+		}
+		if fileExists(filepath.Join(runtimeDir, filepath.FromSlash(sp.Dir), filepath.FromSlash(sp.Bin))) {
+			rt.Current = sp.Version
 			rt.Installed = []Installed{{
-				Version: sp.version, Dir: sp.dir, BinPath: sp.binRel, InstalledAt: now,
+				Version: sp.Version, Dir: sp.Dir, BinPath: sp.Bin, InstalledAt: now,
 			}}
 		}
 		out = append(out, rt)
@@ -132,20 +182,38 @@ func New(registryPath, runtimeDir, updateDir string, baseURL func() string, bus 
 	if err != nil {
 		return nil, err
 	}
-	// 旧版 envs.json 只有 opencode/frpc：启动时按现有目录补齐其余运行时，并补 provider。
+	// 环境声明以 Agent 仓库的 runtimes.json 为准：补齐缺失项，并把旧条目的声明字段同步过来。
 	for _, rt := range seed {
 		old, ok := store.Get(rt.ID)
 		if !ok {
-			if rt.Current != "" {
-				if err := store.Upsert(rt); err != nil {
-					return nil, err
-				}
+			if err := store.Upsert(rt); err != nil {
+				return nil, err
 			}
 			continue
 		}
+		changed := false
 		if old.Provider == "" && rt.Provider != "" {
-			old.Provider = rt.Provider
-			_ = store.Upsert(old)
+			old.Provider, changed = rt.Provider, true
+		}
+		if old.Kind == "" && rt.Kind != "" {
+			old.Kind, changed = rt.Kind, true
+		}
+		if old.Name == "" && rt.Name != "" {
+			old.Name, changed = rt.Name, true
+		}
+		if old.Bin == "" && rt.Bin != "" {
+			old.Bin, changed = rt.Bin, true
+		}
+		if old.TargetVersion != rt.TargetVersion && rt.TargetVersion != "" {
+			old.TargetVersion, changed = rt.TargetVersion, true
+		}
+		if old.Channel == "" && rt.Channel != "" {
+			old.Channel, changed = rt.Channel, true
+		}
+		if changed {
+			if err := store.Upsert(old); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return &Service{
@@ -186,7 +254,7 @@ func (s *Service) view(rt Runtime) map[string]any {
 	return map[string]any{
 		"id": rt.ID, "name": rt.Name, "kind": rt.Kind, "provider": rt.Provider, "channel": rt.Channel,
 		"manifestUrl": rt.ManifestURL, "bin": rt.Bin,
-		"currentVersion": rt.Current, "previousVersion": rt.Previous,
+		"currentVersion": rt.Current, "previousVersion": rt.Previous, "targetVersion": rt.TargetVersion,
 		"installedVersions": rt.Installed, "installed": binPath != "" && fileExists(binPath),
 		"resolvedBin": binPath,
 	}
@@ -447,6 +515,16 @@ func (s *Service) handleUpdate(w http.ResponseWriter, r *http.Request) {
 func (s *Service) install(rt *Runtime, wanted string) (map[string]any, error) {
 	m, mu, err := s.fetchManifest(*rt)
 	if err != nil {
+		if rel, note, perr := providerRelease(*rt); perr == nil && rel.Version != "" && rel.URL != "" && rel.SHA256 != "" {
+			s.writeRuntimeManifest(rt.ID, rel)
+			m, mu, err = s.fetchManifest(*rt)
+		} else if perr != nil {
+			return nil, perr
+		} else if note != "" {
+			return nil, errors.New(note)
+		}
+	}
+	if err != nil {
 		return nil, err
 	}
 	rel, err := pickRelease(m, wanted)
@@ -457,6 +535,9 @@ func (s *Service) install(rt *Runtime, wanted string) (map[string]any, error) {
 		return map[string]any{"id": rt.ID, "version": rt.Current, "changed": false, "env": s.view(*rt)}, nil
 	}
 	if rel.SHA256 == "" {
+		if _, note, perr := providerRelease(*rt); perr == nil && note != "" {
+			return nil, errors.New(note)
+		}
 		return nil, errors.New("release 缺少 sha256，拒绝安装")
 	}
 	if _, err := resolveURL(mu, rel.URL); err != nil {

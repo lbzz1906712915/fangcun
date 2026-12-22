@@ -373,7 +373,7 @@ func registerBuiltins(scheduleSvc *schedule.Service, paths kernel.Paths, port in
 		room := memSvc.MakeRoom()
 		logger.Printf("提炼前腾容量：%v", room["result"])
 		skillBody := ""
-		if raw, err := os.ReadFile(filepath.Join(distillAIRoot(), "assets", "skill", "opencode-session-distill", "SKILL.md")); err == nil {
+		if raw, err := os.ReadFile(filepath.Join(distillAIRoot(), "agent", "assets", "skill", "opencode-session-distill", "SKILL.md")); err == nil {
 			skillBody = distill.StripFrontmatter(string(raw))
 		}
 		engine := distill.New(&distillOps{archive: archiveSvc, memory: memSvc, bridge: bridgeSvc}, distill.Config{

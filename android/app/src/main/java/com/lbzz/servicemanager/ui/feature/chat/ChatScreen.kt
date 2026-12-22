@@ -1200,29 +1200,33 @@ fun ChatScreen(
             notice = "这一轮还没拿到会话 id，稍后再按停止"
             return
         }
-        // 停止＝这一轮到此为止：排队的后续消息也要一起撤掉，否则轮次一停 serve
-        // 会立刻把箱里那条投递出去，用户按的「停止」等于没停
+        // 停止只打断当前这一轮：排队的消息留在收件箱，轮次一停 serve 就会把它们接着投递出去
         val pendingQueue = queued
-        queued = emptyList()
-        cancellingQueued = cancellingQueued + pendingQueue.map { it.id }.toSet()
+        if (pendingQueue.isNotEmpty()) {
+            val last = chat.lines.lastOrNull()
+            val tailNote = last != null && last.role == "note" &&
+                last.text == "—— 已结束 ——"
+            queuedAt = chat.lines.size - if (tailNote) 1 else 0
+        }
         scope.launch {
-            pendingQueue.forEach { runCatching { ChatExtras.cancelQueued(sid, it.id) } }
-            cancellingQueued = cancellingQueued - pendingQueue.map { it.id }.toSet()
             // 先打打断标记：服务端 idle 常比 abort 回包先到，先落「已结束」就会两条并排
             chat.markAborted()
             runCatching { ChatApi.abort(sid) }
                 .onSuccess {
-                    running = running - sid
-                    waiting = waiting - sid
-                    // 事件流的「已打断」常比 abort 回包先到，落过就不叠第二条
-                    chat.dropTrailingEndNote()
-                    val shown = chat.lines.lastOrNull()?.let {
-                        it.role == "abort" || (it.role == "note" && it.text == "—— 已打断 ——")
-                    } == true
-                    if (!shown) {
-                        chat.addLive(Line("abort:${System.nanoTime()}", "abort", "—— 已打断 ——"))
+                    // 有排队消息时不在这里收尾：serve 马上开下一轮，由事件流接上忙闲
+                    if (pendingQueue.isEmpty()) {
+                        running = running - sid
+                        waiting = waiting - sid
+                        // 事件流的「已打断」常比 abort 回包先到，落过就不叠第二条
+                        chat.dropTrailingEndNote()
+                        val shown = chat.lines.lastOrNull()?.let {
+                            it.role == "abort" || (it.role == "note" && it.text == "—— 已打断 ——")
+                        } == true
+                        if (!shown) {
+                            chat.addLive(Line("abort:${System.nanoTime()}", "abort", "—— 已打断 ——"))
+                        }
+                        chat.finishTurn(errored = true)
                     }
-                    chat.finishTurn(errored = true)
                     scope.launch { loadSessions() }
                 }
                 .onFailure { error ->

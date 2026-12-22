@@ -213,7 +213,7 @@ func (s *Service) collectSearchDocs() []searchDoc {
 		}
 	}
 	// components
-	if raw, err := os.ReadFile(filepath.Join(s.aiRoot, "assets", "components.json")); err == nil {
+	if raw, err := os.ReadFile(filepath.Join(agent, "assets", "components.json")); err == nil {
 		var doc struct {
 			Components []map[string]any `json:"components"`
 		}

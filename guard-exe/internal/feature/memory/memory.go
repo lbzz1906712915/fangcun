@@ -27,7 +27,7 @@ func DefaultRoot() string {
 			return filepath.Join(v, "knowledge")
 		}
 	}
-	return filepath.Join(home, "Project", "knowledge")
+	return filepath.Join(home, "Project", "agent", "knowledge")
 }
 
 func New(root string) *Service {

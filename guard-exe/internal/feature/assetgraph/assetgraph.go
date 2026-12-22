@@ -196,7 +196,7 @@ func (s *Service) build() map[string]any {
 		warnings = append(warnings, "技能不可用："+err.Error())
 	}
 	// components
-	if raw, err := os.ReadFile(filepath.Join(s.aiRoot, "assets", "components.json")); err == nil {
+	if raw, err := os.ReadFile(filepath.Join(s.aiRoot, "agent", "assets", "components.json")); err == nil {
 		var doc struct {
 			Components []map[string]any `json:"components"`
 		}
