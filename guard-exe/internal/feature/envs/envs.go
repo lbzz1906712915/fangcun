@@ -234,7 +234,7 @@ func New(registryPath, runtimeDir, updateDir string, baseURL func() string, bus 
 	return &Service{
 		store: store, runtimeDir: runtimeDir, updateDir: updateDir,
 		baseURL: baseURL, bus: bus, log: logger,
-		client: &http.Client{Timeout: 20 * time.Minute},
+		client: newHTTPClient(20 * time.Minute),
 	}, nil
 }
 

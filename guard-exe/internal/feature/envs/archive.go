@@ -152,6 +152,32 @@ func extractTarGz(path, dest string) error {
 			if closeErr != nil {
 				return closeErr
 			}
+		case tar.TypeSymlink:
+			if filepath.IsAbs(hdr.Linkname) {
+				return fmt.Errorf("压缩包里含绝对符号链接: %s", hdr.Name)
+			}
+			if _, err := safeDest(dest, filepath.Join(filepath.Dir(hdr.Name), hdr.Linkname)); err != nil {
+				return err
+			}
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return err
+			}
+			_ = os.Remove(target)
+			if err := os.Symlink(hdr.Linkname, target); err != nil {
+				return err
+			}
+		case tar.TypeLink:
+			src, err := safeDest(dest, hdr.Linkname)
+			if err != nil {
+				return err
+			}
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return err
+			}
+			_ = os.Remove(target)
+			if err := os.Link(src, target); err != nil {
+				return err
+			}
 		case tar.TypeXGlobalHeader, tar.TypeXHeader, tar.TypeGNULongName:
 			continue
 		default:

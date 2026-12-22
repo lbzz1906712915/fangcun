@@ -45,7 +45,7 @@ func RunUpdateJob(job UpdateJob) UpdateResult {
 		res.Error = err.Error()
 		return res
 	}
-	client := &http.Client{Timeout: 30 * time.Minute}
+	client := newHTTPClient(30 * time.Minute)
 	resp, err := client.Get(job.ManifestURL)
 	if err != nil {
 		return fail(err)

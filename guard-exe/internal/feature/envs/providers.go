@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-var providerClient = &http.Client{Timeout: 20 * time.Second}
+var providerClient = newHTTPClient(20 * time.Second)
 
 func httpJSON(u string, v any) error {
 	req, err := http.NewRequest(http.MethodGet, u, nil)
