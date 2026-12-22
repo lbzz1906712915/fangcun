@@ -143,6 +143,10 @@ func runDaemonWithOptions(opts kernel.Options) int {
 		logger.Printf("加载环境登记表失败: %v", err)
 		return 1
 	}
+	envs.SetResolver(func(id string) (string, bool) {
+		bin, _, ok := envsSvc.Resolve(id)
+		return bin, ok
+	})
 	updatesSvc := updates.New(
 		func() string { return settingsSvc.Get().UpdateBase },
 		func() string { return settingsSvc.Get().UpdateProject },

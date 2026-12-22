@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"fangcun-guard/internal/feature/envs"
 	"fangcun-guard/internal/gateway"
 )
 
@@ -80,6 +81,9 @@ func (s *Service) runnerDir() string {
 func (s *Service) nodeBin() string {
 	if v := strings.TrimSpace(os.Getenv("FANGCUN_NODE_BIN")); v != "" {
 		return v
+	}
+	if bin, ok := envs.ResolveBin("node"); ok {
+		return bin
 	}
 	p := filepath.Join(s.aiRoot, "assets", "runtime", "node", "v26.13.1", "bin", "node")
 	if st, err := os.Stat(p); err == nil && !st.IsDir() {

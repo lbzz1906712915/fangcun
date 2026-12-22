@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"fangcun-guard/internal/feature/envs"
 	"fangcun-guard/internal/gateway"
 )
 
@@ -88,6 +89,9 @@ func (s *Service) uvBin() string {
 		}
 	}
 	p := filepath.Join(s.aiRoot, "assets", "runtime", "uv", "0.13.9", "uv")
+	if bin, ok := envs.ResolveBin("uv"); ok {
+		return bin
+	}
 	if st, err := os.Stat(p); err == nil && !st.IsDir() {
 		return p
 	}
@@ -97,10 +101,19 @@ func (s *Service) uvBin() string {
 func (s *Service) childEnv() []string {
 	env := append([]string(nil), os.Environ()...)
 	path := os.Getenv("PATH")
-	for _, rel := range []string{
-		"uv/0.13.9", "python/cpython-3.14.10/bin", "node/v26.13.1/bin",
-	} {
-		path = filepath.Join(s.aiRoot, "assets", "runtime", rel) + string(os.PathListSeparator) + path
+	for _, id := range []string{"uv", "python", "node"} {
+		if bin, ok := envs.ResolveBin(id); ok {
+			path = filepath.Dir(bin) + string(os.PathListSeparator) + path
+		}
+	}
+	if _, ok := envs.ResolveBin("uv"); !ok {
+		path = filepath.Join(s.aiRoot, "assets", "runtime", "uv", "0.13.9") + string(os.PathListSeparator) + path
+	}
+	if _, ok := envs.ResolveBin("python"); !ok {
+		path = filepath.Join(s.aiRoot, "assets", "runtime", "python", "cpython-3.14.10", "bin") + string(os.PathListSeparator) + path
+	}
+	if _, ok := envs.ResolveBin("node"); !ok {
+		path = filepath.Join(s.aiRoot, "assets", "runtime", "node", "v26.13.1", "bin") + string(os.PathListSeparator) + path
 	}
 	env = append(env, "PATH="+path)
 	if strings.TrimSpace(os.Getenv("HF_ENDPOINT")) == "" {

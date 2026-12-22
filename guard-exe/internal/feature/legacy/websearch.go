@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"fangcun-guard/internal/feature/envs"
 	"fangcun-guard/internal/gateway"
 )
 
@@ -47,11 +48,15 @@ func (s *Service) ensureWebsearch() error {
 	entry := filepath.Join(root, "node_modules", "open-websearch", "build", "index.js")
 	node := os.Getenv("GUARD_WEBSEARCH_NODE")
 	if node == "" {
-		p := filepath.Join(s.aiRoot, "assets", "runtime", "node", "v26.13.1", "bin", "node")
-		if _, err := os.Stat(p); err == nil {
-			node = p
+		if bin, ok := envs.ResolveBin("node"); ok {
+			node = bin
 		} else {
-			node = "node"
+			p := filepath.Join(s.aiRoot, "assets", "runtime", "node", "v26.13.1", "bin", "node")
+			if _, err := os.Stat(p); err == nil {
+				node = p
+			} else {
+				node = "node"
+			}
 		}
 	}
 	cmd := exec.Command(node, entry, "serve", "--port", strconv.Itoa(websearchPort))

@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"fangcun-guard/internal/feature/envs"
 	"fangcun-guard/internal/gateway"
 )
 
@@ -52,6 +53,9 @@ func (s *Service) adbBin() string {
 		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
 			return v
 		}
+	}
+	if bin, ok := envs.ResolveBin("android-sdk"); ok {
+		return bin
 	}
 	runtimeDir := filepath.Join(s.aiRoot, "assets", "runtime", "android-sdk")
 	if entries, err := os.ReadDir(runtimeDir); err == nil {
@@ -394,21 +398,29 @@ func publishAPK(aiRoot, key, name, pkg string, apk string) map[string]any {
 
 func (s *Service) buildEnv(root string) []string {
 	env := os.Environ()
-	javaHome := filepath.Join(s.aiRoot, "assets", "runtime", "jdk")
-	if entries, err := os.ReadDir(javaHome); err == nil {
-		for _, e := range entries {
-			if e.IsDir() && !strings.Contains(e.Name(), ".prev-") {
-				env = append(env, "JAVA_HOME="+filepath.Join(javaHome, e.Name(), "Contents", "Home"))
-				break
+	if bin, ok := envs.ResolveBin("jdk"); ok {
+		env = append(env, "JAVA_HOME="+filepath.Dir(filepath.Dir(bin)))
+	} else {
+		javaHome := filepath.Join(s.aiRoot, "assets", "runtime", "jdk")
+		if entries, err := os.ReadDir(javaHome); err == nil {
+			for _, e := range entries {
+				if e.IsDir() && !strings.Contains(e.Name(), ".prev-") {
+					env = append(env, "JAVA_HOME="+filepath.Join(javaHome, e.Name(), "Contents", "Home"))
+					break
+				}
 			}
 		}
 	}
-	androidHome := filepath.Join(s.aiRoot, "assets", "runtime", "android-sdk")
-	if entries, err := os.ReadDir(androidHome); err == nil {
-		for _, e := range entries {
-			if e.IsDir() && !strings.Contains(e.Name(), ".prev-") {
-				env = append(env, "ANDROID_HOME="+filepath.Join(androidHome, e.Name()))
-				break
+	if bin, ok := envs.ResolveBin("android-sdk"); ok {
+		env = append(env, "ANDROID_HOME="+filepath.Dir(filepath.Dir(bin)))
+	} else {
+		androidHome := filepath.Join(s.aiRoot, "assets", "runtime", "android-sdk")
+		if entries, err := os.ReadDir(androidHome); err == nil {
+			for _, e := range entries {
+				if e.IsDir() && !strings.Contains(e.Name(), ".prev-") {
+					env = append(env, "ANDROID_HOME="+filepath.Join(androidHome, e.Name()))
+					break
+				}
 			}
 		}
 	}
@@ -417,6 +429,9 @@ func (s *Service) buildEnv(root string) []string {
 }
 
 func (s *Service) gradleBin() string {
+	if bin, ok := envs.ResolveBin("gradle"); ok {
+		return bin
+	}
 	return filepath.Join(s.aiRoot, "assets", "runtime", "gradle", "9.9.2", "bin", "gradle")
 }
 

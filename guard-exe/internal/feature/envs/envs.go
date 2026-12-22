@@ -25,6 +25,7 @@ type Release struct {
 	Version string `json:"version"`
 	URL     string `json:"url"`
 	SHA256  string `json:"sha256"`
+	SHA1    string `json:"sha1,omitempty"`
 	Size    int64  `json:"size,omitempty"`
 	BinPath string `json:"binPath,omitempty"`
 }
@@ -71,6 +72,18 @@ type Service struct {
 }
 
 var idRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+// 环境解析器由主进程注入，其他模块按环境 id 取当前实际安装的可执行文件，不再写死版本目录。
+var currentResolver func(id string) (string, bool)
+
+func SetResolver(fn func(id string) (string, bool)) { currentResolver = fn }
+
+func ResolveBin(id string) (string, bool) {
+	if currentResolver == nil {
+		return "", false
+	}
+	return currentResolver(id)
+}
 
 func validate(rt Runtime) error {
 	if !idRe.MatchString(rt.ID) {
@@ -452,7 +465,7 @@ func (s *Service) checkInfo(rt Runtime) map[string]any {
 		out["message"] = "检查更新失败: " + err.Error()
 		return out
 	}
-	if rel.Version != "" && rel.URL != "" && rel.SHA256 != "" {
+	if rel.Version != "" && rel.URL != "" && (rel.SHA256 != "" || rel.SHA1 != "") {
 		s.writeRuntimeManifest(rt.ID, rel)
 		out["manifestUrl"] = s.baseURL() + "/dl/runtime/" + rt.ID + "/manifest.json"
 	} else if rel.Version != "" && rel.Version == rt.Current {
@@ -515,7 +528,7 @@ func (s *Service) handleUpdate(w http.ResponseWriter, r *http.Request) {
 func (s *Service) install(rt *Runtime, wanted string) (map[string]any, error) {
 	m, mu, err := s.fetchManifest(*rt)
 	if err != nil {
-		if rel, note, perr := providerRelease(*rt); perr == nil && rel.Version != "" && rel.URL != "" && rel.SHA256 != "" {
+		if rel, note, perr := providerRelease(*rt); perr == nil && rel.Version != "" && rel.URL != "" && (rel.SHA256 != "" || rel.SHA1 != "") {
 			s.writeRuntimeManifest(rt.ID, rel)
 			m, mu, err = s.fetchManifest(*rt)
 		} else if perr != nil {
@@ -533,6 +546,25 @@ func (s *Service) install(rt *Runtime, wanted string) (map[string]any, error) {
 	}
 	if rel.Version == rt.Current && s.installedEntry(*rt, rel.Version) != nil {
 		return map[string]any{"id": rt.ID, "version": rt.Current, "changed": false, "env": s.view(*rt)}, nil
+	}
+	if rt.Kind == "android-sdk" || rt.ID == "android-sdk" {
+		if rel.URL == "" || (rel.SHA256 == "" && rel.SHA1 == "") {
+			pr, note, perr := providerRelease(*rt)
+			if perr != nil {
+				return nil, perr
+			}
+			if note != "" {
+				return nil, errors.New(note)
+			}
+			s.writeRuntimeManifest(rt.ID, pr)
+			rel = pr
+			mu, _ = s.manifestURL(*rt)
+		}
+		sum, binRel, err := s.installAndroidSDK(rt, mu, rel)
+		if err != nil {
+			return nil, err
+		}
+		return s.finishInstall(rt, rel, binRel, sum)
 	}
 	if rel.SHA256 == "" {
 		if _, note, perr := providerRelease(*rt); perr == nil && note != "" {
@@ -625,6 +657,10 @@ func (s *Service) install(rt *Runtime, wanted string) (map[string]any, error) {
 			return nil, err
 		}
 	}
+	return s.finishInstall(rt, rel, binRel, sum)
+}
+
+func (s *Service) finishInstall(rt *Runtime, rel Release, binRel, sum string) (map[string]any, error) {
 	old := rt.Current
 	rt.Previous = old
 	if old == rel.Version {
@@ -633,7 +669,7 @@ func (s *Service) install(rt *Runtime, wanted string) (map[string]any, error) {
 	rt.Current = rel.Version
 	entry := Installed{
 		Version: rel.Version, Dir: filepath.ToSlash(filepath.Join(rt.ID, rel.Version)),
-		BinPath: binRel, SHA256: rel.SHA256, InstalledAt: time.Now().Format(time.RFC3339),
+		BinPath: binRel, SHA256: sum, InstalledAt: time.Now().Format(time.RFC3339),
 	}
 	replaced := false
 	for i := range rt.Installed {
@@ -650,7 +686,7 @@ func (s *Service) install(rt *Runtime, wanted string) (map[string]any, error) {
 		return nil, err
 	}
 	s.bus.Publish("envs.changed", map[string]any{"id": rt.ID, "from": old, "to": rt.Current})
-	s.log.Printf("环境包 %s 已更新 %s -> %s sha256=%s（独立更新进程，不重启运行中的进程）", rt.ID, displayVersion(old), rt.Current, sum)
+	s.log.Printf("环境包 %s 已更新 %s -> %s sha256=%s", rt.ID, displayVersion(old), rt.Current, sum)
 	return map[string]any{
 		"id": rt.ID, "version": rt.Current, "previous": rt.Previous, "changed": true,
 		"restartRequired": rt.ID == "opencode", "env": s.view(*rt),

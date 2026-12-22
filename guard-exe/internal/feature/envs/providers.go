@@ -2,6 +2,7 @@ package envs
 
 import (
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -251,10 +252,84 @@ func providerRelease(rt Runtime) (Release, string, error) {
 		return Release{Version: arr[0].Version.OpenJDK, URL: pkg.Link, SHA256: pkg.Checksum, Size: pkg.Size,
 			BinPath: "java"}, "", nil
 	case "android-sdk":
-		return Release{Version: rt.Current}, "由 sdkmanager 手动升级，不支持在线检查", nil
+		return androidSDKRelease()
 	default:
 		return Release{Version: rt.Current}, "该环境不支持在线检查", nil
 	}
+}
+
+type sdkArchive struct {
+	HostOS   string `xml:"host-os"`
+	HostArch string `xml:"host-arch"`
+	Complete struct {
+		URL      string `xml:"url"`
+		Size     int64  `xml:"size"`
+		Checksum string `xml:"checksum"`
+	} `xml:"complete"`
+}
+
+type sdkPackage struct {
+	Path     string       `xml:"path,attr"`
+	Revision struct {
+		Major int `xml:"major"`
+		Minor int `xml:"minor"`
+	} `xml:"revision"`
+	Archives []sdkArchive `xml:"archives>archive"`
+}
+
+type sdkRepository struct {
+	Packages []sdkPackage `xml:"remotePackage"`
+}
+
+var sdkBuildRe = regexp.MustCompile(`-(\d+)_latest\.zip$`)
+
+func androidSDKRelease() (Release, string, error) {
+	raw, err := httpText(androidSDKRepoXML)
+	if err != nil {
+		return Release{}, "", err
+	}
+	var repo sdkRepository
+	if err := xml.Unmarshal([]byte(raw), &repo); err != nil {
+		return Release{}, "", fmt.Errorf("解析 Android SDK 仓库清单失败: %w", err)
+	}
+	var pkg *sdkPackage
+	bestMajor, bestMinor := -1, -1
+	for i := range repo.Packages {
+		p := &repo.Packages[i]
+		if p.Path == "cmdline-tools;latest" {
+			pkg = p
+			break
+		}
+		if !strings.HasPrefix(p.Path, "cmdline-tools;") {
+			continue
+		}
+		if p.Revision.Major > bestMajor || (p.Revision.Major == bestMajor && p.Revision.Minor > bestMinor) {
+			pkg, bestMajor, bestMinor = p, p.Revision.Major, p.Revision.Minor
+		}
+	}
+	if pkg == nil {
+		return Release{}, "", errors.New("Google 仓库清单里没有 cmdline-tools")
+	}
+	for _, a := range pkg.Archives {
+		if a.HostOS != "macosx" || (a.HostArch != "aarch64" && a.HostArch != "") {
+			continue
+		}
+		if a.Complete.URL == "" || a.Complete.Checksum == "" {
+			continue
+		}
+		ver := strings.TrimSuffix(filepath.Base(a.Complete.URL), ".zip")
+		if m := sdkBuildRe.FindStringSubmatch(a.Complete.URL); m != nil {
+			ver = m[1]
+		}
+		return Release{
+			Version: ver,
+			URL:     "https://dl.google.com/android/repository/" + a.Complete.URL,
+			SHA1:    a.Complete.Checksum,
+			Size:    a.Complete.Size,
+			BinPath: "platform-tools/adb",
+		}, "", nil
+	}
+	return Release{}, "", errors.New("Google 仓库清单里没有 macOS arm64 的 cmdline-tools 包")
 }
 
 func (s *Service) dlRoot() string {
