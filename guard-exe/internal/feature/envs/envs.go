@@ -1,6 +1,7 @@
 package envs
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -288,21 +290,95 @@ func (s *Service) installedEntry(rt Runtime, version string) *Installed {
 }
 
 // Resolve returns the current executable of a managed runtime, or ok=false
-// when the package has not been installed yet.
+// when the package has not been installed yet. Current is preferred; if it is
+// missing on disk, fall back to the previous version so an interrupted or bad
+// update does not make the runtime unusable.
 func (s *Service) Resolve(id string) (binPath, version string, ok bool) {
 	rt, found := s.store.Get(id)
-	if !found || rt.Current == "" {
+	if !found {
 		return "", "", false
 	}
-	inst := s.installedEntry(rt, rt.Current)
-	if inst == nil {
-		return "", rt.Current, false
+	try := func(ver string) (string, string, bool) {
+		if ver == "" {
+			return "", "", false
+		}
+		inst := s.installedEntry(rt, ver)
+		if inst == nil {
+			return "", ver, false
+		}
+		bin := s.installedBin(rt, inst)
+		if !fileExists(bin) {
+			return bin, ver, false
+		}
+		return bin, ver, true
 	}
-	bin := s.installedBin(rt, inst)
-	if !fileExists(bin) {
-		return bin, rt.Current, false
+	if bin, ver, good := try(rt.Current); good {
+		return bin, ver, true
 	}
-	return bin, rt.Current, true
+	if bin, ver, good := try(rt.Previous); good {
+		if s.log != nil {
+			s.log.Printf("环境包 %s 当前版本 %s 不可用，回落到上一版本 %s", id, displayVersion(rt.Current), ver)
+		}
+		return bin, ver, true
+	}
+	return "", rt.Current, false
+}
+
+func smokeArgs(id string) []string {
+	switch id {
+	case "android-sdk":
+		return []string{"version"}
+	case "frpc":
+		return []string{"-v"}
+	case "go":
+		return []string{"version"}
+	case "gradle":
+		return []string{"--version"}
+	case "jdk":
+		return []string{"-version"}
+	case "node":
+		return []string{"--version"}
+	case "opencode":
+		return []string{"--version"}
+	case "python":
+		return []string{"--version"}
+	case "uv":
+		return []string{"--version"}
+	}
+	return nil
+}
+
+// smokeCheck 在切换 Current 之前先跑一次新版本自检，失败就不切，旧版本继续可用。
+func (s *Service) smokeCheck(rt Runtime, bin string) error {
+	if st, err := os.Stat(bin); err != nil || st.IsDir() {
+		return fmt.Errorf("新版本缺少可执行文件 %s", bin)
+	}
+	if err := os.Chmod(bin, 0o755); err != nil {
+		return err
+	}
+	args := smokeArgs(rt.ID)
+	if len(args) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, args...)
+	env := append([]string(nil), os.Environ()...)
+	if rt.ID == "gradle" {
+		if jbin, ok := ResolveBin("jdk"); ok {
+			env = append(env, "JAVA_HOME="+filepath.Dir(filepath.Dir(jbin)))
+		}
+	}
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		msg := strings.TrimSpace(string(out))
+		if len([]rune(msg)) > 200 {
+			msg = string([]rune(msg)[:200])
+		}
+		return fmt.Errorf("新版本自检失败: %v %s", err, msg)
+	}
+	return nil
 }
 
 func (s *Service) ListViews() []map[string]any {
@@ -656,6 +732,11 @@ func (s *Service) install(rt *Runtime, wanted string) (map[string]any, error) {
 		if err := os.Rename(staging, target); err != nil {
 			return nil, err
 		}
+	}
+	target := filepath.Join(s.runtimeDir, rt.ID, rel.Version)
+	if err := s.smokeCheck(*rt, filepath.Join(target, filepath.FromSlash(binRel))); err != nil {
+		_ = os.RemoveAll(target)
+		return nil, err
 	}
 	return s.finishInstall(rt, rel, binRel, sum)
 }

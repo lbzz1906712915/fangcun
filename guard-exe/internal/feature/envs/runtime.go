@@ -12,9 +12,11 @@ func (s *Service) RuntimeUnits() []map[string]any {
 	out := make([]map[string]any, 0, len(items))
 	for _, rt := range items {
 		status := rt.Current
-		_, _, ok := s.Resolve(rt.ID)
-		if status == "" || !ok {
+		_, resolvedVer, ok := s.Resolve(rt.ID)
+		if !ok {
 			status = "missing"
+		} else if resolvedVer != "" {
+			status = resolvedVer
 		}
 		view := s.view(rt)
 		path, _ := view["resolvedBin"].(string)

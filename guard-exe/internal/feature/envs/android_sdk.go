@@ -229,5 +229,9 @@ func (s *Service) installAndroidSDK(rt *Runtime, mu string, rel Release) (string
 	if err := os.Rename(staging, target); err != nil {
 		return "", "", err
 	}
+	if err := s.smokeCheck(*rt, filepath.Join(target, "platform-tools", "adb")); err != nil {
+		_ = os.RemoveAll(target)
+		return "", "", err
+	}
 	return "platform-tools/adb", sum256, nil
 }
