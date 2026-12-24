@@ -432,19 +432,32 @@ func registerBuiltins(scheduleSvc *schedule.Service, paths kernel.Paths, port in
 		} else {
 			notes = append(notes, "隧道已拉起")
 		}
-		if reposSvc != nil {
-			for _, v := range reposSvc.ListViews() {
-				id, _ := v["id"].(string)
-				if enabled, _ := v["enabled"].(bool); !enabled || id == "" {
-					continue
-				}
-				if _, err := reposSvc.SyncNow(ctx, id); err != nil {
-					failed = true
-					notes = append(notes, "仓库 "+id+" 同步失败："+err.Error())
-				} else {
-					notes = append(notes, "仓库 "+id+" 已同步")
-				}
+		summary := strings.Join(notes, " · ")
+		if failed {
+			return nil, errors.New(summary)
+		}
+		return summary, nil
+	})
+	scheduleSvc.RegisterBuiltin("repos.sync", func(ctx context.Context) (any, error) {
+		if reposSvc == nil {
+			return "仓库服务未启用", nil
+		}
+		notes := []string{}
+		failed := false
+		for _, v := range reposSvc.ListViews() {
+			id, _ := v["id"].(string)
+			if enabled, _ := v["enabled"].(bool); !enabled || id == "" {
+				continue
 			}
+			if _, err := reposSvc.SyncNow(ctx, id); err != nil {
+				failed = true
+				notes = append(notes, "仓库 "+id+" 同步失败："+err.Error())
+			} else {
+				notes = append(notes, "仓库 "+id+" 已同步")
+			}
+		}
+		if len(notes) == 0 {
+			return "没有启用的仓库", nil
 		}
 		summary := strings.Join(notes, " · ")
 		if failed {

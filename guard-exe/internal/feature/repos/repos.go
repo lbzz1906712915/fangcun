@@ -269,8 +269,6 @@ func (s *Service) worker(ctx context.Context, repo Repo) {
 
 	poll := time.NewTicker(2 * time.Second)
 	defer poll.Stop()
-	pull := time.NewTicker(repo.pullInterval())
-	defer pull.Stop()
 
 	for {
 		select {
@@ -306,10 +304,6 @@ func (s *Service) worker(ctx context.Context, repo Repo) {
 			// 监听建不起来（目录暂时缺失等）时用轮询兜底本地改动；正常监听走事件。
 			if repo.autoPush() && watcher == nil && s.hasLocalChanges(ctx, repo.Path) {
 				s.syncAndStore(ctx, repo, false)
-			}
-		case <-pull.C:
-			if repo.autoPull() {
-				s.syncAndStore(ctx, repo, true)
 			}
 		}
 	}
