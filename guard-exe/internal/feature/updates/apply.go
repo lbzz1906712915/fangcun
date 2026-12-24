@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -145,7 +146,7 @@ func (s *Service) Apply(info map[string]any) error {
 		}
 	}
 	if runtime.GOOS == "darwin" && s.paths.AppBundleDir != "" {
-		_ = resignBundle(s.paths.AppBundleDir)
+		_ = ResignBundle(s.paths.AppBundleDir)
 	}
 	// 标记交给托盘父进程：新版拉起后探活失败就自动用 .prev 回滚。
 	pending := map[string]any{
@@ -260,11 +261,31 @@ func syncAssets(src, dst string) error {
 	})
 }
 
-func resignBundle(bundle string) error {
+// ResignBundle 用固定证书重签整个 App 包，钥匙串里没有这张证书时再退回临时签名。
+// 热更新只换二进制，TCC 按指定要求认应用，每次重签都用临时签名会让完全磁盘访问权限失效。
+func ResignBundle(bundle string) error {
 	if _, err := os.Stat(bundle); err != nil {
 		return nil
 	}
-	return runQuiet("codesign", "--force", "--sign", "-", bundle)
+	id := strings.TrimSpace(os.Getenv("FANGCUN_SIGN_ID"))
+	if id == "" {
+		id = "Fangcun Local Signing"
+	}
+	if !hasSignIdentity(id) {
+		id = "-"
+	}
+	if err := runQuiet("codesign", "--force", "--sign", id, bundle); err != nil {
+		return err
+	}
+	return nil
+}
+
+func hasSignIdentity(id string) bool {
+	out, err := exec.Command("security", "find-identity", "-v", "-p", "codesigning").Output()
+	if err != nil {
+		return false
+	}
+	return strings.Contains(string(out), `"`+id+`"`)
 }
 
 func unzipSafe(archive, dest string) error {

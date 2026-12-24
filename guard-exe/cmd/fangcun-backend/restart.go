@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"fangcun-guard/internal/feature/repos"
+	"fangcun-guard/internal/feature/updates"
 	"fangcun-guard/internal/feature/schedule"
 	"fangcun-guard/internal/gateway"
 	"fangcun-guard/internal/kernel"
@@ -137,7 +138,7 @@ func rollbackPending(paths kernel.Paths, p *updatePending) error {
 		return err
 	}
 	if paths.AppBundleDir != "" {
-		_ = exec.Command("codesign", "--force", "--sign", "-", paths.AppBundleDir).Run()
+		_ = updates.ResignBundle(paths.AppBundleDir)
 	}
 	_ = os.Remove(pendingFile(paths))
 	return nil
