@@ -2,7 +2,6 @@ package com.lbzz.servicemanager.ui.feature.chat
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -217,83 +216,4 @@ private fun ModelPanelRow(model: GuardModel, picked: Boolean, onClick: () -> Uni
     }
 }
 
-/** 思考强度档位的标签：直接照 OpenCode 的 variant id 原样显示（default / low / high / max…），不翻译。 */
-internal fun thinkingLabel(variant: String?): String =
-    variant?.trim()?.lowercase()?.ifEmpty { null } ?: "default"
 
-/**
- * 顶栏「思考」的悬浮弹窗（2026-11-25 用户定）：贴着思考档位那颗字的正下方弹出，
- * 只摆这枚模型支持的几档（来自 /api/v1/models 的 variants），加一档 default。
- *
- * 与模型浮层同一套交互：垫层只接点击、不着色，点面板外任一位置即收；
- * 面板固定窄宽（档位名都很短），行距与选中样式跟模型行一致。
- */
-@Composable
-internal fun ThinkingPickerOverlay(
-    open: Boolean,
-    offset: IntOffset,
-    width: Dp,
-    options: List<String>,
-    selected: String?,
-    onPick: (String?) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    FathomGlassPopover(
-        open = open,
-        onDismiss = onDismiss,
-        offset = offset,
-        modifier = Modifier.width(width),
-        shape = RoundedCornerShape(FathomRadius.card),
-    ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .padding(vertical = 2.dp),
-        ) {
-            ThinkingRow(
-                label = "default",
-                picked = selected.isNullOrBlank(),
-                onClick = { onPick(null) },
-            )
-            options.forEach { variant ->
-                ThinkingRow(
-                    label = thinkingLabel(variant),
-                    picked = variant == selected,
-                    onClick = { onPick(variant) },
-                )
-            }
-        }
-    }
-}
-
-/** 一档思考强度：一行字，选中铺淡蓝底并挂勾（与模型行同一口径，行高更紧）。 */
-@Composable
-private fun ThinkingRow(label: String, picked: Boolean, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 2.dp)
-            .clip(RoundedCornerShape(FathomRadius.row))
-            .background(if (picked) FathomColors.AccentSoft else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(start = 10.dp, top = 3.dp, end = 6.dp, bottom = 3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = if (picked) FathomColors.AccentHi else FathomColors.White,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        if (picked) {
-            Spacer(Modifier.width(4.dp))
-            Text(
-                text = "✓",
-                style = MaterialTheme.typography.labelSmall,
-                color = FathomColors.AccentHi,
-            )
-        }
-    }
-}

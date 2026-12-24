@@ -156,7 +156,7 @@ import java.net.URLEncoder
 /**
  * 文件打开器：按扩展名分流到各条腿，格式只在这里认一次。
  *
- * - 文本：等宽正文可选中，可进编辑态写回；markdown 按 Markdown 渲染；HTML 走 WebView；
+ * - 文本：等宽正文可选中，可进编辑态写回；markdown 按 Markdown 渲染；HTML 交给浏览器 App；
  * - Word（.docx）：守护把正文摊成 HTML，只读，不给编辑钮；
  * - 表格（.xlsx 等）：守护解析好的表头 + 行，多工作表给一行切换钮；
  * - PDF：接口回 base64，落 cacheDir 后分页渲染（要打印就走分享面板里的系统打印项）；
@@ -216,7 +216,6 @@ fun FathomFileOpener(state: FathomFileOpenerState, modifier: Modifier = Modifier
                     is DocState.Word -> WebPane(
                         mime = "text/html",
                         data = doc.html,
-                        javaScript = false,
                         modifier = Modifier.fillMaxSize().padding(top = FathomSpace.md),
                     )
                     is DocState.Body -> if (state.editing) {
@@ -301,7 +300,7 @@ class FathomFileOpenerState internal constructor(
     // xlsx 多工作表：记住用户选的那一张（空 = 第一张），点 chips 换表即重新取
     internal var sheet by mutableStateOf<String?>(null)
 
-    /** 正文可编辑（文本 / HTML / markdown）：页头可以摆编辑钮。 */
+    /** 正文可编辑（文本 / markdown）：页头可以摆编辑钮。 */
     val canEdit: Boolean get() = mode == ReaderMode.Document && doc is DocState.Body
 
     /** 能分享（文档、图片、SVG）：页头可以摆分享钮。 */
@@ -333,7 +332,7 @@ class FathomFileOpenerState internal constructor(
             }
             saving = false
             saved.onSuccess {
-                doc = DocState.Body(draft.text, body.html, body.markdown)
+                doc = DocState.Body(draft.text, body.markdown)
                 editing = false
                 notice.show("已保存")
             }.onFailure {
@@ -427,7 +426,7 @@ class FathomFileOpenerState internal constructor(
         return DocResult(DocState.Dir(entries, root.optString("path", target)))
     }
 
-    /** 文本 / 表格 / HTML / Word / PDF 走内容接口；音频、图片、SVG 不走它（按扩展名提前分流）。 */
+    /** 文本 / 表格 / Word / PDF 走内容接口；音频、图片、SVG 不走它（按扩展名提前分流）。 */
     internal suspend fun loadDocument(target: String, sheetName: String? = null): DocResult {
         val query = "/api/v1/files/content?path=" + URLEncoder.encode(target, "UTF-8") +
             if (sheetName.isNullOrBlank()) "" else "&sheet=" + URLEncoder.encode(sheetName, "UTF-8")
@@ -464,13 +463,20 @@ class FathomFileOpenerState internal constructor(
                     }
                 }
             }
-            "text", "html" -> DocResult(
+            "text" -> DocResult(
                 DocState.Body(
                     text = root.optString("text"),
-                    html = root.optString("kind") == "html",
                     markdown = root.optBoolean("markdown"),
                 ),
             )
+            "html" -> {
+                val opened = openHtmlInBrowser(context, target, { source.baseUrl() }, source.deviceId)
+                DocResult(
+                    DocState.Failed(
+                        if (opened) "HTML 文件已交给浏览器打开" else "未连接守护程序，打不开 HTML 文件",
+                    ),
+                )
+            }
             "docx" -> {
                 val page = root.optString("html")
                 if (page.isBlank()) {
@@ -603,7 +609,7 @@ internal sealed interface DocState {
     /** 目录：正文里点开的目录链接落到这里，列出来后点哪个再进对应的阅读/播放页。 */
     data class Dir(val entries: List<DirEntry>, val path: String) : DocState
 
-    data class Body(val text: String, val html: Boolean, val markdown: Boolean) : DocState
+    data class Body(val text: String, val markdown: Boolean) : DocState
 
     /** 表格：守护解析好的表头 + 行；sheets 多于一张时页面给一行切换钮。 */
     data class Table(
@@ -639,7 +645,7 @@ internal data class DirEntry(
     val mtime: String,
 )
 
-/** 文本/网页正文区：等宽、可选中、1.8 倍行距。 */
+/** 文本/markdown 正文区：等宽、可选中、1.8 倍行距。 */
 @Composable
 private fun ReadingPane(
     body: DocState.Body,
@@ -648,12 +654,6 @@ private fun ReadingPane(
     modifier: Modifier,
 ) {
     when {
-        body.html -> WebPane(
-            mime = "text/html",
-            data = body.text,
-            javaScript = true,
-            modifier = modifier,
-        )
         body.markdown -> Column(
             modifier
                 .clip(RoundedCornerShape(FathomRadius.row))
@@ -797,16 +797,16 @@ private fun readerTextStyle() = MaterialTheme.typography.bodySmall.copy(
     lineHeight = FathomText.micro.sp * 1.8f,
 )
 
-/** HTML 用的 WebView 壳：JS 按用途开关，文件/内容访问一律关。 */
+/** Word 排版页用的 WebView 壳：只读，JS 与文件/内容访问一律关。 */
 @Composable
-private fun WebPane(mime: String, data: String, javaScript: Boolean, modifier: Modifier) {
+private fun WebPane(mime: String, data: String, modifier: Modifier) {
     val holder = remember { WebViewHolder() }
     AndroidView(
         modifier = modifier.fillMaxSize(),
         factory = { ctx ->
             WebView(ctx).apply {
                 setBackgroundColor(FathomColors.Bg.toArgb())
-                settings.javaScriptEnabled = javaScript
+                settings.javaScriptEnabled = false
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
                 settings.builtInZoomControls = true

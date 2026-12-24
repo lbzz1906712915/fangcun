@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -27,6 +28,7 @@ import com.lbzz.guard.components.FathomIconToggleButton
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.FathomSubPage
 import com.lbzz.guard.components.R
+import kotlinx.coroutines.launch
 
 /**
  * 文件预览页：页头 + 内容区一整套，App 只给路径、连接层和「整页退出去」的回调。
@@ -50,14 +52,22 @@ fun FathomFileScreen(
     insetTop: Boolean = true,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var stack by remember(path) { mutableStateOf(listOf(path)) }
+    val openHtml: (String) -> Unit = { target ->
+        scope.launch { openHtmlInBrowser(context, target, { source.baseUrl() }, source.deviceId) }
+    }
     val opener = rememberFathomFileOpener(
         path = stack.last(),
         source = source,
-        onOpenPath = { target -> stack = stack + target },
+        onOpenPath = { target -> if (isHtmlFile(target)) openHtml(target) else stack = stack + target },
         onOpenLink = { url, text ->
             val local = resolveFileLink(url, inlineFilePaths(text))
-            if (local != null) stack = stack + local else openExternalLink(context, url)
+            if (local != null) {
+                if (isHtmlFile(local)) openHtml(local) else stack = stack + local
+            } else {
+                openExternalLink(context, url)
+            }
         },
     )
     val back: () -> Unit = { if (stack.size > 1) stack = stack.dropLast(1) else onBack() }

@@ -179,7 +179,7 @@ class TaskNotifyService : Service() {
         } else {
             title
         }
-        // 第一行是系统强制显示的应用名（已设为「方寸常驻」），第二行才放任务标题。
+        // 第一行是系统强制显示的应用名（已设为「方寸」），第二行才放任务标题。
         val notification = NotificationCompat.Builder(this, CHANNEL_SERVICE)
             .setSmallIcon(
                 if (status == "failed") android.R.drawable.stat_notify_error
@@ -194,8 +194,8 @@ class TaskNotifyService : Service() {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .build()
-        currentNotification = notification
         reminderSessionId = sessionId
+        currentNotification = notification
         // 复用常驻通知本体：不另发第二条，换文案时按渠道默认响铃/震动/弹横幅。
         (getSystemService(NotificationManager::class.java))?.notify(SERVICE_NOTIF_ID, notification)
         prefs.edit().putLong(KEY_CURSOR, id).apply()
@@ -226,7 +226,6 @@ class TaskNotifyService : Service() {
         views.setOnClickPendingIntent(R.id.notify_idle_title, intent)
         return NotificationCompat.Builder(this, CHANNEL_SERVICE)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
-            .setContentTitle("方寸监听中")
             .setCustomContentView(views)
             .setContentIntent(intent)
             .setOngoing(true)

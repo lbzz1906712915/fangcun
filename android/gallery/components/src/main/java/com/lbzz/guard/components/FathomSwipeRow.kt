@@ -81,7 +81,7 @@ private val SwipeActionHint = 40.dp
  * @param actionIcon 左滑露出的动作图标，默认垃圾桶
  * @param actionTint 动作图标着色，默认红色
  * @param actionDescription 动作图标的无障碍描述，默认「删除」
- * @param actionEnabled 是否允许左滑触发动作；已归档等不可重复动作的行传 false
+ * @param actionEnabled 是否允许左滑触发动作
  * @param active 当前条高亮（选中态底色）
  * @param onClick 点整行；不需要点击就传 null
  * @param onLongClick 长按整行（弹菜单用）；触觉由菜单自己发，这里不再震

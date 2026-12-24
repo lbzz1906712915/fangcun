@@ -10,7 +10,7 @@ import com.lbzz.servicemanager.ui.feature.chat.ChatSessionMeta
  *
  * 抽屉挂在 [GuardApp] 上（聊天页与工具页共用），清单与运行状态仍在聊天页里取，
  * 这里只做搬运：聊天页每帧同步一份，抽屉按住状态高亮、点条目回聊天页。
- * 压缩/分支/删除要动聊天页里的状态，所以动作由聊天页注册回来，抽屉只负责触发。
+ * 分支/删除要动聊天页里的状态，所以动作由聊天页注册回来，抽屉只负责触发。
  */
 object ChatAgenda {
     var sessions by mutableStateOf<List<ChatSessionMeta>>(emptyList())
@@ -20,6 +20,8 @@ object ChatAgenda {
     var compacting by mutableStateOf<Set<String>>(emptySet())
     /** 用户锁住的会话：行首挂锁标，深夜记忆提炼后原文保留。 */
     var locks by mutableStateOf<Set<String>>(emptySet())
+    /** 从归档里拉回普通列表的会话：旧会话按日期进归档，取消归档后要先留在这边。 */
+    var restored by mutableStateOf<Set<String>>(emptySet())
     var error by mutableStateOf<String?>(null)
 
     /** 正在按当前设备读会话清单：抽屉里给加载动画，读完置 false。 */
@@ -29,7 +31,6 @@ object ChatAgenda {
     var openRequest by mutableStateOf<String?>(null)
 
     /** 聊天页注册的动作。 */
-    var compact: (ChatSessionMeta) -> Unit = {}
     var fork: (ChatSessionMeta) -> Unit = {}
     var remove: (ChatSessionMeta) -> Unit = {}
     var lock: (ChatSessionMeta, Boolean) -> Unit = { _, _ -> }

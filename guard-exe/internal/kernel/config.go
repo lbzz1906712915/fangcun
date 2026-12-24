@@ -14,7 +14,7 @@ const (
 )
 
 // Version 默认是 Mac 后端版本；Windows 构建时用 ldflags -X 覆盖为独立版本号。
-var Version = "0.1.13"
+var Version = "0.1.16"
 
 type Paths struct {
 	DataDir      string

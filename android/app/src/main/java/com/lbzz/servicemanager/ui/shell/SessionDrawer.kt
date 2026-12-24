@@ -103,7 +103,7 @@ import kotlin.math.abs
  * 与平板常驻栏同一份面板：最上面「新建会话」独占一整排（2026-11-25 用户定，从聊天页右上角
  * 挪进来）＋ 定时任务一排 ＋ 会话列表（点开即切过去）＋ 左下角设置。
  * 聊天页顶栏最右那颗钮改成了思考构建切换（执行／规划）。
- * 会话行的长按菜单保留压缩/分支/删除三条入口，动作回到聊天页执行。
+ * 会话行的长按菜单保留分支/删除两条入口，动作回到聊天页执行。
  */
 @Composable
 fun SessionDrawer(
@@ -265,11 +265,15 @@ private fun SessionList(
     // 精简版没有归档：所有会话直接平铺，否则隔天的会话在那边就彻底看不见了。
     val today = dayKey(Date())
     var archiveOpen by remember { mutableStateOf(false) }
+    // 正在跑或从归档拉回的会话留在普通列表：重新聊天进入执行态就退出归档。
     val fresh = if (lite) list else list.filter { meta ->
-        !meta.archived && sessionDay(meta.updatedAt)?.let { it == today } != false
+        !meta.archived &&
+            (meta.id in ChatAgenda.restored || meta.id in ChatAgenda.running ||
+                sessionDay(meta.updatedAt)?.let { it == today } != false)
     }
     val archived = if (lite) emptyList() else list.filter { meta ->
-        meta.archived || sessionDay(meta.updatedAt)?.let { it != today } == true
+        meta.id !in ChatAgenda.restored && meta.id !in ChatAgenda.running &&
+            (meta.archived || sessionDay(meta.updatedAt)?.let { it != today } == true)
     }
     val row: @Composable (ChatSessionMeta, Boolean) -> Unit = { meta, dimmed ->
         SessionDrawerRow(
@@ -615,7 +619,7 @@ private fun DrawerShortcutTile(
 }
 
 /** 抽屉里的一行会话：标题一行省略，前面按运行/等待挂状态点；右滑切锁定、左滑归档，
- *  长按出压缩/分支/删除（横滑走组件库 [FathomSwipeRow]，2026-12-14 用户定）。
+ *  长按出分支/删除（横滑走组件库 [FathomSwipeRow]，2026-12-14 用户定）。
  *
  * 归档里的行（[dimmed]）整体压淡：它们在展开后和今天的会话同处一列，
  * 不压淡就看不出哪条是翻出来的旧会话（2026-12-05 用户定：归档的灰一点，别和正常的抢眼）。 */@OptIn(ExperimentalFoundationApi::class)
@@ -631,8 +635,6 @@ private fun SessionDrawerRow(
     onOpen: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
-    val pct = meta.contextPct
-    val canCompact = pct != null && pct >= GuardSettings.autoCompact && !compacting
     val title = (if (meta.sub) "SUB·" else "") + meta.title.ifBlank { meta.id }
 
     // 行内横滑（右滑锁、左滑归档）统一走组件库 FathomSwipeRow（2026-12-14 用户定），
@@ -641,11 +643,8 @@ private fun SessionDrawerRow(
     // 不再用 Material DropdownMenu 那套 48dp 行高、最小 112dp 宽的板
     val items = buildList {
         add(FathomMenuItem(if (locked) "解锁" else "锁定") { ChatAgenda.lock(meta, !locked) })
-        if (canCompact) {
-            add(FathomMenuItem("压缩($pct%)") { ChatAgenda.compact(meta) })
-        }
         add(FathomMenuItem("创建分支") { ChatAgenda.fork(meta) })
-        if (meta.archived) {
+        if (meta.archived || dimmed) {
             add(FathomMenuItem("取消归档") { ChatAgenda.archive(meta, false) })
         }
         // 锁着的会话不给删：菜单项置灰，点不动，也不发提示（2026-12-03 用户定）
@@ -672,11 +671,11 @@ private fun SessionDrawerRow(
         FathomSwipeRow(
             locked = locked,
             onLockToggle = { ChatAgenda.lock(meta, !locked) },
-            onAction = { ChatAgenda.archive(meta, true) },
-            actionIcon = R.drawable.ic_archive,
+            onAction = { ChatAgenda.archive(meta, !dimmed) },
+            actionIcon = if (dimmed) R.drawable.ic_undo else R.drawable.ic_archive,
             actionTint = FathomColors.Accent,
-            actionDescription = "归档",
-            actionEnabled = !dimmed,
+            actionDescription = if (dimmed) "取消归档" else "归档",
+            actionEnabled = true,
             active = active,
             onClick = onOpen,
             onLongClick = openMenu,
@@ -691,10 +690,14 @@ private fun SessionDrawerRow(
                 )
                 Spacer(Modifier.width(FathomSpace.xxs))
             }
-            if (waiting || running) {
+            if (waiting || running || compacting) {
                 SessionDot(
-                    color = if (waiting) FathomColors.Amber else FathomColors.Accent,
-                    breathing = running && !waiting,
+                    color = when {
+                        waiting -> FathomColors.Amber
+                        compacting -> FathomColors.Red
+                        else -> FathomColors.Accent
+                    },
+                    breathing = (running || compacting) && !waiting,
                 )
                 Spacer(Modifier.width(FathomSpace.xs))
             }
@@ -776,7 +779,7 @@ private fun sessionDay(updatedAt: String): String? {
     return dayKey(at)
 }
 
-/** 会话状态点：等待中常亮琥珀，运行中做呼吸（与过程窗口那行同一档节奏）。 */
+/** 会话状态点：等待中常亮琥珀，运行中做呼吸，压缩中呼吸红点（与过程窗口那行同一档节奏）。 */
 @Composable
 private fun SessionDot(color: Color, breathing: Boolean) {
     if (!breathing) {

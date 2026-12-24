@@ -2176,7 +2176,7 @@ object FathomCatalog {
             name = "FathomFileOpener",
             group = FathomGroup.Content,
             zh = "文件打开器",
-            purpose = "按扩展名把文件打开成能看的那一面：文本/HTML/markdown/Word/表格/PDF/音频/图片/SVG/XML/目录，" +
+            purpose = "按扩展名把文件打开成能看的那一面：文本/markdown/Word/表格/PDF/音频/图片/SVG/XML/目录，" +
                 "格式只在这里认一次；页头与外壳见 FathomFileScreen",
             params = "state（rememberFathomFileOpener 创建）、modifier",
             source = "$SOURCE_ROOT/files/FathomFileOpener.kt",

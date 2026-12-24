@@ -44,7 +44,7 @@ internal data class ChatImageRef(val alt: String, val path: String)
 
 internal object ChatImages {
     private val IMAGE_EXTS = setOf(
-        "png", "jpg", "jpeg", "webp", "gif", "bmp", "heic", "heif", "avif", "svg",
+        "png", "jpg", "jpeg", "webp", "gif", "bmp", "heic", "heif", "avif",
     )
 
     /** `![说明](路径)` 与 `[名称](图片路径)` 共用：只要目标是本地图片文件就转为内嵌图片。 */
@@ -120,13 +120,9 @@ private val chatImageCache = object : LruCache<String, Bitmap>(CHAT_IMAGE_CACHE_
 
 private suspend fun loadChatImage(path: String): Bitmap? = withContext(Dispatchers.IO) {
     chatImageCache.get(path)?.takeIf { !it.isRecycled }?.let { return@withContext it }
-    // SVG 守护侧先栅格化成 PNG，其余位图直取原始字节：统一在端上按最宽 900px 采样解码
+    // 位图直取原始字节：统一在端上按最宽 900px 采样解码
     val encoded = URLEncoder.encode(path, "UTF-8")
-    val requestPath = if (path.substringAfterLast('.', "").equals("svg", ignoreCase = true)) {
-        "/api/v1/files/preview?width=$CHAT_IMAGE_MAX_PX&path=$encoded"
-    } else {
-        "/api/v1/files/raw?path=$encoded"
-    }
+    val requestPath = "/api/v1/files/raw?path=$encoded"
     // 和聊天消息共用 GuardApi 的首选地址与整表回退：隧道下消息能通，图片也能跟着通
     val bytes = GuardApi.bytes(requestPath)
     val bitmap = decodeSampled(bytes) ?: return@withContext null

@@ -28,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -51,6 +52,7 @@ import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.MarkdownView
 import com.lbzz.guard.components.MessageBubble
 import com.lbzz.guard.components.ToolLine
+import com.lbzz.guard.components.files.isHtmlFile
 import com.lbzz.guard.components.springIn
 import com.lbzz.servicemanager.R
 import com.lbzz.servicemanager.ui.components.ProcessPanelView
@@ -58,8 +60,10 @@ import com.lbzz.servicemanager.ui.data.body
 import com.lbzz.servicemanager.ui.shell.LocalGuardNav
 import com.lbzz.servicemanager.ui.shell.Route
 import com.lbzz.servicemanager.ui.shell.inlinePaths
+import com.lbzz.servicemanager.ui.shell.openHtmlFile
 import com.lbzz.servicemanager.ui.shell.openLink
 import com.lbzz.servicemanager.ui.shell.rememberLinkOpener
+import kotlinx.coroutines.launch
 
 /**
  * 消息流渲染：一条时间线怎么画（气泡、工作过程面板、终态标记、已发附件 chip）。
@@ -465,6 +469,7 @@ internal fun UserBubble(
     val nav = LocalGuardNav.current
     val context = LocalContext.current
     val view = LocalView.current
+    val scope = rememberCoroutineScope()
     val (body, marks) = remember(text) { ChatExtras.splitAttachTags(text) }
     var bounds by remember { mutableStateOf(BubbleAnchor(0, 0, 0, 0)) }
     Column(
@@ -523,10 +528,16 @@ internal fun UserBubble(
                     image = mark.image,
                     model = mark.isModel,
                     onClick = path?.let { file ->
-                        if (mark.isModel) {
-                            { openLink(context, nav, file) }
-                        } else {
-                            { nav.push(Route("reader:$file", mark.name.ifBlank { file.substringAfterLast('/') })) }
+                        when {
+                            isHtmlFile(file) -> { { scope.launch { openHtmlFile(context, file) } } }
+                            mark.isModel -> { { scope.launch { openLink(context, nav, file) } } }
+                            else -> {
+                                {
+                                    nav.push(
+                                        Route("reader:$file", mark.name.ifBlank { file.substringAfterLast('/') }),
+                                    )
+                                }
+                            }
                         }
                     },
                 )

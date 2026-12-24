@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -491,7 +492,196 @@ func (s *Service) handleSessions(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
+	s.attachSessionContext(out, s.modelContextLimits())
 	gateway.OK(w, map[string]any{"sessions": out, "compactThreshold": 10})
+}
+
+// modelContextLimits 读 OpenCode 模型表的上下文窗口，按 provider/model 索引。
+func (s *Service) modelContextLimits() map[string]int {
+	out := map[string]int{}
+	code, raw, err := s.call(http.MethodGet, "/api/model", nil, 10*time.Second)
+	if err != nil || code != http.StatusOK {
+		return out
+	}
+	for _, item := range sliceVal(unwrapData(raw)) {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		pid, mid := strVal(m, "providerID"), strVal(m, "modelID", "id")
+		lim := mapVal(m, "limit")
+		ctx := int(numVal(lim["context"]))
+		if pid != "" && mid != "" && ctx > 0 {
+			out[pid+"/"+mid] = ctx
+		}
+	}
+	return out
+}
+
+// attachSessionContext 给会话清单补上当前上下文用量（最新一条已完成的助手消息）与占用百分比。
+func (s *Service) attachSessionContext(rows []map[string]any, limits map[string]int) {
+	if len(rows) == 0 || len(limits) == 0 {
+		return
+	}
+	sem := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	for _, row := range rows {
+		sid := strVal(row, "id")
+		if sid == "" {
+			continue
+		}
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(row map[string]any, sid string) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if ctx, pct, ok := s.sessionContext(sid, row, limits); ok {
+				row["context"] = ctx
+				row["contextPct"] = pct
+			}
+		}(row, sid)
+	}
+	wg.Wait()
+}
+
+// sessionContext 取当前活跃上下文的占用：优先读 OpenCode 的上下文用量（压缩后 measured 归零，
+// 自动回落 estimatedTotal），接口不可用时退回最新一条带 tokens 的助手消息。
+func (s *Service) sessionContext(sid string, row map[string]any, limits map[string]int) (map[string]any, int, bool) {
+	if ctx, pct, ok := s.sessionContextUsage(sid, row, limits); ok {
+		return ctx, pct, true
+	}
+	var msg map[string]any
+	var total int
+	for _, lim := range []int{1, 5} {
+		q := "/api/session/" + url.PathEscape(sid) + "/message?limit=" + strconv.Itoa(lim)
+		code, raw, err := s.call(http.MethodGet, q, nil, 8*time.Second)
+		if err != nil || (code != http.StatusOK && code != http.StatusNoContent) {
+			continue
+		}
+		for _, item := range sliceVal(unwrapData(raw)) {
+			m, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			role := strings.ToLower(strVal(m, "type", "role"))
+			if info := mapVal(m, "info"); info != nil {
+				if rv := strVal(info, "role"); rv != "" {
+					role = strings.ToLower(rv)
+				}
+			}
+			if role != "" && role != "assistant" {
+				continue
+			}
+			tokens := mapVal(m, "tokens")
+			if tokens == nil {
+				continue
+			}
+			if n := tokenTotal(tokens); n > 0 {
+				msg = m
+				total = n
+				break
+			}
+		}
+		if msg != nil {
+			break
+		}
+	}
+	if msg == nil {
+		return nil, 0, false
+	}
+	mm := mapVal(msg, "model")
+	provider := strVal(mm, "providerID", "provider")
+	modelID := strVal(mm, "id", "model")
+	if provider == "" || modelID == "" {
+		sm := mapVal(row, "model")
+		if provider == "" {
+			provider = strVal(sm, "provider", "providerID")
+		}
+		if modelID == "" {
+			modelID = strVal(sm, "model", "id")
+		}
+	}
+	window := limits[provider+"/"+modelID]
+	if window <= 0 {
+		return nil, 0, false
+	}
+	pct := contextPct(total, window)
+	at := int64(0)
+	if tm := mapVal(msg, "time"); tm != nil {
+		at = int64(numVal(tm["completed"]))
+		if at == 0 {
+			at = int64(numVal(tm["streamed"]))
+		}
+		if at == 0 {
+			at = int64(numVal(tm["created"]))
+		}
+	}
+	ctx := map[string]any{"tokens": total, "modelId": modelID, "providerId": provider, "at": at}
+	return ctx, pct, true
+}
+
+func (s *Service) sessionContextUsage(sid string, row map[string]any, limits map[string]int) (map[string]any, int, bool) {
+	q := "/api/experimental/session/" + url.PathEscape(sid) + "/context/usage"
+	code, raw, err := s.call(http.MethodGet, q, nil, 8*time.Second)
+	if err != nil || code != http.StatusOK {
+		return nil, 0, false
+	}
+	m, ok := unwrapData(raw).(map[string]any)
+	if !ok {
+		return nil, 0, false
+	}
+	window := mapVal(m, "window")
+	total := int(numVal(window["measured"]))
+	if total <= 0 {
+		total = int(numVal(m["estimatedTotal"]))
+	}
+	if total <= 0 {
+		return nil, 0, false
+	}
+	provider, modelID := "", ""
+	if mm := mapVal(window, "model"); mm != nil {
+		provider = strVal(mm, "providerID", "provider")
+		modelID = strVal(mm, "id", "model")
+	}
+	if provider == "" || modelID == "" {
+		sm := mapVal(row, "model")
+		if provider == "" {
+			provider = strVal(sm, "provider", "providerID")
+		}
+		if modelID == "" {
+			modelID = strVal(sm, "model", "id")
+		}
+	}
+	limit := int(numVal(window["limit"]))
+	if limit <= 0 {
+		limit = limits[provider+"/"+modelID]
+	}
+	if limit <= 0 {
+		return nil, 0, false
+	}
+	ctx := map[string]any{
+		"tokens": total, "modelId": modelID, "providerId": provider,
+		"at": time.Now().UnixMilli(),
+	}
+	return ctx, contextPct(total, limit), true
+}
+
+func contextPct(total, window int) int {
+	pct := int(math.Round(float64(total) * 100 / float64(window)))
+	if pct < 0 {
+		pct = 0
+	} else if pct > 100 {
+		pct = 100
+	}
+	return pct
+}
+
+func tokenTotal(tokens map[string]any) int {
+	total := int(numVal(tokens["input"])) + int(numVal(tokens["output"])) + int(numVal(tokens["reasoning"]))
+	if cache := mapVal(tokens, "cache"); cache != nil {
+		total += int(numVal(cache["read"])) + int(numVal(cache["write"]))
+	}
+	return total
 }
 
 func (s *Service) handleSessionHistory(w http.ResponseWriter, r *http.Request) {
@@ -738,6 +928,7 @@ func (s *Service) handlePrompt(w http.ResponseWriter, r *http.Request) {
 	if m, ok := unwrapData(raw).(map[string]any); ok {
 		mid = strVal(m, "id")
 	}
+	s.unarchiveSession(sid)
 	gateway.OK(w, map[string]any{"sessionId": sid, "messageId": mid})
 }
 
@@ -846,6 +1037,21 @@ func (s *Service) handleSessionArchive(w http.ResponseWriter, r *http.Request) {
 	s.saveArchivesLocked()
 	s.mu.Unlock()
 	gateway.OK(w, map[string]any{"id": body.ID, "archived": archived})
+}
+
+// unarchiveSession 清掉手动归档标记：会话重新聊天进入执行态就回普通列表。
+func (s *Service) unarchiveSession(id string) {
+	if id == "" {
+		return
+	}
+	s.mu.Lock()
+	if !s.archives[id] {
+		s.mu.Unlock()
+		return
+	}
+	delete(s.archives, id)
+	s.saveArchivesLocked()
+	s.mu.Unlock()
 }
 
 func (s *Service) saveLocksLocked() {

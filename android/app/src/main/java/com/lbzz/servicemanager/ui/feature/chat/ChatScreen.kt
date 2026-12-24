@@ -120,7 +120,6 @@ import com.lbzz.guard.components.FathomButtonSize
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomDrawerHandleWidth
 import com.lbzz.guard.components.FathomDuration
-import com.lbzz.guard.components.FathomFonts
 import com.lbzz.guard.components.FathomGlassSurface
 import com.lbzz.guard.components.FathomRim
 import com.lbzz.guard.components.FathomIconButton
@@ -170,6 +169,13 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.PI
 import kotlin.math.sin
 
+/** 压缩完成后用量会大幅回落：按当前用量估一个偏低的目标水位，等清单刷新后再校正。 */
+private fun estimatedCompactPct(current: Int, threshold: Int): Int {
+    if (current <= 1) return current.coerceAtLeast(0)
+    val cap = (threshold / 2).coerceAtLeast(1)
+    return (current / 4).coerceIn(1, cap).coerceAtMost(current)
+}
+
 /** 重连退避：首轮 300ms 逐次翻倍封顶 4 秒，带 0~150ms 抖动避免多端同时撞车。 */
 private fun reconnectDelayMs(retry: Int): Long {
     val base = (300L shl retry.coerceAtMost(4)).coerceAtMost(4_000L)
@@ -184,7 +190,8 @@ private fun reconnectDelayMs(retry: Int): Long {
  * - ChatMessage.kt 消息流渲染
  * - ChatCards.kt 权限卡与提问卡
  * - ChatComposer.kt 输入区与工具托盘
- * - ChatPickers.kt 模型与思考档位浮层
+ * - ChatPickers.kt 模型选择浮层
+ * - ChatContextTray.kt 顶栏上下文用量与主动压缩按钮抽屉
  */
 /**
  * 聊天页。
@@ -295,6 +302,8 @@ fun ChatScreen(
     var sessions by remember { mutableStateOf<List<ChatSessionMeta>>(emptyList()) }
     var sessionsLoaded by remember { mutableStateOf(false) }
     var sessionsError by remember { mutableStateOf<String?>(null) }
+    // 压缩入口的用量阈值（守护回包默认 10）：超阈值才放出主动压缩
+    var compactThreshold by remember { mutableIntStateOf(10) }
     var histPages by remember { mutableStateOf(0) }
     var loadingOlder by remember { mutableStateOf(false) }
     var userSelected by remember { mutableStateOf(false) }
@@ -311,6 +320,8 @@ fun ChatScreen(
     var locking by remember { mutableStateOf<Set<String>>(emptySet()) }
     // 正在归档/取消归档的会话：连滑不重复发请求
     var archiving by remember { mutableStateOf<Set<String>>(emptySet()) }
+    // 从归档里临时拉回普通列表的会话（旧会话靠日期归进归档，取消归档接口动不了它的时间）
+    var restored by remember { mutableStateOf<Set<String>>(emptySet()) }
     // 用户锁住的会话：来自会话清单回包的 lockedSessions（深夜提炼保留原文）
     var locks by remember { mutableStateOf<Set<String>>(emptySet()) }
 
@@ -500,10 +511,11 @@ fun ChatScreen(
     var modelPickerOpen by remember { mutableStateOf(false) }
     var pickerLeftPx by remember { mutableIntStateOf(0) }
     var pickerBottomPx by remember { mutableIntStateOf(0) }
-    // 顶栏「思考」档位浮层：同一套坐标口径，贴着档位那颗字的下沿弹
-    var effortPickerOpen by remember { mutableStateOf(false) }
-    var effortLeftPx by remember { mutableIntStateOf(0) }
-    var effortBottomPx by remember { mutableIntStateOf(0) }
+    // 顶栏上下文水位：正常跟随 contextPct；压缩中先缓慢落到预估位置，结束后等清单刷新再校正
+    var gaugeTarget by remember { mutableStateOf<Float?>(0f) }
+    var compactStartPct by remember { mutableIntStateOf(-1) }
+    var gaugeSession by remember { mutableStateOf<String?>(null) }
+    val gaugeLevel = remember { Animatable(0f) }
     var pageLeftPx by remember { mutableIntStateOf(0) }
     var pageTopPx by remember { mutableIntStateOf(0) }
     var pageWidthPx by remember { mutableIntStateOf(0) }
@@ -915,12 +927,14 @@ fun ChatScreen(
         if (sessions.isEmpty()) {
             ChatExtras.cachedSessions(context)?.let { data ->
                 sessions = data.list
+                compactThreshold = data.compactThreshold
                 locks = data.list.filter { it.locked }.map { it.id }.toSet()
             }
         }
         runCatching { ChatExtras.sessions(context) }
             .onSuccess { data ->
                 sessions = data.list
+                compactThreshold = data.compactThreshold
                 locks = data.list.filter { it.locked }.map { it.id }.toSet()
                 sessionsError = null
                 sessionsLoaded = true
@@ -982,6 +996,7 @@ fun ChatScreen(
             // 都不来（2026-11-18 用户报"会话完成后呼吸灯还在闪、暂停不切发送"的成因之一）。
             chat.lastSeq = snap.seq
             running = snap.sessions.filter { it.status == "busy" }.map { it.sessionId }.toSet()
+            compacting = snap.sessions.filter { it.compacting }.map { it.sessionId }.toSet()
             val mine = chat.sessionId ?: return@onSuccess
             // 快照的 pending 是**所有会话**混在一起的一张表：不按会话过滤就会把别的会话
             // 正在等答的题画到当前会话里（2026-11-22 用户报"题跑到另一个会话里去了"）。
@@ -1001,14 +1016,59 @@ fun ChatScreen(
         }
     }
 
+    /** 归档/取消归档一个会话：左滑切归档列表，原位只留今天且未归档的会话。 */
+    fun archiveSession(meta: ChatSessionMeta, archived: Boolean = true) {
+        val id = meta.id
+        if (id in archiving) return
+        val beforeArchived = meta.archived
+        val beforeRestored = id in restored
+        if (archived) {
+            if (beforeArchived) return
+        } else if (!beforeArchived && beforeRestored) {
+            return
+        }
+        archiving = archiving + id
+        restored = if (archived) restored - id else restored + id
+        sessions = sessions.map { if (it.id == id) it.copy(archived = archived) else it }
+        scope.launch {
+            if (beforeArchived != archived) {
+                runCatching { ChatExtras.archiveSession(id, archived) }
+                    .onFailure { error ->
+                        restored = if (beforeRestored) restored + id else restored - id
+                        sessions = sessions.map {
+                            if (it.id == id) it.copy(archived = beforeArchived) else it
+                        }
+                        notice = (if (archived) "归档失败：" else "取消归档失败：") +
+                            (error.message ?: "守护没回应")
+                    }
+            }
+            archiving = archiving - id
+        }
+    }
+
+    /** 会话进入执行态就退出归档列表，回到普通列表。 */
+    fun unarchiveIfRunning(sid: String) {
+        val meta = sessions.firstOrNull { it.id == sid } ?: return
+        if (meta.archived) {
+            archiveSession(meta, false)
+        } else if (sid !in restored) {
+            restored = restored + sid
+        }
+    }
+
     fun handleEvent(event: ChatEvent) {
         val sid = event.sessionId
+        if (event.type == "compact" && sid.isNotBlank()) {
+            compacting = if (event.state == "started") compacting + sid else compacting - sid
+        }
         if (event.type == "status" && sid.isNotBlank()) {
             if (event.status == "busy" || event.status == "retry") {
                 running = running + sid
+                unarchiveIfRunning(sid)
             } else {
                 running = running - sid
                 waiting = waiting - sid
+                compacting = compacting - sid
                 if (sid == chat.sessionId && nav.stack.isEmpty() && chatResumed.value &&
                     (event.status == "idle" || event.status == "error")
                 ) {
@@ -1165,6 +1225,7 @@ fun ChatScreen(
                     bufferedEvents.clear()
                     replay.forEach { chat.apply(it) }
                 }
+                if (newId.isNotBlank()) unarchiveIfRunning(newId)
                 scope.launch { loadSessions() }
             }.onFailure { error ->
                 bufferedEvents.clear()
@@ -1199,7 +1260,10 @@ fun ChatScreen(
                     delivery = if (target != null && target in running) "queue" else null,
                 )
             }.onSuccess { receipt ->
-                if (receipt.sessionId.isNotBlank()) running = running + receipt.sessionId
+                if (receipt.sessionId.isNotBlank()) {
+                    running = running + receipt.sessionId
+                    unarchiveIfRunning(receipt.sessionId)
+                }
                 notice = if (target == null) "语音已发到新对话" else "语音已发到刚才那个对话"
                 loadSessions()
             }.onFailure { error ->
@@ -1305,6 +1369,7 @@ fun ChatScreen(
             notice = "这一轮还在跑，等它收尾再撤回"
             return
         }
+        val recalled = ChatExtras.splitAttachTags(line.text).first.trim()
         scope.launch {
             runCatching { ChatExtras.revert(sid, mid) }
                 .onSuccess {
@@ -1312,6 +1377,10 @@ fun ChatScreen(
                     if (chat.sessionId == sid) {
                         chat.truncateFrom(line.key)
                         chat.dropTrailingEndNote()
+                        if (recalled.isNotEmpty()) {
+                            input.setTextAndPlaceCursorAtEnd(recalled)
+                            drafts[chat.sessionId ?: ""] = recalled
+                        }
                     }
                     notice = null
                     refreshHistoryQuiet()
@@ -1356,26 +1425,6 @@ fun ChatScreen(
                 }
                 .onFailure { error -> notice = "删除失败：${error.message ?: "守护没回应"}" }
             deleting = deleting - meta.id
-        }
-    }
-
-    /** 归档/取消归档一个会话：左滑切归档列表，原位只留今天且未归档的会话。 */
-    fun archiveSession(meta: ChatSessionMeta, archived: Boolean = true) {
-        if (meta.id in archiving) return
-        if (meta.archived == archived) return
-        archiving = archiving + meta.id
-        scope.launch {
-            runCatching { ChatExtras.archiveSession(meta.id, archived) }
-                .onSuccess {
-                    sessions = sessions.map {
-                        if (it.id == meta.id) it.copy(archived = archived) else it
-                    }
-                }
-                .onFailure { error ->
-                    notice = (if (archived) "归档失败：" else "取消归档失败：") +
-                        (error.message ?: "守护没回应")
-                }
-            archiving = archiving - meta.id
         }
     }
 
@@ -1432,10 +1481,15 @@ fun ChatScreen(
         scope.launch {
             runCatching { ChatExtras.compactSession(meta.id) }
                 .onSuccess { ok ->
-                    if (!ok) notice = "压缩请求失败"
+                    if (!ok) {
+                        notice = "压缩请求失败"
+                        compacting = compacting - meta.id
+                    }
                 }
-                .onFailure { error -> notice = "压缩请求失败：${error.message ?: "守护没回应"}" }
-            compacting = compacting - meta.id
+                .onFailure { error ->
+                    notice = "压缩请求失败：${error.message ?: "守护没回应"}"
+                    compacting = compacting - meta.id
+                }
             scope.launch { loadSessions() }
         }
     }
@@ -1689,8 +1743,8 @@ fun ChatScreen(
         }
     }
     // 打开任一浮层就是「要看清单了」：更新一下，别拿半天前的清单让人选
-    LaunchedEffect(modelPickerOpen, effortPickerOpen) {
-        if (modelPickerOpen || effortPickerOpen) refreshCatalog()
+    LaunchedEffect(modelPickerOpen) {
+        if (modelPickerOpen) refreshCatalog()
     }
 
     // 顶栏额度：进聊天页取一次，从余额页退回来再取一次（额度是即时量，不轮询）
@@ -1855,9 +1909,11 @@ fun ChatScreen(
         bufferedEvents.clear()
         running = emptySet()
         waiting = emptyMap()
+        restored = emptySet()
         chat.lastSeq = 0L
         val cached = ChatExtras.cachedSessions(context)
         sessions = cached?.list ?: emptyList()
+        compactThreshold = cached?.compactThreshold ?: 10
         locks = cached?.list?.filter { it.locked }?.map { it.id }?.toSet() ?: emptySet()
         sessionsLoaded = false
         ChatAgenda.loading = true
@@ -1867,6 +1923,7 @@ fun ChatScreen(
     }
 
     // 抽屉读会话清单：聊天页每帧同步一份，菜单动作再回到这里执行
+    LaunchedEffect(running) { running.forEach { unarchiveIfRunning(it) } }
     SideEffect {
         ChatAgenda.sessions = sessions
         ChatAgenda.currentId = chat.sessionId
@@ -1874,8 +1931,8 @@ fun ChatScreen(
         ChatAgenda.waiting = waiting
         ChatAgenda.compacting = compacting
         ChatAgenda.locks = locks
+        ChatAgenda.restored = restored
         ChatAgenda.error = sessionsError
-        ChatAgenda.compact = ::compactSession
         ChatAgenda.fork = ::forkSession
         ChatAgenda.remove = ::deleteSession
         ChatAgenda.lock = ::lockSession
@@ -1913,6 +1970,45 @@ fun ChatScreen(
         }
         if (next != autoCompacted) autoCompacted = next
     }
+
+    // 顶栏上下文水位与主动压缩：用量取当前会话清单里的 contextPct，到阈值才允许按住压缩
+    val currentSessionMeta = chat.sessionId?.let { sid -> sessions.firstOrNull { it.id == sid } }
+    val currentContextPct = currentSessionMeta?.contextPct
+    val currentCompacting = chat.sessionId != null && chat.sessionId in compacting
+    val canCompact = currentContextPct != null && currentContextPct >= compactThreshold &&
+        !currentCompacting
+    LaunchedEffect(chat.sessionId, currentContextPct, currentCompacting, compactThreshold) {
+        if (gaugeSession != chat.sessionId) {
+            gaugeSession = chat.sessionId
+            compactStartPct = -1
+        }
+        if (chat.sessionId == null) {
+            compactStartPct = -1
+            gaugeTarget = 0f
+            return@LaunchedEffect
+        }
+        if (currentCompacting) {
+            if (compactStartPct < 0) {
+                compactStartPct = currentContextPct ?: 0
+                gaugeTarget = estimatedCompactPct(compactStartPct, compactThreshold).toFloat()
+            }
+            return@LaunchedEffect
+        }
+        if (compactStartPct >= 0) {
+            // 压缩刚结束：等会话清单把新用量带回来，再让水位慢慢校正到实际位置
+            delay(1500)
+            compactStartPct = -1
+        }
+        gaugeTarget = currentContextPct?.toFloat()
+    }
+    LaunchedEffect(gaugeTarget, currentCompacting) {
+        val target = gaugeTarget ?: return@LaunchedEffect
+        gaugeLevel.animateTo(
+            targetValue = target.coerceIn(0f, 100f),
+            animationSpec = tween(durationMillis = if (currentCompacting) 2400 else 900),
+        )
+    }
+    LaunchedEffect(currentCompacting) { if (currentCompacting) scrollToBottom() }
 
     // 工具区浮层的位置口径（2026-11-19 用户定）：浮层钉在加号上方，输入框长高只动框自己，
     // 圆钮停在原地。外层套一个页面级的 Box 当坐标系：量加号顶边与页面底边，浮层按这两点摆，
@@ -2081,6 +2177,9 @@ fun ChatScreen(
                                 }
                             }
                         }
+                        if (currentCompacting) {
+                            item(key = "compacting") { CompactionRow() }
+                        }
                     }
                 }
                 // 空态不进 LazyColumn：撑满视口的占位会被内容内边距顶成"可滚动"，
@@ -2215,7 +2314,9 @@ fun ChatScreen(
                                 input.text.isNotBlank() || ChatAttachments.readyItems.isNotEmpty()
                                 ),
                             toolsOpen = toolsOpen,
-                            onToggleTools = { toolsOpen = !toolsOpen },
+                            onToggleTools = {
+                                toolsOpen = !toolsOpen
+                            },
                             onHoldStart = {
                                 if (!voiceEnabled) return@ChatComposerCard
                                 // 按住就开始录：松手后由 onHoldEnd 收尾并直接发出去
@@ -2263,7 +2364,7 @@ fun ChatScreen(
             backdrop = glassBackdrop,
             onHeightChanged = { topBarHeight = it },
         ) {
-                    // ---- 顶栏：左边抽屉入口（手机才给，平板会话栏常驻），中间模型选择器，右端思考构建切换 ----
+                    // ---- 顶栏：左边抽屉入口（手机才给，平板会话栏常驻），中间模型选择器，右端上下文用量与执行/规划切换 ----
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -2296,14 +2397,6 @@ fun ChatScreen(
                         val modelLabel = shownSelection?.let { (provider, model) ->
                             modelCatalog?.modelName(provider, model) ?: model.substringAfterLast('/')
                         } ?: "选择模型"
-                        // 当前模型支持的思考强度档位（OpenCode variant）；空=这枚模型不支持选，
-                        // 顶栏不摆「思考」那颗（不拿不存在的档位骗人）。
-                        val variantOptions = shownModel
-                            ?.let { (provider, model) -> modelCatalog?.variantsOf(provider, model) }
-                            .orEmpty()
-                        // 会话自己的档位优先；新对话才用落盘那份
-                        val savedVariant = ChatModelSelection.effectiveVariant
-                        val shownVariant = savedVariant?.takeIf { it in variantOptions }
                         Row(
                             Modifier
                                 // 触发区只占模型名本身的宽度，不占满整排（2026-11-30 用户定）：
@@ -2313,7 +2406,6 @@ fun ChatScreen(
                                 .clickable {
                                     // 展开面板那一下的触觉由 FathomGlassPopover 自己出，这里不再手写
                                     modelPickerOpen = true
-                                    effortPickerOpen = false
                                     // 打开时顺手刷新一次各家用量（有缓存密钥，不回包也不挡面板）
                                     scope.launch { TopQuota.load() }
                                 }
@@ -2343,43 +2435,23 @@ fun ChatScreen(
                                 colorFilter = ColorFilter.tint(FathomColors.MutedDim),
                             )
                         }
-                        // 「思考」档位：模型支持才摆，紧挨模型名右侧（2026-11-25 用户定）。
-                        // 只显示当前档位（default / low / high / max，照 OpenCode 原样），不写「思考」二字（同日用户定：
-                        // 更紧凑）。点它弹一列档位，与模型浮层同样的交互。
-                        if (variantOptions.isNotEmpty()) {
-                            Spacer(Modifier.width(FathomSpace.xxs))
-                            Row(
-                                Modifier
-                                    .clip(RoundedCornerShape(FathomRadius.row))
-                                    .clickable {
-                                        // 同模型选择器：展开触觉由浮层自己出
-                                        effortPickerOpen = true
-                                        modelPickerOpen = false
-                                    }
-                                    .onGloballyPositioned { coords ->
-                                        effortLeftPx = coords.positionInRoot().x.toInt()
-                                        effortBottomPx =
-                                            (coords.positionInRoot().y + coords.size.height).toInt()
-                                    }
-                                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = thinkingLabel(shownVariant),
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = FathomFonts.Mono,
-                                    ),
-                                    color = if (shownVariant != null) FathomColors.Accent
-                                    else FathomColors.MutedDim,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-                        // 额度不再摆在选择器右侧（2026-11-25 用户定）：各家用量挪进模型浮层的
-                        // 分组行右端，点那枚数字才进余额页看三家明细。
-                        // 模型名与思考档位都靠左自然排，空出来的地方由这条 spacer 吃掉，
-                        // 右端的执行/规划按钮仍然贴右边（2026-11-30 用户定）。
+                        // 模型名靠左自然排，空出来的地方由这条 spacer 吃掉，
+                        // 右侧依次是上下文水位球与执行/规划按钮（2026-12-24 用户定）。
                         Spacer(Modifier.weight(1f))
+                        Spacer(Modifier.width(FathomSpace.xs))
+                        // 上下文水位球：数字和水量都在圆里，到压缩阈值后按住 0.3 秒触发压缩
+                        ContextUsageGauge(
+                            percent = {
+                                when {
+                                    chat.sessionId == null -> 0f
+                                    gaugeTarget == null -> null
+                                    else -> gaugeLevel.value
+                                }
+                            },
+                            active = canCompact,
+                            compacting = currentCompacting,
+                            onCompact = { currentSessionMeta?.let { compactSession(it) } },
+                        )
                         Spacer(Modifier.width(FathomSpace.xs))
                         // 「思考构建」切换（执行／规划）：原在输入框左侧工具区，2026-11-25 用户定挪到
                         // 原「新建会话」的位置（顶栏最右）；新建会话改到侧栏独占一整排。
@@ -2483,18 +2555,14 @@ fun ChatScreen(
             },
         )
 
-        // 两个浮层（模型选择 / 思考档位）的定位与装配在 ChatPickers.kt：
+        // 模型选择浮层的定位与装配在 ChatPickers.kt：
         // 坐标由顶栏量好传进去，选完这里负责落盘＋推守护，下一发聊天生效。
         ChatPickerOverlays(
             modelOpen = modelPickerOpen,
             onModelOpenChange = { modelPickerOpen = it },
-            effortOpen = effortPickerOpen,
-            onEffortOpenChange = { effortPickerOpen = it },
             catalog = modelCatalog,
             pickerLeftPx = pickerLeftPx,
             pickerBottomPx = pickerBottomPx,
-            effortLeftPx = effortLeftPx,
-            effortBottomPx = effortBottomPx,
             pageLeftPx = pageLeftPx,
             pageTopPx = pageTopPx,
             pageWidthPx = pageWidthPx,
@@ -2509,18 +2577,6 @@ fun ChatScreen(
                     // 新对话（还没建号）：这次选择就是"下次新对话的默认"
                     writeSelection(context, provider, model, variant)
                     scope.launch { pushSelection(provider, model, variant) }
-                }
-            },
-            onPickVariant = { variant ->
-                ChatModelSelection.current?.let { (provider, model) ->
-                    val sid = chat.sessionId
-                    if (sid != null) {
-                        ChatModelSelection.bind(sid, provider to model, variant)
-                        sessionPicks[sid] = (provider to model) to variant?.takeIf { it.isNotBlank() }
-                    } else {
-                        writeSelection(context, provider, model, variant)
-                        scope.launch { pushSelection(provider, model, variant) }
-                    }
                 }
             },
         )

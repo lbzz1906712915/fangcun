@@ -31,6 +31,7 @@ type chatSessionState struct {
 	fused      bool
 	suppress   bool
 	errored    bool
+	compacting bool
 	lastError  string
 }
 
@@ -208,6 +209,22 @@ func (h *ChatHub) evFor(sid, kind string, st *chatSessionState, payload map[stri
 	return ev
 }
 
+// noteRunning 会话进入执行态就取消归档，归档列表不再挂正在跑的会话。
+func (h *ChatHub) noteRunning(sid string) {
+	if h.svc != nil {
+		h.svc.unarchiveSession(sid)
+	}
+}
+
+// clearCompactingLocked 结束压缩态并广播：结束事件与 idle/失败兜底都走这里，避免重复广播。
+func (h *ChatHub) clearCompactingLocked(sid string, st *chatSessionState, state string) {
+	if !st.compacting {
+		return
+	}
+	st.compacting = false
+	h.broadcastLocked(h.evFor(sid, "compact", st, map[string]any{"state": state}))
+}
+
 func (h *ChatHub) status(sid, status, reason, errText string) {
 	st := h.sess(sid)
 	payload := map[string]any{"status": status}
@@ -351,22 +368,52 @@ func (h *ChatHub) handleRaw(raw map[string]any) {
 		if st.status != "busy" {
 			st.status = "busy"
 			beginTurn(st)
+			h.noteRunning(sid)
 			h.broadcastLocked(h.evFor(sid, "status", st, map[string]any{"status": "busy"}))
+		}
+	case "session.compaction.started":
+		st := h.sess(sid)
+		if st.status != "busy" {
+			st.status = "busy"
+			beginTurn(st)
+			h.noteRunning(sid)
+			h.broadcastLocked(h.evFor(sid, "status", st, map[string]any{"status": "busy"}))
+		}
+		st.compacting = true
+		payload := map[string]any{"state": "started"}
+		if r := chatString(props, "reason"); r != "" {
+			payload["reason"] = r
+		}
+		h.broadcastLocked(h.evFor(sid, "compact", st, payload))
+	case "session.compaction.ended":
+		h.clearCompactingLocked(sid, h.sess(sid), "ended")
+	case "session.compaction.failed":
+		st := h.sess(sid)
+		payload := map[string]any{"state": "failed"}
+		if errText := chatErrText(props["error"]); errText != "" {
+			payload["error"] = errText
+		}
+		if st.compacting {
+			st.compacting = false
+			h.broadcastLocked(h.evFor(sid, "compact", st, payload))
 		}
 	case "session.execution.succeeded":
 		st := h.sess(sid)
 		st.status = "idle"
+		h.clearCompactingLocked(sid, st, "ended")
 		h.broadcastLocked(h.evFor(sid, "status", st, map[string]any{"status": "idle"}))
 		h.finishTurnLocked(sid, st, "succeeded", "")
 	case "session.execution.interrupted":
 		st := h.sess(sid)
 		st.status = "idle"
 		st.suppress = true
+		h.clearCompactingLocked(sid, st, "ended")
 		h.broadcastLocked(h.evFor(sid, "status", st, map[string]any{"status": "idle", "reason": "interrupted"}))
 		h.finishTurnLocked(sid, st, "interrupted", "")
 	case "session.execution.failed":
 		st := h.sess(sid)
 		st.status = "idle"
+		h.clearCompactingLocked(sid, st, "failed")
 		errText := chatErrText(props["error"])
 		if errText != "" {
 			st.errored = true
@@ -378,6 +425,7 @@ func (h *ChatHub) handleRaw(raw map[string]any) {
 	case "session.retry.scheduled":
 		st := h.sess(sid)
 		st.status = "busy"
+		h.noteRunning(sid)
 		h.broadcastLocked(h.evFor(sid, "status", st, map[string]any{"status": "retry"}))
 	case "session.status":
 		st := h.sess(sid)
@@ -387,13 +435,16 @@ func (h *ChatHub) handleRaw(raw map[string]any) {
 			if st.status != "busy" {
 				st.status = "busy"
 				beginTurn(st)
+				h.noteRunning(sid)
 				h.broadcastLocked(h.evFor(sid, "status", st, map[string]any{"status": "busy"}))
 			}
 		case "retry", "retrying":
 			st.status = "busy"
+			h.noteRunning(sid)
 			h.broadcastLocked(h.evFor(sid, "status", st, map[string]any{"status": "retry"}))
 		case "idle", "error":
 			st.status = "idle"
+			h.clearCompactingLocked(sid, st, "ended")
 			payload := map[string]any{"status": "idle"}
 			if s := chatString(props, "reason"); s != "" {
 				payload["reason"] = s
@@ -410,6 +461,7 @@ func (h *ChatHub) handleRaw(raw map[string]any) {
 	case "session.idle":
 		st := h.sess(sid)
 		st.status = "idle"
+		h.clearCompactingLocked(sid, st, "ended")
 		payload := map[string]any{"status": "idle"}
 		if s := chatString(props, "reason"); s != "" {
 			payload["reason"] = s
@@ -642,13 +694,15 @@ func (h *ChatHub) reconcileActive() {
 			if st.status != "busy" {
 				st.status = "busy"
 				beginTurn(st)
+				h.noteRunning(sid)
 				h.broadcastLocked(h.evFor(sid, "status", st, map[string]any{"status": "busy"}))
 			}
 			continue
 		}
-		if st.status == "busy" || len(st.tools) > 0 {
+		if st.status == "busy" || len(st.tools) > 0 || st.compacting {
 			st.status = "idle"
 			st.tools = map[string]map[string]any{}
+			h.clearCompactingLocked(sid, st, "ended")
 			h.broadcastLocked(h.evFor(sid, "status", st, map[string]any{"status": "idle"}))
 			h.finishTurnLocked(sid, st, "interrupted", "")
 		}
@@ -678,7 +732,7 @@ func (h *ChatHub) snapshot() map[string]any {
 			status = "idle"
 		}
 		sessions = append(sessions, map[string]any{
-			"sessionId": sid, "turnId": turn, "status": status,
+			"sessionId": sid, "turnId": turn, "status": status, "compacting": st.compacting,
 			"tools": tools, "pendingCount": len(st.pending), "updatedAt": now,
 		})
 	}

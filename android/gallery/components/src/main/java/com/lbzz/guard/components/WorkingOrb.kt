@@ -51,9 +51,10 @@ class WorkingOrbView @JvmOverloads constructor(
      * - Working：调用工具/写代码，扫波快、最亮
      * - Waiting：等用户确认/等输入，冰蓝（用户侧颜色）缓慢脉动
      * - Stop：停止钮专用，红色（与危险动作同色系），扫波比执行再快一点
+     * - Compacting：上下文压缩中，沿用停止钮的红，节奏放慢
      * - Idle：不在跑，不出现——调用方直接不挂这个 View
      */
-    enum class Mode { Thinking, Working, Waiting, Stop }
+    enum class Mode { Thinking, Working, Waiting, Stop, Compacting }
 
     private var mode = Mode.Thinking
 
@@ -244,12 +245,14 @@ class WorkingOrbView @JvmOverloads constructor(
             Mode.Working -> 1.8f
             Mode.Waiting -> 1.4f
             Mode.Stop -> 2.0f
+            Mode.Compacting -> 1.5f
         }
         val baseMin = when (mode) {
             Mode.Thinking -> 0.10f
             Mode.Working -> 0.18f
             Mode.Waiting -> 0.14f
             Mode.Stop -> 0.22f
+            Mode.Compacting -> 0.20f
         }
         for (row in 0 until cols) {
             for (col in 0 until cols) {
@@ -310,8 +313,9 @@ class WorkingOrbView @JvmOverloads constructor(
         }
     }
 
-    /** 浅色模式除停止钮外一律单色黑；停止的红是语义色，不跟主题改。 */
-    private fun isMono(m: Mode): Boolean = m != Mode.Stop && !FathomThemeState.dark
+    /** 浅色模式除红语义（停止/压缩）外一律单色黑；红色不跟主题改。 */
+    private fun isMono(m: Mode): Boolean =
+        m != Mode.Stop && m != Mode.Compacting && !FathomThemeState.dark
 
     /** 每个状态的节奏（秒/圈）：思考慢、执行快、等待缓。 */
     private fun periodFor(m: Mode): Float = when (m) {
@@ -319,6 +323,7 @@ class WorkingOrbView @JvmOverloads constructor(
         Mode.Working -> 1.6f
         Mode.Waiting -> 2.0f
         Mode.Stop -> 1.3f
+        Mode.Compacting -> 1.8f
     }
 
     /** 每个状态的亮度：只有执行中是满亮，其余压暗，一眼分得出"还在想"和"在动手"。 */
@@ -327,6 +332,7 @@ class WorkingOrbView @JvmOverloads constructor(
         Mode.Working -> 1f
         Mode.Waiting -> 0.7f
         Mode.Stop -> 0.92f
+        Mode.Compacting -> 0.92f
     }
 
     /** 主色调：思考偏中性灰蓝、执行偏代理薄荷、等待偏用户冰蓝（对着色器两端色的取舍）。 */
@@ -335,6 +341,7 @@ class WorkingOrbView @JvmOverloads constructor(
         Mode.Working -> agentBase
         Mode.Waiting -> userBase
         Mode.Stop -> stopBase
+        Mode.Compacting -> stopBase
     }
 
     private fun fromTint(m: Mode): IntArray = if (isMono(m)) mono() else when (m) {
@@ -342,6 +349,7 @@ class WorkingOrbView @JvmOverloads constructor(
         Mode.Working -> userBase
         Mode.Waiting -> userBase
         Mode.Stop -> stopDim
+        Mode.Compacting -> stopDim
     }
 
     private fun toTint(m: Mode): IntArray = if (isMono(m)) mono() else when (m) {
@@ -349,6 +357,7 @@ class WorkingOrbView @JvmOverloads constructor(
         Mode.Working -> agentBase
         Mode.Waiting -> agentBase
         Mode.Stop -> stopHi
+        Mode.Compacting -> stopHi
     }
 
     /** 预渲染的白色软圆：中心不透明，边缘平滑到 0，alpha 由绘制时的 paint 颜色决定。 */
@@ -378,14 +387,14 @@ class WorkingOrbView @JvmOverloads constructor(
         val t = power.coerceIn(0f, 1f)
         val from = when (mode) {
             Mode.Thinking -> intArrayOf(140, 170, 190)
-            Mode.Stop -> stopDim
+            Mode.Stop, Mode.Compacting -> stopDim
             else -> userBase
         }
         val to = when (mode) {
             Mode.Thinking -> intArrayOf(160, 200, 210)
             Mode.Waiting -> userBase
             Mode.Working -> agentBase
-            Mode.Stop -> stopBase
+            Mode.Stop, Mode.Compacting -> stopBase
         }
         val r = (from[0] + (to[0] - from[0]) * t).toInt().coerceIn(0, 255)
         val g = (from[1] + (to[1] - from[1]) * t).toInt().coerceIn(0, 255)
@@ -432,10 +441,25 @@ object ScrollPause {
 
 /** Compose 侧用法：`WorkingOrb(Modifier.size(18.dp))`。 */
 @Composable
-fun WorkingOrb(modifier: Modifier = Modifier, running: Boolean = true) {
+fun WorkingOrb(
+    modifier: Modifier = Modifier,
+    running: Boolean = true,
+    mode: WorkingOrbView.Mode = WorkingOrbView.Mode.Thinking,
+    bare: Boolean = false,
+) {
     AndroidView(
         modifier = modifier,
-        factory = { context -> WorkingOrbView(context).also { it.setRunning(running) } },
-        update = { it.setRunning(running) },
+        factory = { context ->
+            WorkingOrbView(context).also {
+                it.setMode(mode)
+                it.setBare(bare)
+                it.setRunning(running)
+            }
+        },
+        update = {
+            it.setMode(mode)
+            it.setBare(bare)
+            it.setRunning(running)
+        },
     )
 }

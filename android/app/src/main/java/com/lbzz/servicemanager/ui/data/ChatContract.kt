@@ -156,6 +156,7 @@ data class ChatSessionSnapshot(
     val turnId: String,
     val status: String,
     val tools: List<ChatTool>,
+    val compacting: Boolean = false,
 )
 
 data class ChatSnapshot(
@@ -190,6 +191,7 @@ fun parseChatSnapshot(data: JSONObject): ChatSnapshot {
                     turnId = s.optString("turnId"),
                     status = s.optString("status"),
                     tools = tools,
+                    compacting = s.optBoolean("compacting"),
                 ),
             )
         }

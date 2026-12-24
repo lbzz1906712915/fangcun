@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import com.lbzz.guard.components.isBareFileName
+import java.net.URLEncoder
 
 /**
  * 正文链接的落点：本地文件还原成路径，站外链接交给浏览器。
@@ -39,6 +40,31 @@ fun openExternalLink(context: Context, url: String) {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
     }
+}
+
+/** 本地 HTML 文件不在应用内预览，交给「浏览器」App 打开。 */
+fun isHtmlFile(path: String): Boolean {
+    val clean = path.substringBefore('?').substringBefore('#').trimEnd('/', '\\')
+    val name = clean.substringAfterLast('/').substringAfterLast('\\')
+    val ext = name.substringAfterLast('.', "").lowercase()
+    return ext == "html" || ext == "htm"
+}
+
+/**
+ * 本地 HTML 甩给「浏览器」App：守护的 preview 接口按 text/html 内联回原文，
+ * WebView 拿到的是网页而不是附件下载。连不上守护时返回 false。
+ */
+suspend fun openHtmlInBrowser(
+    context: Context,
+    path: String,
+    baseUrl: suspend () -> String?,
+    deviceId: String,
+): Boolean {
+    val base = runCatching { baseUrl() }.getOrNull() ?: return false
+    val url = "$base/api/v1/files/preview?path=" + URLEncoder.encode(path, "UTF-8") +
+        "&device_id=" + URLEncoder.encode(deviceId, "UTF-8")
+    openExternalLink(context, url)
+    return true
 }
 
 /** Windows 文件页「电脑」层：只列所有盘符，由 Windows 守护单独应答，不当作磁盘路径展开。 */

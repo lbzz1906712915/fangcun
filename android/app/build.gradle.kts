@@ -14,8 +14,8 @@ android {
         // 版本号由构建链路推（2026-12-18 用户定）：POST /v1/android/build 构建前把
         // versionCode +1、versionName 末尾换成构建时间戳，更新中心只比 versionCode。
         // 不要手改这两行。
-        versionCode = 221
-        versionName = "1.23.43.202612241835"
+        versionCode = 236
+        versionName = "1.23.58.202612250023"
         // 只装 arm64：两台手机都是 arm64，别的 ABI 白占体积
         ndk {
             abiFilters += listOf("arm64-v8a")

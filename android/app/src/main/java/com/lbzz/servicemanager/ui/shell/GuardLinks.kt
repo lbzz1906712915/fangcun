@@ -3,10 +3,15 @@ package com.lbzz.servicemanager.ui.shell
 import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import com.lbzz.guard.components.files.inlineFilePaths
+import com.lbzz.guard.components.files.isHtmlFile
 import com.lbzz.guard.components.files.openExternalLink
+import com.lbzz.guard.components.files.openHtmlInBrowser
 import com.lbzz.guard.components.files.resolveFileLink
+import com.lbzz.servicemanager.ui.data.GuardApi
+import kotlinx.coroutines.launch
 
 /**
  * 正文里的链接点开（聊天页用；阅读页在组件库的预览页里自己处理）。
@@ -25,15 +30,20 @@ import com.lbzz.guard.components.files.resolveFileLink
 fun rememberLinkOpener(names: Map<String, String> = emptyMap()): (String) -> Unit {
     val context = LocalContext.current
     val nav = LocalGuardNav.current
-    return remember(context, nav, names) { { url: String -> openLink(context, nav, url, names) } }
+    val scope = rememberCoroutineScope()
+    return remember(context, nav, names, scope) { { url: String -> scope.launch { openLink(context, nav, url, names) } } }
 }
 
-fun openLink(context: Context, nav: GuardNavState, url: String, names: Map<String, String> = emptyMap()) {
+suspend fun openLink(context: Context, nav: GuardNavState, url: String, names: Map<String, String> = emptyMap()) {
     val raw = url.trim()
     if (raw.isEmpty()) return
 
     val path = resolveFileLink(raw, names)
     if (path != null) {
+        if (isHtmlFile(path)) {
+            openHtmlFile(context, path)
+            return
+        }
         // 标题用文件名：阅读页顶部就靠它分清楚在读哪个文件；目录取最后一级目录名
         val title = path.trimEnd('/').substringAfterLast('/').ifBlank { "文件" }
         nav.push(Route("reader:$path", title))
@@ -42,6 +52,11 @@ fun openLink(context: Context, nav: GuardNavState, url: String, names: Map<Strin
 
     // 站外链接交给浏览器；其余形态（相对路径、找不到目录的裸文件名）不落任何位置
     openExternalLink(context, raw)
+}
+
+/** 本地 HTML 不经阅读页，直接甩给浏览器 App。 */
+suspend fun openHtmlFile(context: Context, path: String) {
+    openHtmlInBrowser(context, path, { GuardApi.activeBase() }, GuardApi.deviceId)
 }
 
 /** 站外链接的落点在组件库里统一，这里只是给聊天页留的入口。 */
