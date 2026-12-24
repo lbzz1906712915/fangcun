@@ -49,9 +49,13 @@ iconutil -c icns "$ICONSET" -o "$APP_TMP/Contents/Resources/AppIcon.icns"
 
 sed "s/{{VERSION}}/$VERSION/g" packaging/macos/Info.plist > "$APP_TMP/Contents/Info.plist"
 printf 'APPL????' > "$APP_TMP/Contents/PkgInfo"
-if command -v codesign >/dev/null 2>&1; then
-  codesign --force --sign - "$APP_TMP" >/dev/null 2>&1 || true
+SIGN_ID="${FANGCUN_SIGN_ID:-Fangcun Local Signing}"
+if ! security find-identity -v -p codesigning | grep -q "\"$SIGN_ID\""; then
+  echo "找不到代码签名证书：$SIGN_ID（先在本机钥匙串创建，或用 FANGCUN_SIGN_ID 指定）" >&2
+  exit 1
 fi
+codesign --force --sign "$SIGN_ID" "$APP_TMP/Contents/MacOS/model3d-worker"
+codesign --force --sign "$SIGN_ID" "$APP_TMP"
 
 rm -rf "$APP"
 mv "$APP_TMP" "$APP"

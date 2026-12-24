@@ -274,6 +274,12 @@ func ResignBundle(bundle string) error {
 	if !hasSignIdentity(id) {
 		id = "-"
 	}
+	worker := filepath.Join(bundle, "Contents", "MacOS", "model3d-worker")
+	if st, err := os.Stat(worker); err == nil && !st.IsDir() {
+		if err := runQuiet("codesign", "--force", "--sign", id, worker); err != nil {
+			return err
+		}
+	}
 	if err := runQuiet("codesign", "--force", "--sign", id, bundle); err != nil {
 		return err
 	}
