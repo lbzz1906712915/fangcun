@@ -33,7 +33,12 @@ type Repo struct {
 	DebounceSec     int    `json:"debounceSec,omitempty"`
 	PullIntervalSec int    `json:"pullIntervalSec,omitempty"`
 	AutoPull        *bool  `json:"autoPull,omitempty"`
+	AutoPush        *bool  `json:"autoPush,omitempty"`
 	CommitPrefix    string `json:"commitPrefix,omitempty"`
+}
+
+func (r Repo) autoPush() bool {
+	return r.AutoPush == nil || *r.AutoPush
 }
 
 func (r Repo) autoPull() bool {
@@ -217,13 +222,15 @@ func (s *Service) signalReload() {
 
 func (s *Service) worker(ctx context.Context, repo Repo) {
 	var watcher *fsnotify.Watcher
-	if w, err := fsnotify.NewWatcher(); err == nil {
-		if err := addWatchDirs(w, repo.Path); err != nil {
-			s.logf("监听仓库目录失败 %s: %v", repo.ID, err)
-			_ = w.Close()
-		} else {
-			watcher = w
-			defer watcher.Close()
+	if repo.autoPush() {
+		if w, err := fsnotify.NewWatcher(); err == nil {
+			if err := addWatchDirs(w, repo.Path); err != nil {
+				s.logf("监听仓库目录失败 %s: %v", repo.ID, err)
+				_ = w.Close()
+			} else {
+				watcher = w
+				defer watcher.Close()
+			}
 		}
 	}
 
@@ -297,7 +304,7 @@ func (s *Service) worker(ctx context.Context, repo Repo) {
 			s.syncAndStore(ctx, repo, true)
 		case <-poll.C:
 			// 监听建不起来（目录暂时缺失等）时用轮询兜底本地改动；正常监听走事件。
-			if watcher == nil && s.hasLocalChanges(ctx, repo.Path) {
+			if repo.autoPush() && watcher == nil && s.hasLocalChanges(ctx, repo.Path) {
 				s.syncAndStore(ctx, repo, false)
 			}
 		case <-pull.C:
@@ -414,7 +421,7 @@ func (s *Service) syncRepo(ctx context.Context, repo Repo, allowPull bool) Statu
 	}
 	st.Dirty = dirty
 	commitMade := false
-	if dirty {
+	if dirty && repo.autoPush() {
 		if out, errb, err := git(ctx, repo.Path, 30*time.Second, "add", "-A"); err != nil {
 			return fail("暂存改动失败: " + gitErr(err, out, errb))
 		}
@@ -465,6 +472,9 @@ func (s *Service) syncRepo(ctx context.Context, repo Repo, allowPull bool) Statu
 			headSHA = strings.TrimSpace(headSHA)
 			remoteSHA = headSHA
 		} else {
+			if !repo.autoPush() {
+				return fail("本地与远端分叉，跳过自动拉取")
+			}
 			if out, errb, err := git(ctx, repo.Path, 30*time.Second, "rebase", remoteSHA); err != nil {
 				_, _, _ = git(ctx, repo.Path, 15*time.Second, "rebase", "--abort")
 				return fail("与远端分叉且自动 rebase 失败（可能有冲突），请手工处理: " + gitErr(err, out, errb))
@@ -489,7 +499,7 @@ func (s *Service) syncRepo(ctx context.Context, repo Repo, allowPull bool) Statu
 		// 远端还没有这个分支（新仓库首推）。
 		needPush = true
 	}
-	if needPush {
+	if needPush && repo.autoPush() {
 		out, errb, err := git(ctx, repo.Path, 90*time.Second, "push", "--quiet", repo.Remote, "HEAD:refs/heads/"+repo.Branch)
 		if err != nil {
 			msg := "推送失败: " + gitErr(err, out, errb)
@@ -518,7 +528,6 @@ func (s *Service) syncRepo(ctx context.Context, repo Repo, allowPull bool) Statu
 		}
 	}
 	st.LastError = ""
-	st.Dirty = false
 	st.LastCheckAt = now()
 	return st
 }
@@ -652,6 +661,7 @@ func (s *Service) view(repo Repo) map[string]any {
 		"debounceSec":     int(repo.debounce() / time.Second),
 		"pullIntervalSec": int(repo.pullInterval() / time.Second),
 		"autoPull":        repo.autoPull(),
+		"autoPush":        repo.autoPush(),
 		"commitPrefix":    repo.commitPrefix(),
 		"status":          s.getStatus(repo.ID),
 	}
@@ -733,6 +743,9 @@ func (s *Service) handleUpsert(w http.ResponseWriter, r *http.Request) {
 		}
 		if in.AutoPull == nil {
 			in.AutoPull = old.AutoPull
+		}
+		if in.AutoPush == nil {
+			in.AutoPush = old.AutoPush
 		}
 		if in.DebounceSec == 0 {
 			in.DebounceSec = old.DebounceSec
