@@ -10,11 +10,14 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 )
 
 var providerClient = newHTTPClient(20 * time.Second)
+
+var pgReleaseTagRe = regexp.MustCompile(`(?s)<entry>.*?<title>([^<]+)</title>`)
 
 func httpJSON(u string, v any) error {
 	req, err := http.NewRequest(http.MethodGet, u, nil)
@@ -82,7 +85,20 @@ func pickAsset(rel ghRelease, name string) (ghAsset, bool) {
 	return ghAsset{}, false
 }
 
-var pyAssetRe = regexp.MustCompile(`^cpython-([0-9]+\.[0-9]+\.[0-9]+)\+.*-aarch64-apple-darwin-install_only\.tar\.gz$`)
+func platformKey() string { return runtime.GOOS + "-" + runtime.GOARCH }
+
+func pyTargetTriple() string {
+	switch runtime.GOOS {
+	case "windows":
+		if runtime.GOARCH == "arm64" {
+			return "aarch64-pc-windows-msvc"
+		}
+		return "x86_64-pc-windows-msvc"
+	case "darwin":
+		return "aarch64-apple-darwin"
+	}
+	return runtime.GOARCH + "-" + runtime.GOOS
+}
 
 func providerRelease(rt Runtime) (Release, string, error) {
 	switch rt.ID {
@@ -92,17 +108,33 @@ func providerRelease(rt Runtime) (Release, string, error) {
 			return Release{}, "", err
 		}
 		ver := strings.TrimPrefix(rel.TagName, "v")
-		a, ok := pickAsset(rel, "opencode-darwin-arm64.zip")
-		if !ok {
-			return Release{}, "", errors.New("GitHub release 没有 opencode-darwin-arm64.zip")
+		name := "opencode-darwin-arm64.zip"
+		bin := "opencode"
+		if runtime.GOOS == "windows" {
+			name = "opencode-windows-x64.zip"
+			bin = "opencode.exe"
 		}
-		return Release{Version: ver, URL: a.BrowserDownloadURL, SHA256: digestSHA(a), Size: a.Size, BinPath: "opencode"}, "", nil
+		a, ok := pickAsset(rel, name)
+		if !ok {
+			return Release{}, "", errors.New("GitHub release 没有 " + name)
+		}
+		return Release{Version: ver, URL: a.BrowserDownloadURL, SHA256: digestSHA(a), Size: a.Size, BinPath: bin}, "", nil
 	case "frpc":
 		rel, err := githubLatest("fatedier/frp")
 		if err != nil {
 			return Release{}, "", err
 		}
 		ver := strings.TrimPrefix(rel.TagName, "v")
+		if runtime.GOOS == "windows" {
+			dir := fmt.Sprintf("frp_%s_windows_amd64", ver)
+			name := dir + ".zip"
+			a, ok := pickAsset(rel, name)
+			if !ok {
+				return Release{}, "", fmt.Errorf("GitHub release 没有 %s", name)
+			}
+			return Release{Version: ver, URL: a.BrowserDownloadURL, SHA256: digestSHA(a), Size: a.Size,
+				BinPath: dir + "/frpc.exe"}, "", nil
+		}
 		name := fmt.Sprintf("frp_%s_darwin_arm64.tar.gz", ver)
 		a, ok := pickAsset(rel, name)
 		if !ok {
@@ -116,9 +148,18 @@ func providerRelease(rt Runtime) (Release, string, error) {
 			return Release{}, "", err
 		}
 		ver := strings.TrimPrefix(rel.TagName, "v")
-		a, ok := pickAsset(rel, "uv-aarch64-apple-darwin.tar.gz")
+		if runtime.GOOS == "windows" {
+			name := "uv-x86_64-pc-windows-msvc.zip"
+			a, ok := pickAsset(rel, name)
+			if !ok {
+				return Release{}, "", errors.New("GitHub release 没有 " + name)
+			}
+			return Release{Version: ver, URL: a.BrowserDownloadURL, SHA256: digestSHA(a), Size: a.Size, BinPath: "uv.exe"}, "", nil
+		}
+		name := "uv-aarch64-apple-darwin.tar.gz"
+		a, ok := pickAsset(rel, name)
 		if !ok {
-			return Release{}, "", errors.New("GitHub release 没有 uv-aarch64-apple-darwin.tar.gz")
+			return Release{}, "", errors.New("GitHub release 没有 " + name)
 		}
 		return Release{Version: ver, URL: a.BrowserDownloadURL, SHA256: digestSHA(a), Size: a.Size,
 			BinPath: "uv-aarch64-apple-darwin/uv"}, "", nil
@@ -134,19 +175,23 @@ func providerRelease(rt Runtime) (Release, string, error) {
 		if parts := strings.Split(majorMinor, "."); len(parts) >= 2 {
 			majorMinor = parts[0] + "." + parts[1]
 		}
+		pyRe := regexp.MustCompile(`^cpython-([0-9]+\.[0-9]+\.[0-9]+)\+.*-` + regexp.QuoteMeta(pyTargetTriple()) + `-install_only(?:_stripped)?\.tar\.gz$`)
 		var best Release
+		bin := "python/bin/python3.14"
+		if runtime.GOOS == "windows" {
+			bin = "python.exe"
+		}
 		for _, a := range rel.Assets {
-			m := pyAssetRe.FindStringSubmatch(a.Name)
+			m := pyRe.FindStringSubmatch(a.Name)
 			if m == nil || !strings.HasPrefix(m[1], majorMinor+".") {
 				continue
 			}
 			if best.Version == "" || compareVersions(best.Version, m[1]) < 0 {
-				best = Release{Version: m[1], URL: a.BrowserDownloadURL, SHA256: digestSHA(a), Size: a.Size,
-					BinPath: "python/bin/python3.14"}
+				best = Release{Version: m[1], URL: a.BrowserDownloadURL, SHA256: digestSHA(a), Size: a.Size, BinPath: bin}
 			}
 		}
 		if best.Version == "" {
-			return Release{}, "", errors.New("没有匹配当前 Python 版本的 darwin-arm64 包")
+			return Release{}, "", fmt.Errorf("没有匹配当前 Python 版本的 %s 包", pyTargetTriple())
 		}
 		return best, "", nil
 	case "gradle":
@@ -158,8 +203,11 @@ func providerRelease(rt Runtime) (Release, string, error) {
 		if err := httpJSON("https://services.gradle.org/versions/current", &doc); err != nil {
 			return Release{}, "", err
 		}
-		return Release{Version: doc.Version, URL: doc.DownloadURL, SHA256: doc.Checksum,
-			BinPath: fmt.Sprintf("gradle-%s/bin/gradle", doc.Version)}, "", nil
+		bin := fmt.Sprintf("gradle-%s/bin/gradle", doc.Version)
+		if runtime.GOOS == "windows" {
+			bin += ".bat"
+		}
+		return Release{Version: doc.Version, URL: doc.DownloadURL, SHA256: doc.Checksum, BinPath: bin}, "", nil
 	case "go":
 		var arr []struct {
 			Version string `json:"version"`
@@ -177,19 +225,27 @@ func providerRelease(rt Runtime) (Release, string, error) {
 		if err := httpJSON("https://go.dev/dl/?mode=json", &arr); err != nil {
 			return Release{}, "", err
 		}
+		suffix := ".darwin-arm64.tar.gz"
+		bin := "go/bin/go"
+		kind := "archive"
+		if runtime.GOOS == "windows" {
+			suffix = ".windows-amd64.zip"
+			bin = "go/bin/go.exe"
+			kind = "archive"
+		}
 		for _, item := range arr {
 			if !item.Stable {
 				continue
 			}
-			fname := item.Version + ".darwin-arm64.tar.gz"
+			fname := item.Version + suffix
 			for _, f := range item.Files {
-				if f.Filename == fname {
+				if f.Filename == fname && (f.Kind == "" || f.Kind == kind) {
 					return Release{Version: strings.TrimPrefix(item.Version, "go"), URL: "https://go.dev/dl/" + fname,
-						SHA256: f.SHA256, Size: f.Size, BinPath: "go/bin/go"}, "", nil
+						SHA256: f.SHA256, Size: f.Size, BinPath: bin}, "", nil
 				}
 			}
 		}
-		return Release{}, "", errors.New("go.dev 没有 darwin-arm64 稳定包")
+		return Release{}, "", fmt.Errorf("go.dev 没有 %s 稳定包", suffix)
 	case "node":
 		var arr []struct {
 			Version string `json:"version"`
@@ -212,6 +268,11 @@ func providerRelease(rt Runtime) (Release, string, error) {
 			return Release{}, "", errors.New("nodejs.org 没有稳定版本")
 		}
 		fname := fmt.Sprintf("node-v%s-darwin-arm64.tar.gz", best)
+		bin := fmt.Sprintf("node-v%s-darwin-arm64/bin/node", best)
+		if runtime.GOOS == "windows" {
+			fname = fmt.Sprintf("node-v%s-win-x64.zip", best)
+			bin = fmt.Sprintf("node-v%s-win-x64/node.exe", best)
+		}
 		sums, err := httpText(fmt.Sprintf("https://nodejs.org/dist/v%s/SHASUMS256.txt", best))
 		if err != nil {
 			return Release{}, "", err
@@ -227,8 +288,14 @@ func providerRelease(rt Runtime) (Release, string, error) {
 			return Release{}, "", errors.New("SHASUMS256.txt 没有 " + fname)
 		}
 		return Release{Version: best, URL: fmt.Sprintf("https://nodejs.org/dist/v%s/%s", best, fname),
-			SHA256: sha, BinPath: fmt.Sprintf("node-v%s-darwin-arm64/bin/node", best)}, "", nil
+			SHA256: sha, BinPath: bin}, "", nil
 	case "jdk":
+		osName, arch := "mac", "aarch64"
+		bin := "java"
+		if runtime.GOOS == "windows" {
+			osName, arch = "windows", "x64"
+			bin = "java.exe"
+		}
 		var arr []struct {
 			Version struct {
 				OpenJDK string `json:"openjdk_version"`
@@ -242,17 +309,54 @@ func providerRelease(rt Runtime) (Release, string, error) {
 				} `json:"package"`
 			} `json:"binary"`
 		}
-		if err := httpJSON("https://api.adoptium.net/v3/assets/latest/17/hotspot?architecture=aarch64&image_type=jdk&os=mac&vendor=eclipse", &arr); err != nil {
+		url := fmt.Sprintf("https://api.adoptium.net/v3/assets/latest/17/hotspot?architecture=%s&image_type=jdk&os=%s&vendor=eclipse", arch, osName)
+		if err := httpJSON(url, &arr); err != nil {
 			return Release{}, "", err
 		}
 		if len(arr) == 0 || arr[0].Binary.Package.Link == "" {
 			return Release{}, "", errors.New("Adoptium 没有可用 JDK 17 包")
 		}
 		pkg := arr[0].Binary.Package
-		return Release{Version: arr[0].Version.OpenJDK, URL: pkg.Link, SHA256: pkg.Checksum, Size: pkg.Size,
-			BinPath: "java"}, "", nil
+		return Release{Version: arr[0].Version.OpenJDK, URL: pkg.Link, SHA256: pkg.Checksum, Size: pkg.Size, BinPath: bin}, "", nil
 	case "android-sdk":
 		return androidSDKRelease()
+	case "postgresql":
+		// api.github.com 经系统代理会被拒（403），改读 releases.atom 取最新标签。
+		atom, err := httpText("https://github.com/theseus-rs/postgresql-binaries/releases.atom")
+		if err != nil {
+			return Release{}, "", err
+		}
+		m := pgReleaseTagRe.FindStringSubmatch(atom)
+		if m == nil {
+			return Release{}, "", errors.New("postgresql-binaries 没有发布记录")
+		}
+		tag := strings.TrimSpace(m[1])
+		ver := strings.TrimPrefix(tag, "v")
+		arch := "aarch64"
+		if runtime.GOARCH == "amd64" {
+			arch = "x86_64"
+		}
+		ext := ".tar.gz"
+		plat := arch + "-apple-darwin"
+		if runtime.GOOS == "windows" {
+			plat = arch + "-pc-windows-msvc"
+			ext = ".zip"
+		}
+		name := fmt.Sprintf("postgresql-%s-%s%s", ver, plat, ext)
+		url := fmt.Sprintf("https://github.com/theseus-rs/postgresql-binaries/releases/download/%s/%s", tag, name)
+		sums, err := httpText(url + ".sha256")
+		if err != nil {
+			return Release{}, "", err
+		}
+		fields := strings.Fields(sums)
+		if len(fields) == 0 {
+			return Release{}, "", errors.New("下载 sha256 清单为空")
+		}
+		bin := fmt.Sprintf("postgresql-%s-%s/bin/postgres", ver, plat)
+		if runtime.GOOS == "windows" {
+			bin += ".exe"
+		}
+		return Release{Version: ver, URL: url, SHA256: fields[0], BinPath: bin}, "", nil
 	default:
 		return Release{Version: rt.Current}, "该环境不支持在线检查", nil
 	}
@@ -269,7 +373,7 @@ type sdkArchive struct {
 }
 
 type sdkPackage struct {
-	Path     string       `xml:"path,attr"`
+	Path     string `xml:"path,attr"`
 	Revision struct {
 		Major int `xml:"major"`
 		Minor int `xml:"minor"`
@@ -310,8 +414,19 @@ func androidSDKRelease() (Release, string, error) {
 	if pkg == nil {
 		return Release{}, "", errors.New("Google 仓库清单里没有 cmdline-tools")
 	}
+	wantOS := "macosx"
+	wantArch := "aarch64"
+	adbBin := "platform-tools/adb"
+	if runtime.GOOS == "windows" {
+		wantOS = "windows"
+		wantArch = "x64"
+		adbBin = "platform-tools/adb.exe"
+	}
 	for _, a := range pkg.Archives {
-		if a.HostOS != "macosx" || (a.HostArch != "aarch64" && a.HostArch != "") {
+		if a.HostOS != wantOS {
+			continue
+		}
+		if a.HostArch != wantArch && a.HostArch != "" {
 			continue
 		}
 		if a.Complete.URL == "" || a.Complete.Checksum == "" {
@@ -326,10 +441,10 @@ func androidSDKRelease() (Release, string, error) {
 			URL:     "https://dl.google.com/android/repository/" + a.Complete.URL,
 			SHA1:    a.Complete.Checksum,
 			Size:    a.Complete.Size,
-			BinPath: "platform-tools/adb",
+			BinPath: adbBin,
 		}, "", nil
 	}
-	return Release{}, "", errors.New("Google 仓库清单里没有 macOS arm64 的 cmdline-tools 包")
+	return Release{}, "", fmt.Errorf("Google 仓库清单里没有 %s/%s 的 cmdline-tools 包", wantOS, wantArch)
 }
 
 func (s *Service) dlRoot() string {

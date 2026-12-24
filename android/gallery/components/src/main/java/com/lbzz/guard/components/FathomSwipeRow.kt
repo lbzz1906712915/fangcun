@@ -53,31 +53,35 @@ private val SwipeSlop = 12.dp
 private val SwipeFling = 700.dp
 
 /**
- * 左滑删除：在行上**任意位置**按下，往左拖到行首就算删，不必先从最右边起手。
+ * 左滑动作（默认删除）：在行上**任意位置**按下，往左拖到行首就算触发，不必先从最右边起手。
  *
  * 判据是"手指走到行首附近了没有"，不是"行被推了多远"：按在中段往左一拖就到位，
- * 按在行首附近则要先走满 [SwipeDeleteMinTravel]，免得在行首轻轻一蹭就删。
+ * 按在行首附近则要先走满 [SwipeActionMinTravel]，免得在行首轻轻一蹭就触发。
  */
-private val SwipeDeleteTolerance = 28.dp
+private val SwipeActionTolerance = 28.dp
 
-/** 至少往左走这么多才算真在拖（不够只是蹭了一下，不删）。 */
-private val SwipeDeleteMinTravel = 72.dp
+/** 至少往左走这么多才算真在拖（不够只是蹭了一下，不触发）。 */
+private val SwipeActionMinTravel = 72.dp
 
-/** 垃圾桶提示的淡入距离：往左走这么多就完全显出来。 */
-private val SwipeDeleteHint = 40.dp
+/** 动作图标的淡入距离：往左走这么多就完全显出来。 */
+private val SwipeActionHint = 40.dp
 
 /**
  * 侧栏里一行可横滑的条目（2026-11-30 方寸定，2026-12-14 收进组件库统一口径）。
  *
  * - 向右：跟手推开，过线就切锁定/解锁，行首露一个锁图标（不写字），松手一律弹回原位；
- * - 向左：跟手推开，手指走到行首直接删（锁着的行照常能拖，末尾那步删除跳过）。
+ * - 向左：跟手推开，手指走到行首就触发 [onAction]（锁着的行照常能拖，末尾那步动作跳过）。
  *
  * 纵向不吃（列表滚动），只有「横向为主」才算。行本身只有 [content]，锁标 / 状态点 /
- * 标题 / 读数都放进去；右侧不再挂关闭钮，关闭就是左滑。
+ * 标题 / 读数都放进去；右侧不再挂关闭钮，左滑就是动作。
  *
- * @param locked 这一条是否已锁定；锁着的行左滑到底也不删
+ * @param locked 这一条是否已锁定；锁着的行左滑到底也不触发动作
  * @param onLockToggle 右滑过线：切锁定/解锁（组件不自己管状态）
- * @param onDelete 左滑到行首：删除这一条（异步删完可以从清单里移走，行的退场动画由这里放）
+ * @param onAction 左滑到行首：触发这一条的动作（异步完成后可以从清单里移走，行的退场动画由这里放）
+ * @param actionIcon 左滑露出的动作图标，默认垃圾桶
+ * @param actionTint 动作图标着色，默认红色
+ * @param actionDescription 动作图标的无障碍描述，默认「删除」
+ * @param actionEnabled 是否允许左滑触发动作；已归档等不可重复动作的行传 false
  * @param active 当前条高亮（选中态底色）
  * @param onClick 点整行；不需要点击就传 null
  * @param onLongClick 长按整行（弹菜单用）；触觉由菜单自己发，这里不再震
@@ -86,8 +90,12 @@ private val SwipeDeleteHint = 40.dp
 fun FathomSwipeRow(
     locked: Boolean,
     onLockToggle: () -> Unit,
-    onDelete: () -> Unit,
+    onAction: () -> Unit,
     modifier: Modifier = Modifier,
+    actionIcon: Int = R.drawable.ic_trash,
+    actionTint: Color = FathomColors.Red,
+    actionDescription: String = "删除",
+    actionEnabled: Boolean = true,
     active: Boolean = false,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
@@ -98,9 +106,9 @@ fun FathomSwipeRow(
     val triggerPx = with(density) { SwipeLockTrigger.toPx() }
     val slopPx = with(density) { SwipeSlop.toPx() }
     val flingPx = with(density) { SwipeFling.toPx() }
-    val deleteTolerancePx = with(density) { SwipeDeleteTolerance.toPx() }
-    val deleteMinPx = with(density) { SwipeDeleteMinTravel.toPx() }
-    val deleteHintPx = with(density) { SwipeDeleteHint.toPx() }
+    val actionTolerancePx = with(density) { SwipeActionTolerance.toPx() }
+    val actionMinPx = with(density) { SwipeActionMinTravel.toPx() }
+    val actionHintPx = with(density) { SwipeActionHint.toPx() }
     // 行宽布局后才知道：行首在面板里的横坐标就是它；手指换算到这个坐标系再判「到没到行首」。
     var rowWidthPx by remember { mutableFloatStateOf(0f) }
     // 拖动期间用普通状态跟手（手势块是受限挂起作用域，调不了 Animatable）；
@@ -109,19 +117,20 @@ fun FathomSwipeRow(
     var dragX by remember { mutableFloatStateOf(0f) }
     var dragging by remember { mutableStateOf(false) }
     val offsetX = if (dragging) dragX else shift.value
-    // 手指已经走到行首那一段：垃圾桶放大一点，给个"到位了"的确认
-    var deleteArmed by remember { mutableStateOf(false) }
-    val atDelete = deleteArmed
+    // 手指已经走到行首那一段：动作图标放大一点，给个"到位了"的确认
+    var actionArmed by remember { mutableStateOf(false) }
+    val atAction = actionArmed
     val scope = rememberCoroutineScope()
     // 上一次松手的回弹还在跑时又按下：先掐掉，别两个动画抢同一个位移
     var settleJob by remember { mutableStateOf<Job?>(null) }
     val view = LocalView.current
     // 手势协程只建一次，回调从这里取最新那份，免得锁态变了还按旧值切
     val onLock = rememberUpdatedState(onLockToggle)
-    // 拖到底删除：先震一下再走删除，删完这一条会自己从清单里消失
-    val onDeleteNow = rememberUpdatedState(onDelete)
-    // 锁态给手势协程用最新那份：锁着的行照常能往左拖，只是到末尾不删
+    // 拖到底触发动作：先震一下再走回调，完成后这一条可从清单里消失
+    val onActionNow = rememberUpdatedState(onAction)
+    // 锁态/是否可动作给手势协程用最新那份：锁着的行照常能往左拖，只是到末尾不触发
     val lockedNow = rememberUpdatedState(locked)
+    val actionEnabledNow = rememberUpdatedState(actionEnabled)
 
     Box(
         modifier
@@ -148,29 +157,28 @@ fun FathomSwipeRow(
                 colorFilter = ColorFilter.tint(FathomColors.Accent),
             )
         }
-        // 左滑时露出来的那一格：垃圾桶。行被推走后整条右端露出的就是它
+        // 左滑时露出来的那一格：默认垃圾桶，可换成归档等动作图标。行被推走后整条右端露出的就是它
         Row(
             Modifier
                 .align(Alignment.CenterEnd)
                 .padding(end = FathomSpace.md)
                 .graphicsLayer {
-                    // 往左只要推开一点点就显出来：它是"这一下能删"的提示
-                    val p = (-offsetX / (deleteHintPx * 0.6f)).coerceIn(0f, 1f)
+                    // 往左只要推开一点点就显出来：它是"这一下能动作"的提示
+                    val p = (-offsetX / (actionHintPx * 0.6f)).coerceIn(0f, 1f)
                     alpha = p
                     translationX = (1f - p) * 8.dp.toPx()
-                    // 拖到底再放大一点：手不动也知道"到这儿就是删"
-                    val zoom = if (atDelete) 1.2f else 1f
+                    // 拖到底再放大一点：手不动也知道"到这儿就是动作"
+                    val zoom = if (atAction) 1.2f else 1f
                     scaleX = zoom
                     scaleY = zoom
                 },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Image(
-                painter = painterResource(R.drawable.ic_trash),
-                contentDescription = "删除",
+                painter = painterResource(actionIcon),
+                contentDescription = actionDescription,
                 modifier = Modifier.size(16.dp),
-                // 用实色：RedSoft 是 12% 透明度的底色调，拿来当图形色会几乎看不见
-                colorFilter = ColorFilter.tint(FathomColors.Red),
+                colorFilter = ColorFilter.tint(actionTint),
             )
         }
         Row(
@@ -180,11 +188,11 @@ fun FathomSwipeRow(
                 .clip(RoundedCornerShape(FathomRadius.row))
                 // 往左推得越多，行本体越透（底下露出的那格才透得出来）
                 .graphicsLayer {
-                    val gone = (-offsetX / deleteHintPx / 3f).coerceIn(0f, 1f)
+                    val gone = (-offsetX / actionHintPx / 3f).coerceIn(0f, 1f)
                     alpha = 1f - gone * 0.35f
                 }
                 .background(if (active) FathomColors.AccentSoft else Color.Transparent)
-                // 横滑：右滑锁；左滑把**手指**拖到行首就删（按在哪儿都行）
+                // 横滑：右滑锁；左滑把**手指**拖到行首就触发动作（按在哪儿都行）
                 .pointerInput(travelPx, triggerPx, slopPx, flingPx) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
@@ -220,29 +228,29 @@ fun FathomSwipeRow(
                             change.consume()
                             // 行跟手走，最多推到整行出屏外一点（再远也没东西可看）
                             dragX = (base + totalX).coerceIn(-rowWidthPx, travelPx)
-                            // 手指进到行首那段容错里就"上膛"：垃圾桶放大，松手即删。
-                            // 锁着的行不上膛：照样能一路拖到底，末尾那步删除跳过
-                            deleteArmed = !lockedNow.value && totalX <= -deleteMinPx &&
-                                (startLocalX + totalX) <= deleteTolerancePx
+                            // 手指进到行首那段容错里就"上膛"：动作图标放大，松手即触发。
+                            // 锁着的行或禁止动作的行不上膛：照样能一路拖到底，末尾那步动作跳过
+                            actionArmed = !lockedNow.value && actionEnabledNow.value &&
+                                totalX <= -actionMinPx && (startLocalX + totalX) <= actionTolerancePx
                         }
                         if (!claimed) return@awaitEachGesture
                         val from = dragX
                         val right = from >= triggerPx || tracker.calculateVelocity().x >= flingPx
                         // 左滑看**手指到没到行首**（拖动中每一帧算好的）
-                        val remove = deleteArmed
-                        deleteArmed = false
+                        val trigger = actionArmed
+                        actionArmed = false
                         // 松手才起协程：回弹/回执走组件库弹簧，手势块本身是受限作用域。
                         // 先把 dragX 交接给 Animatable 再撤跟手态，中间不会跳一帧到旧值。
                         settleJob = scope.launch {
                             shift.snapTo(from)
                             dragging = false
-                            if (remove) {
-                                // 整行滑出屏幕再删：看着是这一条被拉走，不是原地消失
+                            if (trigger) {
+                                // 整行滑出屏幕再触发动作：看着是这一条被拉走，不是原地消失
                                 shift.animateTo(-rowWidthPx, Motion.spatialFast)
                                 Haptics.tap(view)
-                                onDeleteNow.value()
-                                // 删除是异步的：成功时这行会被移出清单、整个组合销毁，
-                                // 这个协程随之取消；没被取消说明删失败了，把行收回来，
+                                onActionNow.value()
+                                // 动作是异步的：成功时这行会被移出清单/换组、整个组合销毁，
+                                // 这个协程随之取消；没被取消说明还留在原地，把行收回来，
                                 // 否则它会永远停在屏幕外，变成一条看不见的行
                                 delay(1200)
                                 shift.animateTo(0f, Motion.spatialFast)

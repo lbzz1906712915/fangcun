@@ -41,6 +41,10 @@ func (s *Service) handleApply(w http.ResponseWriter, _ *http.Request) {
 	})
 	go func() {
 		time.Sleep(700 * time.Millisecond)
+		if runtime.GOOS == "windows" {
+			// Windows 由下载好的新 EXE 的安装流程停掉旧进程并拉起新服务。
+			return
+		}
 		if s.restart != nil {
 			s.restart()
 			return
@@ -62,7 +66,7 @@ func kernelVersion() string { return currentVersion }
 
 func (s *Service) Apply(info map[string]any) error {
 	if runtime.GOOS == "windows" {
-		return errors.New("Windows 热更需由安装器替换正在运行的 exe，当前先只支持 macOS/Linux")
+		return s.applyWindows(info)
 	}
 	rawURL, _ := info["url"].(string)
 	sha, _ := info["sha256"].(string)

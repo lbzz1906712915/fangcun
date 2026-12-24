@@ -148,9 +148,17 @@ object GuardChannel {
     fun routes(context: Context): List<Route> =
         activeDevice(context).routes.ifEmpty { BOOTSTRAP }
 
-    /** 可连候选地址（按优先级）：缓存表在前，自举地址只作最后兜底（缓存被旧地址污染时仍能连回来自愈）。 */
-    fun candidates(context: Context): List<String> =
-        (routes(context).map { it.base } + BOOTSTRAP.map { it.base }).distinct()
+    /**
+     * 可连候选地址（按优先级）：只取当前设备的地址表。
+     * 自举种子是 Mac 的地址，只有当前设备是 Mac 时才追加兜底；
+     * 否则切到 Windows 后会把 Mac 局域网地址混进来，卡片和数据就偷偷读回 Mac 了。
+     */
+    fun candidates(context: Context): List<String> {
+        val active = activeDevice(context)
+        val own = active.routes.ifEmpty { BOOTSTRAP }.map { it.base }
+        val fallback = if (active.platform == "windows") emptyList() else BOOTSTRAP.map { it.base }
+        return (own + fallback).distinct()
+    }
 
     /**
      * 某台设备现在连不连得上：只打它的 discovery，按自己的路由表逐条试。
@@ -244,8 +252,18 @@ object GuardChannel {
      */
     data class Manifest(val base: String, val json: JSONObject)
 
+    /**
+     * 更新清单永远从 Mac 的更新通道读：APK 只发布在 Mac 的 /dl 下，
+     * Windows 精简版不托管安装包；控制台切到 Windows 时也不能去读 Windows 的 /dl。
+     */
+    private fun updateCandidates(context: Context): List<String> {
+        val mac = devices(context).firstOrNull { it.platform == "darwin" }
+        val own = mac?.routes.orEmpty().map { it.base }
+        return (own + BOOTSTRAP.map { it.base }).distinct()
+    }
+
     fun readManifest(context: Context): Manifest? {
-        for (base in candidates(context)) {
+        for (base in updateCandidates(context)) {
             val body = getJson("$base/dl/versions.json", context, 2000, 6000) ?: continue
             rememberManifestRoutes(context, body, base)
             return Manifest(base, body)
@@ -273,11 +291,12 @@ object GuardChannel {
         }
         if (routes.isEmpty()) return
         synchronized(this) {
-            val current = activeDevice(context)
+            // 清单里带的是 Mac 更新通道的路由，只更新 Mac 设备，不能写到当前选中的 Windows 上。
+            val mac = devices(context).firstOrNull { it.platform == "darwin" } ?: return
             val real = devices(context).filterNot { isBuiltin(it.id) }
-            if (real.none { it.id == current.id }) return
+            if (real.none { it.id == mac.id }) return
             save(context, real.map {
-                if (it.id == current.id) it.copy(routes = sortRoutes(routes)) else it
+                if (it.id == mac.id) it.copy(routes = sortRoutes(routes)) else it
             }, activeId(context))
             generation += 1
         }
@@ -354,6 +373,18 @@ object GuardChannel {
             )
             val replacedId = if (index >= 0) all[index].id else null
             if (index >= 0) all[index] = device else all.add(device)
+            // 这台机器刚自报的路由只属于它：别的设备若还挂着同一条地址（旧版把 Mac 清单
+            // 写进过 Windows 记录），立即摘掉，否则切过去还会读回这台机器。
+            val owned = routes.map { it.base }.toSet()
+            for (i in all.indices) {
+                if (all[i].id == device.id) continue
+                val left = all[i].routes.filterNot { it.base in owned }
+                if (left.size != all[i].routes.size) {
+                    all[i] = all[i].copy(
+                        routes = left.ifEmpty { defaultRoutesFor(all[i].platform) },
+                    )
+                }
+            }
             val activeNow = activeId(context)
             val nextActive = if (replacedId != null && replacedId != id && activeNow == replacedId) {
                 generation += 1
@@ -368,6 +399,46 @@ object GuardChannel {
 
     private fun sortRoutes(routes: List<Route>): List<Route> =
         routes.sortedWith(compareBy({ if (it.transport == "lan") 0 else 1 }))
+
+    private fun defaultRoutesFor(platform: String): List<Route> =
+        if (platform == "windows") {
+            BUILTIN.firstOrNull { it.id == BUILTIN_WINDOWS }?.routes ?: emptyList()
+        } else {
+            BOOTSTRAP
+        }
+
+    /**
+     * 旧版更新清单会把 Mac 的路由写到当前选中的 Windows 记录上，升级后这份脏数据还在
+     * 本地偏好里，切 Windows 就会直接打 Mac。加载时按「同一地址只归一台设备」清一遍：
+     * 重复地址归先登记的（Mac 在前），清空的设备退回自己的内置入口。
+     */
+    private fun sanitize(list: List<Device>): List<Device> {
+        val macBases = BOOTSTRAP.map { it.base }.toSet()
+        val winBases = defaultRoutesFor("windows").map { it.base }.toSet()
+        // 先把混进异平台记录的地址摘掉：旧版会把 Mac 清单路由写进当前设备，Windows 记录里
+        // 可能只剩 Mac 的局域网/隧道地址，此时即便表里只有这一台也必须清掉。
+        val pre = list.map { d ->
+            val routes = when (d.platform) {
+                "windows" -> d.routes.filterNot { it.base in macBases }
+                "darwin" -> d.routes.filterNot { it.base in winBases }
+                else -> d.routes
+            }
+            if (routes.size == d.routes.size) d
+            else d.copy(routes = sortRoutes(routes.ifEmpty { defaultRoutesFor(d.platform) }))
+        }
+        if (pre.size <= 1) return pre
+        val claimed = HashSet<String>()
+        val cleaned = arrayOfNulls<Device>(pre.size)
+        val order = pre.withIndex().sortedWith(
+            compareBy({ if (it.value.platform == "darwin") 0 else if (it.value.platform == "windows") 1 else 2 }, { it.index }),
+        )
+        for ((index, d) in order) {
+            val kept = d.routes.filter { claimed.add(it.base) }
+            cleaned[index] = if (kept.size == d.routes.size) d
+            else d.copy(routes = sortRoutes(kept.ifEmpty { defaultRoutesFor(d.platform) }))
+        }
+        return cleaned.map { it!! }
+    }
 
     /**
      * 后台拉一次 discovery 并更新地址表；失败静默，绝不阻塞调用方。
@@ -472,7 +543,7 @@ object GuardChannel {
                         routes = sortRoutes(routes),
                     )
                 }
-                if (out.isNotEmpty()) return out
+                if (out.isNotEmpty()) return sanitize(out)
             }
         }
         // 旧版只有一张地址表：迁移成一台设备，用户切到别的设备后自然消失。
@@ -488,7 +559,7 @@ object GuardChannel {
                 })
             }
             if (routes.isEmpty()) return emptyList()
-            listOf(Device(id = routes.first().base, name = "守护（旧地址表）", routes = sortRoutes(routes)))
+            sanitize(listOf(Device(id = routes.first().base, name = "守护（旧地址表）", routes = sortRoutes(routes))))
         }.getOrDefault(emptyList())
     }
 

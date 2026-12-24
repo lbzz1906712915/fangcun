@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.material3.Icon
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -37,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,6 +54,8 @@ import com.lbzz.guard.components.fathomOverflowFade
 import com.lbzz.guard.components.FathomDrawerSide
 import com.lbzz.guard.components.FathomFonts
 import com.lbzz.guard.components.FathomIconButton
+import com.lbzz.guard.components.FathomIconButtonSlot
+import com.lbzz.guard.components.FathomPageLayer
 import com.lbzz.guard.components.FathomPullRefresh
 import com.lbzz.guard.components.FathomSideNav
 import com.lbzz.guard.components.FathomRadius
@@ -58,20 +63,21 @@ import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.FathomToggleSwitch
 import com.lbzz.guard.components.fathomBackdropSource
 import com.lbzz.guard.components.fathomSidebarSwipe
+import com.lbzz.guard.components.runCatchingCancellable
 import com.lbzz.guard.components.FathomButtonShape
 import com.lbzz.guard.components.FathomButtonSize
 import com.lbzz.guard.components.LoadingBlock
 import com.lbzz.guard.components.LoadingHint
 import com.lbzz.guard.components.MarkdownView
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 /** 左栏宽度：平板固定这一档，跟正文之间一条 1dp 分隔线。 */
 private val ApiNavWidth = 260.dp
 
-/** 右栏当前看的东西：没有选择时是总览，点模块看模块，点接口看接口。 */
+/** 右栏当前看的东西：没有选择时是总览，点接口看接口。 */
 internal sealed interface ApiPick {
-    data class Module(val name: String) : ApiPick
     data class Route(val module: String, val route: ApiRoute) : ApiPick
 }
 
@@ -100,7 +106,8 @@ internal fun ApiDocsScreen(
     val compact = LocalConfiguration.current.screenWidthDp.dp < FathomBreakpoint.tablet
     var modules by remember { mutableStateOf<List<ApiModule>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    var pick by remember { mutableStateOf<ApiPick?>(null) }
+    var routePick by remember { mutableStateOf<ApiPick.Route?>(null) }
+    var keptPick by remember { mutableStateOf<ApiPick.Route?>(null) }
     var openModules by remember { mutableStateOf(setOf<String>()) }
     var calls by remember { mutableStateOf<ApiRoute?>(null) }
     var refreshing by remember { mutableStateOf(false) }
@@ -112,12 +119,16 @@ internal fun ApiDocsScreen(
     val tunnelScope = rememberCoroutineScope()
     val articleScroll = rememberScrollState()
 
+    LaunchedEffect(routePick) { if (routePick != null) keptPick = routePick }
+    // 退场动画期间正文不能立刻消失，留一份最后打开的接口
+    val detailPick = routePick
+
     // 接口正文缓存：正文是守护生成的静态 md，按 `METHOD path` 缓存
     val routeDocs = remember { mutableStateMapOf<String, String>() }
     val routeDocErrors = remember { mutableStateMapOf<String, String>() }
 
     suspend fun loadApi() {
-        runCatching { parseApiDocs(DocsApi.json("/api/v1/api-docs")) }
+        runCatchingCancellable { parseApiDocs(DocsApi.json("/api/v1/api-docs")) }
             .onSuccess { modules = it; error = null }
             .onFailure { error = it.message ?: "读取失败" }
     }
@@ -127,7 +138,7 @@ internal fun ApiDocsScreen(
         modules = modules?.map { mod ->
             mod.copy(routes = mod.routes.map { r -> if (r.key == key) r.copy(tunnel = allowed) else r })
         }
-        pick = (pick as? ApiPick.Route)?.let { now ->
+        routePick = routePick?.let { now ->
             if (now.route.key == key) ApiPick.Route(now.module, now.route.copy(tunnel = allowed)) else now
         }
         calls = calls?.let { if (it.key == key) it.copy(tunnel = allowed) else it }
@@ -138,7 +149,7 @@ internal fun ApiDocsScreen(
             tunnelBusy = route.key
             tunnelError = null
             tunnelScope.launch {
-                runCatching { DocsApi.setTunnel(route.method, route.path, allowed) }
+                runCatchingCancellable { DocsApi.setTunnel(route.method, route.path, allowed) }
                     .onSuccess { applyTunnel(route.key, allowed) }
                     .onFailure { tunnelError = "这条接口的开关没切成功：${it.message ?: "请求失败"}" }
                 tunnelBusy = null
@@ -153,16 +164,11 @@ internal fun ApiDocsScreen(
         refreshing = false
     }
 
-    // 选接口时回到正文顶部，别停在上一条的滚动位置
-    LaunchedEffect(pick) {
-        articleScroll.scrollTo(0)
-    }
-
-    val detailRoute = (pick as? ApiPick.Route)?.route
+    val detailRoute = detailPick?.route
     LaunchedEffect(detailRoute?.key, refreshToken, base) {
         val route = detailRoute ?: return@LaunchedEffect
         if (routeDocs.containsKey(route.key)) return@LaunchedEffect
-        runCatching {
+        runCatchingCancellable {
             DocsApi.json(
                 "/api/v1/api-docs/md?method=${Uri.encode(route.method)}&path=${Uri.encode(route.path)}",
             ).optString("markdown")
@@ -174,26 +180,8 @@ internal fun ApiDocsScreen(
             .onFailure { routeDocErrors[route.key] = it.message ?: "读取失败" }
     }
 
-    // 中枢内部是「总览 → 模块 → 接口」三层：返回一律只退一层，不一步跳出去（2026-11-30 用户定）。
-    // 接口那层退到它所属模块，模块那层退到总览；总览再按才交给外层回首页。
-    val goBack: () -> Unit = {
-        pick = when (val now = pick) {
-            is ApiPick.Route -> modules?.firstOrNull { m -> m.routes.any { it.key == now.route.key } }
-                ?.let { ApiPick.Module(it.name) }
-            is ApiPick.Module, null -> null
-        }
-    }
-    // 页头左上角换成返回键的那一层：模块与接口都是点进去的一层，总览不显示
-    val depth = when (pick) {
-        null -> 0
-        is ApiPick.Module -> 1
-        is ApiPick.Route -> 2
-    }
-
-    // 系统返回键与页头的返回键同一动作：先收手机档的模块目录浮层，再退层级
-    BackHandler(enabled = phoneNav || depth > 0) {
-        if (phoneNav) phoneNav = false else goBack()
-    }
+    // 系统返回键只收手机档的模块目录浮层；接口详情是独立页面层，返回手势由页面层接管并给纸卡预览。
+    BackHandler(enabled = phoneNav) { phoneNav = false }
 
     val page: @Composable () -> Unit = {
         DocsPageScaffold(
@@ -201,7 +189,7 @@ internal fun ApiDocsScreen(
             topBar = { backdrop, onHeightChanged ->
                 DevTopBar(
                     title = "中枢",
-                    onBack = if (depth > 0) goBack else onBack,
+                    onBack = onBack,
                     backdrop = backdrop,
                     onHeightChanged = onHeightChanged,
                     actions = {
@@ -222,12 +210,8 @@ internal fun ApiDocsScreen(
             ApiArticle(
                 modules = modules,
                 error = error,
-                pick = pick,
                 scroll = articleScroll,
-                routeDocs = routeDocs,
-                routeDocErrors = routeDocErrors,
-                onPickRoute = { module, route -> pick = ApiPick.Route(module, route) },
-                onOpenCalls = { calls = it },
+                onPickRoute = { module, route -> routePick = ApiPick.Route(module, route) },
                 onTunnel = onTunnel,
                 tunnelBusy = tunnelBusy,
                 tunnelError = tunnelError,
@@ -267,14 +251,13 @@ internal fun ApiDocsScreen(
                         ApiNavPane(
                             modules = modules,
                             error = error,
-                            pick = pick,
+                            pick = routePick,
                             openModules = openModules,
                             onModule = { name ->
-                                pick = ApiPick.Module(name)
                                 openModules = if (name in openModules) openModules - name else openModules + name
                             },
                             onRoute = { module, route ->
-                                pick = ApiPick.Route(module, route)
+                                routePick = ApiPick.Route(module, route)
                                 openModules = openModules + module
                             },
                         )
@@ -282,8 +265,6 @@ internal fun ApiDocsScreen(
                     content = page,
                 )
             }
-
-            calls?.let { route -> ApiCallsDialog(route) { calls = null } }
         }
         // 手机：模块树是与 App 侧栏同一套的浮层侧栏，通高贴边、盖住顶栏。
         // 它挂在整页最外层（下拉刷新之外），不缩在正文栏里，否则右边空一截、上面被页头压住
@@ -295,14 +276,13 @@ internal fun ApiDocsScreen(
                     ApiNavPane(
                         modules = modules,
                         error = error,
-                        pick = pick,
+                        pick = routePick,
                         openModules = openModules,
                         onModule = { name ->
-                            pick = ApiPick.Module(name)
                             openModules = if (name in openModules) openModules - name else openModules + name
                         },
                         onRoute = { module, route ->
-                            pick = ApiPick.Route(module, route)
+                            routePick = ApiPick.Route(module, route)
                             openModules = openModules + module
                             phoneNav = false
                         },
@@ -310,6 +290,22 @@ internal fun ApiDocsScreen(
                 },
             )
         }
+        // 接口详情独立成一层：返回手势触发纸卡预览，退场期间正文留一份不立刻清空
+        FathomPageLayer(
+            visible = detailPick != null,
+            predictiveBack = if (detailPick != null) ({ routePick = null }) else null,
+        ) {
+            keptPick?.let { now ->
+                ApiRoutePage(
+                    route = now.route,
+                    markdown = routeDocs[now.route.key],
+                    error = routeDocErrors[now.route.key],
+                    onBack = { routePick = null },
+                    onOpenCalls = { calls = it },
+                )
+            }
+        }
+        calls?.let { route -> ApiCallsDialog(route) { calls = null } }
     }
 }
 
@@ -321,7 +317,7 @@ internal fun ApiDocsScreen(
 private fun ApiNavPane(
     modules: List<ApiModule>?,
     error: String?,
-    pick: ApiPick?,
+    pick: ApiPick.Route?,
     openModules: Set<String>,
     onModule: (String) -> Unit,
     onRoute: (String, ApiRoute) -> Unit,
@@ -338,7 +334,7 @@ private fun ApiNavPane(
                 item(key = "m:${module.name}") {
                     NavRow(
                         text = module.name,
-                        selected = (pick as? ApiPick.Module)?.name == module.name,
+                        selected = false,
                         trailingCount = module.routes.size,
                         opened = module.name in openModules,
                         onClick = { onModule(module.name) },
@@ -348,7 +344,7 @@ private fun ApiNavPane(
                     items(module.routes, key = { "r:${module.name}:${it.key}" }) { route ->
                         NavRow(
                             text = "${route.method} ${route.path}",
-                            selected = (pick as? ApiPick.Route)?.route?.key == route.key,
+                            selected = pick?.route?.key == route.key,
                             depth = 1,
                             mono = true,
                             onClick = { onRoute(module.name, route) },
@@ -435,12 +431,8 @@ private fun NavRow(
 private fun ApiArticle(
     modules: List<ApiModule>?,
     error: String?,
-    pick: ApiPick?,
     scroll: androidx.compose.foundation.ScrollState,
-    routeDocs: Map<String, String>,
-    routeDocErrors: Map<String, String>,
     onPickRoute: (String, ApiRoute) -> Unit,
-    onOpenCalls: (ApiRoute) -> Unit,
     onTunnel: (ApiRoute, Boolean) -> Unit,
     tunnelBusy: String?,
     tunnelError: String?,
@@ -473,20 +465,7 @@ private fun ApiArticle(
                     color = FathomColors.Red,
                 )
             }
-            when (pick) {
-                null -> ApiOverview(modules, onPickRoute, onTunnel, tunnelBusy)
-                is ApiPick.Module -> {
-                    val module = modules.firstOrNull { it.name == pick.name }
-                    if (module == null) ApiOverview(modules, onPickRoute, onTunnel, tunnelBusy)
-                    else ApiModuleDetail(module, onPickRoute, onTunnel, tunnelBusy)
-                }
-                is ApiPick.Route -> ApiRouteArticle(
-                    route = pick.route,
-                    markdown = routeDocs[pick.route.key],
-                    error = routeDocErrors[pick.route.key],
-                    onOpenCalls = onOpenCalls,
-                )
-            }
+            ApiOverview(modules, onPickRoute, onTunnel, tunnelBusy)
         }
     }
 }
@@ -526,34 +505,48 @@ private fun ApiOverview(
     }
 }
 
+/** 接口详情子页：独立的玻璃顶栏页面层，返回走纸卡预览。 */
 @Composable
-private fun ApiModuleDetail(
-    module: ApiModule,
-    onPickRoute: (String, ApiRoute) -> Unit,
-    onTunnel: (ApiRoute, Boolean) -> Unit,
-    tunnelBusy: String?,
+private fun ApiRoutePage(
+    route: ApiRoute,
+    markdown: String?,
+    error: String?,
+    onBack: () -> Unit,
+    onOpenCalls: (ApiRoute) -> Unit,
 ) {
-    val recent = module.routes.sumOf { it.recent7 }
-    val total = module.routes.sumOf { it.total }
-    Text(module.name, style = MaterialTheme.typography.titleMedium, color = FathomColors.White)
-    Text(
-        text = "${module.routes.size} 条接口 · 近 7 天 $recent 次 · 累计 $total 次",
-        style = MaterialTheme.typography.bodySmall,
-        color = FathomColors.Muted,
-    )
-    SectionLabel("这个模块的接口")
-    module.routes.forEach { route ->
-        RouteRow(
-            route = route,
-            tunnelBusy = tunnelBusy == route.key,
-            onTunnel = { on -> onTunnel(route, on) },
-            onClick = { onPickRoute(module.name, route) },
-        )
+    DocsPageScaffold(
+        modifier = Modifier.fillMaxSize(),
+        topBar = { backdrop, onHeightChanged ->
+            DevTopBar(
+                title = "中枢",
+                onBack = onBack,
+                backdrop = backdrop,
+                onHeightChanged = onHeightChanged,
+            )
+        },
+    ) { topInset, backdrop ->
+        val scroll = rememberScrollState()
+        LaunchedEffect(route.key) { scroll.scrollTo(0) }
+        Column(
+            Modifier
+                .fillMaxSize()
+                .fathomOverflowFade(scroll)
+                .verticalScroll(scroll)
+                .then(if (backdrop != null) Modifier.fathomBackdropSource(backdrop) else Modifier)
+                .padding(top = topInset + DocsLayout.headerToBody, bottom = FathomSpace.huge),
+            verticalArrangement = Arrangement.spacedBy(FathomSpace.md),
+        ) {
+            ApiRouteArticle(
+                route = route,
+                markdown = markdown,
+                error = error,
+                onOpenCalls = onOpenCalls,
+            )
+        }
     }
 }
 
-/**
- * 接口详情：标题行（方法 + 路径 + 调用量 + 复制）之后，一段一张卡片——
+/** 接口详情：标题行（方法 + 路径 + 调用量 + 复制）之后，一段一张卡片——
  * 调用地址的路径挂在标题行里（不含基址：地址由守护下发，局域网优先、失败退隧道），其余段落来自守护生成的静态 md。
  */
 @Composable
@@ -565,6 +558,14 @@ private fun ApiRouteArticle(
 ) {
     // 每张卡都能收起；收起状态按接口记，切到别的接口重来
     val closed = remember(route.key) { mutableStateMapOf<String, Boolean>() }
+    val context = LocalContext.current
+    var copied by remember(route.key) { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1500)
+            copied = false
+        }
+    }
     val header: @Composable () -> Unit = {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             MethodBadge(route.method)
@@ -581,17 +582,24 @@ private fun ApiRouteArticle(
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(FathomSpace.sm))
-            Text(
-                text = "近 7 天 ${route.recent7} 次 · 累计 ${route.total} 次",
-                style = MaterialTheme.typography.labelSmall,
-                color = FathomColors.Muted,
-            )
             // 只复制路径这段（基址由设置页管，地址里不写死在前面）
-            CopyChip(
-                text = route.path,
-                modifier = Modifier.padding(start = FathomSpace.xs),
-                label = "复制地址",
-            )
+            FathomIconButtonSlot(
+                contentDescription = if (copied) "已复制" else "复制地址",
+                onClick = {
+                    copyToClipboard(context, route.path)
+                    copied = true
+                },
+                edge = 28.dp,
+                background = Color.Transparent,
+                tint = if (copied) FathomColors.Accent else FathomColors.Muted,
+            ) { tint, _ ->
+                Icon(
+                    painter = painterResource(if (copied) R.drawable.ic_check else R.drawable.ic_copy),
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
         }
     }
 

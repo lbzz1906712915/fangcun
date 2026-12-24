@@ -113,6 +113,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.lbzz.guard.components.FathomBackToBottom
 import com.lbzz.guard.components.FathomButtonShape
 import com.lbzz.guard.components.FathomButtonSize
@@ -142,7 +143,9 @@ import com.lbzz.guard.update.GuardChannel
 import com.lbzz.servicemanager.R
 import com.lbzz.servicemanager.ui.data.ChatApi
 import com.lbzz.servicemanager.ui.data.ChatEvent
+import com.lbzz.servicemanager.ui.data.ChatSnapshot
 import com.lbzz.servicemanager.ui.data.GuardApi
+import com.lbzz.servicemanager.ui.data.TaskNotifyService
 import com.lbzz.servicemanager.ui.data.body
 import com.lbzz.servicemanager.ui.data.parseModels
 import com.lbzz.servicemanager.ui.feature.quota.TopQuota
@@ -202,6 +205,12 @@ fun ChatScreen(
     // lite（Windows 子机）没有语音识别：不显示语音入口，长按输入框只当普通文本操作。
     val voiceEnabled = !GuardChannel.isLite(context)
     val nav = LocalGuardNav.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val chatResumed = remember {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { chatResumed.value = true }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { chatResumed.value = false }
     val scope = rememberCoroutineScope()
     val chat = remember { ChatSession() }
     val listState = rememberLazyListState()
@@ -300,6 +309,8 @@ fun ChatScreen(
     var deleting by remember { mutableStateOf<Set<String>>(emptySet()) }
     // 正在上锁/解锁的会话：连点不重复发请求
     var locking by remember { mutableStateOf<Set<String>>(emptySet()) }
+    // 正在归档/取消归档的会话：连滑不重复发请求
+    var archiving by remember { mutableStateOf<Set<String>>(emptySet()) }
     // 用户锁住的会话：来自会话清单回包的 lockedSessions（深夜提炼保留原文）
     var locks by remember { mutableStateOf<Set<String>>(emptySet()) }
 
@@ -392,6 +403,8 @@ fun ChatScreen(
     // LaunchedEffect/事件回调都在组合结束后才跑，那时引用已经填好了。
     // 参数：这次要发的文本 + 开录时那条会话的 id（转写期间切走也发回原来那条）。
     var sendNow: (String, String?) -> Unit = { _, _ -> }
+    // 停止后残留的排队消息要自动塞回输入框再发出去，引用在 send() 定义处回填
+    var resumeStuckQueued: () -> Unit = {}
     // 点了麦克风就走一遍：权限 → 边录边识别 → 逐字回填。整段在 LaunchedEffect 里，
     // 离开页面它被取消，listen 的 finally 会 stop + release，不会留着 AudioRecord 占住麦克风。
     LaunchedEffect(voiceArm, micGranted) {
@@ -454,7 +467,7 @@ fun ChatScreen(
             // - 上滑取消：这一次说的字整段丢掉，输入框里原有的草稿原样留着，不发送；
             // - 正常松手：识别结果直接发出去，不再「先落进输入框再点发送」（2026-12-02 用户定）。
             if (discardVoice) {
-                notice = "已取消"
+                notice = null
             } else if (sendAfterVoice) {
                 sendAfterVoice = false
                 val finalText = (prefix + voiceText).trim()
@@ -662,7 +675,7 @@ fun ChatScreen(
             }.onFailure { error ->
                 // 排不进去就把话还回输入框，别让人以为已经发出去了
                 val tags = ready.joinToString("\n") {
-                    ChatExtras.attachTag(it.name, image = it.image, path = it.macPath)
+                    ChatExtras.attachTag(it.name, image = it.image, path = it.macPath, url = it.refUrl)
                 }
                 val back = when {
                     ready.isEmpty() -> text
@@ -697,7 +710,16 @@ fun ChatScreen(
     // 删除会话后要让清单重拉：openSession 定义在前，用 holder 前向接住（局部函数不能前向引用）
     var refreshSessions: (Boolean) -> Unit = {}
 
+    /** 把快照里的待答提问按会话落到端上：事件流只推增量，进程被杀/回前台/切会话都会漏。 */
+    fun applyPending(sid: String, snap: ChatSnapshot) {
+        chat.pending = snap.pending.filter { it.sessionId == sid }
+        if (chat.pending.isNotEmpty()) {
+            waiting = waiting + (sid to chat.pending.map { it.requestId }.toSet())
+        }
+    }
+
     fun openSession(meta: ChatSessionMeta, byUser: Boolean = true) {
+        if (nav.stack.isEmpty()) TaskNotifyService.markSessionViewed(context, meta.id)
         if (byUser) userSelected = true
         if (chat.sessionId == meta.id && chat.lines.isNotEmpty()) return
         saveDraft()
@@ -748,6 +770,10 @@ fun ChatScreen(
                 }
                 page.lines.forEach { line -> chat.addHistoryLine(line.role, line.text, line.id) }
                 chat.pending = page.pending
+                // 历史回包不带 v2 表单的待答项：打开会话（含冷启动/被杀后重开）再按快照补一次
+                runCatching { ChatApi.snapshot() }.getOrNull()?.let { snap ->
+                    if (chat.sessionId == meta.id) applyPending(meta.id, snap)
+                }
                 if (page.title.isNotBlank()) chat.title = page.title
                 // 历史回包也带会话模型：清单还没刷新时先点进来，按它把顶栏对齐
                 if (sessionPicks[meta.id] == null && page.model != null) {
@@ -877,7 +903,8 @@ fun ChatScreen(
         // 整段换成守护原文：key 索引与半截缓冲一并丢掉，别让增量写到已不在列表里的旧行上
         chat.replaceHistory(chat.dropDuplicateAssistantRows(merged))
         fetched.lastOrNull()?.let { last ->
-            chat.pending = last.pending
+            // 历史回包不带 v2 表单的待答项；空表不能盖掉快照/事件流刚恢复的提问卡
+            if (last.pending.isNotEmpty()) chat.pending = last.pending
             if (last.title.isNotBlank()) chat.title = last.title
         }
     }
@@ -958,10 +985,7 @@ fun ChatScreen(
             val mine = chat.sessionId ?: return@onSuccess
             // 快照的 pending 是**所有会话**混在一起的一张表：不按会话过滤就会把别的会话
             // 正在等答的题画到当前会话里（2026-11-22 用户报"题跑到另一个会话里去了"）。
-            chat.pending = snap.pending.filter { it.sessionId == mine }
-            if (chat.pending.isNotEmpty()) {
-                waiting = waiting + (mine to chat.pending.map { it.requestId }.toSet())
-            }
+            applyPending(mine, snap)
             snap.sessions.firstOrNull { it.sessionId == mine }?.let { live ->
                 // 快照是权威，但"不忙"只能补漏错过的终态：发送后 20 秒内引擎可能尚未登记忙碌，
                 // 这段窗口以本地运行态为准（2026-11-07 反证）
@@ -985,6 +1009,12 @@ fun ChatScreen(
             } else {
                 running = running - sid
                 waiting = waiting - sid
+                if (sid == chat.sessionId && nav.stack.isEmpty() && chatResumed.value &&
+                    (event.status == "idle" || event.status == "error")
+                ) {
+                    // 正看着的会话完成后记成已看：常驻通知不再挂任务提醒（子页面盖着不算看过）
+                    TaskNotifyService.markSessionViewed(context, sid)
+                }
             }
         }
         if (event.type == "question" && sid.isNotBlank()) {
@@ -1042,6 +1072,9 @@ fun ChatScreen(
             scope.launch {
                 delay(1200)
                 refreshQueued()
+                // 停止/失败后 OpenCode 不会自己开下一轮，排队消息会一直卡在收件箱；
+                // 这时把它撤回并注入输入框，走正常发送链自动发出去（其余排队消息随下一轮投递）
+                if (!chat.busy) resumeStuckQueued()
             }
             // 标题由 serve 的标题代理在首轮结束后才写（实测 2–6 秒），紧跟着的这一次
             // 清单里还是「首句兜底」。隔几秒再拉一次，抽屉里的名字才会换成生成的短标题
@@ -1070,7 +1103,7 @@ fun ChatScreen(
         }
         chat.dropTrailingEndNote()
         val tags = ready.joinToString("\n") {
-            ChatExtras.attachTag(it.name, image = it.image, path = it.macPath)
+            ChatExtras.attachTag(it.name, image = it.image, path = it.macPath, url = it.refUrl)
         }
         val bubble = when {
             ready.isEmpty() -> text
@@ -1176,6 +1209,25 @@ fun ChatScreen(
     }
     // send 定义完了，把引用接上：按住说话的松手自动发送走这里
     sendNow = { textOverride, sid -> sendVoice(textOverride, sid) }
+    resumeStuckQueued = {
+        val sid = chat.sessionId
+        val item = queued.firstOrNull()
+        if (!chat.busy && sid != null && item != null && (item.text.isNotBlank() || item.files.isNotEmpty())) {
+            cancellingQueued = cancellingQueued + item.id
+            scope.launch {
+                val ok = runCatching { ChatExtras.cancelQueued(sid, item.id) }.isSuccess
+                if (!ok || chat.sessionId != sid || chat.busy) {
+                    cancellingQueued = cancellingQueued - item.id
+                    return@launch
+                }
+                queued = queued.filterNot { it.id == item.id }
+                item.files.forEach { (name, path) -> ChatAttachments.add(path, name) }
+                input.setTextAndPlaceCursorAtEnd(item.text)
+                send()
+                cancellingQueued = cancellingQueued - item.id
+            }
+        }
+    }
 
     /**
      * 兜底收尾：事件流没把终态送到时（守护重启后序号错位、连接静默但心跳还在），
@@ -1261,7 +1313,7 @@ fun ChatScreen(
                         chat.truncateFrom(line.key)
                         chat.dropTrailingEndNote()
                     }
-                    notice = "已撤回"
+                    notice = null
                     refreshHistoryQuiet()
                     scrollToBottom()
                 }
@@ -1280,7 +1332,7 @@ fun ChatScreen(
         scope.launch {
             runCatching { ChatExtras.quoteMessage(context, body) }
                 .onSuccess { problem ->
-                    notice = problem ?: "已引用，随下一条消息一起发出"
+                    if (problem == null) notice = null else notice = problem
                 }
                 .onFailure { notice = "引用失败：${it.message ?: "守护没回应"}" }
         }
@@ -1307,19 +1359,46 @@ fun ChatScreen(
         }
     }
 
+    /** 归档/取消归档一个会话：左滑切归档列表，原位只留今天且未归档的会话。 */
+    fun archiveSession(meta: ChatSessionMeta, archived: Boolean = true) {
+        if (meta.id in archiving) return
+        if (meta.archived == archived) return
+        archiving = archiving + meta.id
+        scope.launch {
+            runCatching { ChatExtras.archiveSession(meta.id, archived) }
+                .onSuccess {
+                    sessions = sessions.map {
+                        if (it.id == meta.id) it.copy(archived = archived) else it
+                    }
+                }
+                .onFailure { error ->
+                    notice = (if (archived) "归档失败：" else "取消归档失败：") +
+                        (error.message ?: "守护没回应")
+                }
+            archiving = archiving - meta.id
+        }
+    }
+
     /** 锁上/解锁一个会话：锁住的会话深夜记忆提炼后原文保留，行首挂锁标。 */
     fun lockSession(meta: ChatSessionMeta, locked: Boolean) {
         if (meta.id in locking) return
+        val before = meta.locked
         locking = locking + meta.id
+        // 先在端上落锁标：隧道慢时也别让人以为没锁上，回包再按服务端最终值校正
+        locks = if (locked) locks + meta.id else locks - meta.id
+        sessions = sessions.map { if (it.id == meta.id) it.copy(locked = locked) else it }
         scope.launch {
             runCatching { ChatExtras.lockSession(meta.id, locked) }
-                .onSuccess { all ->
-                    // 回包给的是「当前全部锁住的 id」：直接覆盖，端上不用自己算增删
-                    locks = all
-                    sessions = sessions.map { if (it.id in all) it.copy(locked = true) else it.copy(locked = false) }
+                .onSuccess { confirmed ->
+                    locks = if (confirmed) locks + meta.id else locks - meta.id
+                    sessions = sessions.map { if (it.id == meta.id) it.copy(locked = confirmed) else it }
                     // 不弹提示（2026-11-30 用户定）：行首锁标就是结果，不用再说一遍
                 }
-                .onFailure { error -> notice = "锁定失败：${error.message ?: "守护没回应"}" }
+                .onFailure { error ->
+                    locks = if (before) locks + meta.id else locks - meta.id
+                    sessions = sessions.map { if (it.id == meta.id) it.copy(locked = before) else it }
+                    notice = "锁定失败：${error.message ?: "守护没回应"}"
+                }
             locking = locking - meta.id
         }
     }
@@ -1334,7 +1413,6 @@ fun ChatScreen(
                         notice = "创建分支失败：没拿到新会话"
                         scope.launch { loadSessions() }
                     } else {
-                        notice = "已创建分支会话，上下文一致"
                         scope.launch { loadSessions() }
                         // 分支沿用源会话的模式与模型，别在切过去时把按钮和顶栏刷回默认
                         openSession(
@@ -1354,7 +1432,7 @@ fun ChatScreen(
         scope.launch {
             runCatching { ChatExtras.compactSession(meta.id) }
                 .onSuccess { ok ->
-                    notice = if (ok) "已请求压缩，完成后消息流里会提示" else "压缩请求失败"
+                    if (!ok) notice = "压缩请求失败"
                 }
                 .onFailure { error -> notice = "压缩请求失败：${error.message ?: "守护没回应"}" }
             compacting = compacting - meta.id
@@ -1530,6 +1608,7 @@ fun ChatScreen(
     // 人从后台回来还是半天前的样子（新会话、改过的标题、别处删掉的会话都看不到）。
     // 收尾口径不变：只认引擎终止事件，快照的「不忙」只用来补漏，不在跑才收尾。
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        chatResumed.value = true
         if (booting || resuming) return@LifecycleEventEffect
         resuming = true
         scope.launch {
@@ -1540,11 +1619,17 @@ fun ChatScreen(
                 if (snap != null && (live == null || live.status != "busy")) {
                     if (chat.busy) chat.finishTurn()
                 }
+                // 后台期间事件流常被系统掐断，回来后用快照补回待答提问，否则卡片永远不出现
+                val sidNow = chat.sessionId
+                if (snap != null && sidNow != null) applyPending(sidNow, snap)
                 // 清单每趟必取；首屏没选出会话（启动取数失败、会话被外部删光后重置）就补开最近一条
                 loadSessions(openDefault = true)
                 // 正文按已装页数重拉；busy/loading 时它自己跳过，在跑的那轮继续由事件流补。
                 // 后台那条 SSE 早被系统掐断且没收到终止事件时，真忙的会话靠下面重建流续上。
                 refreshHistoryQuiet()
+                refreshQueued()
+                val idle = snap != null && (live == null || live.status != "busy")
+                if (idle && !chat.busy) resumeStuckQueued()
             } finally {
                 // 续传从 lastSeq 起；超出守护环形缓冲会先回一条 resync，正文由回填兜底
                 streamGen++
@@ -1611,6 +1696,12 @@ fun ChatScreen(
     // 顶栏额度：进聊天页取一次，从余额页退回来再取一次（额度是即时量，不轮询）
     LaunchedEffect(nav.stack.isEmpty()) {
         if (nav.stack.isEmpty()) TopQuota.load()
+    }
+    // 在聊天页露脸（含从子页面退出、回前台）当前会话即算看过：撤掉常驻通知里的该任务提醒
+    LaunchedEffect(nav.stack.isEmpty(), chatResumed.value, chat.sessionId) {
+        if (nav.stack.isEmpty() && chatResumed.value) {
+            chat.sessionId?.let { TaskNotifyService.markSessionViewed(context, it) }
+        }
     }
 
     // 静默不等于卡住（长工具、长思考本来就没有增量）。隔 5 秒看一次，超 90 秒没有事件
@@ -1759,12 +1850,20 @@ fun ChatScreen(
         val device = GuardChannel.activeId(context)
         if (device == shownDevice) return@LaunchedEffect
         shownDevice = device
+        // 切设备后旧设备的会话和事件序号都不属于新设备：先回新会话，重置序号并换台重连 SSE。
+        newChat()
+        bufferedEvents.clear()
+        running = emptySet()
+        waiting = emptyMap()
+        chat.lastSeq = 0L
         val cached = ChatExtras.cachedSessions(context)
         sessions = cached?.list ?: emptyList()
         locks = cached?.list?.filter { it.locked }?.map { it.id }?.toSet() ?: emptySet()
         sessionsLoaded = false
         ChatAgenda.loading = true
         loadSessions()
+        runCatching { rebuild() }
+        streamGen++
     }
 
     // 抽屉读会话清单：聊天页每帧同步一份，菜单动作再回到这里执行
@@ -1780,6 +1879,7 @@ fun ChatScreen(
         ChatAgenda.fork = ::forkSession
         ChatAgenda.remove = ::deleteSession
         ChatAgenda.lock = ::lockSession
+        ChatAgenda.archive = ::archiveSession
         ChatAgenda.reload = { scope.launch { loadSessions() } }
     }
 
@@ -1942,7 +2042,7 @@ fun ChatScreen(
                                     copies[item.line.key]?.let { parts ->
                                         val answer = joinAnswer(parts)
                                         if (answer.isNotBlank()) {
-                                            CopyAnswerRow(answer) { notice = "已复制" }
+                                            CopyAnswerRow(answer) { }
                                         }
                                     }
                                 }
@@ -1975,7 +2075,7 @@ fun ChatScreen(
                                     copies[item.key]?.let { parts ->
                                         val answer = joinAnswer(parts)
                                         if (answer.isNotBlank()) {
-                                            CopyAnswerRow(answer) { notice = "已复制" }
+                                            CopyAnswerRow(answer) { }
                                         }
                                     }
                                 }

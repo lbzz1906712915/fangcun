@@ -33,6 +33,7 @@ import com.lbzz.guard.components.FathomFonts
 import com.lbzz.guard.components.FathomNoticeHost
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.components.FathomSubPageList
 import com.lbzz.guard.components.LoadingBlock
 import com.lbzz.guard.components.MarkdownView
 import com.lbzz.guard.components.FathomPageLayer
@@ -112,15 +113,14 @@ fun SkillsScreen(
                 } else if (data.all { it.skills.isEmpty() }) {
                     FathomSubPageHint("没有找到技能")
                 } else {
-                    LazyColumn(
-                        Modifier.fillMaxSize(),
+                    FathomSubPageList(
+                        modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
                             start = FathomSpace.pageEdge,
                             top = topInset + FathomSpace.xs,
                             end = FathomSpace.pageEdge,
                             bottom = FathomSpace.xxl,
                         ),
-                        verticalArrangement = Arrangement.spacedBy(FathomSpace.groupGap),
                     ) {
                         data.forEach { group ->
                             if (group.skills.isEmpty()) return@forEach

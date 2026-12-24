@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"fangcun-guard/internal/kernel"
+	"fangcun-guard/internal/platform"
 )
 
 // CommandResolver is called on every (re)start so a runtime environment update
@@ -131,6 +132,7 @@ func (p *ProcService) loop(ctx context.Context, done chan struct{}) {
 			continue
 		}
 		cmd := exec.Command(exe, args...)
+		platform.HideConsole(cmd)
 		cmd.Dir = dir
 		if len(env) > 0 {
 			cmd.Env = append(os.Environ(), env...)

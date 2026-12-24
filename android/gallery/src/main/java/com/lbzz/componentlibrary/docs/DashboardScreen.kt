@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -65,12 +68,14 @@ import com.lbzz.guard.components.FathomDialog
 import com.lbzz.guard.components.FathomDialogAction
 import com.lbzz.guard.components.FathomGridSlot
 import com.lbzz.guard.components.FathomListCard
+import com.lbzz.guard.components.FathomSubPageList
 import com.lbzz.guard.components.FathomNoticeHost
 import com.lbzz.guard.components.FathomPageLayer
 import com.lbzz.guard.components.FathomPullRefresh
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomReorderGrid
 import com.lbzz.guard.components.FathomSlider
+import com.lbzz.guard.components.FathomSegmented
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.FathomSubPage
 import com.lbzz.guard.components.FathomToggleSwitch
@@ -81,10 +86,16 @@ import com.lbzz.guard.components.fathomLevelOf
 import com.lbzz.guard.components.fathomOverflowFade
 import com.lbzz.guard.components.rememberFathomBackdrop
 import com.lbzz.guard.components.rememberFathomNotice
+import com.lbzz.guard.components.runCatchingCancellable
 import com.lbzz.guard.components.tone
+import com.lbzz.guard.update.GuardChannel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.roundToInt
@@ -138,6 +149,13 @@ internal data class DashSnapshot(
     val macName: String,
 )
 
+/** 环境的一条更新日志，来自 runtimes.json 声明并随运行时单元下发。 */
+internal data class DashRuntimeLog(
+    val version: String,
+    val date: String,
+    val note: String,
+)
+
 /** 运行时（环境）：版本真相在守护的运行时台账，端上不猜。 */
 internal data class DashRuntime(
     val id: String,
@@ -147,6 +165,8 @@ internal data class DashRuntime(
     val channel: String,
     val provider: String,
     val missing: Boolean,
+    val description: String,
+    val changelog: List<DashRuntimeLog>,
 )
 
 /** 临时区（`~/Project/.tmp`）：条目数与文件总占用，文件卡上就报这两个数。 */
@@ -186,7 +206,7 @@ private fun sizeLabel(bytes: Long): String = when {
 }
 
 /** 卡片顺序：存过的按存的来，没见过的新卡接在后面，认不出的旧 id 丢掉。 */
-private val DashCardIds = listOf("mac", "services", "env", "hub", "library", "files", "memory", "settings")
+private val DashCardIds = listOf("device", "mac", "services", "env", "hub", "library", "files", "memory", "settings")
 
 /** 后加的卡：老顺序里没有它，按锚点插进去，不甩到最末（卡 → 插在它后面）。 */
 private val DashNewCards = listOf("hub" to "env", "library" to "hub", "settings" to "memory")
@@ -214,7 +234,10 @@ private fun cardSlots(raw: String?): List<FathomGridSlot> {
             }
         }
     }
-    return (order + DashCardIds.map { FathomGridSlot(it, 0) })
+    val withDevice = order.toMutableList().also { list ->
+        if (list.none { it.id == "device" }) list.add(0, FathomGridSlot("device", 0))
+    }
+    return (withDevice + DashCardIds.map { FathomGridSlot(it, 0) })
         .distinctBy { it.id }
 }
 
@@ -225,6 +248,12 @@ private fun cardSlots(raw: String?): List<FathomGridSlot> {
  * 手机必须把列号压成 1：宫格单列时按列号稳定排序，带着平板那套 1/2/3 会按列重排，
  * 上平板排过的顺序到手机上就散了。
  */
+/** Windows 精简版没有的服务/指标：只在当前控制设备为 Windows 时隐藏，切回 Mac 自动回来。 */
+private val WindowsHiddenCards = setOf("mac", "hub")
+
+private fun isWindowsDevice(context: Context): Boolean =
+    GuardChannel.activeDevice(context).platform == "windows"
+
 private fun slotsFor(slots: List<FathomGridSlot>, wide: Boolean): List<FathomGridSlot> =
     slots.mapIndexed { index, slot ->
         val column = when {
@@ -313,6 +342,7 @@ private fun parseRuntimes(root: JSONObject): List<DashRuntime> {
         if (o.optString("kind") != "runtime") return@mapNotNull null
         val id = o.optString("id")
         val status = o.optString("status")
+        val logs = o.optJSONArray("changelog") ?: JSONArray()
         DashRuntime(
             id = id,
             label = RuntimeNames[id] ?: id,
@@ -321,6 +351,17 @@ private fun parseRuntimes(root: JSONObject): List<DashRuntime> {
             channel = o.optString("channel").ifBlank { "stable" },
             provider = o.optString("provider").ifBlank { "manual" },
             missing = status == "missing",
+            description = o.optString("description").takeUnless { it == "null" }.orEmpty(),
+            changelog = (0 until logs.length()).mapNotNull { idx ->
+                val log = logs.optJSONObject(idx) ?: return@mapNotNull null
+                val note = log.optString("note").takeUnless { it == "null" }.orEmpty()
+                if (note.isBlank()) return@mapNotNull null
+                DashRuntimeLog(
+                    version = log.optString("version"),
+                    date = log.optString("date").takeUnless { it == "null" }.orEmpty(),
+                    note = note,
+                )
+            },
         )
     }
 }
@@ -419,12 +460,15 @@ internal fun DashboardScreen(
     val notice = rememberFathomNotice()
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+    // 订阅设备版本：控制设备卡片切换 Mac/Windows 后整套读数、卡片显隐都要跟着换。
+    val deviceRevision = GuardChannel.revision
+    val windowsDevice = isWindowsDevice(context)
 
     suspend fun load() {
-        runCatching { parseSnapshot(DocsApi.json("/api/v1/snapshot")) }
+        runCatchingCancellable { parseSnapshot(DocsApi.json("/api/v1/snapshot")) }
             .onSuccess { snapshot = it; error = null }
             .onFailure { error = it.message ?: "读取失败" }
-        runCatching { parseRuntimes(DocsApi.json("/api/v1/units?kind=runtime")) }
+        runCatchingCancellable { parseRuntimes(DocsApi.json("/api/v1/units?kind=runtime")) }
             .onSuccess { runtimes = it }
             .onFailure {
                 runtimes = runtimes ?: emptyList()
@@ -432,25 +476,30 @@ internal fun DashboardScreen(
             }
         // 两张入口卡的数字：临时区（条数 + 总占用）与记忆（篇数 + 最近一篇）。
         // 读不到就保持上一次的数，卡上写「--」，不拿 0 冒充。
-        runCatching { parseFiles(DocsApi.files("/api/v1/files?path=~/Project/.tmp")) }
+        runCatchingCancellable { parseFiles(DocsApi.files("/api/v1/files?path=~/Project")) }
             .onSuccess { files = it }
-        runCatching { parseMemoryCard(DocsApi.memoryIndex()) }
+        runCatchingCancellable { parseMemoryCard(DocsApi.memoryIndex()) }
             .onSuccess { memory = it }
-        // 中枢卡只报功能模块个数：与中枢页同一份解析，模块清单变了这里跟着变
-        runCatching { parseApiDocs(DocsApi.json("/api/v1/api-docs")) }
-            .onSuccess { hubModules = it.size }
+        // 中枢卡只报功能模块个数：与中枢页同一份解析，模块清单变了这里跟着变。
+        // Windows 精简版不提供接口文档接口，中枢卡本身也不显示，不再发这次请求。
+        if (isWindowsDevice(context)) {
+            hubModules = null
+        } else {
+            runCatchingCancellable { parseApiDocs(DocsApi.json("/api/v1/api-docs")) }
+                .onSuccess { hubModules = it.size }
+        }
     }
 
     suspend fun loadProcs() {
         procsLoading = true
-        runCatching { parseProcesses(DocsApi.json("/api/v1/mac/processes")) }
+        runCatchingCancellable { parseProcesses(DocsApi.json("/api/v1/mac/processes")) }
             .onSuccess { procs = it; procsError = null }
             .onFailure { procsError = it.message ?: "读取失败" }
         procsLoading = false
     }
 
     suspend fun loadVolume() {
-        runCatching { parseVolume(DocsApi.json("/api/v1/mac/volume")) }
+        runCatchingCancellable { parseVolume(DocsApi.json("/api/v1/mac/volume")) }
             .onSuccess { volume = it; volumeDraft = null }
     }
 
@@ -462,7 +511,7 @@ internal fun DashboardScreen(
             // 拖一下就是想听到声音（与系统音量滑块同一手感）：静音状态下顺手解静音
             val body = JSONObject().put("volume", want)
             if (volume?.muted == true) body.put("muted", false)
-            val ok = runCatching {
+            val ok = runCatchingCancellable {
                 parseVolume(DocsApi.post("/api/v1/mac/volume", body))
             }.onSuccess { volume = it }.isSuccess
             volumeBusy = false
@@ -471,10 +520,24 @@ internal fun DashboardScreen(
         }
     }
 
-    LaunchedEffect(Unit) { load(); loadVolume() }
+    LaunchedEffect(deviceRevision) {
+        // 切设备后上一台的读数全部作废，重新按新设备拉。
+        snapshot = null
+        runtimes = null
+        files = null
+        memory = null
+        hubModules = null
+        procs = null
+        procsError = null
+        volume = null
+        volumeDraft = null
+        checks.clear()
+        load()
+        if (!isWindowsDevice(context)) loadVolume()
+    }
     LaunchedEffect(macOpen) {
         // 每次进 Mac 进程页都取一份新读数：进程占用与音量都是即时量，不该拿上次的
-        if (macOpen) {
+        if (macOpen && !isWindowsDevice(context)) {
             loadProcs()
             loadVolume()
         }
@@ -484,7 +547,7 @@ internal fun DashboardScreen(
         if (autoBusy) return
         autoBusy = true
         scope.launch {
-            val ok = runCatching {
+            val ok = runCatchingCancellable {
                 DocsApi.post("/api/v1/settings", JSONObject().put("autoRelaunch", want))
             }.isSuccess
             autoBusy = false
@@ -501,7 +564,7 @@ internal fun DashboardScreen(
             } else {
                 "/api/v1/units/${service.id}/actions/${if (want) "start" else "stop"}"
             }
-            val ok = runCatching { DocsApi.post(path) }.isSuccess
+            val ok = runCatchingCancellable { DocsApi.post(path) }.isSuccess
             busy = busy - service.id
             if (ok) load() else notice.show("${service.name} 操作失败：后端未确认状态", isError = true)
         }
@@ -509,7 +572,7 @@ internal fun DashboardScreen(
 
     suspend fun checkOne(runtime: DashRuntime) {
         if (runtime.missing) return
-        runCatching { DocsApi.post("/api/v1/units/${runtime.id}/actions/check", timeoutMs = 30_000) }
+        runCatchingCancellable { DocsApi.post("/api/v1/units/${runtime.id}/actions/check", timeoutMs = 30_000) }
             .onSuccess { out ->
                 checks[runtime.id] = CheckInfo(
                     latest = out.optString("latest").takeIf { it.isNotBlank() && it != "null" },
@@ -524,7 +587,7 @@ internal fun DashboardScreen(
         if (runtime.id in envBusy) return
         envBusy = envBusy + runtime.id
         scope.launch {
-            val result = runCatching {
+            val result = runCatchingCancellable {
                 DocsApi.post("/api/v1/units/${runtime.id}/actions/update", timeoutMs = 20 * 60 * 1000)
             }
             envBusy = envBusy - runtime.id
@@ -553,6 +616,8 @@ internal fun DashboardScreen(
     }
 
     val services = snapshot?.services.orEmpty()
+    val hiddenCards = if (windowsDevice) WindowsHiddenCards else emptySet()
+    val visibleSlots = slots.filterNot { it.id in hiddenCards }
 
     // 从服务页点进去的两层：先隧道明细、再服务日志；两层都叠在服务页上，
     // 返回先回服务页，走同一套页面转场（按住能看纸卡预览）。退场期间日志页的 service 不能清空，留一份。
@@ -580,7 +645,6 @@ internal fun DashboardScreen(
             val inheritedBackdrop = LocalFathomBackdrop.current
             val ownBackdrop = rememberFathomBackdrop()
             val backdrop = inheritedBackdrop ?: ownBackdrop
-            var topBarHeight by remember { mutableStateOf(0.dp) }
             val density = LocalDensity.current
             val statusBarInset = with(density) { WindowInsets.statusBars.getTop(density).toDp() }
             Box(Modifier.fillMaxSize()) {
@@ -601,8 +665,7 @@ internal fun DashboardScreen(
                             .fathomOverflowFade(listState)
                             .fathomBackdropSource(backdrop),
                         contentPadding = PaddingValues(
-                            top = (if (editing) (topBarHeight - statusBarInset).coerceAtLeast(0.dp) else 0.dp) +
-                                if (editing) DocsLayout.headerToBody else FathomSpace.sm,
+                            top = FathomSpace.sm,
                             bottom = FathomSpace.huge,
                         ),
                     ) {
@@ -624,13 +687,24 @@ internal fun DashboardScreen(
                     // 各卡同在一个可拖拽宫格里：长按进编辑态，拖动换位，顺序存本地
                     item(key = "cards") {
                         FathomReorderGrid(
-                            slots = slotsFor(slots, wide),
+                            slots = slotsFor(visibleSlots, wide),
                             editing = editing,
                             onEditingChange = { editing = it },
                             onSlotsChange = { next ->
+                                // 隐藏的卡片保留原槽位参与落盘，Windows 上拖动不会把 Mac 专属卡从顺序里删掉。
+                                val merged = if (hiddenCards.isEmpty()) next else {
+                                    val itNext = next.iterator()
+                                    val out = ArrayList<FathomGridSlot>()
+                                    for (old in slots) {
+                                        if (old.id in hiddenCards) out.add(old)
+                                        else if (itNext.hasNext()) out.add(itNext.next())
+                                    }
+                                    while (itNext.hasNext()) out.add(itNext.next())
+                                    out
+                                }
                                 // 列号一起存：平板三列的位置下次起壳要照旧；
                                 // 手机上拖动只改先后，不动记着的列号（否则换回平板全挤到第一列）
-                                val saved = next.map { slot ->
+                                val saved = merged.map { slot ->
                                     if (wide) slot
                                     else slot.copy(
                                         column = slots.firstOrNull { it.id == slot.id }?.column ?: 0,
@@ -645,6 +719,7 @@ internal fun DashboardScreen(
                             modifier = Modifier.fillMaxWidth(),
                         ) { id ->
                             when (id) {
+                                "device" -> DashDeviceCard(enabled = !editing)
                                 "mac" -> MacCard(
                                     snapshot = snapshot,
                                     error = error,
@@ -678,7 +753,7 @@ internal fun DashboardScreen(
                                     title = "文件",
                                     value = files?.count?.toString() ?: "--",
                                     note = files?.let { "个 · 共 ${sizeLabel(it.sizeBytes)}" }
-                                        ?: "临时区读取中…",
+                                        ?: "AI 目录读取中…",
                                     onClick = if (editing) null else onOpenFiles,
                                 )
                                 "memory" -> DashStatCard(
@@ -703,28 +778,8 @@ internal fun DashboardScreen(
                     }
                     }
                 }
-                // 页面标题与齿轮都撤了（2026-12-05 用户定）：设置变成最末一张卡，
-                // 顶栏只在编辑态留一个「完成」出口，平时不占一行空白
-                if (editing) {
-                    DevTopBar(
-                        modifier = Modifier.align(Alignment.TopCenter),
-                        title = "",
-                        backdrop = backdrop,
-                        onHeightChanged = { topBarHeight = it },
-                        actions = {
-                            Text(
-                                text = "完成",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                                color = FathomColors.Accent,
-                                modifier = Modifier
-                                    .clickable { editing = false }
-                                    .padding(horizontal = FathomSpace.sm, vertical = FathomSpace.xxs),
-                            )
-                        },
-                    )
-                }
+                // 页面标题、齿轮与编辑态「完成」都撤了（2026-12-05 / 2026-12-23 用户定）：
+                // 拖动松手即自动确认并退出编辑态，不再需要顶栏确认按钮。
             }
         }
 
@@ -759,6 +814,7 @@ internal fun DashboardScreen(
                 onToggle = ::toggleService,
                 onTunnel = { tunnelOpen = true },
                 onLogs = { service -> logService = service },
+                windows = windowsDevice,
                 onBack = { servicesOpen = false },
             )
         }
@@ -818,7 +874,7 @@ internal fun DashboardScreen(
             confirm = FathomDialogAction("确认关闭", tone = FathomButtonTone.Danger) {
                 closingProc = null
                 scope.launch {
-                    runCatching {
+                    runCatchingCancellable {
                         DocsApi.post(
                             "/api/v1/mac/processes/close",
                             JSONObject().put("pid", target.pid),
@@ -837,6 +893,59 @@ internal fun DashboardScreen(
 /**
  * 服务卡：只报正常/总数与一句说明，清单点开进服务子页面（2026-11-25 用户定：与环境拆成两张卡）。
  */
+/**
+ * 控制设备卡：切换控制台当前读写的守机（Mac / Windows）。
+ * 另一台离线时置灰点不动；切换后 index 触发整套数据按新设备重拉，Windows 上自动隐藏 Mac 专属卡片。
+ */
+@Composable
+private fun DashDeviceCard(enabled: Boolean) {
+    val context = LocalContext.current
+    GuardChannel.revision
+    val devices = GuardChannel.devices(context).filter { it.platform == "darwin" || it.platform == "windows" }
+    if (devices.isEmpty()) return
+    val activeId = GuardChannel.activeDevice(context).id
+    var online by remember { mutableStateOf(mapOf(activeId to true)) }
+    LaunchedEffect(GuardChannel.revision) {
+        while (true) {
+            val latest = withContext(Dispatchers.IO) {
+                coroutineScope {
+                    devices.map { device -> async { device.id to GuardChannel.probe(context, device) } }.awaitAll().toMap()
+                }
+            }
+            online = online + latest
+            delay(15_000)
+        }
+    }
+    FathomCard {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.lg),
+            verticalArrangement = Arrangement.spacedBy(FathomSpace.sm),
+        ) {
+            Text(
+                text = "控制设备",
+                style = MaterialTheme.typography.labelSmall,
+                color = FathomColors.FgSoft,
+            )
+            FathomSegmented(
+                items = devices,
+                selected = devices.firstOrNull { it.id == activeId } ?: devices.first(),
+                label = { if (it.platform == "windows") "Windows" else "Mac" },
+                enabled = { enabled && online[it.id] == true },
+                onSelect = { device ->
+                    if (online[device.id] == true && device.id != GuardChannel.activeDevice(context).id) {
+                        GuardChannel.selectDevice(context, device.id)
+                    }
+                },
+                track = FathomColors.CardInner,
+                compact = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
 @Composable
 private fun ServiceCard(snapshot: DashSnapshot?, error: String?, onClick: (() -> Unit)?) {
     val services = snapshot?.services.orEmpty()
@@ -951,7 +1060,7 @@ private fun DashStatCard(
     }
 }
 
-/** 服务页：最上面是自动重启总开关，下面逐条服务；托管关掉时行尾给单独启停。 */
+/** 服务页：自动拉起开关在顶栏右上角，下面逐条服务；托管关掉时行尾给单独启停。 */
 @Composable
 private fun ServicesPage(
     snapshot: DashSnapshot?,
@@ -961,53 +1070,50 @@ private fun ServicesPage(
     onToggle: (DashService, Boolean) -> Unit,
     onTunnel: () -> Unit,
     onLogs: (DashService) -> Unit,
+    windows: Boolean = false,
     onBack: () -> Unit,
 ) {
     val services = snapshot?.services.orEmpty()
-    FathomSubPage(title = "服务", onBack = onBack) { topInset ->
-        LazyColumn(
-            Modifier.fillMaxSize(),
+    val auto = snapshot?.autoRelaunch
+    FathomSubPage(
+        title = "服务",
+        onBack = onBack,
+        actions = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "自动拉起",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = FathomColors.Muted,
+                )
+                Spacer(Modifier.width(FathomSpace.sm))
+                FathomToggleSwitch(
+                    checked = auto == true,
+                    onCheckedChange = if (auto == null) null else onToggleAuto,
+                    enabled = !autoBusy && auto != null,
+                )
+            }
+        },
+    ) { topInset ->
+        FathomSubPageList(
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = FathomSpace.pageEdge,
                 top = topInset + FathomSpace.sm,
                 end = FathomSpace.pageEdge,
                 bottom = FathomSpace.xxxl,
             ),
-            verticalArrangement = Arrangement.spacedBy(FathomSpace.xs),
         ) {
-            item(key = "auto") {
-                FathomListCard(
-                    title = "守护托管",
-                    subtitle = when (snapshot?.autoRelaunch) {
-                        true -> "AI 自动拉起服务，行上不给单独开关"
-                        false -> "未托管：每行可以自己启停"
-                        null -> "读取中…"
-                    },
-                    trailing = {
-                        when (val auto = snapshot?.autoRelaunch) {
-                            null -> Text(
-                                "读取中…",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = FathomColors.MutedDim,
-                            )
-                            else -> FathomToggleSwitch(
-                                checked = auto,
-                                onCheckedChange = onToggleAuto,
-                                enabled = !autoBusy,
-                            )
-                        }
-                    },
-                )
-            }
             items(services, key = { it.id }) { service ->
                 ServiceRow(
                     service = service,
-                    autoRelaunch = snapshot?.autoRelaunch,
+                    autoRelaunch = auto,
                     busy = service.id in busy,
                     onToggle = { want -> onToggle(service, want) },
                     // 隧道点开看流量明细，其余服务（有端口）点开看日志：
                     // 原来是服务详情页里的两个按钮，服务页删掉后从这一行接着进（2026-11-25 用户定）。
                     onOpen = when {
+                        // 精简版（Windows）不提供隧道明细与日志页接口，服务行只保留启停与状态。
+                        windows -> null
                         service.id == "tunnel" -> onTunnel
                         service.hasLogs && service.port > 0 -> { { onLogs(service) } }
                         else -> null
@@ -1018,7 +1124,7 @@ private fun ServicesPage(
     }
 }
 
-/** 环境页：顶部一行汇总 + 「检查全部」，下面逐条运行时。 */
+/** 环境页：检查更新在顶栏右上角，下面逐条运行时。 */
 @Composable
 private fun EnvPage(
     runtimes: List<DashRuntime>?,
@@ -1029,47 +1135,100 @@ private fun EnvPage(
     onInstall: (DashRuntime) -> Unit,
     onBack: () -> Unit,
 ) {
-    FathomSubPage(title = "环境", onBack = onBack) { topInset ->
-        LazyColumn(
-            Modifier.fillMaxSize(),
+    var detail by remember { mutableStateOf<DashRuntime?>(null) }
+    FathomSubPage(
+        title = "环境",
+        onBack = onBack,
+        actions = {
+            FathomButton(
+                text = if (checkingAll) "检查中…" else "检查更新",
+                onClick = onCheckAll,
+                size = FathomButtonSize.Small,
+                tone = FathomButtonTone.Ghost,
+                enabled = !checkingAll && runtimes.orEmpty().any { !it.missing },
+            )
+        },
+    ) { topInset ->
+        FathomSubPageList(
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = FathomSpace.pageEdge,
                 top = topInset + FathomSpace.sm,
                 end = FathomSpace.pageEdge,
                 bottom = FathomSpace.xxxl,
             ),
-            verticalArrangement = Arrangement.spacedBy(FathomSpace.xs),
         ) {
-            item(key = "summary") {
-                Row(
-                    Modifier.fillMaxWidth().padding(vertical = FathomSpace.xxs),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = runtimes?.let { "${it.count { r -> !r.missing }}/${it.size} 已安装" } ?: "读取中…",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = FathomColors.MutedDim,
-                    )
-                    Spacer(Modifier.weight(1f))
-                    FathomButton(
-                        text = if (checkingAll) "检查中…" else "检查全部",
-                        onClick = onCheckAll,
-                        size = FathomButtonSize.Small,
-                        tone = FathomButtonTone.Ghost,
-                        enabled = !checkingAll && runtimes.orEmpty().any { !it.missing },
-                    )
-                }
-            }
             items(runtimes.orEmpty(), key = { it.id }) { runtime ->
                 RuntimeRow(
                     runtime = runtime,
                     check = checks[runtime.id],
                     busy = runtime.id in busy,
                     onInstall = { onInstall(runtime) },
+                    onClick = { detail = runtime },
                 )
             }
         }
     }
+    detail?.let { runtime ->
+        RuntimeDetailDialog(runtime = runtime, onDismiss = { detail = null })
+    }
+}
+
+/** 环境详情弹窗：一句话用途 + 最近的更新日志。 */
+@Composable
+private fun RuntimeDetailDialog(runtime: DashRuntime, onDismiss: () -> Unit) {
+    FathomDialog(
+        onDismiss = onDismiss,
+        title = runtime.label,
+        message = runtime.description.takeIf { it.isNotBlank() },
+        confirm = FathomDialogAction("知道了") { onDismiss() },
+        content = {
+            Column(
+                Modifier
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(FathomSpace.md),
+            ) {
+                Text(
+                    text = "最近更新",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = FathomColors.MutedDim,
+                )
+                if (runtime.changelog.isEmpty()) {
+                    Text(
+                        text = "暂无更新日志",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = FathomColors.MutedDim,
+                    )
+                } else {
+                    runtime.changelog.forEach { log ->
+                        Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.xxs)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = log.version,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = FathomColors.White,
+                                )
+                                if (log.date.isNotBlank()) {
+                                    Spacer(Modifier.width(FathomSpace.sm))
+                                    Text(
+                                        text = log.date,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = FathomColors.MutedDim,
+                                    )
+                                }
+                            }
+                            Text(
+                                text = log.note,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = FathomColors.FgSoft,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+    )
 }
 
 /**
@@ -1092,16 +1251,27 @@ private fun MacPage(
     onVolumeCommit: (Float) -> Unit,
     onBack: () -> Unit,
 ) {
-    FathomSubPage(title = "Mac 进程", onBack = onBack) { topInset ->
-        LazyColumn(
-            Modifier.fillMaxSize(),
+    FathomSubPage(
+        title = "Mac 进程",
+        onBack = onBack,
+        actions = {
+            FathomButton(
+                text = if (loading) "刷新中…" else "刷新",
+                onClick = onRefresh,
+                size = FathomButtonSize.Small,
+                tone = FathomButtonTone.Ghost,
+                enabled = !loading,
+            )
+        },
+    ) { topInset ->
+        FathomSubPageList(
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = FathomSpace.pageEdge,
                 top = topInset + FathomSpace.sm,
                 end = FathomSpace.pageEdge,
                 bottom = FathomSpace.xxxl,
             ),
-            verticalArrangement = Arrangement.spacedBy(FathomSpace.xs),
         ) {
             // 音量在第一项（2026-11-28 用户定）：点进 Mac 卡就能调，卡面只报指标
             item(key = "volume") {
@@ -1113,27 +1283,21 @@ private fun MacPage(
                     onCommit = onVolumeCommit,
                 )
             }
-            item(key = "caption") {
-                Row(
-                    Modifier.fillMaxWidth().padding(vertical = FathomSpace.xxs),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+            when {
+                error != null -> item(key = "error") {
                     Text(
-                        text = when {
-                            error != null -> "读取失败：$error"
-                            procs == null -> "正在读取 Mac 进程…"
-                            else -> "${procs.size} 个进程"
-                        },
+                        text = "读取失败：$error",
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (error != null) FathomColors.Amber else FathomColors.MutedDim,
+                        color = FathomColors.Amber,
+                        modifier = Modifier.padding(vertical = FathomSpace.md),
                     )
-                    Spacer(Modifier.weight(1f))
-                    FathomButton(
-                        text = if (loading) "刷新中…" else "刷新",
-                        onClick = onRefresh,
-                        size = FathomButtonSize.Small,
-                        tone = FathomButtonTone.Ghost,
-                        enabled = !loading,
+                }
+                procs == null -> item(key = "loading") {
+                    Text(
+                        text = "正在读取 Mac 进程…",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = FathomColors.MutedDim,
+                        modifier = Modifier.padding(vertical = FathomSpace.md),
                     )
                 }
             }
@@ -1431,14 +1595,21 @@ private fun ServiceRow(
     )
 }
 
-/** 运行时行：名字 + 状态副行，右侧版本；缺失时右侧改成下载按钮，点击走守护安装。 */
+/** 运行时行：名字 + 状态副行，右侧版本；缺失时右侧改成下载按钮，整行点开详情。 */
 @Composable
-private fun RuntimeRow(runtime: DashRuntime, check: CheckInfo?, busy: Boolean, onInstall: () -> Unit) {
+private fun RuntimeRow(
+    runtime: DashRuntime,
+    check: CheckInfo?,
+    busy: Boolean,
+    onInstall: () -> Unit,
+    onClick: () -> Unit,
+) {
     val hint = runtimeHint(runtime, check)
     FathomListCard(
         title = runtime.label,
         subtitle = hint.first,
         subtitleColor = hint.second,
+        onClick = onClick,
         trailing = {
             if (runtime.missing) {
                 FathomButton(

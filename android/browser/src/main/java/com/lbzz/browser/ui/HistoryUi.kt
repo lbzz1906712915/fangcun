@@ -2,13 +2,11 @@ package com.lbzz.browser.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -69,20 +67,7 @@ fun HistoryRow(
             CheckMark(checked)
             Spacer(Modifier.width(FathomSpace.md))
         }
-        Box(
-            Modifier
-                .size(26.dp)
-                .clip(RoundedCornerShape(FathomRadius.row))
-                .background(FathomColors.PanelDark),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = host.take(1).ifBlank { "·" },
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = FathomColors.FgSoft,
-            )
-        }
-        Column(Modifier.weight(1f).padding(start = FathomSpace.md)) {
+        Column(Modifier.weight(1f)) {
             Text(
                 text = item.title.ifBlank { host },
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
@@ -115,16 +100,5 @@ fun HistoryDeleteDialog(count: Int, onConfirm: () -> Unit, onDismiss: () -> Unit
         message = "只清首页的历史列表，网页和书签不受影响。",
         confirm = FathomDialogAction("删除", tone = FathomButtonTone.Danger, onClick = onConfirm),
         cancel = FathomDialogAction("取消", tone = FathomButtonTone.Transparent, onClick = onDismiss),
-    )
-}
-
-/** 栏标题右侧的窄提示：48 小时口径讲一次，用户不用猜记录为什么自己变少了。 */
-@Composable
-fun HistoryRetentionHint() {
-    Text(
-        text = "只留 48 小时",
-        style = MaterialTheme.typography.labelSmall,
-        color = FathomColors.MutedDim,
-        maxLines = 1,
     )
 }

@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"fangcun-guard/internal/catalog"
 	"fangcun-guard/internal/gateway"
 	"fangcun-guard/internal/kernel"
+	"fangcun-guard/internal/platform"
 )
 
 type Release struct {
@@ -47,20 +49,28 @@ type Installed struct {
 	InstalledAt string `json:"installedAt"`
 }
 
+type ChangelogEntry struct {
+	Version string `json:"version"`
+	Date    string `json:"date,omitempty"`
+	Note    string `json:"note"`
+}
+
 // Runtime is both the declaration of an external runtime package (OpenCode,
 // frpc, ...) and its version state. Secrets never live here.
 type Runtime struct {
-	ID          string      `json:"id"`
-	Name        string      `json:"name"`
-	Kind        string      `json:"kind,omitempty"`
-	Provider    string      `json:"provider,omitempty"`
-	Channel     string      `json:"channel"`
-	ManifestURL string      `json:"manifestUrl,omitempty"`
-	Bin         string      `json:"bin"`
-	Current       string      `json:"currentVersion,omitempty"`
-	Previous      string      `json:"previousVersion,omitempty"`
-	TargetVersion string      `json:"targetVersion,omitempty"`
-	Installed     []Installed `json:"installed,omitempty"`
+	ID            string           `json:"id"`
+	Name          string           `json:"name"`
+	Kind          string           `json:"kind,omitempty"`
+	Provider      string           `json:"provider,omitempty"`
+	Channel       string           `json:"channel"`
+	ManifestURL   string           `json:"manifestUrl,omitempty"`
+	Bin           string           `json:"bin"`
+	Description   string           `json:"description,omitempty"`
+	Changelog     []ChangelogEntry `json:"changelog,omitempty"`
+	Current       string           `json:"currentVersion,omitempty"`
+	Previous      string           `json:"previousVersion,omitempty"`
+	TargetVersion string           `json:"targetVersion,omitempty"`
+	Installed     []Installed      `json:"installed,omitempty"`
 }
 
 type Service struct {
@@ -108,14 +118,16 @@ func validate(rt Runtime) error {
 
 // seedSpec 描述一个受管运行时的标准安装位置（相对运行时根目录）。
 type seedSpec struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Kind     string `json:"kind"`
-	Provider string `json:"provider"`
-	Channel  string `json:"channel"`
-	Version  string `json:"version"`
-	Dir      string `json:"dir"`
-	Bin      string `json:"bin"`
+	ID          string           `json:"id"`
+	Name        string           `json:"name"`
+	Kind        string           `json:"kind"`
+	Provider    string           `json:"provider"`
+	Channel     string           `json:"channel"`
+	Version     string           `json:"version"`
+	Dir         string           `json:"dir"`
+	Bin         string           `json:"bin"`
+	Description string           `json:"description"`
+	Changelog   []ChangelogEntry `json:"changelog"`
 }
 
 var seedSpecs = []seedSpec{
@@ -126,6 +138,7 @@ var seedSpecs = []seedSpec{
 	{ID: "jdk", Name: "JDK", Kind: "jdk", Provider: "temurin", Channel: "stable", Version: "17.0.21.1+2", Dir: "jdk/temurin-17.0.21.1+2", Bin: "Contents/Home/bin/java"},
 	{ID: "node", Name: "Node.js", Kind: "node", Provider: "nodejs-dist", Channel: "stable", Version: "26.13.1", Dir: "node/v26.13.1", Bin: "bin/node"},
 	{ID: "opencode", Name: "OpenCode", Kind: "opencode", Provider: "opencode-npm", Channel: "stable", Version: "2.6.3", Dir: "opencode/2.6.3", Bin: "bin/opencode"},
+	{ID: "postgresql", Name: "PostgreSQL", Kind: "postgresql", Provider: "postgresql-binaries", Channel: "stable", Version: "19.0.0", Dir: "postgresql/19.0.0", Bin: "bin/postgres"},
 	{ID: "python", Name: "Python", Kind: "python", Provider: "python-build-standalone", Channel: "stable", Version: "3.14.10", Dir: "python/cpython-3.14.10", Bin: "bin/python3.14"},
 	{ID: "uv", Name: "uv", Kind: "uv", Provider: "github-release", Channel: "stable", Version: "0.13.9", Dir: "uv/0.13.9", Bin: "uv"},
 }
@@ -160,6 +173,7 @@ func loadSeedSpecs() []seedSpec {
 		if sp.Channel == "" {
 			sp.Channel = "stable"
 		}
+		sp.Bin = platformBinOverride(sp.ID, sp.Bin)
 		out = append(out, sp)
 	}
 	if len(out) == 0 {
@@ -168,48 +182,108 @@ func loadSeedSpecs() []seedSpec {
 	return out
 }
 
+func findRuntimeBin(runtimeDir, baseDir, bin string) (string, bool) {
+	base := filepath.Join(runtimeDir, filepath.FromSlash(baseDir))
+	candidates := []string{filepath.FromSlash(bin)}
+	if baseName := filepath.Base(filepath.FromSlash(bin)); baseName != filepath.FromSlash(bin) {
+		candidates = append(candidates, baseName)
+	}
+	for _, rel := range candidates {
+		p := filepath.Join(base, rel)
+		if fileExists(p) {
+			if toSlash, err := filepath.Rel(base, p); err == nil {
+				return filepath.ToSlash(toSlash), true
+			}
+			return filepath.ToSlash(rel), true
+		}
+	}
+	if _, err := os.Stat(base); err != nil {
+		return "", false
+	}
+	// 某些发布包解压后顶层目录名与声明不同（jdk-17...、python/ 等），按 basename 在浅层内兜底查找。
+	want := strings.ToLower(filepath.Base(filepath.FromSlash(bin)))
+	found := ""
+	_ = filepath.WalkDir(base, func(p string, d os.DirEntry, err error) error {
+		if err != nil || found != "" || d == nil {
+			return nil
+		}
+		rel, _ := filepath.Rel(base, p)
+		if len(strings.Split(filepath.ToSlash(rel), "/")) > 4 {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !d.IsDir() && strings.ToLower(d.Name()) == want {
+			found = filepath.ToSlash(rel)
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	if found != "" {
+		return found, true
+	}
+	return "", false
+}
+
 func seedRuntimes(runtimeDir string) []Runtime {
 	now := time.Now().Format(time.RFC3339)
 	specs := loadSeedSpecs()
 	out := make([]Runtime, 0, len(specs))
 	for _, sp := range specs {
+		sp.Bin = platformBinOverride(sp.ID, sp.Bin)
 		rt := Runtime{
 			ID: sp.ID, Name: sp.Name, Kind: sp.Kind, Provider: sp.Provider,
 			Channel: sp.Channel, Bin: sp.Bin, TargetVersion: sp.Version,
+			Description: sp.Description, Changelog: sp.Changelog,
 		}
 		if sp.Dir == "" {
 			sp.Dir = filepath.ToSlash(filepath.Join(sp.ID, sp.Version))
 		}
-		dir, ver := sp.Dir, sp.Version
-		if !fileExists(filepath.Join(runtimeDir, filepath.FromSlash(dir), filepath.FromSlash(sp.Bin))) {
-			if entries, err := os.ReadDir(filepath.Join(runtimeDir, sp.ID)); err == nil {
-				best := ""
-				for _, e := range entries {
-					if !e.IsDir() || strings.HasPrefix(e.Name(), ".staging") || strings.Contains(e.Name(), ".prev-") {
-						continue
-					}
-					rel := filepath.ToSlash(filepath.Join(sp.ID, e.Name()))
-					if !fileExists(filepath.Join(runtimeDir, filepath.FromSlash(rel), filepath.FromSlash(sp.Bin))) {
-						continue
-					}
-					if best == "" || compareVersions(strings.TrimPrefix(best, "v"), strings.TrimPrefix(e.Name(), "v")) < 0 {
-						best = e.Name()
-					}
+		dir, ver, binRel := sp.Dir, sp.Version, ""
+		if b, ok := findRuntimeBin(runtimeDir, dir, sp.Bin); ok {
+			binRel = b
+		} else if entries, err := os.ReadDir(filepath.Join(runtimeDir, sp.ID)); err == nil {
+			best := ""
+			bestBin := ""
+			for _, e := range entries {
+				if !e.IsDir() || strings.HasPrefix(e.Name(), ".staging") || strings.Contains(e.Name(), ".prev-") {
+					continue
 				}
-				if best != "" {
-					dir, ver = filepath.ToSlash(filepath.Join(sp.ID, best)), best
+				rel := filepath.ToSlash(filepath.Join(sp.ID, e.Name()))
+				b, ok := findRuntimeBin(runtimeDir, rel, sp.Bin)
+				if !ok {
+					continue
+				}
+				if best == "" || compareVersions(strings.TrimPrefix(best, "v"), strings.TrimPrefix(e.Name(), "v")) < 0 {
+					best, bestBin = e.Name(), b
 				}
 			}
+			if best != "" {
+				dir, ver, binRel = filepath.ToSlash(filepath.Join(sp.ID, best)), best, bestBin
+			}
 		}
-		if fileExists(filepath.Join(runtimeDir, filepath.FromSlash(dir), filepath.FromSlash(sp.Bin))) {
+		if binRel != "" {
 			rt.Current = ver
 			rt.Installed = []Installed{{
-				Version: ver, Dir: dir, BinPath: sp.Bin, InstalledAt: now,
+				Version: ver, Dir: dir, BinPath: binRel, InstalledAt: now,
 			}}
 		}
 		out = append(out, rt)
 	}
 	return out
+}
+
+func sameChangelog(a, b []ChangelogEntry) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func New(registryPath, runtimeDir, updateDir string, baseURL func() string, bus *kernel.Bus, logger *kernel.Logger) (*Service, error) {
@@ -246,17 +320,28 @@ func New(registryPath, runtimeDir, updateDir string, baseURL func() string, bus 
 		if old.Channel == "" && rt.Channel != "" {
 			old.Channel, changed = rt.Channel, true
 		}
+		if rt.Description != "" && old.Description != rt.Description {
+			old.Description, changed = rt.Description, true
+		}
+		if len(rt.Changelog) > 0 && !sameChangelog(old.Changelog, rt.Changelog) {
+			old.Changelog, changed = rt.Changelog, true
+		}
 		if changed {
 			if err := store.Upsert(old); err != nil {
 				return nil, err
 			}
 		}
 	}
-	return &Service{
+	svc := &Service{
 		store: store, runtimeDir: runtimeDir, updateDir: updateDir,
 		baseURL: baseURL, bus: bus, log: logger,
 		client: newHTTPClient(20 * time.Minute),
-	}, nil
+	}
+	// OpenCode 的对外入口固定为 opencode/opencode（不带版本号），系统按路径+签名
+	// 记授权时升级才不会换身份；版本目录仍负责安装、更新与回滚，这里启动时先对齐一次。
+	_, _, _ = svc.Resolve("opencode")
+	svc.WriteShellEnv()
+	return svc, nil
 }
 
 func (s *Service) Register(g *gateway.Gateway) {
@@ -281,16 +366,85 @@ func (s *Service) installedBin(rt Runtime, inst *Installed) string {
 	return filepath.Join(s.runtimeDir, filepath.FromSlash(dir), filepath.FromSlash(inst.BinPath))
 }
 
+// 稳定入口只是版本目录里可执行文件的硬链接（跨盘时退回拷贝），
+// 版本目录继续保留给环境管理做多版本、自检和回滚。
+func (s *Service) usesStableEntry(rt Runtime) bool {
+	return rt.ID == "opencode"
+}
+
+func (s *Service) stableEntryPath(rt Runtime) string {
+	return filepath.Join(s.runtimeDir, rt.ID, filepath.Base(filepath.FromSlash(rt.Bin)))
+}
+
+func linkStableEntry(target, stable string) error {
+	if st, err := os.Stat(stable); err == nil {
+		if tg, terr := os.Stat(target); terr == nil && os.SameFile(st, tg) {
+			return nil
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(stable), 0o755); err != nil {
+		return err
+	}
+	tmp := fmt.Sprintf("%s.tmp-%d", stable, time.Now().UnixNano())
+	_ = os.Remove(tmp)
+	if err := os.Link(target, tmp); err != nil {
+		in, oerr := os.Open(target)
+		if oerr != nil {
+			return oerr
+		}
+		out, cerr := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+		if cerr != nil {
+			in.Close()
+			return cerr
+		}
+		_, cpErr := io.Copy(out, in)
+		in.Close()
+		closeErr := out.Close()
+		if cpErr != nil {
+			_ = os.Remove(tmp)
+			return cpErr
+		}
+		if closeErr != nil {
+			_ = os.Remove(tmp)
+			return closeErr
+		}
+		_ = os.Chmod(tmp, 0o755)
+	}
+	if err := os.Rename(tmp, stable); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+func (s *Service) withStableEntry(rt Runtime, versioned string) string {
+	if !s.usesStableEntry(rt) {
+		return versioned
+	}
+	stable := s.stableEntryPath(rt)
+	if err := linkStableEntry(versioned, stable); err != nil {
+		if s.log != nil {
+			s.log.Printf("OpenCode 稳定入口对齐失败，暂用版本目录: %v", err)
+		}
+		return versioned
+	}
+	return stable
+}
+
 func (s *Service) view(rt Runtime) map[string]any {
 	binPath := ""
 	if rt.Current != "" {
 		if inst := s.installedEntry(rt, rt.Current); inst != nil {
 			binPath = s.installedBin(rt, inst)
+			if s.usesStableEntry(rt) && fileExists(s.stableEntryPath(rt)) {
+				binPath = s.stableEntryPath(rt)
+			}
 		}
 	}
 	return map[string]any{
 		"id": rt.ID, "name": rt.Name, "kind": rt.Kind, "provider": rt.Provider, "channel": rt.Channel,
 		"manifestUrl": rt.ManifestURL, "bin": rt.Bin,
+		"description": rt.Description, "changelog": rt.Changelog,
 		"currentVersion": rt.Current, "previousVersion": rt.Previous, "targetVersion": rt.TargetVersion,
 		"installedVersions": rt.Installed, "installed": binPath != "" && fileExists(binPath),
 		"resolvedBin": binPath,
@@ -332,7 +486,7 @@ func (s *Service) Resolve(id string) (binPath, version string, ok bool) {
 		if !fileExists(bin) {
 			return bin, ver, false
 		}
-		return bin, ver, true
+		return s.withStableEntry(rt, bin), ver, true
 	}
 	if bin, ver, good := try(rt.Current); good {
 		return bin, ver, true
@@ -384,11 +538,13 @@ func (s *Service) smokeCheck(rt Runtime, bin string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, args...)
+	exe, cmdArgs := platformCommand(bin, args...)
+	cmd := exec.CommandContext(ctx, exe, cmdArgs...)
+	platform.HideConsole(cmd)
 	env := append([]string(nil), os.Environ()...)
 	if rt.ID == "gradle" {
 		if jbin, ok := ResolveBin("jdk"); ok {
-			env = append(env, "JAVA_HOME="+filepath.Dir(filepath.Dir(jbin)))
+			env = append(env, "JAVA_HOME="+platformJavaHome(jbin))
 		}
 	}
 	cmd.Env = env
@@ -442,6 +598,8 @@ func (s *Service) Rollback(id string) (map[string]any, error) {
 	if err := s.store.Upsert(rt); err != nil {
 		return nil, err
 	}
+	_, _, _ = s.Resolve(rt.ID)
+	s.WriteShellEnv()
 	s.bus.Publish("envs.changed", map[string]any{"id": rt.ID, "from": from, "to": rt.Current, "rollback": true})
 	return s.view(rt), nil
 }
@@ -469,6 +627,7 @@ func (s *Service) handleUpsert(w http.ResponseWriter, r *http.Request) {
 		gateway.Fail(w, http.StatusBadRequest, "invalid-env", err.Error())
 		return
 	}
+	s.WriteShellEnv()
 	s.bus.Publish("envs.changed", map[string]any{"id": rt.ID})
 	gateway.OK(w, map[string]any{"env": s.view(rt)})
 }
@@ -484,6 +643,7 @@ func (s *Service) handleDelete(w http.ResponseWriter, r *http.Request) {
 		gateway.Fail(w, http.StatusNotFound, "not-found", "没有这个环境")
 		return
 	}
+	s.WriteShellEnv()
 	s.bus.Publish("envs.changed", map[string]any{"id": id})
 	gateway.OK(w, map[string]any{"id": id})
 }
@@ -624,25 +784,47 @@ func (s *Service) handleUpdate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) install(rt *Runtime, wanted string) (map[string]any, error) {
-	m, mu, err := s.fetchManifest(*rt)
-	if err != nil {
-		if rel, note, perr := providerRelease(*rt); perr == nil && rel.Version != "" && rel.URL != "" && (rel.SHA256 != "" || rel.SHA1 != "") {
-			s.writeRuntimeManifest(rt.ID, rel)
-			m, mu, err = s.fetchManifest(*rt)
-		} else if perr != nil {
+	var rel Release
+	var mu string
+	if runtime.GOOS == "windows" {
+		// Windows 不能读 Mac 端生成的运行时清单（同一文件里放的是 darwin 包）；
+		// 每次按当前平台直接解析上游发行包，再走与 Mac 相同的校验/解包/自检流程。
+		var note string
+		var perr error
+		rel, note, perr = providerRelease(*rt)
+		if perr != nil {
 			return nil, perr
-		} else if note != "" {
+		}
+		if note != "" {
 			return nil, errors.New(note)
 		}
-	}
-	if err != nil {
-		return nil, err
-	}
-	rel, err := pickRelease(m, wanted)
-	if err != nil {
-		return nil, err
+		if wanted != "" && rel.Version != wanted {
+			return nil, fmt.Errorf("Windows 运行时只支持上游最新版本 %s，未找到版本 %s", rel.Version, wanted)
+		}
+		mu, _ = s.manifestURL(*rt)
+	} else {
+		m, murl, err := s.fetchManifest(*rt)
+		if err != nil {
+			if rel2, note, perr := providerRelease(*rt); perr == nil && rel2.Version != "" && rel2.URL != "" && (rel2.SHA256 != "" || rel2.SHA1 != "") {
+				s.writeRuntimeManifest(rt.ID, rel2)
+				m, murl, err = s.fetchManifest(*rt)
+			} else if perr != nil {
+				return nil, perr
+			} else if note != "" {
+				return nil, errors.New(note)
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
+		mu = murl
+		rel, err = pickRelease(m, wanted)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if rel.Version == rt.Current && s.installedEntry(*rt, rel.Version) != nil {
+		_, _, _ = s.Resolve(rt.ID)
 		return map[string]any{"id": rt.ID, "version": rt.Current, "changed": false, "env": s.view(*rt)}, nil
 	}
 	if rt.Kind == "android-sdk" || rt.ID == "android-sdk" {
@@ -737,7 +919,26 @@ func (s *Service) install(rt *Runtime, wanted string) (map[string]any, error) {
 		}
 		binAbs := filepath.Join(staging, filepath.FromSlash(binRel))
 		if !fileExists(binAbs) {
-			return nil, fmt.Errorf("安装包里找不到可执行文件 %s", binRel)
+			// 发布包顶层目录名在不同平台/版本间可能不同（例如 jdk-17.../、python/），
+			// 按目标文件名在解压结果里唯一匹配。
+			want := filepath.Base(filepath.FromSlash(strings.TrimSpace(rel.BinPath)))
+			if want == "." || want == "" {
+				want = filepath.Base(filepath.FromSlash(rt.Bin))
+			}
+			var matches []string
+			_ = filepath.WalkDir(staging, func(p string, d os.DirEntry, err error) error {
+				if err == nil && !d.IsDir() && strings.EqualFold(d.Name(), want) {
+					matches = append(matches, p)
+				}
+				return nil
+			})
+			if len(matches) != 1 {
+				return nil, fmt.Errorf("安装包里找不到可执行文件 %s", binRel)
+			}
+			if rel, err := filepath.Rel(staging, matches[0]); err == nil {
+				binRel = filepath.ToSlash(rel)
+				binAbs = matches[0]
+			}
 		}
 		if err := os.Chmod(binAbs, 0o755); err != nil {
 			return nil, err
@@ -776,7 +977,9 @@ func (s *Service) finishInstall(rt *Runtime, rel Release, binRel, sum string) (m
 	if err := s.store.Upsert(*rt); err != nil {
 		return nil, err
 	}
+	_, _, _ = s.Resolve(rt.ID)
 	s.cleanupOld(rt)
+	s.WriteShellEnv()
 	s.bus.Publish("envs.changed", map[string]any{"id": rt.ID, "from": old, "to": rt.Current})
 	s.log.Printf("环境包 %s 已更新 %s -> %s sha256=%s（已清理旧版本）", rt.ID, displayVersion(old), rt.Current, sum)
 	return map[string]any{
@@ -839,7 +1042,9 @@ func (s *Service) Cleanup(id string) (map[string]any, error) {
 	if err := s.store.Upsert(rt); err != nil {
 		return nil, err
 	}
+	_, _, _ = s.Resolve(rt.ID)
 	s.cleanupOld(&rt)
+	s.WriteShellEnv()
 	return s.view(rt), nil
 }
 
@@ -904,7 +1109,9 @@ func (s *Service) handleRollback(w http.ResponseWriter, r *http.Request) {
 		gateway.Fail(w, http.StatusInternalServerError, "save-failed", err.Error())
 		return
 	}
+	_, _, _ = s.Resolve(rt.ID)
 	s.bus.Publish("envs.changed", map[string]any{"id": rt.ID, "from": from, "to": rt.Current, "rollback": true})
+	s.WriteShellEnv()
 	s.log.Printf("环境包 %s 已回滚 %s -> %s", rt.ID, from, rt.Current)
 	gateway.OK(w, map[string]any{"version": rt.Current, "env": s.view(rt)})
 }

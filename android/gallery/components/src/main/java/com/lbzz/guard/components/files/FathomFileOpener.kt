@@ -1,6 +1,8 @@
 package com.lbzz.guard.components.files
 
+import android.app.Activity
 import android.content.ClipData
+import android.content.ContextWrapper
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -10,31 +12,54 @@ import android.graphics.ImageDecoder
 import android.graphics.pdf.PdfRenderer
 import android.media.MediaPlayer
 import android.net.Uri
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.util.Base64
 import android.webkit.MimeTypeMap
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,8 +76,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
@@ -61,6 +90,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -68,20 +98,36 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.lbzz.guard.components.FathomButton
+import com.lbzz.guard.components.R
 import com.lbzz.guard.components.FathomButtonSize
+import com.lbzz.guard.components.FathomButtonShape
 import com.lbzz.guard.components.FathomButtonTone
 import com.lbzz.guard.components.FathomChip
 import com.lbzz.guard.components.FathomChipPadding
 import com.lbzz.guard.components.FathomChipTone
 import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomDuration
 import com.lbzz.guard.components.FathomFonts
 import com.lbzz.guard.components.FathomIconButtonSlot
+import androidx.compose.foundation.lazy.items
 import com.lbzz.guard.components.FathomListCard
+import com.lbzz.guard.components.FathomSubPageList
 import com.lbzz.guard.components.FathomNoticeHost
 import com.lbzz.guard.components.FathomNoticeState
 import com.lbzz.guard.components.FathomRadius
@@ -93,6 +139,8 @@ import com.lbzz.guard.components.MarkdownView
 import com.lbzz.guard.components.SheetTable
 import com.lbzz.guard.components.fathomOverflowFade
 import com.lbzz.guard.components.rememberFathomNotice
+import com.lbzz.guard.components.runCatchingCancellable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -113,6 +161,7 @@ import java.net.URLEncoder
  * - 表格（.xlsx 等）：守护解析好的表头 + 行，多工作表给一行切换钮；
  * - PDF：接口回 base64，落 cacheDir 后分页渲染（要打印就走分享面板里的系统打印项）；
  * - 音频：MediaPlayer 流式播 raw，prepared 即自动播，退场 release；
+ * - 视频：Media3 ExoPlayer 直接播 raw，带内置播放/暂停/拖动条，退场 release；
  * - 图片 / SVG：raw（SVG 走守护侧预览位图）落 cache 后采样解码，捏合/双击/拖拽缩放；
  * - XML：根标签是 `<vector>` 的自己解析自己画，其余照文本读；
  * - 目录：正文里的目录链接落这里，列出来点哪个进哪个。
@@ -135,12 +184,18 @@ fun FathomFileOpener(state: FathomFileOpenerState, modifier: Modifier = Modifier
                     is DocState.Failed -> FailureHint(doc.message)
                     is DocState.Dir -> DirPane(
                         state = doc,
-                        onOpen = { entry -> state.goPath(entry.path + if (entry.dir) "/" else "") },
+                        onOpen = { entry ->
+                            state.goPath(entry.path + if (entry.dir) pathSeparatorOf(entry.path) else "")
+                        },
                         modifier = Modifier.fillMaxSize().padding(top = FathomSpace.md),
                     )
                     else -> FailureHint("这个目录读不出来")
                 }
                 ReaderMode.Audio -> AudioPane(
+                    state = state,
+                    modifier = Modifier.fillMaxSize().padding(top = FathomSpace.md),
+                )
+                ReaderMode.Video -> VideoPane(
                     state = state,
                     modifier = Modifier.fillMaxSize().padding(top = FathomSpace.md),
                 )
@@ -189,7 +244,9 @@ fun FathomFileOpener(state: FathomFileOpenerState, modifier: Modifier = Modifier
                     // 正文里的目录链接没带尾斜杠时走这里：内容接口回 not-a-file，改列目录
                     is DocState.Dir -> DirPane(
                         state = doc,
-                        onOpen = { entry -> state.goPath(entry.path + if (entry.dir) "/" else "") },
+                        onOpen = { entry ->
+                            state.goPath(entry.path + if (entry.dir) pathSeparatorOf(entry.path) else "")
+                        },
                         modifier = Modifier.fillMaxSize().padding(top = FathomSpace.md),
                     )
                 }
@@ -218,14 +275,15 @@ class FathomFileOpenerState internal constructor(
     internal var openPath: ((String) -> Unit)? = null
     internal var openLink: ((String, String) -> Unit)? = null
 
-    /** 页头标题：文件名，目录取最后一级。 */
-    val name: String = path.trimEnd('/').substringAfterLast('/').ifBlank { path }
+    /** 页头标题：文件名，目录取最后一级；Windows 路径同时认 `\`。 */
+    val name: String = fileNameOf(path).ifBlank { path }
 
     private val ext: String = name.substringAfterLast('.', "").lowercase()
 
     internal val mode: ReaderMode = when {
         // 目录（正文里的目录链接都带尾斜杠）：列文件，点一个再进对应的阅读/播放页
-        path.endsWith("/") -> ReaderMode.Directory
+        path.endsWith("/") || path.endsWith("\\") -> ReaderMode.Directory
+        ext in VIDEO_EXTS -> ReaderMode.Video
         ext in AUDIO_EXTS -> ReaderMode.Audio
         ext in IMAGE_EXTS -> ReaderMode.Image
         ext in SVG_EXTS -> ReaderMode.Svg
@@ -266,7 +324,7 @@ class FathomFileOpenerState internal constructor(
         saving = true
         scope.launch {
             val saved = withContext(Dispatchers.IO) {
-                runCatching {
+                runCatchingCancellable {
                     source.post(
                         "/api/v1/files/write",
                         JSONObject().put("path", path).put("content", draft.text),
@@ -289,7 +347,7 @@ class FathomFileOpenerState internal constructor(
         if (sharing) return
         sharing = true
         scope.launch {
-            val result = withContext(Dispatchers.IO) { runCatching { downloadRawForShare() } }
+            val result = withContext(Dispatchers.IO) { runCatchingCancellable { downloadRawForShare() } }
             sharing = false
             result.onSuccess { (uri, mime) ->
                 val send = Intent(Intent.ACTION_SEND).apply {
@@ -346,7 +404,7 @@ class FathomFileOpenerState internal constructor(
     private suspend fun loadDirectory(target: String): DocResult {
         val query = "/api/v1/files?path=" + URLEncoder.encode(target, "UTF-8")
         val root = withContext(Dispatchers.IO) {
-            runCatching { source.json(query) }
+            runCatchingCancellable { source.json(query) }
         }.getOrElse { return DocResult(DocState.Failed("读取目录失败：${it.message ?: "未知错误"}")) }
         if (!root.optBoolean("ok")) {
             return DocResult(DocState.Failed(root.optString("message").ifBlank { "读取目录失败" }))
@@ -373,13 +431,23 @@ class FathomFileOpenerState internal constructor(
     internal suspend fun loadDocument(target: String, sheetName: String? = null): DocResult {
         val query = "/api/v1/files/content?path=" + URLEncoder.encode(target, "UTF-8") +
             if (sheetName.isNullOrBlank()) "" else "&sheet=" + URLEncoder.encode(sheetName, "UTF-8")
-        val root = withContext(Dispatchers.IO) {
-            runCatching { source.json(query) }
-        }.getOrElse { return DocResult(DocState.Failed("读取失败：${it.message ?: "未知错误"}")) }
+        val root = try {
+            withContext(Dispatchers.IO) { source.json(query) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // 目录被当成文件读时接口回 400「这是一个目录」；老写法可能没带尾斜杠，落回目录清单。
+            if (e.message?.contains("这是一个目录") == true) {
+                return loadDirectory(target.trimEnd('/', '\\') + pathSeparatorOf(target))
+            }
+            return DocResult(DocState.Failed("读取失败：${e.message ?: "未知错误"}"))
+        }
 
         if (!root.optBoolean("ok")) {
             // 目录被当成文件读：正文里老写法可能没带尾斜杠，落回目录清单而不是一句「这是一个目录」
-            if (root.optString("error") == "not-a-file") return loadDirectory(target.trimEnd('/') + "/")
+            if (root.optString("error") == "not-a-file" || root.optString("message") == "这是一个目录") {
+                return loadDirectory(target.trimEnd('/', '\\') + pathSeparatorOf(target))
+            }
             return DocResult(DocState.Failed(root.optString("message").ifBlank { "读取失败" }))
         }
         return when (root.optString("kind")) {
@@ -525,7 +593,7 @@ fun rememberFathomFileOpener(
     return state
 }
 
-internal enum class ReaderMode { Document, Directory, Audio, Image, Svg, Xml }
+internal enum class ReaderMode { Document, Directory, Audio, Video, Image, Svg, Xml }
 
 internal sealed interface DocState {
     data object Loading : DocState
@@ -935,6 +1003,635 @@ private fun AudioPane(state: FathomFileOpenerState, modifier: Modifier) {
     }
 }
 
+/** 从 Compose 的 Context 包装链里取宿主 Activity，用来切全屏方向与系统栏。 */
+private fun Context.findHostActivity(): Activity? {
+    var ctx = this
+    while (ctx is ContextWrapper) {
+        if (ctx is Activity) return ctx
+        ctx = ctx.baseContext
+    }
+    return null
+}
+
+/**
+ * 视频预览：Media3 ExoPlayer 流式播 raw，覆盖 MP4/MOV/MKV/WebM/AVI/FLV/WMV/TS 等主流视频扩展名，
+ * 具体解码取决于系统与 Media3 内置解码器；播放失败给出原因并可重试。
+ * 进度条贴视频最底部，右下角是全屏切换（横屏并隐藏系统栏，退出恢复）。
+ */
+@OptIn(UnstableApi::class)
+@Composable
+internal fun VideoPane(
+    state: FathomFileOpenerState,
+    modifier: Modifier = Modifier,
+    onBack: (() -> Unit)? = null,
+) {
+    val path = state.path
+    val context = LocalContext.current
+    val activity = remember(context) { context.findHostActivity() }
+    val exo = remember(path) { ExoPlayer.Builder(context).build() }
+    var error by remember(path) { mutableStateOf<String?>(null) }
+    var playing by remember(path) { mutableStateOf(false) }
+    var duration by remember(path) { mutableIntStateOf(0) }
+    var position by remember(path) { mutableIntStateOf(0) }
+    var buffered by remember(path) { mutableIntStateOf(0) }
+    var scrubbing by remember(path) { mutableStateOf(false) }
+    var attempt by remember(path) { mutableIntStateOf(0) }
+    var fullscreen by remember(path) { mutableStateOf(false) }
+    // 进全屏前记住宿主原本的方向，退出时按原方向恢复（原来竖屏就回竖屏）。
+    val savedOrientation = remember(path) { mutableIntStateOf(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) }
+
+    DisposableEffect(exo) {
+        onDispose { runCatching { exo.release() } }
+    }
+
+    DisposableEffect(exo) {
+        val listener = object : Player.Listener {
+            override fun onPlayerError(e: PlaybackException) {
+                playing = false
+                error = "这个视频播放失败（${e.errorCodeName}）：系统或内置解码器不支持该格式"
+            }
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) {
+                    error = null
+                    val d = exo.duration
+                    if (d > 0 && d <= Int.MAX_VALUE) duration = d.toInt()
+                } else if (playbackState == Player.STATE_ENDED) {
+                    playing = false
+                    if (duration > 0) {
+                        position = duration
+                        buffered = duration
+                    }
+                }
+            }
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                playing = isPlaying
+            }
+        }
+        exo.addListener(listener)
+        onDispose { exo.removeListener(listener) }
+    }
+
+    LaunchedEffect(exo, attempt, path) {
+        error = null
+        exo.stop()
+        exo.clearMediaItems()
+        val base = withContext(Dispatchers.IO) { state.source.baseUrl() }
+        if (base == null) {
+            error = "未连接守护程序，无法播放视频"
+            return@LaunchedEffect
+        }
+        val url = "$base/api/v1/files/raw?path=" + URLEncoder.encode(path, "UTF-8") +
+            "&device_id=" + URLEncoder.encode(state.source.deviceId, "UTF-8")
+        runCatching {
+            exo.setMediaItem(MediaItem.fromUri(url))
+            exo.prepare()
+            exo.playWhenReady = true
+        }.onFailure { error = "无法播放视频：${it.message ?: "未知错误"}" }
+    }
+
+    LaunchedEffect(exo, playing, scrubbing) {
+        while (playing) {
+            if (!scrubbing) {
+                position = exo.currentPosition.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+                buffered = exo.bufferedPosition.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+                val d = exo.duration
+                if (d > 0 && d <= Int.MAX_VALUE) duration = d.toInt()
+            }
+            delay(300)
+        }
+    }
+
+    fun restoreWindow() {
+        val restore = savedOrientation.intValue
+        if (restore != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
+            activity?.requestedOrientation = restore
+        }
+        val window = activity?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+        controller?.show(WindowInsetsCompat.Type.systemBars())
+    }
+
+    DisposableEffect(fullscreen) {
+        if (fullscreen) {
+            val window = activity?.window
+            val original = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            savedOrientation.intValue = if (original != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
+                original
+            } else if (activity?.resources?.configuration?.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+            controller?.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller?.hide(WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose {
+            if (fullscreen) restoreWindow()
+        }
+    }
+
+    // 直接全屏播放：竖屏时整页黑底铺满，点全屏切横屏并隐藏系统栏，退出恢复原方向。
+    val exitFullscreen: () -> Unit = {
+        if (fullscreen) {
+            restoreWindow()
+            fullscreen = false
+        }
+    }
+    val toggleFullscreen: () -> Unit = {
+        if (fullscreen) exitFullscreen() else fullscreen = true
+    }
+
+    val togglePlay: () -> Unit = {
+        if (error != null) {
+            attempt++
+        } else if (exo.isPlaying) {
+            exo.pause()
+        } else {
+            if (exo.playbackState == Player.STATE_ENDED) exo.seekTo(0)
+            exo.play()
+        }
+    }
+    val scrub: (Float) -> Unit = { next ->
+        scrubbing = true
+        position = next.toInt()
+        runCatching { exo.seekTo(position.toLong()) }
+    }
+
+    Box(modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black)) {
+        VideoStage(
+            title = state.name,
+            exo = exo,
+            error = error,
+            playing = playing,
+            position = position,
+            duration = duration,
+            buffered = buffered,
+            scrubbing = scrubbing,
+            onTogglePlay = togglePlay,
+            onScrub = scrub,
+            onScrubFinished = { scrubbing = false },
+            onRetry = { attempt++ },
+            fullscreen = fullscreen,
+            onToggleFullscreen = toggleFullscreen,
+            onBack = onBack,
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+private fun VideoStage(
+    title: String,
+    exo: ExoPlayer,
+    error: String?,
+    playing: Boolean,
+    position: Int,
+    duration: Int,
+    buffered: Int,
+    scrubbing: Boolean,
+    onTogglePlay: () -> Unit,
+    onScrub: (Float) -> Unit,
+    onScrubFinished: () -> Unit,
+    onRetry: () -> Unit,
+    fullscreen: Boolean,
+    onToggleFullscreen: () -> Unit,
+    onBack: (() -> Unit)?,
+    modifier: Modifier,
+) {
+    val ink = androidx.compose.ui.graphics.Color.White
+    val shade = androidx.compose.ui.graphics.Color.Black
+    val message = error
+    var controlsVisible by remember(exo) { mutableStateOf(true) }
+    // 每次操作都刷新这个计数，自动隐藏的延时会重新计时，不会在拖进度条中途把控制层收走
+    var interactionTick by remember(exo) { mutableIntStateOf(0) }
+    val chromeVisible = message != null || controlsVisible
+    val safeDuration = duration.coerceAtLeast(1)
+
+    LaunchedEffect(chromeVisible, playing, scrubbing, interactionTick, message) {
+        if (chromeVisible && playing && !scrubbing && message == null) {
+            delay(3500)
+            controlsVisible = false
+        }
+    }
+    LaunchedEffect(playing) {
+        if (!playing) controlsVisible = true
+    }
+
+    Box(modifier.background(shade)) {
+        AndroidView(
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    useController = false
+                    setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                    setShutterBackgroundColor(Color.BLACK)
+                    keepScreenOn = true
+                    player = exo
+                }
+            },
+            update = { view -> if (view.player !== exo) view.player = exo },
+            modifier = Modifier.fillMaxSize(),
+        )
+        // 点画面切换控制层显隐；出错时控制层常驻，点空白不再把返回钮也藏掉
+        Box(
+            Modifier
+                .matchParentSize()
+                .pointerInput(exo, message) {
+                    detectTapGestures(
+                        onTap = {
+                            if (message == null) {
+                                controlsVisible = !controlsVisible
+                                interactionTick++
+                            }
+                        },
+                    )
+                },
+        )
+
+        if (message != null) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .background(shade.copy(alpha = 0.78f))
+                    .padding(horizontal = FathomSpace.xxxl),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(FathomRadius.card))
+                        .background(ink.copy(alpha = 0.08f))
+                        .border(1.dp, ink.copy(alpha = 0.12f), RoundedCornerShape(FathomRadius.card))
+                        .padding(horizontal = FathomSpace.xxl, vertical = FathomSpace.xxl),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    PlayerAlertBadge(Modifier.size(48.dp))
+                    Text(
+                        text = "播放失败",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = ink,
+                        modifier = Modifier.padding(top = FathomSpace.md),
+                    )
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ink.copy(alpha = 0.70f),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(top = FathomSpace.xs),
+                    )
+                    FathomIconButtonSlot(
+                        contentDescription = "重试",
+                        onClick = onRetry,
+                        modifier = Modifier.padding(top = FathomSpace.lg).width(88.dp),
+                        edge = 40.dp,
+                        shape = FathomButtonShape.Pill,
+                        background = ink,
+                        tint = shade,
+                        glass = false,
+                    ) { tint, _ ->
+                        Text(
+                            text = "重试",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = tint,
+                        )
+                    }
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = chromeVisible,
+            enter = fadeIn(tween(FathomDuration.fade)),
+            exit = fadeOut(tween(FathomDuration.fade)),
+            modifier = Modifier.align(Alignment.TopCenter),
+        ) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                shade.copy(alpha = 0.78f),
+                                shade.copy(alpha = 0.30f),
+                                shade.copy(alpha = 0f),
+                            ),
+                        ),
+                    )
+                    .statusBarsPadding()
+                    .padding(start = FathomSpace.md, end = FathomSpace.xl, top = FathomSpace.sm, bottom = FathomSpace.xxl),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                onBack?.let { back ->
+                    FathomIconButtonSlot(
+                        contentDescription = "返回",
+                        onClick = {
+                            interactionTick++
+                            back()
+                        },
+                        edge = 42.dp,
+                        shape = FathomButtonShape.Circle,
+                        background = shade.copy(alpha = 0.38f),
+                        tint = ink,
+                        glass = false,
+                    ) { tint, _ ->
+                        PlayerBackGlyph(tint, Modifier.size(20.dp))
+                    }
+                }
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = if (onBack != null) FathomSpace.md else FathomSpace.xs),
+                )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = message == null && controlsVisible && !playing,
+            enter = fadeIn(tween(FathomDuration.fade)) + scaleIn(
+                initialScale = 0.88f,
+                animationSpec = tween(FathomDuration.fade),
+            ),
+            exit = fadeOut(tween(FathomDuration.fade)) + scaleOut(
+                targetScale = 0.88f,
+                animationSpec = tween(FathomDuration.fade),
+            ),
+            modifier = Modifier.align(Alignment.Center),
+        ) {
+            FathomIconButtonSlot(
+                contentDescription = "播放",
+                onClick = {
+                    interactionTick++
+                    onTogglePlay()
+                },
+                edge = 72.dp,
+                shape = FathomButtonShape.Circle,
+                background = ink.copy(alpha = 0.92f),
+                tint = shade,
+                glass = false,
+            ) { tint, _ ->
+                Icon(
+                    painter = painterResource(R.drawable.ic_play),
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(30.dp),
+                )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = message == null && controlsVisible,
+            enter = fadeIn(tween(FathomDuration.fade)),
+            exit = fadeOut(tween(FathomDuration.fade)),
+            modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                shade.copy(alpha = 0f),
+                                shade.copy(alpha = 0.48f),
+                                shade.copy(alpha = 0.92f),
+                            ),
+                        ),
+                    )
+                    .navigationBarsPadding()
+                    .padding(top = FathomSpace.huge),
+            ) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = FathomSpace.xl, end = FathomSpace.xl, bottom = FathomSpace.md),
+                ) {
+                    PlayerProgressBar(
+                        value = position.coerceIn(0, safeDuration).toFloat(),
+                        buffered = buffered.coerceIn(0, safeDuration).toFloat(),
+                        valueRange = 0f..safeDuration.toFloat(),
+                        scrubbing = scrubbing,
+                        onValueChange = { next ->
+                            interactionTick++
+                            onScrub(next)
+                        },
+                        onValueChangeFinished = {
+                            interactionTick++
+                            onScrubFinished()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = FathomSpace.xxs),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier
+                                .size(48.dp)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = {
+                                        interactionTick++
+                                        onTogglePlay()
+                                    },
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painter = painterResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play),
+                                contentDescription = if (playing) "暂停" else "播放",
+                                tint = ink,
+                                modifier = Modifier.size(28.dp),
+                            )
+                        }
+                        Text(
+                            text = fmtMs(position.coerceIn(0, safeDuration)),
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontFamily = FathomFonts.Mono,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = ink,
+                            maxLines = 1,
+                            modifier = Modifier.padding(start = FathomSpace.md),
+                        )
+                        Text(
+                            text = " / ${fmtMs(duration.coerceAtLeast(0))}",
+                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = FathomFonts.Mono),
+                            color = ink.copy(alpha = 0.58f),
+                            maxLines = 1,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Box(
+                            Modifier
+                                .size(48.dp)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = {
+                                        interactionTick++
+                                        onToggleFullscreen()
+                                    },
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painter = painterResource(
+                                    if (fullscreen) R.drawable.ic_fullscreen_exit else R.drawable.ic_fullscreen,
+                                ),
+                                contentDescription = if (fullscreen) "退出全屏" else "全屏",
+                                tint = ink,
+                                modifier = Modifier.size(28.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerBackGlyph(tint: androidx.compose.ui.graphics.Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val stroke = 2.dp.toPx()
+        val midY = size.height * 0.5f
+        val chevronX = size.width * 0.36f
+        val tipX = size.width * 0.14f
+        drawLine(
+            color = tint,
+            start = Offset(chevronX, size.height * 0.18f),
+            end = Offset(tipX, midY),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = tint,
+            start = Offset(tipX, midY),
+            end = Offset(chevronX, size.height * 0.82f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = tint,
+            start = Offset(tipX, midY),
+            end = Offset(size.width * 0.84f, midY),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+    }
+}
+
+@Composable
+private fun PlayerAlertBadge(modifier: Modifier = Modifier) {
+    val ink = androidx.compose.ui.graphics.Color.White
+    Canvas(modifier) {
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        drawCircle(color = ink.copy(alpha = 0.14f), radius = size.minDimension / 2f, center = Offset(cx, cy))
+        val stroke = 2.dp.toPx()
+        drawLine(
+            color = ink,
+            start = Offset(cx, size.height * 0.28f),
+            end = Offset(cx, size.height * 0.56f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+        drawCircle(color = ink, radius = stroke * 0.62f, center = Offset(cx, size.height * 0.72f))
+    }
+}
+
+/** 视频进度条：细轨 + 缓冲段 + 白色进度/拖点；两端留出拖点半径，点按或横拖都能定位。 */
+@Composable
+private fun PlayerProgressBar(
+    value: Float,
+    buffered: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    scrubbing: Boolean,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val span = (valueRange.endInclusive - valueRange.start).takeIf { it > 0f } ?: 1f
+    val thumbPad = 7.dp
+    fun valueAt(x: Float, width: Int, pad: Float): Float {
+        val trackWidth = (width - pad * 2).coerceAtLeast(1f)
+        val fraction = ((x - pad) / trackWidth).coerceIn(0f, 1f)
+        return valueRange.start + fraction * span
+    }
+    Canvas(
+        modifier = modifier
+            .height(34.dp)
+            .pointerInput(span, valueRange) {
+                val pad = thumbPad.toPx()
+                detectTapGestures { offset ->
+                    onValueChange(valueAt(offset.x, size.width, pad))
+                    onValueChangeFinished()
+                }
+            }
+            .pointerInput(span, valueRange) {
+                val pad = thumbPad.toPx()
+                detectHorizontalDragGestures(
+                    onDragStart = { offset -> onValueChange(valueAt(offset.x, size.width, pad)) },
+                    onDragEnd = { onValueChangeFinished() },
+                    onDragCancel = { onValueChangeFinished() },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        onValueChange(valueAt(change.position.x, size.width, pad))
+                    },
+                )
+            },
+    ) {
+        val ink = androidx.compose.ui.graphics.Color.White
+        val pad = thumbPad.toPx()
+        val cy = size.height / 2f
+        val trackWidth = (size.width - pad * 2).coerceAtLeast(1f)
+        val trackH = (if (scrubbing) 5.dp else 4.dp).toPx()
+        val radius = CornerRadius(trackH / 2f, trackH / 2f)
+        val fraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
+        val bufferedFraction = ((buffered - valueRange.start) / span).coerceIn(0f, 1f)
+        drawRoundRect(
+            color = ink.copy(alpha = 0.22f),
+            topLeft = Offset(pad, cy - trackH / 2f),
+            size = Size(trackWidth, trackH),
+            cornerRadius = radius,
+        )
+        if (bufferedFraction > 0f) {
+            drawRoundRect(
+                color = ink.copy(alpha = 0.36f),
+                topLeft = Offset(pad, cy - trackH / 2f),
+                size = Size(trackWidth * bufferedFraction, trackH),
+                cornerRadius = radius,
+            )
+        }
+        if (fraction > 0f) {
+            drawRoundRect(
+                color = ink,
+                topLeft = Offset(pad, cy - trackH / 2f),
+                size = Size(trackWidth * fraction, trackH),
+                cornerRadius = radius,
+            )
+        }
+        val thumbX = pad + trackWidth * fraction
+        drawCircle(
+            color = ink.copy(alpha = if (scrubbing) 0.26f else 0.18f),
+            radius = (if (scrubbing) 11.dp else 9.dp).toPx(),
+            center = Offset(thumbX, cy),
+        )
+        drawCircle(
+            color = ink,
+            radius = (if (scrubbing) 7.dp else 5.5.dp).toPx(),
+            center = Offset(thumbX, cy),
+        )
+    }
+}
+
 /**
  * 图片预览：raw 落 cache 再采样解码，退场删文件＋回收位图。
  *
@@ -943,14 +1640,14 @@ private fun AudioPane(state: FathomFileOpenerState, modifier: Modifier) {
  * 一条 WebView 腿：那套原生手势缩小后不居中，还会跟外层翻页抢手势。
  */
 @Composable
-private fun ImagePane(state: FathomFileOpenerState, modifier: Modifier, svg: Boolean = false) {
+internal fun ImagePane(state: FathomFileOpenerState, modifier: Modifier, svg: Boolean = false) {
     val path = state.path
     var bitmap by remember(path) { mutableStateOf<Bitmap?>(null) }
     var cacheFile by remember(path) { mutableStateOf<File?>(null) }
     var error by remember(path) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(path, svg) {
-        runCatching {
+        runCatchingCancellable {
             withContext(Dispatchers.IO) {
                 val suffix = if (svg) "png" else path.substringAfterLast('.', "").lowercase()
                 val file = state.downloadRawImage(path, suffix, preview = svg)
@@ -1222,8 +1919,8 @@ private fun DirPane(state: DocState.Dir, onOpen: (DirEntry) -> Unit, modifier: M
         }
         return
     }
-    Column(modifier.verticalScroll(rememberScrollState())) {
-        state.entries.forEach { entry ->
+    FathomSubPageList(modifier = modifier) {
+        items(state.entries, key = { it.path }) { entry ->
             FathomListCard(
                 title = entry.name + if (entry.dir) "/" else "",
                 subtitle = when {
@@ -1232,7 +1929,6 @@ private fun DirPane(state: DocState.Dir, onOpen: (DirEntry) -> Unit, modifier: M
                     else -> entry.sizeText
                 },
                 onClick = { onOpen(entry) },
-                modifier = Modifier.padding(bottom = FathomSpace.sm),
             )
         }
     }
@@ -1324,6 +2020,11 @@ private fun fmtMs(ms: Int): String {
     }
 }
 
+private val VIDEO_EXTS = setOf(
+    "mp4", "m4v", "mov", "mkv", "webm", "avi", "flv", "f4v", "wmv", "asf",
+    "mpg", "mpeg", "mpe", "vob", "ogv", "3gp", "3g2", "m2ts", "mts",
+    "rm", "rmvb", "divx", "xvid", "mj2", "mjp2",
+)
 private val AUDIO_EXTS = setOf("mp3", "wav", "m4a", "aac", "flac", "ogg", "opus", "amr", "wma")
 private val IMAGE_EXTS = setOf("jpg", "jpeg", "png", "bmp", "gif", "webp", "ico", "heic", "heif", "avif", "tif", "tiff")
 private val SVG_EXTS = setOf("svg")

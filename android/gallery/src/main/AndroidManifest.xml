@@ -11,7 +11,8 @@
         android:allowBackup="false"
         android:label="控制台"
         android:usesCleartextTraffic="true"
-        android:icon="@drawable/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round">
         <!-- 横竖屏自己扛（configChanges，设计闸门 R7）：旋转只重排、不重建 Activity，
              否则页面状态（当前板块、阅读位置、搜索词）全丢，用户被弹回首页。 -->
         <activity

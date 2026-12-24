@@ -4,6 +4,8 @@ package android
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,12 +14,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
 
 	"fangcun-guard/internal/feature/envs"
 	"fangcun-guard/internal/gateway"
+	"fangcun-guard/internal/platform"
 )
 
 type project struct {
@@ -75,10 +79,15 @@ func (s *Service) adbBin() string {
 func (s *Service) projects() map[string]project {
 	root := filepath.Join(s.aiRoot, "fangcun", "android")
 	music := filepath.Join(s.aiRoot, "music")
+	script, task := "build-install-debug.sh", ""
+	if runtime.GOOS == "windows" {
+		// Windows 没有构建机上的 zsh 包装脚本，直接走 Gradle；版本号推进与安装由本服务负责。
+		script, task = "", ":app:assembleDebug"
+	}
 	return map[string]project{
 		"service-manager": {Key: "service-manager", Name: "守护 服务管理器", Root: root,
 			APK: "app/build/outputs/apk/debug/app-debug.apk", PackageName: "com.lbzz.servicemanager",
-			Script: "build-install-debug.sh"},
+			Script: script, GradleTask: task},
 		"music": {Key: "music", Name: "音乐（洛雪音源播放器）", Root: music,
 			APK: "app/build/outputs/apk/debug/app-debug.apk", PackageName: "com.lbzz.music",
 			GradleTask: ":app:assembleDebug"},
@@ -88,6 +97,9 @@ func (s *Service) projects() map[string]project {
 		"browser": {Key: "browser", Name: "浏览器", Root: root,
 			APK: "browser/build/outputs/apk/debug/browser-debug.apk", PackageName: "com.lbzz.browser",
 			GradleTask: ":browser:assembleDebug"},
+		"scan": {Key: "scan", Name: "扫描", Root: root,
+			APK: "scan/build/outputs/apk/debug/scan-debug.apk", PackageName: "com.lbzz.scan",
+			GradleTask: ":scan:assembleDebug"},
 	}
 }
 
@@ -95,6 +107,7 @@ func (s *Service) run(name string, args ...string) (string, string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
+	platform.HideConsole(cmd)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	err := cmd.Run()
@@ -348,7 +361,7 @@ func intVal(v any) int {
 	return 0
 }
 
-func publishAPK(aiRoot, key, name, pkg string, apk string) map[string]any {
+func publishAPK(aiRoot, key, name, pkg string, apk string, version map[string]any, level string) map[string]any {
 	root := filepath.Join(aiRoot, "assets", "dl")
 	_ = os.MkdirAll(root, 0o755)
 	raw, err := os.ReadFile(apk)
@@ -363,6 +376,7 @@ func publishAPK(aiRoot, key, name, pkg string, apk string) map[string]any {
 	if err := os.Rename(tmp, latest); err != nil {
 		return map[string]any{"ok": false, "error": "publish-failed", "message": err.Error()}
 	}
+	sum := sha256.Sum256(raw)
 	manifest := filepath.Join(root, "versions.json")
 	var doc map[string]any
 	if b, err := os.ReadFile(manifest); err == nil {
@@ -373,8 +387,19 @@ func publishAPK(aiRoot, key, name, pkg string, apk string) map[string]any {
 	}
 	items, _ := doc["items"].([]any)
 	entry := map[string]any{"project": key, "name": name, "packageName": pkg, "url": "/dl/" + key + "-latest.apk",
-		"size": len(raw), "publishedAt": time.Now().Format("2006-01-02T15:04:05-0700")}
-	// 保留现有同项目条目的 versionCode/versionName 等字段（由构建版本读取）
+		"size": len(raw), "sha256": hex.EncodeToString(sum[:]),
+		"publishedAt": time.Now().Format("2006-01-02T15:04:05-0700")}
+	// 版本号与校验值必须以本次构建为准，更新通道才认得出新包；其余旧字段照留
+	if code := intVal(version["versionCode"]); code > 0 {
+		entry["versionCode"] = code
+		entry["minVersionCode"] = code
+		if vn, _ := version["versionName"].(string); vn != "" {
+			entry["versionName"] = vn
+		}
+		if level != "" {
+			entry["bumpLevel"] = level
+		}
+	}
 	for i, it := range items {
 		if m, ok := it.(map[string]any); ok && m["project"] == key {
 			for k, v := range m {
@@ -432,7 +457,19 @@ func (s *Service) gradleBin() string {
 	if bin, ok := envs.ResolveBin("gradle"); ok {
 		return bin
 	}
-	return filepath.Join(s.aiRoot, "assets", "runtime", "gradle", "9.9.2", "bin", "gradle")
+	name := "gradle"
+	if runtime.GOOS == "windows" {
+		name = "gradle.bat"
+	}
+	return filepath.Join(s.aiRoot, "assets", "runtime", "gradle", "9.9.2", "bin", name)
+}
+
+func manageableCommand(bin string, args ...string) (string, []string) {
+	ext := strings.ToLower(filepath.Ext(bin))
+	if runtime.GOOS == "windows" && (ext == ".bat" || ext == ".cmd") {
+		return "cmd.exe", append([]string{"/c", bin}, args...)
+	}
+	return bin, args
 }
 
 func (s *Service) handleBuild(w http.ResponseWriter, r *http.Request) {
@@ -466,10 +503,15 @@ func (s *Service) handleBuild(w http.ResponseWriter, r *http.Request) {
 		if _, err := os.Stat(gradle); err != nil {
 			gradle = "gradle"
 		}
-		cmd = exec.CommandContext(ctx, gradle, p.GradleTask, "--console=plain")
+		exe, args := manageableCommand(gradle, p.GradleTask, "--console=plain")
+		cmd = exec.CommandContext(ctx, exe, args...)
+	} else if runtime.GOOS == "windows" {
+		gateway.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": map[string]any{"code": "UNSUPPORTED", "message": "当前项目在 Windows 上未配置 Gradle 构建任务"}})
+		return
 	} else {
 		cmd = exec.CommandContext(ctx, "/bin/zsh", filepath.Join(p.Root, p.Script), "--no-install")
 	}
+	platform.HideConsole(cmd)
 	cmd.Dir = p.Root
 	cmd.Env = s.buildEnv(p.Root)
 	cmd.Stdout, cmd.Stderr = &out, &errb
@@ -477,7 +519,8 @@ func (s *Service) handleBuild(w http.ResponseWriter, r *http.Request) {
 		buildOK = false
 	}
 	// 停止 daemon
-	_, _, _ = s.run(s.gradleBin(), "--stop")
+	stopExe, stopArgs := manageableCommand(s.gradleBin(), "--stop")
+	_, _, _ = s.run(stopExe, stopArgs...)
 	if !buildOK {
 		restoreVersion(verFile, version)
 		msg := strings.TrimSpace(errb.String() + "\n" + out.String())
@@ -499,7 +542,7 @@ func (s *Service) handleBuild(w http.ResponseWriter, r *http.Request) {
 		gateway.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": map[string]any{"code": "ARTIFACT_NOT_FOUND", "message": "APK不存在: " + p.APK}})
 		return
 	}
-	published := publishAPK(s.aiRoot, key, p.Name, p.PackageName, apk)
+	published := publishAPK(s.aiRoot, key, p.Name, p.PackageName, apk, version, level)
 	devices, _, _ := s.devices()
 	serial, _ := body["deviceSerial"].(string)
 	if serial == "" {

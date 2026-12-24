@@ -19,6 +19,7 @@ import (
 	"fangcun-guard/internal/catalog"
 	"fangcun-guard/internal/gateway"
 	"fangcun-guard/internal/kernel"
+	"fangcun-guard/internal/platform"
 )
 
 // Repo 是配置表里的一条仓库记录：路径、远端地址、分支都在表里维护，代码不内置任何仓库地址。
@@ -605,6 +606,7 @@ func git(ctx context.Context, dir string, timeout time.Duration, args ...string)
 	defer cancel()
 	cmdArgs := append([]string{"-C", dir}, args...)
 	cmd := exec.CommandContext(cctx, "git", cmdArgs...)
+	platform.HideConsole(cmd)
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
 	var out, errb bytes.Buffer
 	cmd.Stdout = &out

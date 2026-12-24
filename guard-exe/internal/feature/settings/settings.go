@@ -29,20 +29,26 @@ type Settings struct {
 	Tunnel        TunnelConfig `json:"tunnel"`
 }
 
-var defaults = Settings{
-	UpdateBase:    "http://8.137.212.122:16178",
-	UpdateProject: "fangcun-backend-macos",
-	Channel:       "stable",
-	AutoCheck:     true,
-	CheckInterval: 60,
-	AutoRelaunch:  true,
-	Tunnel: TunnelConfig{
-		ServerAddr: "8.137.212.122",
-		ServerPort: 1210,
-		User:       "hPcCI57t4SPv",
-		ProxyName:  "9QtTNAcVuTjG",
-		RemotePort: 16178,
-	},
+var defaults = defaultSettings()
+
+func defaultSettings() Settings {
+	s := Settings{
+		UpdateBase:    "http://8.137.212.122:16178",
+		UpdateProject: "fangcun-backend-macos",
+		Channel:       "stable",
+		AutoCheck:     true,
+		CheckInterval: 60,
+		AutoRelaunch:  true,
+		Tunnel: TunnelConfig{
+			ServerAddr: "8.137.212.122",
+			ServerPort: 1210,
+			User:       "hPcCI57t4SPv",
+			ProxyName:  "9QtTNAcVuTjG",
+			RemotePort: 16178,
+		},
+	}
+	applyPlatformDefaults(&s)
+	return s
 }
 
 type Service struct {

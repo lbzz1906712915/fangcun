@@ -78,7 +78,7 @@ object GuardApi {
         if (now - lastLanProbeAt < LAN_PROBE_INTERVAL_MS) return
         lastLanProbeAt = now
         thread(name = "lan-probe") {
-            val ok = runCatching { call("$lan/api/v1/asr/hotwords", "GET", null, 2500) }.isSuccess
+            val ok = runCatching { call("$lan/health", "GET", null, 2500) }.isSuccess
             if (!ok) return@thread
             preferred = 0
             appContext?.let { GuardChannel.refreshAsync(it, lan) }
@@ -180,6 +180,91 @@ object GuardApi {
         }
         val message = runCatching { JSONObject(resp).optString("message") }.getOrDefault("")
         throw IllegalStateException(message.ifBlank { "HTTP $code" })
+    }
+
+    /**
+     * 取原始字节（图片预览、文件 raw 这类二进制 GET）：与 [raw]、聊天消息同一套地址优先级。
+     *
+     * 从上次连通的那一档开始沿整张地址表回退，成功后固化首选并后台探回局域网；
+     * 非 2xx 按服务端 message 抛出。
+     */
+    suspend fun bytes(path: String, readTimeoutMs: Int = 30000): ByteArray = withContext(Dispatchers.IO) {
+        val list = currentBases()
+        val start = preferred.coerceIn(0, (list.size - 1).coerceAtLeast(0))
+        val order = list.indices.map { (start + it) % list.size }
+        var lastError: Exception? = null
+        for (index in order) {
+            val base = list[index]
+            try {
+                val data = receiveBytes("$base$path", readTimeoutMs)
+                preferred = index
+                appContext?.let { GuardChannel.refreshAsync(it, base) }
+                if (!GuardChannel.isLan(base)) probeLanIfTunnelled(base)
+                return@withContext data
+            } catch (e: Exception) {
+                lastError = e
+            }
+        }
+        throw lastError ?: IllegalStateException("无法连接守护")
+    }
+
+    /**
+     * 取一个当前确实连得上的守护基址（文件预览/视频这类只认绝对地址的请求用）。
+     *
+     * 与 [raw]/[bytes] 共用同一张候选地址表与首选；逐个 /help 探活，任意 HTTP 响应都算通，
+     * 选中的地址写回首选并触发回家探局域网。
+     */
+    suspend fun activeBase(): String = withContext(Dispatchers.IO) {
+        val list = currentBases()
+        if (list.isEmpty()) throw IllegalStateException("未连接守护程序")
+        val start = preferred.coerceIn(0, (list.size - 1).coerceAtLeast(0))
+        val order = list.indices.map { (start + it) % list.size }
+        var lastError: Exception? = null
+        for (index in order) {
+            val base = list[index]
+            try {
+                val c = URL("$base/help").openConnection() as HttpURLConnection
+                c.requestMethod = "GET"
+                c.connectTimeout = connectTimeoutFor("$base/help")
+                c.readTimeout = 2500
+                c.setRequestProperty("X-Device-ID", androidId)
+                c.setRequestProperty("Connection", "close")
+                try {
+                    val code = c.responseCode
+                    (if (code in 200..299) c.inputStream else c.errorStream)?.use { it.readBytes() }
+                } finally {
+                    runCatching { c.disconnect() }
+                }
+                preferred = index
+                appContext?.let { GuardChannel.refreshAsync(it, base) }
+                if (!GuardChannel.isLan(base)) probeLanIfTunnelled(base)
+                return@withContext base
+            } catch (e: Exception) {
+                lastError = e
+            }
+        }
+        throw lastError ?: IllegalStateException("无法连接守护")
+    }
+
+    private fun receiveBytes(url: String, readTimeoutMs: Int): ByteArray {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.requestMethod = "GET"
+        c.connectTimeout = connectTimeoutFor(url)
+        c.readTimeout = readTimeoutMs
+        c.setRequestProperty("X-Device-ID", androidId)
+        // 二进制回包不与后续 JSON 请求共用连接（理由见 ChatImages.loadChatImage）。
+        c.setRequestProperty("Connection", "close")
+        try {
+            val code = c.responseCode
+            if (code !in 200..299) {
+                val resp = c.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                val message = runCatching { JSONObject(resp).optString("message") }.getOrDefault("")
+                throw IllegalStateException(message.ifBlank { "HTTP $code" })
+            }
+            return c.inputStream.use { it.readBytes() }
+        } finally {
+            runCatching { c.disconnect() }
+        }
     }
 
     /**

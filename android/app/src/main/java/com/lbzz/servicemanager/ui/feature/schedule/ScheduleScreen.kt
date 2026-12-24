@@ -193,7 +193,7 @@ fun ScheduleScreen(
                             bottom = FathomSpace.xxl,
                         ),
                         horizontalArrangement = Arrangement.spacedBy(FathomSpace.md),
-                        verticalArrangement = Arrangement.spacedBy(FathomSpace.md),
+                        verticalArrangement = Arrangement.spacedBy(FathomSpace.subPageList),
                     ) {
                         if (error != null) {
                             item(span = { GridItemSpan(maxLineSpan) }) {

@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 控制台 App 自适应图标前景：旋钮主题（2026-12-23 用户选定的 dial-a 稿）。
+     控制台矢量不画背景，深蓝底在 ic_launcher_background；图标四周留出自适应安全区。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 环形轨道底衬 -->
+    <path
+        android:pathData="M54.00,54.00 m-26.71,0 a26.71,26.71 0 1 0 53.42,0 a26.71,26.71 0 1 0 -53.42,0"
+        android:fillColor="#00000000"
+        android:strokeColor="#14FFFFFF"
+        android:strokeWidth="7.58" />
+
+    <!-- 当前档位的发光弧（柔边 + 渐变主弧） -->
+    <path
+        android:pathData="M46.64,79.68 A26.71,26.71 0 1 1 79.40,62.25"
+        android:fillColor="#00000000"
+        android:strokeColor="#266EA8FE"
+        android:strokeWidth="9.70"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M46.64,79.68 A26.71,26.71 0 1 1 79.40,62.25"
+        android:fillColor="#00000000"
+        android:strokeWidth="7.58"
+        android:strokeLineCap="round">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="30"
+                android:startY="30"
+                android:endX="80"
+                android:endY="80">
+                <item android:offset="0" android:color="#FFBDE6FF" />
+                <item android:offset="0.45" android:color="#FF79B4FF" />
+                <item android:offset="1" android:color="#FF8C7BFF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 内圈细线 -->
+    <path
+        android:pathData="M54.00,54.00 m-22.20,0 a22.20,22.20 0 1 0 44.40,0 a22.20,22.20 0 1 0 -44.40,0"
+        android:fillColor="#00000000"
+        android:strokeColor="#0DFFFFFF"
+        android:strokeWidth="0.25" />
+
+    <!-- 指针 -->
+    <path
+        android:pathData="M54.00,54.00 L64.33,40.77"
+        android:fillColor="#00000000"
+        android:strokeWidth="5.23"
+        android:strokeLineCap="round">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="54.00"
+                android:startY="54.00"
+                android:endX="64.33"
+                android:endY="40.77">
+                <item android:offset="0" android:color="#FFFFFFFF" />
+                <item android:offset="0.6" android:color="#FFD4E9FF" />
+                <item android:offset="1" android:color="#FF8FC2FF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 旋钮轴心 -->
+    <path
+        android:pathData="M54.00,54.00 m-9.38,0 a9.38,9.38 0 1 0 18.77,0 a9.38,9.38 0 1 0 -18.77,0"
+        android:fillColor="#FF0F1A2F"
+        android:strokeColor="#24FFFFFF"
+        android:strokeWidth="0.32" />
+    <path
+        android:pathData="M54.00,54.00 m-7.60,0 a7.60,7.60 0 1 0 15.20,0 a7.60,7.60 0 1 0 -15.20,0"
+        android:fillColor="#00000000"
+        android:strokeColor="#10FFFFFF"
+        android:strokeWidth="0.22" />
+
+    <!-- 中心亮点 -->
+    <path android:pathData="M54.00,54.00 m-2.44,0 a2.44,2.44 0 1 0 4.87,0 a2.44,2.44 0 1 0 -4.87,0">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="53.51"
+                android:centerY="53.39"
+                android:gradientRadius="3.41">
+                <item android:offset="0" android:color="#FFF4FBFF" />
+                <item android:offset="0.55" android:color="#FF9BD3FF" />
+                <item android:offset="1" android:color="#FF5E8FFF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

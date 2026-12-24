@@ -28,7 +28,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * 表格文件预览：CSV/TSV/XLSX 由守护解析成表头 + 行，端上只负责画。
+ * 表格文件预览：各表格格式由守护解析成表头 + 行，端上只负责画。
  *
  * 观感跟 Markdown 表格一套：列宽按内容估算、格线画在整行上、整块横滑。
  * 区别是文件里的表可能上百行，所以正文走 [LazyColumn] 竖向滚，**表头固定在顶上**

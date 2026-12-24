@@ -41,6 +41,36 @@ fun openExternalLink(context: Context, url: String) {
     }
 }
 
+/** Windows 文件页「电脑」层：只列所有盘符，由 Windows 守护单独应答，不当作磁盘路径展开。 */
+const val WINDOWS_DRIVES_PATH = "::drives"
+
+/** Windows 盘符路径（`C:\…` / `C:/…`）或 UNC 路径：分流与切段都靠它，Mac 路径不受影响。 */
+fun isWindowsPath(path: String): Boolean {
+    if (path.startsWith("\\\\")) return true
+    return path.length >= 2 && path[0].isLetter() && path[1] == ':' &&
+        (path.length == 2 || path[2] == '\\' || path[2] == '/')
+}
+
+/** 取路径最后一段：Mac 认 `/`，Windows 额外认 `\`。 */
+fun fileNameOf(path: String): String {
+    val cleaned = path.trimEnd('/', '\\')
+    val cut = maxOf(cleaned.lastIndexOf('/'), cleaned.lastIndexOf('\\'))
+    return if (cut >= 0) cleaned.substring(cut + 1) else cleaned
+}
+
+/** 该路径当前用的分隔符：Windows 默认反斜杠，已有正斜杠且无反斜杠时沿用正斜杠。 */
+fun pathSeparatorOf(path: String): String =
+    if (isWindowsPath(path) && (path.contains('\\') || !path.contains('/'))) "\\" else "/"
+
+/** 上一级目录；Windows 盘根下一级回 `C:\`。 */
+fun parentPathOf(path: String): String {
+    val cleaned = path.trimEnd('/', '\\')
+    val cut = maxOf(cleaned.lastIndexOf('/'), cleaned.lastIndexOf('\\'))
+    if (cut < 0) return ""
+    if (isWindowsPath(cleaned) && cut == 2) return cleaned.substring(0, 3)
+    return if (cut == 0 && cleaned.startsWith("/")) "/" else cleaned.substring(0, cut)
+}
+
 /**
  * 正文里的裸文件名 → 绝对路径（`zh_male_x.mp3` → `/Users/mac/Project/output/voice-try/zh_male_x.mp3`）。
  *
@@ -50,7 +80,7 @@ fun openExternalLink(context: Context, url: String) {
  * 接口路径（`/v1/`、`/api/`）不是文件，跳过。
  */
 fun inlineFilePaths(text: String): Map<String, String> {
-    val paths = PATH_TOKEN.findAll(text).mapNotNull { match ->
+    val unixPaths = PATH_TOKEN.findAll(text).mapNotNull { match ->
         val clean = match.value.trimEnd('.', ',', ':', ';', '，', '。', '；', '：', ')', '）', '>', '」', '】', '*', '`')
         if (clean.length < 4) return@mapNotNull null
         if (clean.startsWith("/v1/") || clean.startsWith("/api/")) return@mapNotNull null
@@ -58,6 +88,17 @@ fun inlineFilePaths(text: String): Map<String, String> {
         val dir = if (clean.endsWith("/")) clean else clean.substringBeforeLast('/', "")
         if (dir.isEmpty()) null else match.range.first to dir
     }.toList()
+    // Windows 绝对路径（`C:\dir\file`）：按自身分隔符取目录，Mac 仍走上面的 `/` 口径。
+    val winPaths = WIN_PATH_TOKEN.findAll(text).mapNotNull { match ->
+        val clean = match.value.trimEnd('.', ',', ':', ';', '，', '。', '；', '：', ')', '）', '>', '」', '】', '*', '`')
+        if (clean.length < 4 || ('?' in clean || '#' in clean)) return@mapNotNull null
+        val dir = if (clean.endsWith("\\") || clean.endsWith("/")) clean else {
+            val cut = maxOf(clean.lastIndexOf('\\'), clean.lastIndexOf('/'))
+            if (cut <= 2) "" else clean.substring(0, cut)
+        }
+        if (dir.isEmpty()) null else match.range.first to dir
+    }.toList()
+    val paths = (unixPaths + winPaths).sortedBy { it.first }
     if (paths.isEmpty()) return emptyMap()
     val out = HashMap<String, String>()
     // 裸文件名按词识别：中文名也算（`早听.mp3`），所以不按 ASCII 词界切
@@ -68,7 +109,7 @@ fun inlineFilePaths(text: String): Map<String, String> {
         val dir = paths.lastOrNull { it.first < at }?.second
             ?: paths.firstOrNull { it.first > at }?.second
             ?: continue
-        out[name] = dir.trimEnd('/') + "/" + name
+        out[name] = dir.trimEnd('/', '\\') + pathSeparatorOf(dir) + name
     }
     return out
 }
@@ -79,11 +120,17 @@ fun inlineFilePaths(text: String): Map<String, String> {
  */
 fun resolveFileLink(url: String, names: Map<String, String> = emptyMap()): String? {
     val path = when {
-        url.startsWith("file://", ignoreCase = true) -> Uri.parse(url).path
+        url.startsWith("file://", ignoreCase = true) -> {
+            val raw = Uri.parse(url).path.orEmpty()
+            // file:///C:/… 解析后带前导 /，还原成 Windows 盘符路径
+            if (raw.length >= 3 && raw[0] == '/' && raw[1].isLetter() && raw[2] == ':') raw.substring(1) else raw
+        }
         url.startsWith("/api/v1/files/content?") || url.startsWith("/api/v1/files/raw?") ->
             Uri.parse(url).getQueryParameter("path")
         // 裸路径：正文里常直接写 `~/Project/output/x.md` 或 `/Users/mac/…`，守护侧会展开 `~`
         url.startsWith("/") || url.startsWith("~/") -> url
+        // Windows 盘符路径（`C:\…` / `C:/…`）
+        isWindowsPath(url) -> url
         // 不带目录的裸文件名：按同段正文里的目录补成绝对路径（组件只认带后缀的词才交过来）
         else -> names[url]
     } ?: return null
@@ -95,3 +142,6 @@ private val WORD_TOKEN = Regex("[^\\s、，。；：;,!?\"'`（）()\\[\\]{}<>|*
 
 /** 路径词：`/a/b`、`~/a/b`、`./a/b`。 */
 private val PATH_TOKEN = Regex("(?:~|\\.{0,2})?/\\S+")
+
+/** Windows 绝对路径词：`C:\\a\\b` 或 `C:/a/b`。 */
+private val WIN_PATH_TOKEN = Regex("[A-Za-z]:[\\\\/][^\\s、，。；：;,!?\"'`（）()\\[\\]{}<>|*]+")

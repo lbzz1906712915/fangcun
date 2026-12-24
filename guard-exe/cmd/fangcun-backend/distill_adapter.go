@@ -71,6 +71,16 @@ func (o *distillOps) PruneLedger(liveKeys []string) (int, int, error) {
 	return out.Pruned, out.Count, nil
 }
 
+func (o *distillOps) RemoveLedger(sessionIDs []string) (int, error) {
+	removed := 0
+	for _, sid := range sessionIDs {
+		if _, err := o.archive.LedgerRemove(sid); err == nil {
+			removed++
+		}
+	}
+	return removed, nil
+}
+
 func (o *distillOps) DeleteSession(sessionID, layout string) (bool, error) {
 	if layout == "" || layout == "v2" {
 		if o.bridge.DeleteSessionViaServe(sessionID) {
@@ -86,7 +96,7 @@ func (o *distillOps) DeleteSession(sessionID, layout string) (bool, error) {
 }
 
 func (o *distillOps) LockedSessions() (map[string]bool, error) {
-	return o.archive.LockedSessions()
+	return o.bridge.LockedSessions(), nil
 }
 
 func (o *distillOps) BusySessions() (map[string]bool, error) {

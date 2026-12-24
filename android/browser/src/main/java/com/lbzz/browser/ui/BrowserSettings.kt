@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -42,7 +43,6 @@ import com.lbzz.guard.components.FathomSwitchRow
  */
 @Composable
 fun BrowserSettingsPage(
-    onBack: () -> Unit,
     insetTop: Boolean = true,
     /** 切完手机/电脑模式后宿主把新 UA 落到所有标签并重载当前页。 */
     onDesktopModeChange: (Boolean) -> Unit = {},
@@ -68,7 +68,13 @@ fun BrowserSettingsPage(
         context.findActivity()?.recreate()
     }
 
-    GuardSubPage(title = "设置", onBack = onBack, insetTop = insetTop) { topInset ->
+    // 不画页头与返回容器：返回走系统返回（页面层已有预测性返回与 BackHandler）
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(FathomColors.Bg)
+            .let { if (insetTop) it.statusBarsPadding() else it },
+    ) {
         val scroll = rememberScrollState()
         Column(
             Modifier
@@ -78,7 +84,7 @@ fun BrowserSettingsPage(
                 .verticalScroll(scroll)
                 .padding(horizontal = FathomSpace.pageEdge),
         ) {
-            Spacer(Modifier.height(topInset + FathomSpace.md))
+            Spacer(Modifier.height(FathomSpace.md))
             FathomCard {
                 SearchEngineRow(selected = engine, onSelect = { BrowserTheme.updateSearchEngine(it) })
                 RowDivider()

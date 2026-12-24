@@ -202,15 +202,18 @@ internal object SidebarDock {
 
     private var loading = false
 
-    suspend fun load() {
+    suspend fun load(lite: Boolean = false) {
         if (loading) return
         loading = true
-        runCatching { withContext(Dispatchers.IO) { parseTools(GuardApi.json("/api/v1/tools")) } }
-            .onSuccess { tools ->
-                schedule = tools.firstOrNull { it.id == "schedule" }?.count
-            }
-        runCatching { anyTaskFailed(GuardApi.json("/api/v1/units?kind=task")) }
-            .onSuccess { scheduleFailed = it }
+        // 精简版（Windows）没有定时任务入口，守护也不提供 /api/v1/tools：跳过这两次读取。
+        if (!lite) {
+            runCatching { withContext(Dispatchers.IO) { parseTools(GuardApi.json("/api/v1/tools")) } }
+                .onSuccess { tools ->
+                    schedule = tools.firstOrNull { it.id == "schedule" }?.count
+                }
+            runCatching { anyTaskFailed(GuardApi.json("/api/v1/units?kind=task")) }
+                .onSuccess { scheduleFailed = it }
+        }
         runCatching { GuardApi.json("/api/v1/rules").optInt("count") }
             .onSuccess { rules = it }
         runCatching { GuardApi.json("/api/v1/skills").optInt("count") }
@@ -238,38 +241,6 @@ private fun anyTaskFailed(root: JSONObject): Boolean {
     return false
 }
 
-/** 会话行右滑的距离档：跟手最多推这么远，松手一律弹回原位（行本身不留在右边）。 */
-private val SessionLockTravel = 52.dp
-
-/**
- * 判定「滑到位」的距离：走过它就切锁定（2026-11-30 用户定：再短一点，好触发）。
- *
- * 早前 40dp 要推过小半行才生效；现在 24dp 就够，轻推一下就能锁。
- */
-private val SessionLockTrigger = 24.dp
-
-/** 认成横向滑动的门槛：走到 12dp 且横向明显大于纵向才谈方向。 */
-private val SessionLockSlop = 12.dp
-
-/** 距离不够但甩得快（700dp/s 以上）也算锁定。 */
-private val SessionLockFling = 700.dp
-
-/**
- * 左滑删除（2026-11-30 用户定）：在行上**任意位置**按下，往左拖到行首就算删，
- * 不必先从最右边起手（上一版要求推满整行宽，等于非得按在最右侧才够得到，用户报「太死」）。
- *
- * 判据是"手指走到行首附近了没有"，不是"行被推了多远"：
- * 按在中段往左一拖就到位，按在行首附近则要先走满 [SessionDeleteMinTravel]，
- * 免得在行首轻轻一蹭就删。
- */
-private val SessionDeleteTolerance = 28.dp
-
-/** 至少往左走这么多才算真在拖（不够只是蹭了一下，不删）。 */
-private val SessionDeleteMinTravel = 72.dp
-
-/** 垃圾桶提示的淡入距离：往左走这么多就完全显出来。 */
-private val SessionDeleteHint = 40.dp
-
 /** 会话清单本体：抽屉与平板常驻栏共用。 */@Composable
 private fun SessionList(
     onOpen: (String) -> Unit,
@@ -294,8 +265,12 @@ private fun SessionList(
     // 精简版没有归档：所有会话直接平铺，否则隔天的会话在那边就彻底看不见了。
     val today = dayKey(Date())
     var archiveOpen by remember { mutableStateOf(false) }
-    val fresh = if (lite) list else list.filter { sessionDay(it.updatedAt)?.let { it == today } != false }
-    val archived = if (lite) emptyList() else list.filter { sessionDay(it.updatedAt) != null && sessionDay(it.updatedAt) != today }
+    val fresh = if (lite) list else list.filter { meta ->
+        !meta.archived && sessionDay(meta.updatedAt)?.let { it == today } != false
+    }
+    val archived = if (lite) emptyList() else list.filter { meta ->
+        meta.archived || sessionDay(meta.updatedAt)?.let { it != today } == true
+    }
     val row: @Composable (ChatSessionMeta, Boolean) -> Unit = { meta, dimmed ->
         SessionDrawerRow(
             meta = meta,
@@ -639,7 +614,7 @@ private fun DrawerShortcutTile(
     }
 }
 
-/** 抽屉里的一行会话：标题一行省略，前面按运行/等待挂状态点；右滑切锁定、左滑删除，
+/** 抽屉里的一行会话：标题一行省略，前面按运行/等待挂状态点；右滑切锁定、左滑归档，
  *  长按出压缩/分支/删除（横滑走组件库 [FathomSwipeRow]，2026-12-14 用户定）。
  *
  * 归档里的行（[dimmed]）整体压淡：它们在展开后和今天的会话同处一列，
@@ -660,8 +635,8 @@ private fun SessionDrawerRow(
     val canCompact = pct != null && pct >= GuardSettings.autoCompact && !compacting
     val title = (if (meta.sub) "SUB·" else "") + meta.title.ifBlank { meta.id }
 
-    // 行内横滑（右滑锁、左滑删）统一走组件库 FathomSwipeRow（2026-12-14 用户定），
-    // 页面里不再各写一份 pointerInput。
+    // 行内横滑（右滑锁、左滑归档）统一走组件库 FathomSwipeRow（2026-12-14 用户定），
+    // 页面里不再各写一份 pointerInput；归档图标与组内不可重复归档由这里传。
     // 长按行弹文字菜单：紧凑档由组件库统一（行高 30dp、宽度随文字、8dp 圆角），
     // 不再用 Material DropdownMenu 那套 48dp 行高、最小 112dp 宽的板
     val items = buildList {
@@ -670,6 +645,9 @@ private fun SessionDrawerRow(
             add(FathomMenuItem("压缩($pct%)") { ChatAgenda.compact(meta) })
         }
         add(FathomMenuItem("创建分支") { ChatAgenda.fork(meta) })
+        if (meta.archived) {
+            add(FathomMenuItem("取消归档") { ChatAgenda.archive(meta, false) })
+        }
         // 锁着的会话不给删：菜单项置灰，点不动，也不发提示（2026-12-03 用户定）
         add(
             FathomMenuItem(
@@ -694,7 +672,11 @@ private fun SessionDrawerRow(
         FathomSwipeRow(
             locked = locked,
             onLockToggle = { ChatAgenda.lock(meta, !locked) },
-            onDelete = { ChatAgenda.remove(meta) },
+            onAction = { ChatAgenda.archive(meta, true) },
+            actionIcon = R.drawable.ic_archive,
+            actionTint = FathomColors.Accent,
+            actionDescription = "归档",
+            actionEnabled = !dimmed,
             active = active,
             onClick = onOpen,
             onLongClick = openMenu,

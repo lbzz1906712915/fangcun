@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"fangcun-guard/internal/gateway"
+	"fangcun-guard/internal/platform"
 )
 
 const owner = "lbzz1906712915"
@@ -44,6 +45,7 @@ func (s *Service) Register(g *gateway.Gateway) {
 
 func git(repo string, args ...string) (string, string, error) {
 	cmd := exec.Command("git", args...)
+	platform.HideConsole(cmd)
 	cmd.Dir = repo
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb

@@ -29,6 +29,7 @@ import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomComponentEntry
 import com.lbzz.guard.components.FathomGroup
 import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.components.FathomSubPageList
 import com.lbzz.guard.components.SectionLabel
 import com.lbzz.guard.components.fathomBackdropSource
 
@@ -45,7 +46,7 @@ fun ComponentListScreen(
     backdrop: FathomBackdrop? = null,
 ) {
     val listState = rememberLazyListState()
-    LazyColumn(
+    FathomSubPageList(
         modifier = modifier
             .fillMaxSize()
             .then(if (backdrop != null) Modifier.fathomBackdropSource(backdrop) else Modifier)
@@ -55,7 +56,6 @@ fun ComponentListScreen(
             top = topInset + DocsLayout.headerToBody,
             bottom = FathomSpace.huge,
         ),
-        verticalArrangement = Arrangement.spacedBy(FathomSpace.sm),
     ) {
         FathomGroup.values().forEach { group ->
             val members = FathomCatalog.entries.filter { it.group == group }

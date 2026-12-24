@@ -72,6 +72,12 @@ func (s *Service) memoryRoot() string {
 }
 
 func (s *Service) Register(g *gateway.Gateway) {
+	s.RegisterLite(g)
+	g.POST("/api/v1/browser/download", "服务端代下：守护替手机把 URL 抓到临时区", s.handleBrowserDownload)
+}
+
+// RegisterLite 只注册文件本身 11 个接口（Windows 精简版不提供浏览器代下）。
+func (s *Service) RegisterLite(g *gateway.Gateway) {
 	g.GET("/api/v1/files", "浏览本机文件：列出一个目录", s.handleList)
 	g.GET("/api/v1/files/content", "读取文件内容", s.handleContent)
 	g.GET("/api/v1/files/raw", "流式回传文件原始字节", s.handleRaw)
@@ -83,7 +89,6 @@ func (s *Service) Register(g *gateway.Gateway) {
 	g.POST("/api/v1/files/delete", "删除文件或目录（移到废纸篓）", s.handleDelete)
 	g.POST("/api/v1/files/write", "保存编辑后的文本文件（整篇覆盖）", s.handleWrite)
 	g.POST("/api/v1/files/compress", "压缩文件或目录为 zip", s.handleCompress)
-	g.POST("/api/v1/browser/download", "服务端代下：守护替手机把 URL 抓到临时区", s.handleBrowserDownload)
 }
 
 func expand(raw string) string {
@@ -149,8 +154,8 @@ func mtimeText(t time.Time) string { return t.Local().Format("2006-01-02 15:04")
 func (s *Service) quickRoots() []map[string]any {
 	home, _ := os.UserHomeDir()
 	roots := []struct{ name, p string }{
-		{"AI", s.aiRoot}, {"下载", filepath.Join(home, "Downloads")},
-		{"文稿", filepath.Join(home, "Documents")}, {"桌面", filepath.Join(home, "Desktop")},
+		{"AI", s.aiRoot}, {"下载", userFolder("downloads", home, "Downloads")},
+		{"文稿", userFolder("documents", home, "Documents")}, {"桌面", userFolder("desktop", home, "Desktop")},
 	}
 	out := make([]map[string]any, 0, len(roots))
 	for _, r := range roots {
@@ -160,9 +165,16 @@ func (s *Service) quickRoots() []map[string]any {
 	return out
 }
 
+const drivesPath = "::drives"
+
 func (s *Service) handleList(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	target := expand(q.Get("path"))
+	rawPath := q.Get("path")
+	if runtime.GOOS == "windows" && rawPath == drivesPath {
+		s.handleDriveList(w)
+		return
+	}
+	target := expand(rawPath)
 	showHidden := q.Get("hidden") == "1" || q.Get("hidden") == "true" || q.Get("hidden") == "yes"
 	limit := maxEntries
 	if v := q.Get("limit"); v != "" {
@@ -244,10 +256,30 @@ func (s *Service) handleList(w http.ResponseWriter, r *http.Request) {
 		parentVal = nil
 	}
 	home, _ := os.UserHomeDir()
+	volumeName, volumePath := volumeForPath(target)
 	gateway.OK(w, map[string]any{
 		"path": target, "parent": parentVal, "home": home, "roots": s.quickRoots(),
+		"volumeName": volumeName, "volumePath": volumePath,
 		"entries": items, "count": len(items), "hiddenCount": hiddenCount,
 		"hiddenShown": showHidden, "truncated": len(items) >= limit, "denied": denied,
+	})
+}
+
+func (s *Service) handleDriveList(w http.ResponseWriter) {
+	roots := listDriveRoots()
+	items := make([]map[string]any, 0, len(roots))
+	for _, root := range roots {
+		letter := strings.ToUpper(strings.TrimSuffix(root, `:\`))[:1]
+		items = append(items, map[string]any{
+			"name": letter + "盘", "path": root, "dir": true, "size": nil,
+			"sizeText": "", "mtime": "", "hidden": false, "link": false, "suffix": "",
+		})
+	}
+	home, _ := os.UserHomeDir()
+	gateway.OK(w, map[string]any{
+		"path": drivesPath, "parent": nil, "home": home, "roots": s.quickRoots(),
+		"entries": items, "count": len(items), "hiddenCount": 0,
+		"hiddenShown": false, "truncated": false, "denied": 0,
 	})
 }
 
@@ -293,6 +325,20 @@ func (s *Service) handleContent(w http.ResponseWriter, r *http.Request) {
 	name := filepath.Base(target)
 	suffix := strings.ToLower(filepath.Ext(name))
 	sizeStr := sizeText(size)
+	if isSpreadsheetSuffix(suffix) {
+		res, terr := readSpreadsheet(target, name, suffix, size, q.Get("sheet"))
+		if terr != nil {
+			fail(w, terr.status, terr.code, terr.message, terr.extra)
+			return
+		}
+		gateway.OK(w, map[string]any{
+			"path": target, "name": name, "kind": "table", "size": size, "sizeText": sizeStr,
+			"sheet": res.Sheet, "sheets": res.Sheets, "header": res.Header, "rows": res.Rows,
+			"totalRows": res.TotalRows, "totalCols": res.TotalCols,
+			"droppedRows": res.DroppedRows, "droppedCols": res.DroppedCols, "truncated": res.Truncated,
+		})
+		return
+	}
 	if suffix == ".doc" {
 		gateway.OK(w, map[string]any{
 			"path": target, "name": name, "kind": "doc", "size": size, "sizeText": sizeStr,

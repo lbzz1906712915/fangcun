@@ -2,14 +2,13 @@
 package archive
 
 import (
-	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -19,6 +18,8 @@ import (
 
 	"fangcun-guard/internal/gateway"
 	"fangcun-guard/internal/kernel"
+
+	_ "modernc.org/sqlite"
 )
 
 type Service struct {
@@ -46,10 +47,6 @@ func (s *Service) ledgerPath() string {
 		return v
 	}
 	return filepath.Join(s.aiRoot, ".tmp", "archive-ledger.json")
-}
-
-func (s *Service) lockPath() string {
-	return filepath.Join(s.aiRoot, "assets", "state", "opencode-locks.json")
 }
 
 func (s *Service) dbPath() string {
@@ -300,30 +297,97 @@ func (s *Service) handleLedgerPost(w http.ResponseWriter, r *http.Request) {
 	gateway.WriteJSON(w, 200, envelope(r, "archive.ledger", res))
 }
 
-// ---- sqlite via sqlite3 CLI ----
+// ---- sqlite（Go 驱动，直接读写 OpenCode 本地会话库） ----
 
-func (s *Service) sqliteJSON(sql string) ([]map[string]any, error) {
-	db := s.dbPath()
-	if _, err := os.Stat(db); err != nil {
-		return nil, fmt.Errorf("OpenCode 会话库不存在: %s", db)
+func (s *Service) openDB(readOnly bool) (*sql.DB, error) {
+	dbPath := s.dbPath()
+	if _, err := os.Stat(dbPath); err != nil {
+		return nil, fmt.Errorf("OpenCode 会话库不存在: %s", dbPath)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "sqlite3", "-json", db, sql)
-	var out, errb bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errb
-	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("sqlite3: %s", strings.TrimSpace(errb.String()+out.String()))
+	mode := "rw"
+	if readOnly {
+		mode = "ro"
 	}
-	text := strings.TrimSpace(out.String())
-	if text == "" {
-		return nil, nil
-	}
-	var rows []map[string]any
-	if err := json.Unmarshal([]byte(text), &rows); err != nil {
+	dsn := "file:" + filepath.ToSlash(dbPath) + "?mode=" + mode + "&_pragma=busy_timeout(5000)"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
 		return nil, err
 	}
-	return rows, nil
+	db.SetMaxOpenConns(1)
+	if err := db.Ping(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+func (s *Service) sqliteJSON(query string) ([]map[string]any, error) {
+	db, err := s.openDB(true)
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	rows, err := db.QueryContext(ctx, query)
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: %w", err)
+	}
+	defer rows.Close()
+	cols, err := rows.Columns()
+	if err != nil {
+		return nil, err
+	}
+	out := []map[string]any{}
+	for rows.Next() {
+		vals := make([]any, len(cols))
+		ptrs := make([]any, len(cols))
+		for i := range vals {
+			ptrs[i] = &vals[i]
+		}
+		if err := rows.Scan(ptrs...); err != nil {
+			return nil, err
+		}
+		row := make(map[string]any, len(cols))
+		for i, c := range cols {
+			if b, ok := vals[i].([]byte); ok {
+				row[c] = string(b)
+			} else {
+				row[c] = vals[i]
+			}
+		}
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *Service) sqliteExec(stmts []string) error {
+	db, err := s.openDB(false)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	for _, stmt := range stmts {
+		stmt = strings.TrimSpace(stmt)
+		if stmt == "" {
+			continue
+		}
+		if _, err := conn.ExecContext(ctx, stmt); err != nil {
+			_, _ = conn.ExecContext(context.Background(), "rollback")
+			return fmt.Errorf("sqlite delete: %w", err)
+		}
+	}
+	return nil
 }
 
 func sqlStr(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
@@ -440,26 +504,6 @@ func (s *Service) ListSessions() ([]Session, error) {
 	return out, nil
 }
 
-func (s *Service) LockedSessions() (map[string]bool, error) {
-	raw, err := os.ReadFile(s.lockPath())
-	out := map[string]bool{}
-	if err != nil {
-		return out, nil
-	}
-	var doc map[string]any
-	if json.Unmarshal(raw, &doc) != nil {
-		return out, nil
-	}
-	if arr, ok := doc["sessions"].([]any); ok {
-		for _, it := range arr {
-			if s, ok := it.(string); ok && strings.TrimSpace(s) != "" {
-				out[s] = true
-			}
-		}
-	}
-	return out, nil
-}
-
 func (s *Service) DeleteSession(sessionID string) (map[string]any, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
@@ -477,7 +521,6 @@ func (s *Service) DeleteSession(sessionID string) (map[string]any, error) {
 		tables = []string{"session_part", "session_message", "session_v2"}
 	}
 	sql := []string{"begin immediate;"}
-	db := s.dbPath()
 	for _, name := range tables {
 		if !s.tableExists(name) {
 			continue
@@ -494,13 +537,8 @@ func (s *Service) DeleteSession(sessionID string) (map[string]any, error) {
 		}
 	}
 	sql = append(sql, "commit;")
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "sqlite3", db, strings.Join(sql, "\n"))
-	var errb bytes.Buffer
-	cmd.Stderr = &errb
-	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("sqlite3 delete: %s", strings.TrimSpace(errb.String()))
+	if err := s.sqliteExec(sql); err != nil {
+		return nil, err
 	}
 	return map[string]any{"id": sessionID, "deleted": true, "layout": layout, "method": "sqlite"}, nil
 }

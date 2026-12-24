@@ -34,12 +34,14 @@ class DownloadService : Service() {
         private const val CHANNEL = "browser_download_progress"
         private const val NOTIF_ID = 4101
         private const val ACTION_TOGGLE = "com.lbzz.browser.TOGGLE_DOWNLOAD"
+        private const val ACTION_CANCEL = "com.lbzz.browser.CANCEL_DOWNLOAD"
         private const val EXTRA_URL = "url"
         private const val EXTRA_UA = "ua"
         private const val EXTRA_DISPOSITION = "disposition"
         private const val EXTRA_MIME = "mime"
         private const val EXTRA_COOKIE = "cookie"
         private const val EXTRA_ID = "id"
+        private const val EXTRA_IDS = "ids"
 
         /** 从当前页发起一次下载；WebView 的 UA/Cookie 一并带过去，登录态才下得到真文件。 */
         fun start(
@@ -68,6 +70,16 @@ class DownloadService : Service() {
             }
             ContextCompat.startForegroundService(context, intent)
         }
+
+        /** 取消选中的下载（进行中或已暂停）：断开连接、清掉半截文件，并把任务从列表移除。 */
+        fun cancel(context: Context, ids: Collection<String>) {
+            if (ids.isEmpty()) return
+            val intent = Intent(context, DownloadService::class.java).apply {
+                action = ACTION_CANCEL
+                putStringArrayListExtra(EXTRA_IDS, ArrayList(ids))
+            }
+            ContextCompat.startForegroundService(context, intent)
+        }
     }
 
     /** 一条下载的全部现场：暂停后要靠它原样续上。 */
@@ -84,6 +96,9 @@ class DownloadService : Service() {
 
         /** 用户这一条的意图：暂停还是继续。 */
         @Volatile var paused = false
+
+        /** 用户把这条选中删掉了：断开后直接清半截文件，不再落台账。 */
+        @Volatile var canceled = false
 
         @Volatile var job: Job? = null
 
@@ -108,6 +123,10 @@ class DownloadService : Service() {
 
         if (intent?.action == ACTION_TOGGLE) {
             toggle(intent.getStringExtra(EXTRA_ID))
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_CANCEL) {
+            intent.getStringArrayListExtra(EXTRA_IDS)?.forEach { cancel(it) }
             return START_NOT_STICKY
         }
 
@@ -141,7 +160,7 @@ class DownloadService : Service() {
 
     private fun toggle(id: String?) {
         val entry = synchronized(running) { running[id] }
-        if (entry == null) {
+        if (entry == null || entry.canceled) {
             // 进程被杀过、任务早没了：别留一条空通知挂着
             if (synchronized(running) { running.isEmpty() }) {
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -150,6 +169,41 @@ class DownloadService : Service() {
             return
         }
         if (entry.paused) resume(entry) else pause(entry)
+    }
+
+    /** 取消一条：先从界面列表拿掉，再断开连接；任务还在跑就由它收尾时清半截文件。 */
+    private fun cancel(id: String?) {
+        val entry = synchronized(running) { running[id] } ?: return
+        entry.canceled = true
+        entry.paused = false
+        entry.resumeWhenStopped = false
+        entry.handle.pause()
+        PhoneDownloads.endTask(entry.id)
+        if (entry.job?.isActive != true) {
+            synchronized(running) { running.remove(entry.id) }
+            scope.launch {
+                PhoneDownloads.discard(this@DownloadService, entry.handle.uri)
+                afterTaskGone()
+            }
+        }
+    }
+
+    /** 取消收尾：清掉已有的半截文件与可能刚好落盘的台账条目，再按剩余任务决定停服务还是刷通知。 */
+    private suspend fun finishCanceled(entry: Entry, item: PhoneDownload?) {
+        synchronized(running) { running.remove(entry.id) }
+        PhoneDownloads.endTask(entry.id)
+        if (item != null) PhoneDownloads.delete(this, listOf(item))
+        PhoneDownloads.discard(this, entry.handle.uri)
+        afterTaskGone()
+    }
+
+    private fun afterTaskGone() {
+        if (synchronized(running) { running.isEmpty() }) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        } else {
+            notify(buildNotification())
+        }
     }
 
     private fun pause(entry: Entry) {
@@ -174,6 +228,10 @@ class DownloadService : Service() {
         entry.resumeWhenStopped = false
         entry.job = scope.launch {
             entry.handle.begin()
+            if (entry.canceled) {
+                finishCanceled(entry, null)
+                return@launch
+            }
             if (entry.paused) {
                 // 暂停比这一轮起跑先到：直接不下了
                 entry.handle.pause()
@@ -192,8 +250,13 @@ class DownloadService : Service() {
                     handle = entry.handle,
                 ) { read, total ->
                     PhoneDownloads.updateTask(entry.id, read, total)
-                    notify(buildNotification())
+                    if (!entry.canceled) notify(buildNotification())
                 }
+            }
+
+            if (entry.canceled) {
+                finishCanceled(entry, result.getOrNull())
+                return@launch
             }
 
             // 暂停打断的连接一律按暂停收场：条目留着，等列表里再点一下
@@ -248,7 +311,7 @@ class DownloadService : Service() {
 
     /** 常驻通知：一条显示正在下（多条时显示整体进度），进度条跟着字节走。 */
     private fun buildNotification(): Notification {
-        val entries = synchronized(running) { running.values.toList() }
+        val entries = synchronized(running) { running.values.filterNot { it.canceled } }
         val count = entries.size
         val name = entries.lastOrNull()?.name ?: "文件"
         val read = entries.sumOf { it.handle.read }

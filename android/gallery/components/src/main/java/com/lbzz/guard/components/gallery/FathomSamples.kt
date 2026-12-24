@@ -136,6 +136,7 @@ import com.lbzz.guard.components.FathomGlassPopover
 import com.lbzz.guard.components.FathomGlassSurface
 import com.lbzz.guard.components.FathomIconButtonSlot
 import com.lbzz.guard.components.FathomListCard
+import com.lbzz.guard.components.FathomSubPageList
 import com.lbzz.guard.components.FathomSubPage
 import com.lbzz.guard.components.FathomSubPageHint
 import com.lbzz.guard.components.FathomTopBar
@@ -207,6 +208,7 @@ val FathomSamples: Map<String, @Composable () -> Unit> = mapOf(
     "FathomReorderGrid" to { FathomReorderGridSample() },
     "FathomIconButtonSlot" to { FathomIconButtonSlotSample() },
     "FathomCardGroup" to { FathomCardGroupSample() },
+    "FathomSubPageList" to { FathomSubPageListSample() },
     "FathomListCard" to { FathomListCardSample() },
     "FathomSubPage" to { FathomSubPageSample() },
     "FathomSubPageHint" to { FathomSubPageHintSample() },
@@ -1474,6 +1476,31 @@ private fun FathomCardGroupSample() {
                 color = FathomColors.FgSoft,
                 modifier = Modifier.padding(FathomSpace.lg),
             )
+        }
+    }
+}
+
+/** 子页面列表：子页里一列条目的统一容器，项与项之间固定 10dp。 */
+@Composable
+private fun FathomSubPageListSample() {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(220.dp)
+            .clip(RoundedCornerShape(FathomRadius.card))
+            .background(FathomColors.Bg),
+    ) {
+        FathomSubPageList(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(FathomSpace.md),
+        ) {
+            items(3) { index ->
+                FathomListCard(
+                    title = "列表项 ${index + 1}",
+                    subtitle = "与下一项固定隔 10dp",
+                    onClick = {},
+                )
+            }
         }
     }
 }

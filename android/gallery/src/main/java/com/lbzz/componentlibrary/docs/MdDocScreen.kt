@@ -45,6 +45,7 @@ import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.fathomBackdropSource
 import com.lbzz.guard.components.fathomSidebarSwipe
 import com.lbzz.guard.components.LoadingBlock
+import com.lbzz.guard.components.runCatchingCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -91,7 +92,7 @@ fun MdDocScreen(
 
     suspend fun load(force: Boolean) {
         if (!force && text != null) return
-        runCatching { fetch() }
+        runCatchingCancellable { fetch() }
             .onSuccess {
                 if (it.isBlank()) {
                     if (text == null) error = "这个板块还没有内容"
@@ -112,7 +113,7 @@ fun MdDocScreen(
     LaunchedEffect(id, base) {
         while (true) {
             delay(5000)
-            runCatching { fetch() }
+            runCatchingCancellable { fetch() }
                 .onSuccess { if (it.isNotBlank() && it != text) { text = it; error = null } }
         }
     }

@@ -165,14 +165,41 @@ func keepaliveAppProbes() []keepaliveProbe {
 		{path: "/api/v1/rules", label: "规则", timeout: 8 * time.Second, check: arrayCheck("rules")},
 		{path: "/api/v1/files?path=~/Project/.tmp", label: "文件", timeout: 8 * time.Second, check: arrayCheck("entries")},
 		{path: "/api/v1/memory?kind=index", label: "记忆", timeout: 8 * time.Second, check: arrayCheck("docs")},
-		{path: "/api/v1/tools", label: "工具", timeout: 8 * time.Second, check: arrayCheck("tools")},
-		{path: "/api/v1/asr/hotwords", label: "语音热词", timeout: 6 * time.Second, check: func(doc map[string]any) string {
+	}
+}
+
+// keepaliveLiteProbes 是 Windows 精简版多出来的只读探测（工具页/热词不在精简版路由里）。
+func keepaliveLiteProbes() []keepaliveProbe {
+	return []keepaliveProbe{
+		{path: "/api/v1/units?kind=runtime", label: "环境", timeout: 8 * time.Second, check: func(doc map[string]any) string {
+			if msg := keepaliveOK(doc); msg != "" {
+				return msg
+			}
+			return keepaliveArray(doc, "units")
+		}},
+	}
+}
+
+func keepaliveProbesForEdition() []keepaliveProbe {
+	probes := keepaliveAppProbes()
+	if liteEdition() {
+		return append(probes, keepaliveLiteProbes()...)
+	}
+	probes = append(probes,
+		keepaliveProbe{path: "/api/v1/tools", label: "工具", timeout: 8 * time.Second, check: func(doc map[string]any) string {
+			if msg := keepaliveOK(doc); msg != "" {
+				return msg
+			}
+			return keepaliveArray(doc, "tools")
+		}},
+		keepaliveProbe{path: "/api/v1/asr/hotwords", label: "语音热词", timeout: 6 * time.Second, check: func(doc map[string]any) string {
 			if _, ok := doc["hotwords"].([]any); !ok {
 				return "hotwords 缺失"
 			}
 			return ""
 		}},
-	}
+	)
+	return probes
 }
 
 func keepaliveCheckRoutes(ctx context.Context, base string) []string {
@@ -217,7 +244,7 @@ func keepaliveCheckRoutes(ctx context.Context, base string) []string {
 func keepaliveHTTPChecks(ctx context.Context, port int) []string {
 	var issues []string
 	base := fmt.Sprintf("http://127.0.0.1:%d", port)
-	for _, probe := range keepaliveAppProbes() {
+	for _, probe := range keepaliveProbesForEdition() {
 		doc, err := keepaliveJSON(ctx, base+probe.path, probe.timeout)
 		if err != nil {
 			issues = append(issues, probe.label+"："+err.Error())

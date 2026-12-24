@@ -12,10 +12,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"fangcun-guard/internal/gateway"
+	"fangcun-guard/internal/platform"
 )
 
 type Service struct{}
@@ -32,7 +32,9 @@ func (s *Service) Register(g *gateway.Gateway) {
 func run(timeout time.Duration, name string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+	cmd := exec.CommandContext(ctx, name, args...)
+	platform.HideConsole(cmd)
+	out, err := cmd.CombinedOutput()
 	if ctx.Err() == context.DeadlineExceeded {
 		return string(out), errors.New("timeout")
 	}
@@ -133,7 +135,7 @@ func (s *Service) Processes() []map[string]any {
 			"pid": pid, "name": procName(command, args), "command": args,
 			"cpuPercent": round1(cpu), "memoryPercent": round1(mem),
 			"usagePercent": round1(min(100, max(0, cpu+mem))),
-			"status": "running", "closable": puid == uid && pid != own,
+			"status":       "running", "closable": puid == uid && pid != own,
 		})
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
@@ -171,7 +173,7 @@ func (s *Service) handleClose(w http.ResponseWriter, r *http.Request) {
 		gateway.WriteJSON(w, 403, map[string]any{"ok": false, "error": "forbidden", "message": "只能关闭当前用户拥有的进程", "pid": pid})
 		return
 	}
-	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
+	if err := closeProcess(pid); err != nil {
 		gateway.WriteJSON(w, 400, map[string]any{"ok": false, "error": "close-failed", "message": "关闭失败：" + err.Error(), "pid": pid})
 		return
 	}
@@ -303,9 +305,7 @@ func Metrics() map[string]any {
 			}
 		}
 	}
-	var stat syscall.Statfs_t
-	if err := syscall.Statfs("/", &stat); err == nil && stat.Blocks > 0 {
-		used := float64(stat.Blocks-stat.Bavail) / float64(stat.Blocks) * 100
+	if used, ok := diskUsagePercent(); ok {
 		out["diskPercent"] = round1(used)
 	}
 	if boot, err := run(2*time.Second, "sysctl", "-n", "kern.boottime"); err == nil {

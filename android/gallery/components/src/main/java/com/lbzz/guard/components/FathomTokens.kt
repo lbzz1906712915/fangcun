@@ -33,6 +33,12 @@ object FathomSpace {
 
     /** 组与组之间的距离：两个不同分区之间，必须比 [groupGap] 明显宽，才看得出是两块。 */
     val sectionGap = 16.dp
+
+    /**
+     * 子页面列表每一项之间的距离（10dp）：子页里一项与下一项统一这一档，
+     * 不再各页各写 2 / 4 / 6 / 8dp；卡片组内仍用 [groupGap]。
+     */
+    val subPageList = 10.dp
 }
 
 /**

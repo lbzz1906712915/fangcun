@@ -17,6 +17,7 @@ import (
 
 	"fangcun-guard/internal/feature/envs"
 	"fangcun-guard/internal/gateway"
+	"fangcun-guard/internal/platform"
 )
 
 const websearchPort = 18893
@@ -60,6 +61,7 @@ func (s *Service) ensureWebsearch() error {
 		}
 	}
 	cmd := exec.Command(node, entry, "serve", "--port", strconv.Itoa(websearchPort))
+	platform.HideConsole(cmd)
 	cmd.Dir = root
 	env := os.Environ()
 	env = append(env, "DEFAULT_SEARCH_ENGINE=baidu", "ALLOWED_SEARCH_ENGINES=baidu,bing")

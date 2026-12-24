@@ -43,6 +43,10 @@ object DocsApi {
     @Volatile
     private var lastLanProbeAt = 0L
 
+    /** 上次请求所属的控制设备；切 Mac/Windows 后清掉旧的地址偏好与上次链路。 */
+    @Volatile
+    private var connectionDevice: String? = null
+
     private const val LAN_PROBE_INTERVAL_MS = 30_000L
 
     @Volatile
@@ -81,8 +85,27 @@ object DocsApi {
         prefString(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE), key)
 
     /** 当前候选地址表：局域网在前、隧道兜底，整表来自 [GuardChannel] 的缓存。 */
-    private fun bases(): List<String> =
-        appContext?.let { GuardChannel.candidates(it) }.orEmpty()
+    private fun bases(): List<String> {
+        val ctx = appContext ?: return emptyList()
+        ensureDevice(ctx)
+        return GuardChannel.candidates(ctx)
+    }
+
+    /** 控制设备换了就丢掉上一台的地址偏好，保证所有请求重新按新设备的地址表走。 */
+    private fun ensureDevice(context: Context) {
+        val id = GuardChannel.activeDevice(context).id
+        if (connectionDevice != id) {
+            connectionDevice = id
+            preferred = 0
+            lastBase = null
+            lastLanProbeAt = 0L
+        }
+    }
+
+    /** 切换设备后由外壳主动调一次，避免旧首页请求还在回填。 */
+    fun resetForDevice(context: Context) {
+        ensureDevice(context)
+    }
 
     /**
      * 当前实际在用的基址：上次连通的那一档优先；没有记录或已不在表里就按首选。
@@ -91,6 +114,7 @@ object DocsApi {
      * 一个当前真的能通的档——蜂窝冷启动时上次是隧道就还走隧道。
      */
     fun displayBase(context: Context): String {
+        ensureDevice(context)
         val list = bases()
         if (list.isEmpty()) {
             return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

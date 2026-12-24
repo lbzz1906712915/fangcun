@@ -107,6 +107,36 @@ func TestInstallUpdateRollback(t *testing.T) {
 	}
 }
 
+func TestStableEntryForOpenCode(t *testing.T) {
+	root := t.TempDir()
+	v1 := filepath.Join(root, "opencode", "1.0", "opencode")
+	v2 := filepath.Join(root, "opencode", "2.0", "opencode")
+	for path, content := range map[string]string{v1: "v1", v2: "v2"} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc := &Service{runtimeDir: root}
+	rt := Runtime{ID: "opencode", Bin: "bin/opencode"}
+	stable := svc.withStableEntry(rt, v1)
+	if stable != filepath.Join(root, "opencode", "opencode") {
+		t.Fatalf("stable path = %q", stable)
+	}
+	if raw, _ := os.ReadFile(stable); string(raw) != "v1" {
+		t.Fatalf("stable content = %q", raw)
+	}
+	stable = svc.withStableEntry(rt, v2)
+	if raw, _ := os.ReadFile(stable); string(raw) != "v2" {
+		t.Fatalf("stable content after switch = %q", raw)
+	}
+	if raw, _ := os.ReadFile(v1); string(raw) != "v1" {
+		t.Fatalf("old version touched: %q", raw)
+	}
+}
+
 func TestExtractRejectsTraversal(t *testing.T) {
 	dir := t.TempDir()
 	pkg := filepath.Join(dir, "bad.zip")

@@ -257,6 +257,12 @@ object PhoneDownloads {
             failed
         }
 
+    /** 下载被取消时清掉盘上的半截文件或未发布的 pending 行。 */
+    fun discard(context: Context, uri: Uri?) {
+        if (uri == null) return
+        runCatching { drop(context, uri) }
+    }
+
     /** 点开：交给系统按 MIME 打开（content:// 自带临时读权限，文件管理器里那份也能用）。 */
     fun open(context: Context, item: PhoneDownload): Boolean = runCatching {
         val uri = shareUri(context, item)

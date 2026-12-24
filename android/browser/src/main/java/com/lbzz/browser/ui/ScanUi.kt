@@ -110,12 +110,11 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 口径：相机在本机出帧，ZXing 纯 Java 解码（不依赖 Play 服务，没网也能扫）。
  * 扫到网页链接直接跳去网页；扫到某个 App 的链接（`tg://login?token=…`、`weixin://` 这类）
  * 交给系统找对应应用打开；两样都不是（或没有应用认领）才停在结果卡上给「复制」。
- * 返回键先收结果卡，再退出扫码。
+ * 返回键先收结果卡，再退出扫码；不画左上角关闭容器，退出走系统返回。
  */
 @Composable
 fun ScanPage(
     insetTop: Boolean,
-    onClose: () -> Unit,
     onOpen: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -226,7 +225,6 @@ fun ScanPage(
                 .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.sm),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            RoundGlassButton(R.drawable.ic_close, "关闭扫码", onClose)
             Spacer(Modifier.weight(1f))
             // 图库入口常驻：没给相机权限也能先拿相册里的图识别
             RoundGlassButton(

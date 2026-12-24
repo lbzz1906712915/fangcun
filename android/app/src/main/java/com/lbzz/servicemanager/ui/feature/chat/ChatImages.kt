@@ -1,6 +1,5 @@
 package com.lbzz.servicemanager.ui.feature.chat
 
-import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
@@ -30,16 +29,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
-import com.lbzz.servicemanager.ControlLink
+import com.lbzz.servicemanager.ui.data.GuardApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 import java.nio.ByteBuffer
 
@@ -122,33 +118,20 @@ private val chatImageCache = object : LruCache<String, Bitmap>(CHAT_IMAGE_CACHE_
     override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
 }
 
-private suspend fun loadChatImage(context: Context, path: String): Bitmap? = withContext(Dispatchers.IO) {
+private suspend fun loadChatImage(path: String): Bitmap? = withContext(Dispatchers.IO) {
     chatImageCache.get(path)?.takeIf { !it.isRecycled }?.let { return@withContext it }
-    val base = ControlLink.base(context) ?: throw IllegalStateException("未连接守护程序")
     // SVG 守护侧先栅格化成 PNG，其余位图直取原始字节：统一在端上按最宽 900px 采样解码
     val encoded = URLEncoder.encode(path, "UTF-8")
-    val rawUrl = if (path.substringAfterLast('.', "").equals("svg", ignoreCase = true)) {
-        "$base/api/v1/files/preview?width=$CHAT_IMAGE_MAX_PX&path=$encoded"
+    val requestPath = if (path.substringAfterLast('.', "").equals("svg", ignoreCase = true)) {
+        "/api/v1/files/preview?width=$CHAT_IMAGE_MAX_PX&path=$encoded"
     } else {
-        "$base/api/v1/files/raw?path=$encoded"
+        "/api/v1/files/raw?path=$encoded"
     }
-    val conn = URL(rawUrl).openConnection() as HttpURLConnection
-    conn.requestMethod = "GET"
-    conn.connectTimeout = 3000
-    conn.readTimeout = 30000
-    conn.setRequestProperty("X-Device-ID", ControlLink.deviceId(context))
-    // 图片回包不与后续 JSON 请求共用连接：长连接上只要有一处没读完，守护侧不会断链，
-    // 下一个请求就会读到图片的残留字节（表现为会话记录读出一段 JPEG 头）。
-    conn.setRequestProperty("Connection", "close")
-    try {
-        if (conn.responseCode !in 200..299) throw IllegalStateException("HTTP ${conn.responseCode}")
-        val bytes = conn.inputStream.use { it.readBytes() }
-        val bitmap = decodeSampled(bytes) ?: return@withContext null
-        chatImageCache.put(path, bitmap)
-        bitmap
-    } finally {
-        runCatching { conn.disconnect() }
-    }
+    // 和聊天消息共用 GuardApi 的首选地址与整表回退：隧道下消息能通，图片也能跟着通
+    val bytes = GuardApi.bytes(requestPath)
+    val bitmap = decodeSampled(bytes) ?: return@withContext null
+    chatImageCache.put(path, bitmap)
+    bitmap
 }
 
 private fun decodeSampled(bytes: ByteArray): Bitmap? {
@@ -177,10 +160,9 @@ internal fun ChatInlineImage(
     onOpen: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
     var state by remember(path) { mutableStateOf<ChatImageState>(ChatImageState.Loading) }
     LaunchedEffect(path) {
-        state = runCatching { loadChatImage(context, path) }.fold(
+        state = runCatching { loadChatImage(path) }.fold(
             onSuccess = { bitmap ->
                 if (bitmap == null) ChatImageState.Failed("无法解码")
                 else ChatImageState.Ready(bitmap)

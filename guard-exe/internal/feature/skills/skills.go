@@ -38,12 +38,18 @@ func New(aiRoot string, builtins BuiltinCatalog) *Service {
 	return &Service{skillRoot: filepath.Join(aiRoot, "assets", "skill"), builtins: builtins}
 }
 
+// Register 注册完整技能接口（Mac 端与 AI 资产工具面共用）。
 func (s *Service) Register(g *gateway.Gateway) {
-	g.GET("/api/v1/skills", "技能清单（OpenCode 自带 + 我的资产）", s.handleList)
-	g.GET("/api/v1/skills/{name}", "读取技能正文", s.handleDetail)
+	s.RegisterRead(g)
 	g.GET("/v1/skill/{name}", "技能库·读：某技能 SKILL.md", s.handleDetailTool)
 	g.POST("/v1/skill/{name}", "技能库·增/改：新建或整篇覆盖某技能", s.handleSkillSet)
 	g.POST("/v1/skill/{name}/delete", "技能库·删：删除整个技能", s.handleSkillDelete)
+}
+
+// RegisterRead 只注册手机端技能页需要读的两个接口（Windows 精简版使用）。
+func (s *Service) RegisterRead(g *gateway.Gateway) {
+	g.GET("/api/v1/skills", "技能清单（OpenCode 自带 + 我的资产）", s.handleList)
+	g.GET("/api/v1/skills/{name}", "读取技能正文", s.handleDetail)
 }
 
 var skillNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)

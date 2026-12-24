@@ -24,6 +24,7 @@ func (s *Service) RuntimeUnits() []map[string]any {
 			"id": rt.ID, "kind": "runtime", "name": rt.Name, "owner": "system",
 			"status": status, "healthy": ok, "version": rt.Current, "targetVersion": rt.TargetVersion,
 			"channel": defaultStr(rt.Channel, "stable"), "provider": defaultStr(rt.Provider, "manual"),
+			"description": rt.Description, "changelog": rt.Changelog,
 			"path": path, "bin": rt.Bin,
 			"actions":   []string{"check", "update", "rollback", "channel"},
 			"dependsOn": []string{}, "rollbackTo": previousVersion(rt),

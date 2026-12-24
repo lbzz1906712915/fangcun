@@ -11,8 +11,10 @@ import (
 const (
 	ServiceName = "fangcun-backend"
 	DisplayName = "方寸"
-	Version     = "0.1.0"
 )
+
+// Version 默认是 Mac 后端版本；Windows 构建时用 ldflags -X 覆盖为独立版本号。
+var Version = "0.1.13"
 
 type Paths struct {
 	DataDir      string
@@ -38,7 +40,12 @@ func DefaultPaths() Paths {
 		case "darwin":
 			data = filepath.Join(home, "Library", "Application Support", "FangcunBackend")
 		case "windows":
-			data = filepath.Join(os.Getenv("LOCALAPPDATA"), "FangcunBackend")
+			local := strings.TrimSpace(os.Getenv("LOCALAPPDATA"))
+			if local == "" {
+				local = filepath.Join(home, "AppData", "Local")
+			}
+			// 沿用旧版 Windows 守护的数据目录，升级后会话、配置和已解包的运行时还能接着用。
+			data = filepath.Join(local, "FangcunGuard")
 		default:
 			data = filepath.Join(home, ".fangcun-backend")
 		}

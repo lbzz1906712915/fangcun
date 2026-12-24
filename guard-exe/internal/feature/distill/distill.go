@@ -21,7 +21,8 @@ const (
 const promptHead = "治理性任务：把下面 {count} 条 OpenCode 历史会话提炼成长期记忆。" +
 	"先调 skill 工具加载技能 opencode-session-distill 并严格照它执行；" +
 	"加载不到该技能时，按本条消息里给的流程做（两者等价）。\n\n" +
-	"本条消息只做提炼与落账，**不要自己删除任何会话**：删除由守护在台账核对后统一执行。\n\n" +
+	"本条消息只做提炼与落账，**不要自己删除任何会话**：删除由守护在台账核对后统一执行。\n" +
+	"清单已筛掉已提炼的会话；台账里留有早于会话更新时间的旧条目不算已提炼，清单内每条都要重新提炼并重新落账刷新时间。\n\n" +
 	"正文不在本条消息里：逐条取 `curl \"{base}/v1/opencode/session/digest?sessionId=<id>&maxMessages=500\"`" +
 	" 自己读；" +
 	"读不到正文的会话不落台账、不判 0，在收尾汇报里点名，等守护下一班重试。\n\n"
@@ -52,6 +53,7 @@ type Ops interface {
 	ListSessions() ([]Session, error)
 	Ledger() (map[string]LedgerEntry, error)
 	PruneLedger(liveKeys []string) (pruned int, count int, err error)
+	RemoveLedger(sessionIDs []string) (removed int, err error)
 	DeleteSession(sessionID, layout string) (deleted bool, err error)
 	LockedSessions() (map[string]bool, error)
 	BusySessions() (map[string]bool, error)
@@ -104,7 +106,7 @@ func New(ops Ops, cfg Config) *Engine {
 func DefaultModels() []string {
 	raw := strings.TrimSpace(os.Getenv("GUARD_OPENCODE_DISTILL_MODELS"))
 	if raw == "" {
-		raw = "opencode/deepseek-v4.1-flash-free,opencode-go/deepseek-v4.1-flash,cmd/deepseek/deepseek-v4.1-flash"
+		raw = "opencode-free/deepseek-v4.1-flash-free,opencode-go/deepseek-v4.1-flash,cmd/deepseek/deepseek-v4.1-flash"
 	}
 	out := []string{}
 	for _, spec := range strings.Split(raw, ",") {
@@ -185,7 +187,30 @@ func ledgerCovered(s Session, ledger map[string]LedgerEntry) bool {
 	if at == "" || updated == "" {
 		return true
 	}
+	atTime, okAt := parseLedgerTime(at)
+	upTime, okUp := parseLedgerTime(updated)
+	if okAt && okUp {
+		return !atTime.Before(upTime)
+	}
 	return at >= updated
+}
+
+func parseLedgerTime(text string) (time.Time, bool) {
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05.999999999"} {
+		var (
+			t   time.Time
+			err error
+		)
+		if layout == time.RFC3339Nano {
+			t, err = time.Parse(layout, text)
+		} else {
+			t, err = time.ParseInLocation(layout, text, time.Local)
+		}
+		if err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
 }
 
 func ledgerBySession(entries map[string]LedgerEntry) map[string]LedgerEntry {
@@ -262,6 +287,10 @@ func (e *Engine) deleteDone(sessions []Session) deleteOutcome {
 			out.deleted = append(out.deleted, sid)
 			continue
 		}
+		if e.sessionGone(sid) {
+			out.deleted = append(out.deleted, sid)
+			continue
+		}
 		reason := "删除失败"
 		if err != nil {
 			reason = err.Error()
@@ -272,6 +301,19 @@ func (e *Engine) deleteDone(sessions []Session) deleteOutcome {
 		out.skipped = append(out.skipped, map[string]any{"id": sid, "reason": reason})
 	}
 	return out
+}
+
+func (e *Engine) sessionGone(sid string) bool {
+	sessions, err := e.ops.ListSessions()
+	if err != nil {
+		return false
+	}
+	for _, s := range sessions {
+		if s.ID == sid {
+			return false
+		}
+	}
+	return true
 }
 
 func (e *Engine) hasProgress(todo []Session) bool {
@@ -318,6 +360,23 @@ func (e *Engine) RunOnce(ctx context.Context) (bool, string) {
 		return false, "读取提炼台账失败：" + err.Error()
 	}
 	ledger := ledgerBySession(ledgerEntries)
+	stale := []string{}
+	for _, s := range sessions {
+		if _, ok := ledger[s.ID]; ok && !ledgerCovered(s, ledger) {
+			stale = append(stale, s.ID)
+		}
+	}
+	if len(stale) > 0 {
+		removed, err := e.ops.RemoveLedger(stale)
+		if err != nil {
+			e.cfg.Logf("opencode_distill 清理过期台账失败: %v", err)
+		} else if removed > 0 {
+			e.cfg.Logf("opencode_distill 清理 %d 条过期台账（会话已更新，需重新提炼）", removed)
+		}
+		for _, sid := range stale {
+			delete(ledger, sid)
+		}
+	}
 
 	todo := make([]Session, 0, len(sessions))
 	for _, s := range sessions {

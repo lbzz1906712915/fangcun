@@ -83,9 +83,10 @@ object Motion {
 
     /**
      * 编辑态卡片抖动的半程时长（毫秒）与最大角度。
-     * 一个来回是它的两倍；角度过 1.5° 看着像散架，时长过 200ms 就只是慢慢摇。
+     * 一个来回是它的两倍；角度过 1.5° 看着像散架。
+     * 网页端首页卡片拖动抖动按同一组参数实现（styles.css 的 --shake-ms / --shake-degree）。
      */
-    const val SHAKE_MS = 120
+    const val SHAKE_MS = 80
     const val SHAKE_DEGREE = 1.2f
 
     /**

@@ -1,8 +1,11 @@
 package com.lbzz.guard.components.files
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -57,6 +60,29 @@ fun FathomFileScreen(
             if (local != null) stack = stack + local else openExternalLink(context, url)
         },
     )
+    val back: () -> Unit = { if (stack.size > 1) stack = stack.dropLast(1) else onBack() }
+    // 视频不走文件子页页头：点开直接进整页播放器，点画面呼出/隐藏控制器
+    if (opener.mode == ReaderMode.Video) {
+        BackHandler { back() }
+        VideoPane(
+            state = opener,
+            modifier = modifier.fillMaxSize(),
+            onBack = back,
+        )
+        return
+    }
+    // 图片与视频同规格：点开直接整页黑底看图，不套子页页头；沿用 [ImagePane] 的捏合/双击/拖拽缩放。
+    if (opener.mode == ReaderMode.Image || opener.mode == ReaderMode.Svg) {
+        BackHandler { back() }
+        androidx.compose.foundation.layout.Box(modifier.fillMaxSize().background(Color.Black)) {
+            ImagePane(
+                state = opener,
+                modifier = Modifier.fillMaxSize(),
+                svg = opener.mode == ReaderMode.Svg,
+            )
+        }
+        return
+    }
     // 系统返回与页头返回钮同一口径：先退页内这一摞，退完才把整页交回 App
     BackHandler(enabled = stack.size > 1) { stack = stack.dropLast(1) }
 

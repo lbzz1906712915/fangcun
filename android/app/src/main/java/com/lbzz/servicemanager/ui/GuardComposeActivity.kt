@@ -1,10 +1,13 @@
 package com.lbzz.servicemanager.ui
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -23,6 +26,7 @@ import com.lbzz.guard.components.FathomTheme
 import com.lbzz.guard.components.FathomThemeState
 import com.lbzz.servicemanager.NetAnnouncer
 import com.lbzz.servicemanager.ui.data.GuardApi
+import com.lbzz.servicemanager.ui.data.TaskNotifyService
 import com.lbzz.servicemanager.ui.feature.chat.ChatAttachments
 import com.lbzz.servicemanager.ui.shell.GuardApp
 import com.lbzz.servicemanager.ui.shell.GuardLaunch
@@ -69,6 +73,8 @@ class GuardComposeActivity : ComponentActivity() {
         GuardApi.init(applicationContext)
         FathomFonts.init(applicationContext)
         NetAnnouncer.start(applicationContext)
+        ensureNotifyPermission()
+        TaskNotifyService.start(applicationContext)
         // 状态栏/导航栏图标颜色跟着主题走：深色底用浅色图标（SystemBarStyle.dark），
         // 浅色底用深色图标（SystemBarStyle.light）。enableEdgeToEdge() 的 auto 只跟系统
         // 深浅色，不认 App 里「浅色/深色」的固定档，所以必须显式指定；换主题要重建 Activity 才生效。
@@ -104,8 +110,9 @@ class GuardComposeActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // 回前台＝正要操作设备的时刻，顺手发一次上线信号
+        // 回前台＝正要操作设备的时刻，顺手发一次上线信号；通知服务也立刻补拉一次错过的任务提醒
         NetAnnouncer.onFront(applicationContext)
+        TaskNotifyService.start(applicationContext, sync = true)
         // 下载完成时只有前台才能直接拉起安装器（Android 10 起禁止后台启动 Activity）
         UpdateCenter.foreground = true
         purgeWebViewCacheOnce()
@@ -122,6 +129,16 @@ class GuardComposeActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    /** Android 13+ 首次装好要一次通知权限：任务完成提醒没有权限会被系统静默丢掉。 */
+    private fun ensureNotifyPermission() {
+        if (Build.VERSION.SDK_INT < 33) return
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+        val prefs = getSharedPreferences("task-notify-permission", MODE_PRIVATE)
+        if (prefs.getBoolean("asked", false)) return
+        prefs.edit().putBoolean("asked", true).apply()
+        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 7820)
+    }
+
     /**
      * 站外入口分派。
      *
@@ -133,6 +150,14 @@ class GuardComposeActivity : ComponentActivity() {
      */
     private fun handleIntent(intent: Intent?, linkEntry: Boolean) {
         if (intent == null) return
+        if (linkEntry) {
+            val openSession = intent.getStringExtra("openSession")?.trim().orEmpty()
+            if (openSession.isNotEmpty()) {
+                intent.removeExtra("openSession")
+                GuardLaunch.openChat(openSession)
+                return
+            }
+        }
         when (intent.action) {
             Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> {
                 // linkEntry=false 是 Activity 重建（转屏/换字号）时系统重放的同一个 Intent：
@@ -168,7 +193,16 @@ class GuardComposeActivity : ComponentActivity() {
             listOfNotNull(intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java))
         }
         if (uris.isEmpty()) {
-            toast("该分享没有携带文件，方寸只接收文件引用")
+            val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+            val url = Regex("""https?://\S+""").find(text)?.value
+            if (url != null) {
+                ShareQuote.offer()
+                val name = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim().orEmpty()
+                val err = ChatAttachments.addUrl(url, name)
+                if (err != null) toast(err)
+            } else {
+                toast("该分享没有携带文件或链接，方寸只接收文件或链接引用")
+            }
             return
         }
         // 分享是从别的 App 进来的：界面可能停在阅读页/设置页，先退回聊天页才看得见附件条

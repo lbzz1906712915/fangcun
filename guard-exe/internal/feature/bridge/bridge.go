@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,6 +43,7 @@ type Service struct {
 	mu       sync.RWMutex
 	sel      ModelSelection
 	locks    map[string]bool
+	archives map[string]bool
 	client   *http.Client
 	proxyMu  sync.Mutex
 	tokenHub *tokenHubProxy
@@ -177,10 +180,17 @@ func readOrCreate(dir, name string, n int) string {
 
 func New(paths kernel.Paths, port int, password string, log *kernel.Logger) *Service {
 	s := &Service{paths: paths, log: log, port: port, password: password,
-		locks: map[string]bool{}, client: &http.Client{}}
+		locks: map[string]bool{}, archives: map[string]bool{}, client: &http.Client{}}
 	s.chatHub = newChatHub(s)
 	_ = kernel.ReadJSON(filepath.Join(paths.StateDir, "model-selection.json"), &s.sel)
 	_ = kernel.ReadJSON(filepath.Join(paths.StateDir, "session-locks.json"), &s.locks)
+	_ = kernel.ReadJSON(filepath.Join(paths.StateDir, "session-archives.json"), &s.archives)
+	if s.locks == nil {
+		s.locks = map[string]bool{}
+	}
+	if s.archives == nil {
+		s.archives = map[string]bool{}
+	}
 	return s
 }
 
@@ -358,6 +368,7 @@ func (s *Service) Register(g *gateway.Gateway) {
 	g.POST("/api/v1/bridge/abort", "打断当前轮次", s.handleAbort)
 	g.POST("/api/v1/bridge/session/delete", "删除会话", s.handleSessionDelete)
 	g.POST("/api/v1/bridge/session/lock", "设置会话锁定", s.handleSessionLock)
+	g.POST("/api/v1/bridge/session/archive", "设置会话归档", s.handleSessionArchive)
 	g.POST("/api/v1/bridge/session/fork", "分叉会话", s.handleSessionFork)
 	g.POST("/api/v1/bridge/compact", "压缩会话", s.handleCompact)
 	g.POST("/api/v1/bridge/revert", "撤回消息", s.handleRevert)
@@ -368,9 +379,15 @@ func (s *Service) Register(g *gateway.Gateway) {
 	g.POST("/api/v1/bridge/permission/reply", "应答权限确认", s.handlePermissionReply)
 	g.GET("/api/v1/chat/events", "聊天事件流", s.handleChatEvents)
 	g.GET("/api/v1/chat/snapshot", "聊天状态快照", s.handleChatSnapshot)
+	g.GET("/api/v1/notifications", "任务通知清单", s.handleTaskNotifications)
+	g.GET("/api/v1/notifications/events", "任务通知事件流", s.handleTaskNotificationEvents)
 }
 
 func (s *Service) handleModels(w http.ResponseWriter, _ *http.Request) {
+	if runtime.GOOS == "windows" {
+		s.handleLiteModels(w, nil)
+		return
+	}
 	s.handleCuratedModels(w, nil)
 }
 
@@ -427,6 +444,10 @@ func (s *Service) handleSessions(w http.ResponseWriter, r *http.Request) {
 	for k, v := range s.locks {
 		locks[k] = v
 	}
+	archives := map[string]bool{}
+	for k, v := range s.archives {
+		archives[k] = v
+	}
 	s.mu.RUnlock()
 	out := make([]map[string]any, 0, len(list))
 	for _, item := range list {
@@ -464,7 +485,7 @@ func (s *Service) handleSessions(w http.ResponseWriter, r *http.Request) {
 		out = append(out, map[string]any{
 			"id": id, "name": title, "agent": strVal(m, "agent"), "updatedAt": updatedAt,
 			"messageCount": int(numVal(m["messageCount"])), "sub": false,
-			"locked": locks[id], "model": model,
+			"locked": locks[id], "archived": archives[id], "model": model,
 		})
 		if len(out) >= limit {
 			break
@@ -537,15 +558,25 @@ func (s *Service) handleSessionHistory(w http.ResponseWriter, r *http.Request) {
 					thoughtBuf.WriteString(s)
 				}
 			case "tool":
-				name := strVal(pm, "tool", "name")
 				if toolBuf.Len() > 0 {
 					toolBuf.WriteString("\n")
 				}
-				toolBuf.WriteString("⚙ " + name)
+				toolBuf.WriteString(historyToolLine(pm))
 			}
 		}
-		if role == "user" && textBuf.Len() == 0 {
-			textBuf.WriteString(strVal(m, "text"))
+		if role == "user" {
+			if textBuf.Len() == 0 {
+				textBuf.WriteString(strVal(m, "text"))
+			}
+			// 用户附件在引擎侧单独存 files[]，正文里没有对应行；回填时补回端上发送气泡同款标记，
+			// 否则 AI 回答收尾后按历史对齐会把刚发的图片泡抹成纯文字（图片消失）。
+			tags := historyAttachTags(sliceVal(m, "files"))
+			if len(tags) > 0 {
+				if strings.TrimSpace(textBuf.String()) != "" {
+					textBuf.WriteString("\n")
+				}
+				textBuf.WriteString(strings.Join(tags, "\n"))
+			}
 		}
 		if role == "assistant" && thoughtBuf.Len() > 0 {
 			t := thoughtBuf.String()
@@ -570,6 +601,66 @@ func (s *Service) handleSessionHistory(w http.ResponseWriter, r *http.Request) {
 		"messages":      lines,
 		"totalMessages": len(lines), "olderMessages": 0, "hasMore": false,
 	})
+}
+
+// historyToolLine 把一条工具 part 还原成端上认识的「⚙ 动作：目标 · 完成/出错」格式。
+func historyToolLine(part map[string]any) string {
+	name := strVal(part, "tool", "name")
+	state := mapVal(part, "state")
+	line := "⚙ " + toolTitle(name)
+	if detail := toolDetail(state["input"], name); detail != "" {
+		line += "：" + detail
+	}
+	switch strings.ToLower(strVal(state, "status")) {
+	case "completed", "complete", "success", "succeeded", "done":
+		line += " · 完成"
+	case "error", "failed", "failure", "cancelled", "canceled":
+		line += " · 出错"
+	}
+	return line
+}
+
+func historyAttachTags(files []any) []string {
+	out := make([]string, 0, len(files))
+	for _, item := range files {
+		fm, _ := item.(map[string]any)
+		if fm == nil {
+			continue
+		}
+		raw := strVal(mapVal(fm, "source"), "uri", "path")
+		if raw == "" {
+			continue
+		}
+		path := strings.TrimPrefix(raw, "file://")
+		if decoded, err := url.PathUnescape(path); err == nil {
+			path = decoded
+		}
+		if path == "" {
+			continue
+		}
+		name := strings.TrimSpace(strVal(fm, "name"))
+		if name == "" {
+			name = filepath.Base(path)
+		}
+		if name == "" || name == "." || name == string(filepath.Separator) {
+			name = "附件"
+		}
+		kind := "附件"
+		if strings.HasPrefix(strings.ToLower(strVal(fm, "mime")), "image/") || historyImageExt(name) {
+			kind = "图片"
+		}
+		out = append(out, "["+kind+" "+name+"]("+path+")")
+	}
+	return out
+}
+
+func historyImageExt(name string) bool {
+	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(name), "."))
+	switch ext {
+	case "jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif", "avif", "svg", "ico", "tif", "tiff":
+		return true
+	}
+	return false
 }
 
 func (s *Service) handlePrompt(w http.ResponseWriter, r *http.Request) {
@@ -658,11 +749,17 @@ func (s *Service) handleAbort(w http.ResponseWriter, r *http.Request) {
 		gateway.Fail(w, http.StatusBadRequest, "bad-request", "缺少 sessionId")
 		return
 	}
+	if s.chatHub != nil {
+		s.chatHub.markUserAbort(sid)
+	}
 	code, _, err := s.call(http.MethodPost, "/api/session/"+url.PathEscape(sid)+"/interrupt", []byte("{}"), 5*time.Second)
 	if err != nil || code >= 400 {
 		gateway.Fail(w, http.StatusBadGateway, "abort-failed", "打断失败")
 		return
 	}
+	// 打断只会停当前这一轮：OpenCode 把排队消息继续晾在收件箱，不会自己开下一轮。
+	// 把最前面那条排队消息改成 steer，借它唤醒执行，后面的排队消息会按序跟着投递。
+	s.wakeQueued(sid)
 	gateway.OK(w, map[string]any{"sessionId": sid, "aborted": true})
 }
 
@@ -681,7 +778,9 @@ func (s *Service) handleSessionDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	delete(s.locks, id)
+	delete(s.archives, id)
 	s.saveLocksLocked()
+	s.saveArchivesLocked()
 	s.mu.Unlock()
 	gateway.OK(w, map[string]any{"id": id, "deleted": true})
 }
@@ -696,14 +795,65 @@ func (s *Service) handleSessionLock(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	s.locks[body.ID] = body.Locked
+	if body.Locked {
+		s.locks[body.ID] = true
+	} else {
+		delete(s.locks, body.ID)
+	}
 	s.saveLocksLocked()
+	locked := make([]string, 0, len(s.locks))
+	for id, on := range s.locks {
+		if on {
+			locked = append(locked, id)
+		}
+	}
 	s.mu.Unlock()
-	gateway.OK(w, map[string]any{"id": body.ID, "locked": body.Locked})
+	sort.Strings(locked)
+	gateway.OK(w, map[string]any{"id": body.ID, "locked": body.Locked, "lockedSessions": locked})
+}
+
+func (s *Service) LockedSessions() map[string]bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := map[string]bool{}
+	for id, on := range s.locks {
+		if on {
+			out[id] = true
+		}
+	}
+	return out
+}
+
+func (s *Service) handleSessionArchive(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ID       string `json:"id"`
+		Archived *bool  `json:"archived"`
+	}
+	if err := gateway.DecodeJSON(r, &body); err != nil || body.ID == "" {
+		gateway.Fail(w, http.StatusBadRequest, "bad-request", "缺少 id")
+		return
+	}
+	archived := true
+	if body.Archived != nil {
+		archived = *body.Archived
+	}
+	s.mu.Lock()
+	if archived {
+		s.archives[body.ID] = true
+	} else {
+		delete(s.archives, body.ID)
+	}
+	s.saveArchivesLocked()
+	s.mu.Unlock()
+	gateway.OK(w, map[string]any{"id": body.ID, "archived": archived})
 }
 
 func (s *Service) saveLocksLocked() {
 	_ = kernel.WriteJSONAtomic(filepath.Join(s.paths.StateDir, "session-locks.json"), s.locks, 0o600)
+}
+
+func (s *Service) saveArchivesLocked() {
+	_ = kernel.WriteJSONAtomic(filepath.Join(s.paths.StateDir, "session-archives.json"), s.archives, 0o600)
 }
 
 func (s *Service) handleSessionFork(w http.ResponseWriter, r *http.Request) {
@@ -745,10 +895,25 @@ func (s *Service) handleRevert(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	payload, _ := json.Marshal(map[string]any{"messageID": mid})
-	code, _, err := s.call(http.MethodPost, "/api/session/"+url.PathEscape(sid)+"/revert", payload, 10*time.Second)
+	path := "/api/session/" + url.PathEscape(sid)
+	code, _, err := s.call(http.MethodPost, path+"/revert/stage", payload, 10*time.Second)
 	if err != nil || code >= 400 {
-		gateway.Fail(w, http.StatusBadGateway, "revert-failed", "撤回失败")
+		revertFail(w, code)
+		return
+	}
+	code, _, err = s.call(http.MethodPost, path+"/revert/commit", nil, 10*time.Second)
+	if err != nil || code >= 400 {
+		_, _, _ = s.call(http.MethodDelete, path+"/revert", nil, 5*time.Second)
+		revertFail(w, code)
 		return
 	}
 	gateway.OK(w, map[string]any{"sessionId": sid, "reverted": true})
+}
+
+func revertFail(w http.ResponseWriter, code int) {
+	if code == http.StatusConflict {
+		gateway.Fail(w, http.StatusConflict, "session-busy", "这一轮还在跑，等它收尾再撤回")
+		return
+	}
+	gateway.Fail(w, http.StatusBadGateway, "revert-failed", "撤回失败")
 }

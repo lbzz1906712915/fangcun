@@ -93,12 +93,9 @@ func (s *Service) handleDiscovery(w http.ResponseWriter, _ *http.Request) {
 	if len(routes) > 0 {
 		state = "running"
 	}
-	// 与旧 Python 守护的 instanceId（nodename:uid）保持一致：改了它，App 会把同一台机器当成新设备，
-	// 旧记录的路由再也刷新不到。
-	instanceID := fmt.Sprintf("%s:%d", host, os.Getuid())
 	gateway.OK(w, map[string]any{
-		"schema": "guard.discovery.v1", "instanceId": instanceID, "host": host,
-		"platform": runtime.GOOS, "edition": "full",
+		"schema": "guard.discovery.v1", "instanceId": instanceID(), "host": host,
+		"platform": runtime.GOOS, "edition": editionName(),
 		"generatedAt": time.Now().UTC().Format(time.RFC3339), "ttlSec": 30,
 		"services": map[string]any{
 			"daemon-gateway": map[string]any{"state": state, "routes": routes},
@@ -145,10 +142,13 @@ func (s *Service) handleSnapshot(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	devices := []map[string]any{{
-		"key": "mac", "name": "我的 Mac", "deviceId": "mac", "serial": "",
-		"busy": false, "self": false, "metrics": systeminfo.Metrics(),
-	}}
+	devices := []map[string]any{}
+	if runtime.GOOS != "windows" {
+		devices = append(devices, map[string]any{
+			"key": "mac", "name": "我的 Mac", "deviceId": "mac", "serial": "",
+			"busy": false, "self": false, "metrics": systeminfo.Metrics(),
+		})
+	}
 	auto := true
 	if s.autoRelaunch != nil {
 		auto = s.autoRelaunch()
@@ -164,7 +164,7 @@ func (s *Service) handleSnapshot(w http.ResponseWriter, r *http.Request) {
 		"name":          kernel.DisplayName,
 		"version":       kernel.Version,
 		"platform":      runtime.GOOS,
-		"edition":       "full",
+		"edition":       editionName(),
 		"control":       map[string]any{"host": "0.0.0.0", "port": s.port, "pid": os.Getpid()},
 		"devices":       devices,
 		"deviceCount":   map[string]any{"total": total},

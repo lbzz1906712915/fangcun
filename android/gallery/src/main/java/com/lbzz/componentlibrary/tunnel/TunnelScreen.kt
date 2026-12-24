@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -37,6 +38,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.lbzz.guard.components.FathomBar
+import com.lbzz.guard.components.runCatchingCancellable
 import com.lbzz.guard.components.FathomCard
 import com.lbzz.guard.components.FathomChip
 import com.lbzz.guard.components.FathomChipShape
@@ -45,14 +47,10 @@ import com.lbzz.guard.components.FathomFonts
 import com.lbzz.guard.components.FathomListCard
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
-import com.lbzz.guard.components.FathomButtonSize
-import com.lbzz.guard.components.FathomButtonShape
-import com.lbzz.guard.components.FathomIconButton
-import com.lbzz.guard.components.FathomPullRefresh
+import com.lbzz.guard.components.FathomSubPageList
+import com.lbzz.guard.components.FathomSubPage
 import com.lbzz.componentlibrary.R
 import com.lbzz.componentlibrary.docs.DocsApi
-import com.lbzz.componentlibrary.docs.DocsPageColumn
-import com.lbzz.componentlibrary.docs.DevHeaderRow
 import com.lbzz.guard.components.SectionLabel
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -87,7 +85,7 @@ fun TunnelScreen(
         latency = "延迟 测试中…"
         latencyBusy = true
         val started = System.nanoTime()
-        val result = runCatching { DocsApi.raw("/api/v1/tunnel/overview") }
+        val result = runCatchingCancellable { DocsApi.raw("/api/v1/tunnel/overview") }
         val elapsed = ((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(1L)
         latencyBusy = false
         latency = if (result.isFailure) "延迟 失败 · 点击重试" else "延迟 $elapsed ms · 点击刷新"
@@ -127,7 +125,7 @@ fun TunnelScreen(
             latencyBusy = true
             latency = "延迟 测试中…"
             val started = System.nanoTime()
-            val error = runCatching { DocsApi.raw("/api/v1/tunnel/overview?refresh=1") }.exceptionOrNull()
+            val error = runCatchingCancellable { DocsApi.raw("/api/v1/tunnel/overview?refresh=1") }.exceptionOrNull()
             latency = if (error != null) {
                 "延迟 失败 · 点击重试"
             } else {
@@ -142,7 +140,7 @@ fun TunnelScreen(
         if (checkinBusy || view == null) return
         checkinBusy = true
         scope.launch {
-            val outcome = runCatching { DocsApi.json("/api/v1/tunnel/checkin", method = "POST") }
+            val outcome = runCatchingCancellable { DocsApi.json("/api/v1/tunnel/checkin", method = "POST") }
             checkinBusy = false
             val message = outcome.fold(
                 onSuccess = { it.optString("message").ifBlank { "签到完成" } },
@@ -152,40 +150,23 @@ fun TunnelScreen(
         }
     }
 
-    DocsPageColumn(modifier.fillMaxSize()) {
-        DevHeaderRow {
-            FathomIconButton(
-                icon = painterResource(R.drawable.ic_back),
-                contentDescription = "返回",
-                onClick = onBack,
-                size = FathomButtonSize.Small,
-                shape = FathomButtonShape.Square,
-            )
-            Spacer(Modifier.width(FathomSpace.sm))
-            Text(
-                text = "隧道",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = FathomColors.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-        }
-        FathomPullRefresh(
-            refreshing = refreshing,
-            onRefresh = {
-                refreshing = true
-                scope.launch {
-                    try {
-                        load()
-                    } finally {
-                        refreshing = false
-                    }
+    FathomSubPage(
+        title = "隧道",
+        onBack = onBack,
+        refreshing = refreshing,
+        onRefresh = {
+            refreshing = true
+            scope.launch {
+                try {
+                    load()
+                } finally {
+                    refreshing = false
                 }
-            },
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-        ) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
+            }
+        },
+        modifier = modifier,
+    ) { topInset ->
+        BoxWithConstraints(Modifier.fillMaxSize().navigationBarsPadding()) {
             // 平板通道卡横向铺开、手机单列：与旧 applyCardFlow(list, 300, 3) 同一判定
             val widthDp = maxWidth.value
             val columns = if (widthDp >= 600f) (widthDp / 300f).toInt().coerceIn(1, 3) else 1
@@ -213,11 +194,11 @@ fun TunnelScreen(
                 else -> FathomColors.AccentSoft
             }
 
-            LazyColumn(
-                Modifier.fillMaxSize(),
+            FathomSubPageList(
+                modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     start = FathomSpace.pageEdge,
-                    top = FathomSpace.lg,
+                    top = topInset + FathomSpace.lg,
                     end = FathomSpace.pageEdge,
                     bottom = FathomSpace.md,
                 ),
@@ -236,10 +217,10 @@ fun TunnelScreen(
                         onLatency = { measureLatency() },
                     )
                 }
-                item { SectionLabel("通道", Modifier.padding(top = FathomSpace.lg)) }
+                item { SectionLabel("通道") }
                 // 旧实现：通道列表为空时列表位置什么都不画，这里照旧不编空态文案
                 itemsIndexed(channels.chunked(columns)) { _, line ->
-                    Row(Modifier.fillMaxWidth().padding(bottom = FathomSpace.md)) {
+                    Row(Modifier.fillMaxWidth()) {
                         for (i in 0 until columns) {
                             if (i > 0) Spacer(Modifier.width(FathomSpace.md))
                             val channel = line.getOrNull(i)
@@ -251,7 +232,7 @@ fun TunnelScreen(
                         }
                     }
                 }
-                item { SectionLabel("官方按天流量", Modifier.padding(top = FathomSpace.lg)) }
+                item { SectionLabel("官方按天流量") }
                 item {
                     TrafficCard(
                         today = view?.today ?: "--",
@@ -267,12 +248,11 @@ fun TunnelScreen(
                             text = detail,
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
                             color = FathomColors.Amber,
-                            modifier = Modifier.padding(start = FathomSpace.xs, top = FathomSpace.md),
+                            modifier = Modifier.padding(start = FathomSpace.xs),
                         )
                     }
                 }
             }
-        }
         }
     }
 }

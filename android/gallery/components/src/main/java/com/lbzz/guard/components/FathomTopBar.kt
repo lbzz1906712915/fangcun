@@ -1,8 +1,10 @@
 package com.lbzz.guard.components
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -16,9 +18,17 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 
 /**
- * 顶栏标准模板：通栏玻璃贴着状态栏浮在内容之上，把真实高度回传给调用方。
+ * 顶栏内容区标准高度（不含状态栏）：以方寸聊天页顶栏为准（6dp + 38dp 控件 + 8dp）。
+ * 所有 App 的顶栏统一占这一档，空顶栏也留出同样高度。
+ */
+val FathomTopBarHeight = 52.dp
+
+/**
+ * 顶栏标准模板：通栏玻璃贴着状态栏浮在内容之上，内容区高度统一为 [FathomTopBarHeight]，
+ * 并把真实高度回传给调用方。
  *
  * 页面把滚动内容铺满整屏并挂 [Modifier.fathomBackdropSource]，再按 [onHeightChanged]
  * 的高度给内容留上内边距，正文就会从玻璃底下滚过去被糊住。无模糊能力的设备退回 [fallback] 实底。
@@ -66,7 +76,9 @@ fun FathomTopBar(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .then(if (statusBarInset) Modifier.statusBarsPadding() else Modifier),
+                    .then(if (statusBarInset) Modifier.statusBarsPadding() else Modifier)
+                    .heightIn(min = FathomTopBarHeight),
+                verticalArrangement = Arrangement.Center,
                 content = content,
             )
         }

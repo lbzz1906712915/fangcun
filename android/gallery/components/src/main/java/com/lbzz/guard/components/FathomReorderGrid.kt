@@ -64,8 +64,8 @@ private data class GridDrop(val targetId: String?, val before: Boolean, val colu
 /**
  * 宫格拖动排序：平板三列、手机单列，同一套手势与落点判定。
  *
- * 常态下卡片就是普通内容；长按任意卡片进编辑态（宿主可另放「完成」退出），
- * 编辑态下整块卡片轻微抖动、盖一层透明手势层：拖它换位，点它退出编辑。
+ * 常态下卡片就是普通内容；长按任意卡片进编辑态，整块卡片轻微抖动、盖一层透明手势层：
+ * 拖它换位，松开即确认并自动退出编辑态，点它也能退出；不需要宿主另放「完成」按钮。
  * 拖动时先按横坐标判列（列容器自己登记，空列也算），再在列内按落点或竖向最近卡定位——
  * 只按"最近卡"判会让空列永远落不进去。
  *
@@ -78,7 +78,7 @@ private data class GridDrop(val targetId: String?, val before: Boolean, val colu
  * 组件只管排布与换序，不管滚动：放进宿主的滚动容器里即可。
  *
  * @param slots 卡片清单，顺序即同列内的上下顺序
- * @param editing 是否编辑态，由宿主持有（页头的「完成」要改它）
+ * @param editing 是否编辑态，由宿主持有（拖完松手会自动回调退出）
  * @param onEditingChange 长按 / 点卡片时回调，宿主在这里翻转 editing
  * @param onSlotsChange 换序结果，宿主存偏好并回写 slots
  * @param columns 1＝手机单列竖排，2～3＝多列并排（平板）
@@ -133,14 +133,14 @@ fun FathomReorderGrid(
 
     /** 抬手：把预览顺序交给宿主，再清掉拖动状态（同一次快照里改完，不会先归位再重排）。 */
     fun endDrag() {
-        val dragged = dragId
-        if (dragged != null) {
-            val preview = previewOrder
-            if (preview != null && preview != displaySlots) onSlotsChange(preview)
-        }
+        if (dragId == null) return
+        val preview = previewOrder
+        if (preview != null && preview != displaySlots) onSlotsChange(preview)
         dragId = null
         dragOffset = Offset.Zero
         previewOrder = null
+        // 松开即确认落点并退出拖动/编辑态，不需要额外的确认按钮。
+        onEditingChange(false)
     }
 
     // 用 lambda 而不是本地 @Composable 函数：本地函数没有可见性修饰，会被设计闸门当成
@@ -171,7 +171,9 @@ fun FathomReorderGrid(
                     dropAt(
                         id = dragged,
                         point = dragStartCenter + dragOffset,
-                        order = shown,
+                        // 落点基准用拖动开始前的排布位置，不能用预览顺序：卡片高矮不一时，
+                        // 预览顺序变了会让插槽高度跟着变，上下让位触发点就跟着乱跳。
+                        order = displaySlots,
                         bounds = bounds,
                         colBounds = colBounds,
                         draggedHeight = bounds[dragged]?.height ?: 0f,

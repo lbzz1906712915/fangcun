@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.lbzz.guard.components.FathomBreakpoint
 import com.lbzz.guard.components.FathomColors
@@ -25,6 +26,7 @@ import com.lbzz.guard.components.LocalFathomBackdrop
 import com.lbzz.guard.components.LocalFathomGlassMenu
 import com.lbzz.guard.components.fathomSidebarSwipe
 import com.lbzz.guard.components.rememberFathomBackdrop
+import com.lbzz.guard.update.GuardChannel
 import com.lbzz.servicemanager.ui.feature.chat.ChatScreen
 import kotlinx.coroutines.delay
 
@@ -45,6 +47,7 @@ import kotlinx.coroutines.delay
  */
 @Composable
 fun GuardApp(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
     // 设置页改字号要重建 Activity（资源级配置）；重建后把用户送回设置页，别把人甩回聊天页。
     val reopenSettings = remember { GuardSettings.consumeReopenSettings() }
     val nav = remember {
@@ -55,6 +58,13 @@ fun GuardApp(modifier: Modifier = Modifier) {
 
     val rootBackdrop = rememberFathomBackdrop()
     val glassMenu = remember { FathomGlassMenuState() }
+    val pendingChat = GuardLaunch.chatRequest
+    LaunchedEffect(pendingChat) {
+        val sid = pendingChat ?: return@LaunchedEffect
+        GuardLaunch.chatRequest = null
+        nav.clearAll()
+        ChatAgenda.openRequest = sid
+    }
     CompositionLocalProvider(
         LocalGuardNav provides nav,
         LocalFathomBackdrop provides rootBackdrop,
@@ -92,9 +102,9 @@ fun GuardApp(modifier: Modifier = Modifier) {
 
             // 侧栏入口上的数量（在排班项数）：起壳时取一次，
             // 拉开抽屉、从子页面退干净再刷——任务加了，数字得跟着变。
-            LaunchedEffect(Unit) { SidebarDock.load() }
+            LaunchedEffect(Unit) { SidebarDock.load(GuardChannel.isLite(context)) }
             LaunchedEffect(drawer, sidebarOpen, nav.stack.isEmpty()) {
-                if (drawer || (wide && sidebarOpen) || nav.stack.isEmpty()) SidebarDock.load()
+                if (drawer || (wide && sidebarOpen) || nav.stack.isEmpty()) SidebarDock.load(GuardChannel.isLite(context))
             }
 
             Row(Modifier.fillMaxSize()) {

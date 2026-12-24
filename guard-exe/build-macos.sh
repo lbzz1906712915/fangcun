@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 ROOT="$(pwd)"
 OUT_ROOT="${1:-$HOME/Project/output/fangcun}"
 APP="$OUT_ROOT/方寸.app"
-VERSION="$(sed -n 's/.*Version     = "\([^"]*\)".*/\1/p' internal/kernel/config.go | head -1)"
+VERSION="$(sed -n 's/.*Version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' internal/kernel/config.go | head -1)"
 [ -n "$VERSION" ] || { echo "读不到版本号" >&2; exit 1; }
 
 GO_BIN="${GO:-$(command -v go || true)}"
@@ -33,6 +33,9 @@ done
 echo "构建 go 二进制…"
 CGO_ENABLED=1 "$GO_BIN" build -trimpath -ldflags "-s -w" -o "$APP_TMP/Contents/MacOS/fangcun-backend" ./cmd/fangcun-backend
 
+echo "构建 3D 重建 worker…"
+swiftc -O -parse-as-library "$ROOT/internal/feature/model3d/worker/main.swift" -o "$APP_TMP/Contents/MacOS/model3d-worker"
+
 echo "生成图标…"
 ICONSET="$TMP/AppIcon.iconset"
 mkdir -p "$ICONSET"
@@ -57,10 +60,11 @@ echo "生成热更新代码包（只含二进制与静态资源，不含 runtime
 UPDATE_STAGE="$TMP/update"
 mkdir -p "$UPDATE_STAGE/assets"
 cp "$APP/Contents/MacOS/fangcun-backend" "$UPDATE_STAGE/fangcun-backend"
+cp "$APP/Contents/MacOS/model3d-worker" "$UPDATE_STAGE/model3d-worker"
 cp -R "$APP/Contents/Resources/assets/." "$UPDATE_STAGE/assets/" 2>/dev/null || true
 UPDATE_ZIP="$OUT_ROOT/方寸-${VERSION}-update.zip"
 rm -f "$UPDATE_ZIP"
-(cd "$UPDATE_STAGE" && zip -q -r "$UPDATE_ZIP" fangcun-backend assets)
+(cd "$UPDATE_STAGE" && zip -q -r "$UPDATE_ZIP" fangcun-backend model3d-worker assets)
 
 # 发布到更新通道目录：Mac 主体热更包 + versions.json 条目
 DL_ROOT="${FANGCUN_DL_DIR:-$HOME/Project/assets/dl}"

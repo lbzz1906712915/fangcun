@@ -58,6 +58,7 @@ import com.lbzz.servicemanager.ui.data.body
 import com.lbzz.servicemanager.ui.shell.LocalGuardNav
 import com.lbzz.servicemanager.ui.shell.Route
 import com.lbzz.servicemanager.ui.shell.inlinePaths
+import com.lbzz.servicemanager.ui.shell.openLink
 import com.lbzz.servicemanager.ui.shell.rememberLinkOpener
 
 /**
@@ -462,6 +463,7 @@ internal fun UserBubble(
     onLongPress: ((BubbleAnchor) -> Unit)? = null,
 ) {
     val nav = LocalGuardNav.current
+    val context = LocalContext.current
     val view = LocalView.current
     val (body, marks) = remember(text) { ChatExtras.splitAttachTags(text) }
     var bounds by remember { mutableStateOf(BubbleAnchor(0, 0, 0, 0)) }
@@ -519,8 +521,13 @@ internal fun UserBubble(
                 SentAttachmentChip(
                     name = mark.name,
                     image = mark.image,
+                    model = mark.isModel,
                     onClick = path?.let { file ->
-                        { nav.push(Route("reader:$file", mark.name.ifBlank { file.substringAfterLast('/') })) }
+                        if (mark.isModel) {
+                            { openLink(context, nav, file) }
+                        } else {
+                            { nav.push(Route("reader:$file", mark.name.ifBlank { file.substringAfterLast('/') })) }
+                        }
                     },
                 )
             }
@@ -534,7 +541,7 @@ internal fun UserBubble(
  * 图片用「图」标并可点开阅读页预览（2026-11-18 用户定）；没有电脑侧路径的老记录只显示名字。
  */
 @Composable
-internal fun SentAttachmentChip(name: String, image: Boolean, onClick: (() -> Unit)? = null) {
+internal fun SentAttachmentChip(name: String, image: Boolean, model: Boolean = false, onClick: (() -> Unit)? = null) {
     Row(
         Modifier
             .clip(RoundedCornerShape(FathomRadius.row))
@@ -544,7 +551,11 @@ internal fun SentAttachmentChip(name: String, image: Boolean, onClick: (() -> Un
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            if (image) "图" else "文",
+            when {
+                model -> "链"
+                image -> "图"
+                else -> "文"
+            },
             style = MaterialTheme.typography.labelSmall,
             color = FathomColors.Accent,
         )
@@ -620,7 +631,11 @@ internal fun AttachmentChip(item: ChatAttachment, onRemove: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            if (item.image) "图" else "文",
+            when {
+                item.refUrl != null -> "链"
+                item.image -> "图"
+                else -> "文"
+            },
             style = MaterialTheme.typography.labelSmall,
             color = FathomColors.Accent,
         )

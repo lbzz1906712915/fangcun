@@ -26,6 +26,7 @@ import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomPageLayer
 import com.lbzz.guard.components.LocalFathomBackdrop
 import com.lbzz.guard.components.rememberFathomBackdrop
+import com.lbzz.guard.update.GuardChannel
 
 private const val PICK_LIBRARY = "library"
 private const val PICK_API = "api"
@@ -50,6 +51,11 @@ fun DevDocsApp(modifier: Modifier = Modifier) {
     var filesStart by rememberSaveable { mutableStateOf("") }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var base by remember { mutableStateOf(DocsApi.displayBase(context)) }
+    val deviceRevision = GuardChannel.revision
+    LaunchedEffect(deviceRevision) {
+        DocsApi.resetForDevice(context)
+        base = DocsApi.displayBase(context)
+    }
 
     val sectionOpen = picked.isNotEmpty()
     val docOpen = memoryFile.isNotBlank()

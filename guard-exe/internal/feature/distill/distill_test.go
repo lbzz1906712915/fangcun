@@ -93,22 +93,36 @@ func TestLedgerOlderThanSessionIsNotCovered(t *testing.T) {
 	}
 }
 
+func TestLedgerCoveredComparesAcrossTimezones(t *testing.T) {
+	updated := time.Date(2026, 12, 21, 21, 12, 1, 0, time.Local)
+	s := Session{ID: "ses_tz", UpdatedAt: updated.Format("2006-01-02T15:04:05")}
+	sameMoment := map[string]LedgerEntry{"ses_tz": {At: updated.UTC().Format(time.RFC3339)}}
+	if !ledgerCovered(s, sameMoment) {
+		t.Fatal("UTC ledger timestamp should cover local session timestamp at same instant")
+	}
+	stale := map[string]LedgerEntry{"ses_tz": {At: updated.Add(-time.Minute).UTC().Format(time.RFC3339)}}
+	if ledgerCovered(s, stale) {
+		t.Fatal("earlier UTC ledger timestamp should not cover local session timestamp")
+	}
+}
+
 type fakeOps struct {
-	sessions      []Session
-	ledgerEntries map[string]LedgerEntry
-	ledgerCalls   int
-	deleted       []string
-	aborted       []string
-	openSpecs     []string
-	openErrs      []error
-	openCount     int
-	turns         []bool
-	turnDetails   []string
-	waitHook      func(idx int, sid string)
-	busy          map[string]bool
-	locked        map[string]bool
-	updated       []string
-	deleteFail    bool
+	sessions        []Session
+	ledgerEntries   map[string]LedgerEntry
+	ledgerCalls     int
+	deleted         []string
+	aborted         []string
+	openSpecs       []string
+	openErrs        []error
+	openCount       int
+	turns           []bool
+	turnDetails     []string
+	waitHook        func(idx int, sid string)
+	busy            map[string]bool
+	locked          map[string]bool
+	updated         []string
+	deleteFail      bool
+	deleteFalseGone bool
 }
 
 func (f *fakeOps) ListSessions() ([]Session, error) { return f.sessions, nil }
@@ -126,9 +140,29 @@ func (f *fakeOps) PruneLedger(liveKeys []string) (int, int, error) {
 	return 0, len(f.ledgerEntries), nil
 }
 
+func (f *fakeOps) RemoveLedger(sessionIDs []string) (int, error) {
+	removed := 0
+	for _, sid := range sessionIDs {
+		if _, ok := f.ledgerEntries[LedgerKey(sid)]; ok {
+			delete(f.ledgerEntries, LedgerKey(sid))
+			removed++
+		}
+	}
+	return removed, nil
+}
+
 func (f *fakeOps) DeleteSession(sessionID, layout string) (bool, error) {
 	f.deleted = append(f.deleted, sessionID)
 	if f.deleteFail {
+		if f.deleteFalseGone {
+			kept := f.sessions[:0]
+			for _, s := range f.sessions {
+				if s.ID != sessionID {
+					kept = append(kept, s)
+				}
+			}
+			f.sessions = kept
+		}
 		return false, errors.New("delete failed")
 	}
 	return true, nil
@@ -283,6 +317,61 @@ func TestFallsBackWhenModelUnusable(t *testing.T) {
 		t.Fatalf("models used %v", ops.openSpecs)
 	}
 	if !strings.Contains(result, "用 b/y") {
+		t.Fatalf("unexpected result: %s", result)
+	}
+}
+
+func TestStaleLedgerEntryIsRemovedBeforeDistill(t *testing.T) {
+	yday := sess("ses_yday", "2026-12-20")
+	ops := &fakeOps{
+		sessions:      []Session{yday},
+		ledgerEntries: map[string]LedgerEntry{LedgerKey("ses_yday"): {At: "2026-12-19T04:00:00Z"}},
+		turns:         []bool{true},
+	}
+	ops.waitHook = func(idx int, sid string) {
+		if _, stillThere := ops.ledgerEntries[LedgerKey("ses_yday")]; stillThere {
+			t.Fatalf("stale ledger entry must be removed before prompting the model")
+		}
+		ops.ledgerEntries = map[string]LedgerEntry{LedgerKey("ses_yday"): {At: "2026-12-20T19:01:00Z"}}
+	}
+	engine, _ := newTestEngine(ops)
+	ok, result := engine.RunOnce(context.Background())
+	if !ok {
+		t.Fatalf("should be ok: %s", result)
+	}
+}
+
+func TestAlreadyGoneSessionCountsAsDeleted(t *testing.T) {
+	old := sess("ses_old", "2026-12-18")
+	ops := &fakeOps{
+		sessions:        []Session{old},
+		ledgerEntries:   map[string]LedgerEntry{LedgerKey("ses_old"): {At: "2026-12-20T04:00:00Z"}},
+		deleteFail:      true,
+		deleteFalseGone: true,
+	}
+	engine, _ := newTestEngine(ops)
+	ok, result := engine.RunOnce(context.Background())
+	if !ok {
+		t.Fatalf("already-gone session must not fail the pass: %s", result)
+	}
+	if !strings.Contains(result, "1 条会话已删除") || strings.Contains(result, "没删掉") {
+		t.Fatalf("unexpected result: %s", result)
+	}
+}
+
+func TestDeleteFailureStillCountsAsFailure(t *testing.T) {
+	old := sess("ses_old", "2026-12-18")
+	ops := &fakeOps{
+		sessions:      []Session{old},
+		ledgerEntries: map[string]LedgerEntry{LedgerKey("ses_old"): {At: "2026-12-20T04:00:00Z"}},
+		deleteFail:    true,
+	}
+	engine, _ := newTestEngine(ops)
+	ok, result := engine.RunOnce(context.Background())
+	if ok {
+		t.Fatalf("remaining session must fail the pass: %s", result)
+	}
+	if !strings.Contains(result, "1 条待删会话没删掉") {
 		t.Fatalf("unexpected result: %s", result)
 	}
 }

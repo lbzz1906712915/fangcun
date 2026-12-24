@@ -55,8 +55,8 @@ require_executable() {
 }
 
 require_executable "$JAVA_HOME/bin/java" Java
-if [[ ! -d "$ANDROID_HOME/platforms/android-34" ]]; then
-  print -u2 "Android SDK platform android-34 不存在：$ANDROID_HOME"
+if ! ls "$ANDROID_HOME"/platforms/android-* >/dev/null 2>&1; then
+  print -u2 "Android SDK 里没有任何 platform：$ANDROID_HOME/platforms"
   exit 6
 fi
 

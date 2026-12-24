@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"fangcun-guard/internal/embedded"
 	"fangcun-guard/internal/feature/android"
 	"fangcun-guard/internal/feature/apidocs"
 	"fangcun-guard/internal/feature/archive"
@@ -41,7 +42,9 @@ import (
 	"fangcun-guard/internal/feature/logs"
 	"fangcun-guard/internal/feature/manju"
 	"fangcun-guard/internal/feature/memory"
+	"fangcun-guard/internal/feature/model3d"
 	"fangcun-guard/internal/feature/overview"
+	"fangcun-guard/internal/feature/portal"
 	"fangcun-guard/internal/feature/repos"
 	"fangcun-guard/internal/feature/rules"
 	"fangcun-guard/internal/feature/schedule"
@@ -61,14 +64,26 @@ import (
 	"fangcun-guard/internal/platform"
 )
 
+// liteEdition 在 Windows 上返回 true；FANGCUN_LITE=1 供本机回归检查精简路由集。
+func liteEdition() bool {
+	return runtime.GOOS == "windows" || os.Getenv("FANGCUN_LITE") == "1"
+}
+
 func main() {
 	// AppKit 的 NSStatusItem 只能在实际主线程创建；Go 主协程不锁线程会被调度到工作线程。
 	runtime.LockOSThread()
 	args := os.Args[1:]
+	if handled, code := windowsEarlyInstall(args); handled {
+		os.Exit(code)
+	}
 	if len(args) > 0 {
 		switch args[0] {
 		case "daemon":
 			os.Exit(runDaemon(args[1:]))
+		case "run":
+			os.Exit(runTrayParent(kernel.LoadOptions()))
+		case "uninstall":
+			os.Exit(windowsUninstall(args[1:]))
 		case "mcp":
 			if err := mcp.Serve(mcp.DefaultBase(), os.Stdin, os.Stdout); err != nil {
 				fmt.Fprintln(os.Stderr, err)
@@ -115,6 +130,9 @@ func runDaemonWithOptions(opts kernel.Options) int {
 		log.Fatalf("创建数据目录失败: %v", err)
 	}
 	logger := kernel.NewLogger(opts.Paths.LogFile)
+	if err := embedded.Extract(); err != nil {
+		logger.Printf("准备内嵌资源失败: %v", err)
+	}
 	bus := kernel.NewBus()
 
 	settingsSvc, err := settings.New(filepath.Join(opts.Paths.StateDir, "settings.json"))
@@ -188,6 +206,11 @@ func runDaemonWithOptions(opts kernel.Options) int {
 				return "", nil, nil, "", errors.New("OpenCode 环境包尚未安装，请在环境管理中下载安装")
 			}
 			envMap := bridge.OpenCodeEnv(opts.Paths, password)
+			// AI 的终端命令继承 OpenCode 进程的环境：把受管运行时的当前 PATH 与
+			// JAVA_HOME/ANDROID_HOME 等注入进去，升级后随 OpenCode 重启生效。
+			for k, v := range envsSvc.RuntimeEnv() {
+				envMap[k] = v
+			}
 			envList := make([]string, 0, len(envMap))
 			for k, v := range envMap {
 				envList = append(envList, k+"="+v)
@@ -203,8 +226,35 @@ func runDaemonWithOptions(opts kernel.Options) int {
 	registry.Register(tunnelSvc)
 	registry.Register(opencodeProc)
 	registry.Register(bridgeSvc)
-	registry.Register(legacy.NewWebsearchService())
-	registry.Register(newMcpHubService())
+	if !liteEdition() {
+		registry.Register(newPostgresService(opts.Paths, envsSvc, logger))
+	}
+	// 运行时环境升级或回滚后，重启 OpenCode 引擎，让 AI 终端拿到新的 PATH/工具链；
+	// 每次启动的环境由 envsSvc.RuntimeEnv() 现解析，不在进程里留旧版本目录。
+	bus.Subscribe("envs.changed", func(ev kernel.Event) {
+		payload, _ := ev.Payload.(map[string]any)
+		if payload == nil {
+			return
+		}
+		// PostgreSQL 由数据库服务自己接启停，换环境包不需要重启 OpenCode。
+		if id, _ := payload["id"].(string); id == "postgresql" {
+			return
+		}
+		if _, hasTo := payload["to"]; !hasTo {
+			if _, hasFrom := payload["from"]; !hasFrom {
+				return
+			}
+		}
+		go func() {
+			if err := registry.Action("opencode-serve", "restart"); err != nil {
+				logger.Printf("环境变化后重启 OpenCode 失败: %v", err)
+			}
+		}()
+	})
+	if !liteEdition() {
+		registry.Register(legacy.NewWebsearchService())
+		registry.Register(newMcpHubService())
+	}
 	overviewSvc.SetUnitsProvider(registry)
 
 	legacySvc := legacy.New()
@@ -225,47 +275,74 @@ func runDaemonWithOptions(opts kernel.Options) int {
 	toolsSvc := tools.New()
 	registerTools(toolsSvc, opts.Paths, settingsSvc, devicesSvc, workspaceSvc, envsSvc, scheduleSvc, updatesSvc, reposSvc)
 
-	gw := gateway.New(kernel.ServiceName, kernel.Version, "full", bus, logger)
+	edition := "full"
+	if liteEdition() {
+		edition = "lite"
+	}
+	gw := gateway.New(kernel.ServiceName, kernel.Version, edition, bus, logger)
+	// Windows 精简版只注册手机端聊天/Agent 资产/文件/环境/更新/隧道核心接口；
+	// 其余 Mac 专属或控制台接口保留在 Mac 端，内部服务按需照常运行。
 	settingsSvc.Register(gw)
-	devicesSvc.Register(gw)
-	workspaceSvc.Register(gw)
-	reposSvc.Register(gw)
 	envsSvc.Register(gw)
 	updatesSvc.Register(gw)
 	overviewSvc.Register(gw)
 	registry.RegisterHTTP(gw)
-	scheduleSvc.RegisterHTTP(gw)
-	tunnelSvc.RegisterHTTP(gw)
+	if liteEdition() {
+		tunnelSvc.RegisterHTTPLite(gw)
+	} else {
+		tunnelSvc.RegisterHTTP(gw)
+	}
 	bridgeSvc.Register(gw)
 	rules.New(rules.DefaultRoot()).Register(gw)
-	skills.New(skills.DefaultRoot(), bridgeSvc.SkillCatalog).Register(gw)
-	toolsSvc.RegisterHTTP(gw)
+	skillSvc := skills.New(skills.DefaultRoot(), bridgeSvc.SkillCatalog)
+	fileSvc := files.New()
+	if liteEdition() {
+		skillSvc.RegisterRead(gw)
+		fileSvc.RegisterLite(gw)
+	} else {
+		skillSvc.Register(gw)
+		fileSvc.Register(gw)
+	}
 	autostartSvc.Register(gw)
-	gitsync.New().Register(gw)
-	android.New().Register(gw)
-	archiveSvc.Register(gw)
-	manju.New().Register(gw)
-	accessStore := tunnelaccess.New()
-	accessStore.Register(gw)
-	files.New().Register(gw)
-	browser.New().Register(gw)
-	h5.New().Register(gw)
-	vaultapi.New().Register(gw)
-	asr.New().Register(gw)
-	legacySvc.Register(gw)
 	memSvc.Register(gw)
 	memSvc.RegisterWrite(gw)
-	apiDocsSvc := apidocs.New(accessStore)
-	apiDocsSvc.Register(gw)
-	downloads.New(downloads.DefaultRoot(), func() (string, int) {
-		cfg := settingsSvc.Get().Tunnel
-		return cfg.ServerAddr, cfg.RemotePort
-	}).Register(gw)
-	assetgraph.New(memSvc, apiDocsSvc, registry.Units).Register(gw)
-	systeminfo.New().Register(gw)
-	logs.New(opts.Paths).Register(gw)
+	if !liteEdition() {
+		devicesSvc.Register(gw)
+		workspaceSvc.Register(gw)
+		reposSvc.Register(gw)
+		scheduleSvc.RegisterHTTP(gw)
+		toolsSvc.RegisterHTTP(gw)
+		gitsync.New().Register(gw)
+		android.New().Register(gw)
+		archiveSvc.Register(gw)
+		manju.New().Register(gw)
+		accessStore := tunnelaccess.New()
+		accessStore.Register(gw)
+		browser.New().Register(gw)
+		h5.New().Register(gw)
+		model3d.New().Register(gw)
+		portal.Register(gw)
+		vaultapi.New().Register(gw)
+		asr.New().Register(gw)
+		legacySvc.Register(gw)
+		apiDocsSvc := apidocs.New(accessStore)
+		apiDocsSvc.Register(gw)
+		downloads.New(downloads.DefaultRoot(), func() (string, int) {
+			cfg := settingsSvc.Get().Tunnel
+			return cfg.ServerAddr, cfg.RemotePort
+		}).Register(gw)
+		assetgraph.New(memSvc, apiDocsSvc, registry.Units).Register(gw)
+		systeminfo.New().Register(gw)
+		logs.New(opts.Paths).Register(gw)
+	}
 	restartCtl := newRestartController(logger, reposSvc, scheduleSvc)
 	gw.POST("/api/v1/restart", "重启方寸后端（排空后退出，由托盘拉起并接管 OpenCode 与隧道）", restartCtl.Handle)
+	shutdownCh := make(chan struct{})
+	var shutdownOnce sync.Once
+	gw.POST("/api/v1/shutdown", "停止方寸服务（托盘退出时调用，一并停掉 OpenCode 与隧道）", func(w http.ResponseWriter, _ *http.Request) {
+		gateway.WriteJSON(w, http.StatusAccepted, map[string]any{"ok": true, "stopping": true})
+		shutdownOnce.Do(func() { close(shutdownCh) })
+	})
 	gw.AttachMeta()
 
 	addr := fmt.Sprintf("0.0.0.0:%d", opts.Port)
@@ -288,6 +365,8 @@ func runDaemonWithOptions(opts kernel.Options) int {
 
 	select {
 	case <-ctx.Done():
+	case <-shutdownCh:
+		logger.Printf("收到退出请求：停止 OpenCode 与隧道")
 	case err := <-serveDone:
 		if restartCtl.IsRestarting() {
 			// 重启路径故意不回收 OpenCode/隧道；等 Trigger 排空后以 75 退出，
@@ -524,6 +603,7 @@ type childRunner struct {
 	quitting bool
 	log      *kernel.Logger
 	paths    kernel.Paths
+	port     int
 
 	repairMu       sync.Mutex
 	repairSig      string
@@ -533,6 +613,9 @@ type childRunner struct {
 }
 
 func (c *childRunner) loop(exe string, port int) {
+	c.mu.Lock()
+	c.port = port
+	c.mu.Unlock()
 	backoff := 800 * time.Millisecond
 	rapidFails := 0
 	for {
@@ -542,6 +625,7 @@ func (c *childRunner) loop(exe string, port int) {
 			return
 		}
 		cmd := exec.Command(exe, "daemon", "--port", strconv.Itoa(port))
+		platform.HideConsole(cmd)
 		cmd.Env = os.Environ()
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
@@ -645,7 +729,25 @@ func (c *childRunner) stop() {
 	if cmd == nil || cmd.Process == nil {
 		return
 	}
-	// 先让后端走正常信号清理（会停掉 OpenCode 与隧道），超时才强杀。
+	// 先让后端走正常信号清理（会停掉 OpenCode 与隧道），超时才强杀；
+	// Windows 没有可投递的优雅终止信号，直接结束子进程（引擎由下次启动按 pidfile 接管）。
+	if runtime.GOOS == "windows" {
+		// 先请求子进程自己停掉 OpenCode/隧道并退出，再兜底强杀。
+		port := c.port
+		if port > 0 {
+			client := &http.Client{Timeout: 2 * time.Second}
+			req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/api/v1/shutdown", port), strings.NewReader("{}"))
+			if err == nil {
+				req.Header.Set("Content-Type", "application/json")
+				if resp, err := client.Do(req); err == nil {
+					_ = resp.Body.Close()
+				}
+			}
+			time.Sleep(600 * time.Millisecond)
+		}
+		platform.StopProcess(cmd.Process)
+		return
+	}
 	_ = cmd.Process.Signal(syscall.SIGTERM)
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
@@ -662,6 +764,9 @@ func runTrayParent(opts kernel.Options) int {
 		log.Fatalf("创建数据目录失败: %v", err)
 	}
 	logger := kernel.NewLogger(opts.Paths.LogFile)
+	if err := embedded.Extract(); err != nil {
+		logger.Printf("准备内嵌资源失败: %v", err)
+	}
 	statusURL := fmt.Sprintf("http://127.0.0.1:%d/api/v1/snapshot", opts.Port)
 	if resp, err := (&http.Client{Timeout: 500 * time.Millisecond}).Get(statusURL); err == nil {
 		_ = resp.Body.Close()

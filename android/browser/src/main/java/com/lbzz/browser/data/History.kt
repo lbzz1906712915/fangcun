@@ -77,11 +77,6 @@ object BrowserHistory {
         write(context, raw(context).filterNot { it.url in urls })
     }
 
-    /** 清空全部。 */
-    suspend fun clear(context: Context) = withContext(Dispatchers.IO) {
-        prefs(context).edit().remove(KEY).apply()
-    }
-
     // ---- 存取 ----------------------------------------------------------------
 
     private fun raw(context: Context): List<HistoryEntry> {

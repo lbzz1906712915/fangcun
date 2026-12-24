@@ -98,10 +98,15 @@ transport.useCompression = true
 `, cfg.ServerAddr, cfg.ServerPort, cfg.User, cfg.ProxyName, localPort, cfg.RemotePort)
 }
 
-func (s *Service) RegisterHTTP(g *gateway.Gateway) {
+// RegisterHTTPLite 只注册 Windows 精简版需要的隧道状态、配置与重启接口。
+func (s *Service) RegisterHTTPLite(g *gateway.Gateway) {
 	g.GET("/api/v1/tunnel", "隧道状态与配置", s.handleGet)
 	g.PUT("/api/v1/tunnel/config", "修改隧道配置并重启", s.handlePut)
 	g.POST("/api/v1/tunnel/restart", "重启隧道", s.handleRestart)
+}
+
+func (s *Service) RegisterHTTP(g *gateway.Gateway) {
+	s.RegisterHTTPLite(g)
 	g.GET("/api/v1/tunnel/overview", "88FRP 通道列表、运行状态与流量汇总", s.handleTunnelOverview)
 	g.GET("/api/v1/tunnel/quota", "88FRP 隧道流量额度查询", s.handleTunnelQuota)
 	g.POST("/api/v1/tunnel/checkin", "88FRP 面板手动签到", s.handleTunnelCheckin)

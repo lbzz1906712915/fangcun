@@ -21,6 +21,7 @@ import (
 
 	"fangcun-guard/internal/feature/envs"
 	"fangcun-guard/internal/gateway"
+	"fangcun-guard/internal/platform"
 )
 
 const (
@@ -126,6 +127,7 @@ func (s *Service) ensureRunnerLocked() error {
 	}
 	profile := filepath.Join(dir, "anon.json")
 	cmd := exec.Command(s.nodeBin(), entry)
+	platform.HideConsole(cmd)
 	cmd.Dir = dir
 	env := append([]string(nil), os.Environ()...)
 	env = append(env, "MANJU_PROFILE="+profile)

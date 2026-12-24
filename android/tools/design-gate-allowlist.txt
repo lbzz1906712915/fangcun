@@ -20,8 +20,6 @@ browser/src/main/java/com/lbzz/browser/ui/DownloadsUi.kt:DownloadHint  # 下载�
 browser/src/main/java/com/lbzz/browser/ui/DownloadsUi.kt:DownloadInlineStatus  # 行内状态
 browser/src/main/java/com/lbzz/browser/ui/HistoryUi.kt:HistoryRow  # 历史行
 browser/src/main/java/com/lbzz/browser/ui/HistoryUi.kt:HistoryDeleteDialog  # 历史删除确认
-browser/src/main/java/com/lbzz/browser/ui/HistoryUi.kt:HistoryRetentionHint  # 保留期提示
-browser/src/main/java/com/lbzz/browser/ui/SubPage.kt:SubPageStrip  # 子页顶条
 
 # ── 聆（2026-12-09 纳入闸门时冻结，只许减不许增）──
 # R1/R2 整文件豁免：这些文件里的裸色与裸字号是存量债（封面取色、图标品牌色、播放器字号档），

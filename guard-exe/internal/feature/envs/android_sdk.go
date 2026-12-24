@@ -12,8 +12,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
+
+	"fangcun-guard/internal/platform"
 )
 
 const androidSDKRepoXML = "https://dl.google.com/android/repository/repository2-3.xml"
@@ -109,7 +112,7 @@ func sdkJavaHome() string {
 	if !ok || bin == "" {
 		return ""
 	}
-	return filepath.Dir(filepath.Dir(bin))
+	return platformJavaHome(bin)
 }
 
 func (s *Service) installAndroidSDK(rt *Runtime, mu string, rel Release) (string, string, error) {
@@ -182,6 +185,11 @@ func (s *Service) installAndroidSDK(rt *Runtime, mu string, rel Release) (string
 		}
 	}
 	sdkmanager := filepath.Join(staging, "cmdline-tools", "latest", "bin", "sdkmanager")
+	adbName := "adb"
+	if runtime.GOOS == "windows" {
+		sdkmanager += ".bat"
+		adbName = "adb.exe"
+	}
 	if st, err := os.Stat(sdkmanager); err != nil || st.IsDir() {
 		return "", "", errors.New("Android 命令行工具包里找不到 sdkmanager")
 	}
@@ -195,7 +203,9 @@ func (s *Service) installAndroidSDK(rt *Runtime, mu string, rel Release) (string
 	run := func(args ...string) error {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, sdkmanager, args...)
+		exe, cmdArgs := platformCommand(sdkmanager, args...)
+		cmd := exec.CommandContext(ctx, exe, cmdArgs...)
+		platform.HideConsole(cmd)
 		cmd.Env = env
 		cmd.Stdin = strings.NewReader(strings.Repeat("y\n", 80))
 		out, err := cmd.CombinedOutput()
@@ -214,8 +224,8 @@ func (s *Service) installAndroidSDK(rt *Runtime, mu string, rel Release) (string
 	if err := run(append([]string{"--sdk_root=" + staging}, androidSDKPackages...)...); err != nil {
 		return "", "", fmt.Errorf("sdkmanager 安装组件失败: %w", err)
 	}
-	if !fileExists(filepath.Join(staging, "platform-tools", "adb")) {
-		return "", "", errors.New("Android SDK 安装后缺少 platform-tools/adb")
+	if !fileExists(filepath.Join(staging, "platform-tools", adbName)) {
+		return "", "", errors.New("Android SDK 安装后缺少 platform-tools/" + adbName)
 	}
 	target := filepath.Join(s.runtimeDir, rt.ID, rel.Version)
 	if _, err := os.Stat(target); err == nil {
@@ -229,9 +239,9 @@ func (s *Service) installAndroidSDK(rt *Runtime, mu string, rel Release) (string
 	if err := os.Rename(staging, target); err != nil {
 		return "", "", err
 	}
-	if err := s.smokeCheck(*rt, filepath.Join(target, "platform-tools", "adb")); err != nil {
+	if err := s.smokeCheck(*rt, filepath.Join(target, "platform-tools", adbName)); err != nil {
 		_ = os.RemoveAll(target)
 		return "", "", err
 	}
-	return "platform-tools/adb", sum256, nil
+	return sum256, "platform-tools/" + adbName, nil
 }

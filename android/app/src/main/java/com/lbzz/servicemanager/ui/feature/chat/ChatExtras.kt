@@ -41,6 +41,8 @@ data class ChatSessionMeta(
     val sub: Boolean,
     /** 用户锁住的会话：深夜记忆提炼后原文保留，侧栏行首显示锁标。 */
     val locked: Boolean = false,
+    /** 用户手动归档的会话：左滑归档后收进侧栏「归档」列表。 */
+    val archived: Boolean = false,
     /**
      * 会话自己的模型（引擎口径：provider 是 cmd/opencode-go 这类桥侧 id，不是分组 id）。
      * 2026-12-02 用户定：每个会话各用各的模型，切会话按它回填顶栏；null=守护老版本没回。
@@ -136,6 +138,7 @@ object ChatExtras {
                         contextPct = if (s.has("contextPct")) s.optInt("contextPct") else null,
                         sub = s.optBoolean("sub"),
                         locked = s.optBoolean("locked"),
+                        archived = s.optBoolean("archived"),
                         model = s.optJSONObject("model")?.let { mo ->
                             val p = mo.optString("provider")
                             val m = mo.optString("model")
@@ -200,7 +203,14 @@ object ChatExtras {
         variant: String? = null,
         delivery: String? = null,
     ): PromptReceipt {
-        val body = JSONObject().put("text", text)
+        val refLines = files.mapNotNull { item ->
+            val url = item.refUrl?.trim().orEmpty()
+            if (url.isEmpty()) null else "[模型 ${item.name}]($url)"
+        }
+        val promptText = if (refLines.isEmpty()) text else {
+            (listOf(text.trim()) + refLines).filter { it.isNotBlank() }.joinToString("\n")
+        }
+        val body = JSONObject().put("text", promptText)
         // 投递时机：省略=steer（本轮中途插入），"queue"=排到本轮之后（任务在跑时再发一条）
         if (!delivery.isNullOrBlank()) body.put("delivery", delivery)
         if (!sessionId.isNullOrBlank()) body.put("sessionId", sessionId)
@@ -300,21 +310,25 @@ object ChatExtras {
     /**
      * 锁定/解锁会话：锁住的会话深夜记忆提炼后原文保留。
      *
-     * 回包带当前全部锁住的 id（lockedSessions），端上直接拿它刷新锁标，
-     * 不用另发一次会话清单。
+     * 回包里的 locked 是这颗会话的最终锁态，端上只按它更新这一条，
+     * 不拿整表回写，免得并发请求乱序返回时把别的锁标盖掉。
      */
-    suspend fun lockSession(id: String, locked: Boolean): Set<String> {
+    suspend fun lockSession(id: String, locked: Boolean): Boolean {
         val data = GuardApi.json(
             "/api/v1/bridge/session/lock", "POST",
             JSONObject().put("id", id).put("locked", locked).toString(), 15000,
         ).body()
-        val out = LinkedHashSet<String>()
-        data.optJSONArray("lockedSessions")?.let { arr ->
-            for (i in 0 until arr.length()) {
-                arr.optString(i).takeIf { it.isNotBlank() }?.let { out.add(it) }
-            }
-        }
-        return out
+        return data.optBoolean("locked", locked)
+    }
+
+    /**
+     * 归档/取消归档会话：归档后左滑不再删除，会话收进侧栏「归档」列表。
+     */
+    suspend fun archiveSession(id: String, archived: Boolean = true) {
+        GuardApi.json(
+            "/api/v1/bridge/session/archive", "POST",
+            JSONObject().put("id", id).put("archived", archived).toString(), 15000,
+        )
     }
 
     /** 分支：serve 原生分身，回新会话 id。 */    suspend fun forkSession(id: String): String {
@@ -413,20 +427,20 @@ object ChatExtras {
         return ext in setOf("jpg", "jpeg", "png", "gif", "webp", "heic", "bmp")
     }
 
-    /** 历史气泡与发送气泡同款附件标记：一行一个 `[图片 名字](绝对路径)` / `[附件 名字]`。 */
-    fun attachTag(name: String, image: Boolean = false, path: String? = null): String =
-        if (path.isNullOrBlank()) {
-            "[附件 $name]"
-        } else {
-            "[${if (image) "图片" else "附件"} $name]($path)"
+    /** 历史气泡与发送气泡同款附件标记：一行一个 `[图片 名字](绝对路径)` / `[附件 名字]` / `[模型 名字](地址)`。 */
+    fun attachTag(name: String, image: Boolean = false, path: String? = null, url: String? = null): String =
+        when {
+            !url.isNullOrBlank() -> "[模型 $name]($url)"
+            path.isNullOrBlank() -> "[附件 $name]"
+            else -> "[${if (image) "图片" else "附件"} $name]($path)"
         }
 
-    /** 气泡里的一条附件：图片带电脑侧路径，点开进阅读页预览。 */
-    data class AttachMark(val name: String, val image: Boolean, val path: String?)
+    /** 气泡里的一条附件：图片/附件带电脑侧路径，模型引用带地址。 */
+    data class AttachMark(val name: String, val image: Boolean, val path: String?, val isModel: Boolean = false)
 
     /** 把附件标记行从正文里拆出来（旧版 splitAttTags 的同一口径，2026-11-18 补图片与路径）。 */
     fun splitAttachTags(text: String): Pair<String, List<AttachMark>> {
-        if ("[附件 " !in text && "[图片 " !in text) return text to emptyList()
+        if ("[附件 " !in text && "[图片 " !in text && "[模型 " !in text) return text to emptyList()
         val body = StringBuilder()
         val marks = ArrayList<AttachMark>()
         for (line in text.split("\n")) {
@@ -437,25 +451,31 @@ object ChatExtras {
     }
 
     /**
-     * 单行附件标记：`[附件 名字]`（老记录只有名字）或 `[附件|图片 名字](绝对路径)`。
+     * 单行附件标记：`[附件 名字]`（老记录只有名字）或 `[附件|图片 名字](绝对路径)` 或 `[模型 名字](地址)`。
      *
      * 路径按最后一个 `](` 切：Mac 文件名里带括号也不至于把名字和路径搅在一起。
      */
     private fun parseAttachLine(line: String): AttachMark? {
         val t = line.trim()
+        val model = t.startsWith("[模型 ")
         val image = t.startsWith("[图片 ")
-        if (!image && !t.startsWith("[附件 ")) return null
-        val rest = t.removePrefix(if (image) "[图片 " else "[附件 ")
+        if (!model && !image && !t.startsWith("[附件 ")) return null
+        val tag = when {
+            model -> "[模型 "
+            image -> "[图片 "
+            else -> "[附件 "
+        }
+        val rest = t.removePrefix(tag)
         val cut = rest.lastIndexOf("](")
         if (cut > 0 && rest.endsWith(")")) {
             val name = rest.substring(0, cut)
             val path = rest.substring(cut + 2, rest.length - 1)
-            if (name.isNotBlank() && path.isNotBlank()) return AttachMark(name, image, path)
+            if (name.isNotBlank() && path.isNotBlank()) return AttachMark(name, image, path, model)
             return null
         }
         if (!rest.endsWith("]")) return null
         val name = rest.dropLast(1)
-        return if (name.isBlank()) null else AttachMark(name, image, null)
+        return if (name.isBlank()) null else AttachMark(name, image, null, model)
     }
 
     /**

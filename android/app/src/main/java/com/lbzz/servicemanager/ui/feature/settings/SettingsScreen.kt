@@ -271,7 +271,6 @@ private fun DevicesCard(notice: FathomNoticeState, onDeviceChanged: () -> Unit =
                 input.clearText()
                 refresh()
                 onDeviceChanged()
-                notice.show("已添加 ${device.title}")
             } catch (t: Throwable) {
                 notice.show(t.message?.takeIf { it.isNotBlank() } ?: "连不上这台设备", true)
             } finally {
@@ -307,7 +306,6 @@ private fun DevicesCard(notice: FathomNoticeState, onDeviceChanged: () -> Unit =
                             GuardChannel.selectDevice(context, device.id)
                             refresh()
                             onDeviceChanged()
-                            notice.show("已切到 ${device.title}")
                         }
                         .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.sm),
                     verticalAlignment = Alignment.CenterVertically,

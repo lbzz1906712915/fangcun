@@ -18,6 +18,13 @@ object GuardLaunch {
         pending = Route(id, title)
     }
 
+    /** 点任务通知进来：直接落到对应会话（外壳负责退子页面再交给聊天页打开）。 */
+    var chatRequest by mutableStateOf<String?>(null)
+
+    fun openChat(sessionId: String) {
+        if (sessionId.isNotBlank()) chatRequest = sessionId
+    }
+
     /** 取走并清空：外壳处理完就不再重放（否则每次重组都会再跳一次）。 */
     fun consume(): Route? {
         val route = pending ?: return null

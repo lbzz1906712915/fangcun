@@ -1,11 +1,17 @@
 package com.lbzz.browser.ui
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.provider.MediaStore
 import android.Manifest
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.util.Base64
 import android.net.Uri
 import android.net.http.SslError
@@ -13,16 +19,15 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
-import android.os.SystemClock
-import android.view.MotionEvent
+import android.view.PixelCopy
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import android.view.ViewConfiguration
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.JsPromptResult
 import android.webkit.SslErrorHandler
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -34,6 +39,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -51,13 +57,13 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -95,11 +101,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
@@ -114,6 +123,9 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -131,9 +143,12 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -153,16 +168,16 @@ import com.lbzz.guard.components.FathomDrawerHandleWidth
 import com.lbzz.guard.components.FathomDrawerSide
 import com.lbzz.guard.components.FathomDrawerToggle
 import com.lbzz.guard.components.FathomDrawerWidth
+import com.lbzz.guard.components.FathomIconButtonSlot
 import com.lbzz.guard.components.FathomInput
 import com.lbzz.guard.components.FathomNoticeHost
 import com.lbzz.guard.components.fathomOverflowFade
 import com.lbzz.guard.components.FathomPageLayer
 import com.lbzz.guard.components.FathomPopupAction
-import com.lbzz.guard.components.FathomPopupActions
-import com.lbzz.guard.components.FathomPopupSide
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomPullRefresh
 import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.components.FathomSubPageList
 import com.lbzz.guard.components.FathomSwipeRow
 import com.lbzz.guard.components.FathomTopBar
 import com.lbzz.guard.components.LocalFathomBackdrop
@@ -170,6 +185,7 @@ import com.lbzz.guard.components.fathomBackdropSource
 import com.lbzz.guard.components.rememberFathomBackdrop
 import com.lbzz.guard.components.Haptics
 import com.lbzz.guard.components.LoadingHint
+import com.lbzz.guard.components.Motion
 import com.lbzz.guard.components.pressFeedback
 import com.lbzz.guard.components.R as GuardR
 import com.lbzz.browser.R
@@ -192,12 +208,104 @@ import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.roundToInt
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private data class WebFileChooserRequest(
+    val mimes: List<String>,
+    val multiple: Boolean,
+    val capture: Boolean,
+)
+
+private fun normalizeChooserMimes(raw: List<String>): List<String> {
+    val out = LinkedHashSet<String>()
+    for (item in raw) {
+        val base = item.trim().lowercase().substringBefore(';')
+        if (base.isEmpty() || base == "*/*" || base == "*") continue
+        val mapped = when {
+            base.startsWith(".") -> when (base) {
+                ".pdf" -> "application/pdf"
+                ".jpg", ".jpeg" -> "image/jpeg"
+                ".png" -> "image/png"
+                ".gif" -> "image/gif"
+                ".webp" -> "image/webp"
+                ".bmp" -> "image/bmp"
+                ".txt" -> "text/plain"
+                ".mp4" -> "video/mp4"
+                ".doc" -> "application/msword"
+                ".docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                else -> ""
+            }
+            base.contains("/") -> base
+            else -> ""
+        }
+        if (mapped.isNotEmpty()) out.add(mapped)
+    }
+    return out.toList()
+}
+
+private fun chooserAllowsImages(mimes: List<String>): Boolean =
+    mimes.isEmpty() || mimes.any { it == "image/*" || it.startsWith("image/") }
+
+// 系统相机拍完把方向写在 EXIF 里，WebView 预览和网页识别都不一定按它摆正：
+// 这里直接把像素转成手机当时拍下的正立方向，回给网页前就摆正、去掉方向依赖。
+private fun normalizeCameraPhoto(file: File) {
+    runCatching {
+        val exif = ExifInterface(file.absolutePath)
+        val orientation = exif.getAttributeInt(
+            ExifInterface.TAG_ORIENTATION,
+            ExifInterface.ORIENTATION_NORMAL,
+        )
+        if (orientation == ExifInterface.ORIENTATION_NORMAL ||
+            orientation == ExifInterface.ORIENTATION_UNDEFINED
+        ) {
+            return
+        }
+        val bitmap = BitmapFactory.decodeFile(file.absolutePath) ?: return
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.postRotate(90f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.postRotate(270f)
+                matrix.postScale(-1f, 1f)
+            }
+            else -> {
+                bitmap.recycle()
+                return
+            }
+        }
+        val upright = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        if (upright !== bitmap) bitmap.recycle()
+        FileOutputStream(file).use { out ->
+            upright.compress(Bitmap.CompressFormat.JPEG, 92, out)
+        }
+        upright.recycle()
+        runCatching {
+            ExifInterface(file.absolutePath).apply {
+                setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
+                saveAttributes()
+            }
+        }
+    }
+}
 
 /**
  * 内置浏览器（原 openBrowserPage）。
@@ -257,6 +365,9 @@ fun BrowserScreen(
     // 清单来自守护 /api/v1/h5/tools；下载＝落本机离线包；点开＝在标签页里跑同一个 H5 页面。
     var apps by remember { mutableStateOf(H5Apps.cached(context)) }
     var appsBusy by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var appsMarked by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var appsDeleting by remember { mutableStateOf(false) }
+    var appsDeleteDialog by remember { mutableStateOf(false) }
     var appsDownloaded by remember { mutableStateOf<Set<String>>(emptySet()) }
     var appsUpdatable by remember { mutableStateOf<Set<String>>(emptySet()) }
     var appsError by remember { mutableStateOf<String?>(null) }
@@ -270,12 +381,23 @@ fun BrowserScreen(
     // 地址栏与当前页
     var address by remember { mutableStateOf(TextFieldValue("")) }
     var addressFocused by remember { mutableStateOf(false) }
+    // 地址条右端的按钮抽屉：一颗颗玻璃圆钮画在页面层（BrowserActionOverlay），不放进顶栏；
+    // 锚点与根坐标都由布局量回来。
+    var actionsOpen by remember { mutableStateOf(false) }
+    var actionItems by remember { mutableStateOf<List<FathomPopupAction>>(emptyList()) }
+    // 打开抽屉那一刻给网页区域拍的快照（每颗按钮一块裁图）：WebView 是平台视图，Haze 采不到，
+    // 按钮玻璃改用这块快照当录区才糊得出网页画面，不再是一块实底圆片
+    var actionSlices by remember { mutableStateOf<List<ImageBitmap>>(emptyList()) }
+    var actionCaptureToken by remember { mutableStateOf(0) }
+    var pageOrigin by remember { mutableStateOf(Offset.Zero) }
+    var pageSize by remember { mutableStateOf(IntSize.Zero) }
+    // 网页页顶栏实测高度（含状态栏）：按钮抽屉从顶栏下边缘往下让一档，不贴着顶栏
+    var webTopBarHeight by remember { mutableStateOf(0.dp) }
     var currentUrl by remember { mutableStateOf("") }
     var pageTitle by remember { mutableStateOf("") }
     var showingWeb by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
     // 点下去先亮的那条线：还没确认是跳转，猜错就撤（与 loading 分开，撤的时候不等最短可见时间）
-    var tapLoading by remember { mutableStateOf(false) }
 
     // 一次性提示：走全 App 统一的屏幕下侧提示条（FathomNoticeHost），
     // 地址栏下方不再留占版面的提示块（2026-11-28 用户定）。
@@ -313,6 +435,7 @@ fun BrowserScreen(
     // 没有下载时整块折叠框不出现；长按进多选，删除连文件一起删。
     var phoneDownloads by remember { mutableStateOf<List<PhoneDownload>>(emptyList()) }
     var downloadMarked by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var taskMarked by remember { mutableStateOf<Set<String>>(emptySet()) }
     var downloadBusy by remember { mutableStateOf(false) }
     var downloadDeleting by remember { mutableStateOf(false) }
     // 正在下的任务由下载服务发布：列表与通知栏画同一份进度，下完自动从列表消失
@@ -416,7 +539,6 @@ fun BrowserScreen(
         immersive = false
         currentUrl = ""
         loading = false
-        tapLoading = false
         address = TextFieldValue("")
         pageTitle = ""
         // 页面摘掉时输入框不会再报一次失焦：这一位不归零，下次进网页的地址回填会被它挡掉
@@ -434,6 +556,8 @@ fun BrowserScreen(
         drawerOpen = false
         historyMarked = emptySet()
         downloadMarked = emptySet()
+        taskMarked = emptySet()
+        appsMarked = emptySet()
         parkHome()
         homePanel = panel
     }
@@ -442,6 +566,7 @@ fun BrowserScreen(
     fun gotoDownloads() {
         drawerOpen = false
         downloadMarked = emptySet()
+        taskMarked = emptySet()
         homePanel = HomePanel.Downloads
         parkHome()
     }
@@ -593,6 +718,45 @@ fun BrowserScreen(
         }
     }
 
+    /** 应用行：选择态里点一下切换勾选，平时点一下打开/下载。 */
+    fun openOrMarkApp(app: H5App) {
+        if (appsMarked.isNotEmpty()) {
+            appsMarked = if (app.plugin in appsMarked) appsMarked - app.plugin else appsMarked + app.plugin
+            return
+        }
+        openApp(app)
+    }
+
+    fun markApp(app: H5App) {
+        appsMarked = appsMarked + app.plugin
+    }
+
+    fun deleteMarkedApps() {
+        val targets = apps.filter { it.plugin in appsMarked }
+        if (targets.isEmpty() || appsDeleting) return
+        appsDeleting = true
+        scope.launch {
+            try {
+                var failed = 0
+                for (app in targets) {
+                    runCatching { H5Apps.remove(context, app, apps) }.onFailure { failed++ }
+                }
+                notice = if (failed == 0) {
+                    "已删除 ${targets.size} 个应用的本机副本"
+                } else {
+                    "删掉了 ${targets.size - failed} 个，失败 $failed 个"
+                }
+                appsMarked = emptySet()
+                refreshAppState()
+            } catch (e: Exception) {
+                notice = "删除失败：${e.message ?: "未知错误"}"
+            } finally {
+                appsDeleting = false
+                appsDeleteDialog = false
+            }
+        }
+    }
+
     /** 装安装包：没开「安装未知应用」就跳到设置页，开完回来再点一次即可。 */
     fun installPackage(item: PhoneDownload) {
         if (!InstallPackages.canInstall(context)) {
@@ -610,7 +774,7 @@ fun BrowserScreen(
      * 安装包直接拉系统安装器；「安装未知应用」还没开就先带去设置页。
      */
     fun openOrMarkDownload(item: PhoneDownload) {
-        if (downloadMarked.isNotEmpty()) {
+        if (downloadMarked.isNotEmpty() || taskMarked.isNotEmpty()) {
             downloadMarked = if (item.id in downloadMarked) downloadMarked - item.id
             else downloadMarked + item.id
             return
@@ -628,19 +792,39 @@ fun BrowserScreen(
         downloadMarked = downloadMarked + item.id
     }
 
+    /** 正在下/已暂停的一行：选择态里点一下切换勾选，平时点一下暂停或继续。 */
+    fun openOrMarkTask(item: DownloadTask) {
+        if (downloadMarked.isNotEmpty() || taskMarked.isNotEmpty()) {
+            taskMarked = if (item.id in taskMarked) taskMarked - item.id else taskMarked + item.id
+            return
+        }
+        DownloadService.toggle(context, item.id)
+    }
+
+    fun markTask(item: DownloadTask) {
+        taskMarked = taskMarked + item.id
+    }
+
     fun deleteMarkedDownloads() {
         val targets = phoneDownloads.filter { it.id in downloadMarked }
-        if (targets.isEmpty() || downloadBusy) return
+        val taskIds = downloadTasks.filter { it.id in taskMarked }.map { it.id }
+        if ((targets.isEmpty() && taskIds.isEmpty()) || downloadBusy) return
         downloadBusy = true
         scope.launch {
             try {
-                val failed = PhoneDownloads.delete(context, targets)
-                notice = when {
-                    failed.isEmpty() -> "已删除 ${targets.size} 个文件"
-                    failed.size == targets.size -> "删除失败：${failed.first()}"
-                    else -> "删掉了 ${targets.size - failed.size} 个，失败：${failed.joinToString("、")}"
+                val failed = if (targets.isNotEmpty()) PhoneDownloads.delete(context, targets) else emptyList()
+                if (taskIds.isNotEmpty()) DownloadService.cancel(context, taskIds)
+                val parts = buildList {
+                    if (taskIds.isNotEmpty()) add("已取消 ${taskIds.size} 个下载")
+                    if (targets.isNotEmpty()) {
+                        if (failed.isEmpty()) add("已删除 ${targets.size} 个文件")
+                        else if (failed.size == targets.size) add("删除失败：${failed.first()}")
+                        else add("删掉了 ${targets.size - failed.size} 个，失败：${failed.joinToString("、")}")
+                    }
                 }
+                notice = parts.joinToString("；")
                 downloadMarked = emptySet()
+                taskMarked = emptySet()
                 phoneDownloads = PhoneDownloads.load(context)
             } catch (e: Exception) {
                 notice = "删除失败：${e.message ?: "未知错误"}"
@@ -684,23 +868,6 @@ fun BrowserScreen(
         }
     }
 
-    fun clearHistory() {
-        if (historyBusy) return
-        historyBusy = true
-        scope.launch {
-            try {
-                BrowserHistory.clear(context)
-                historyItems = emptyList()
-                historyMarked = emptySet()
-                notice = "历史已清空"
-            } catch (e: Exception) {
-                notice = "清空失败：${e.message ?: "未知错误"}"
-            } finally {
-                historyBusy = false
-            }
-        }
-    }
-
     // 应用页要相机而权限还没给：先弹系统授权框，回来后按这一位绑前/后置
     val cameraPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -714,7 +881,132 @@ fun BrowserScreen(
         }
     }
 
+    // 网页表单选文件：按 accept 过滤类型；图片/拍照输入在系统选择器里带拍照入口。
+    var pendingChooser by remember { mutableStateOf<WebFileChooserRequest?>(null) }
+    var cameraOutput by remember { mutableStateOf<File?>(null) }
+
+    val fileResult = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        pendingChooser = null
+        val shot = cameraOutput
+        cameraOutput = null
+        if (shot != null && shot.isFile && shot.length() > 0) normalizeCameraPhoto(shot)
+        val uris = ArrayList<Uri>()
+        if (result.resultCode == Activity.RESULT_OK) {
+            val data = result.data
+            val clip = data?.clipData
+            if (clip != null) {
+                for (i in 0 until clip.itemCount) clip.getItemAt(i)?.uri?.let { uris.add(it) }
+            } else {
+                data?.data?.let { uris.add(it) }
+            }
+            if (uris.isEmpty() && shot != null && shot.isFile && shot.length() > 0) {
+                runCatching {
+                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", shot)
+                }.getOrNull()?.let { uris.add(it) }
+            }
+        }
+        if (uris.isEmpty() || (shot != null && uris.none { it.toString().contains(shot.name) })) {
+            shot?.delete()
+        }
+        session.acceptFiles(uris)
+    }
+
+    fun createCameraShot(): Pair<File, Uri>? {
+        val dir = File(context.cacheDir, "camera").apply { mkdirs() }
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmmssSSS", Locale.US).format(Date())
+        val file = File(dir, "IMG-$stamp.jpg")
+        val uri = runCatching {
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        }.getOrNull() ?: return null
+        cameraOutput = file
+        return file to uri
+    }
+
+    fun cameraIntent(file: File, uri: Uri): Intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+        putExtra(MediaStore.EXTRA_OUTPUT, uri)
+        clipData = ClipData.newRawUri("camera", uri)
+        addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+
+    fun launchCameraOnly() {
+        val shot = createCameraShot()
+        if (shot == null) {
+            pendingChooser = null
+            session.acceptFiles(emptyList())
+            notice = "照片存不进来：FileProvider 没配好"
+            return
+        }
+        val (file, uri) = shot
+        runCatching { fileResult.launch(cameraIntent(file, uri)) }.onFailure {
+            cameraOutput = null
+            file.delete()
+            pendingChooser = null
+            session.acceptFiles(emptyList())
+            notice = "打不开相机：${it.message ?: "没有可用的相机 App"}"
+        }
+    }
+
+    fun launchFileChooser(req: WebFileChooserRequest, withCamera: Boolean) {
+        val mimes = req.mimes
+        val content = Intent(Intent.ACTION_GET_CONTENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = if (mimes.size == 1 && !mimes[0].endsWith("/*")) mimes[0] else "*/*"
+            if (mimes.isNotEmpty()) putExtra(Intent.EXTRA_MIME_TYPES, mimes.toTypedArray())
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, req.multiple)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val initial = ArrayList<Intent>()
+        if (withCamera && chooserAllowsImages(mimes)) {
+            createCameraShot()?.let { (file, uri) -> initial.add(cameraIntent(file, uri)) }
+        }
+        val chooser = Intent.createChooser(content, "选择文件").apply {
+            if (initial.isNotEmpty()) putExtra(Intent.EXTRA_INITIAL_INTENTS, initial.toTypedArray())
+        }
+        try {
+            fileResult.launch(chooser)
+        } catch (_: ActivityNotFoundException) {
+            cameraOutput?.delete()
+            cameraOutput = null
+            pendingChooser = null
+            session.acceptFiles(emptyList())
+            notice = "没有可用的文件选择器"
+        }
+    }
+
+    val chooserCameraPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        val req = pendingChooser
+        if (req == null) return@rememberLauncherForActivityResult
+        if (req.capture) {
+            if (granted) {
+                launchCameraOnly()
+            } else {
+                pendingChooser = null
+                session.acceptFiles(emptyList())
+                notice = "没给相机权限，无法拍照"
+            }
+        } else {
+            launchFileChooser(req, withCamera = granted)
+        }
+    }
+
     SideEffect {
+        session.onFileChooser = { rawTypes, multiple, capture ->
+            val mimes = normalizeChooserMimes(rawTypes)
+            val req = WebFileChooserRequest(mimes, multiple, capture)
+            pendingChooser = req
+            val needCamera = chooserAllowsImages(mimes)
+            if (needCamera && ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                chooserCameraPermission.launch(Manifest.permission.CAMERA)
+            } else if (capture && needCamera) {
+                launchCameraOnly()
+            } else {
+                launchFileChooser(req, withCamera = needCamera)
+            }
+        }
         session.onAddress = { url ->
             // 只认真网页：about:blank / intent: 这类占位或外部协议不该占地址栏
             if (url.isEmpty() || url.startsWith("http://") || url.startsWith("https://")) {
@@ -723,7 +1015,6 @@ fun BrowserScreen(
             }
         }
         session.onLoading = { loading = it }
-        session.onTapLoading = { tapLoading = it }
         session.onTitle = { title ->
             pageTitle = title
             if (title.isNotBlank() && !title.startsWith("http")) {
@@ -815,9 +1106,15 @@ fun BrowserScreen(
     // 预热完再把上次的普通标签恢复成列表（只记地址，点开才载入）。
     LaunchedEffect(Unit) {
         withFrameNanos { }      // 首帧已经提交
-        delay(600)              // 书签卡与图标解码先落地
-        session.warm(context)
-        session.restoreTabs()
+        // 上次离开时停在网页上：直接接回那一页（不先停书签首页、也不等预热延迟）
+        val resume = startUrl.isNullOrBlank() && !startInSettings && !startScan && !startDownloads
+        if (resume && session.hasResumablePage()) {
+            session.restoreTabs()
+        } else {
+            delay(600)              // 书签卡与图标解码先落地
+            session.warm(context)
+            session.restoreTabs(resume = resume)
+        }
     }
 
     // 站外点链接进来时 startUrl 会换（同一个浏览页又收到一条新链接）：
@@ -845,12 +1142,16 @@ fun BrowserScreen(
     // 返回优先级：先收抽屉/选择态与历史、应用屏，再退设置页，网页里先退历史；
     // 退不动就收起网页回书签首页。标签永远不因为"返回"被关掉——只有抽屉里的 X
     // 和网页自己的 window.close 才关标签。
-    BackHandler(enabled = drawerOpen || settingsOpen || downloadMarked.isNotEmpty() || historyMarked.isNotEmpty() || homePanel != HomePanel.Bookmarks || showingWeb || external || immersive) {
+    BackHandler(enabled = drawerOpen || settingsOpen || downloadMarked.isNotEmpty() || taskMarked.isNotEmpty() || historyMarked.isNotEmpty() || appsMarked.isNotEmpty() || homePanel != HomePanel.Bookmarks || showingWeb || external || immersive) {
         when {
             immersive -> immersive = false
             drawerOpen -> drawerOpen = false
-            downloadMarked.isNotEmpty() -> downloadMarked = emptySet()
+            downloadMarked.isNotEmpty() || taskMarked.isNotEmpty() -> {
+                downloadMarked = emptySet()
+                taskMarked = emptySet()
+            }
             historyMarked.isNotEmpty() -> historyMarked = emptySet()
+            appsMarked.isNotEmpty() -> appsMarked = emptySet()
             settingsOpen -> settingsOpen = false
             // 历史/应用屏先退回书签首页，再按一次才退出
             homePanel != HomePanel.Bookmarks -> homePanel = HomePanel.Bookmarks
@@ -871,6 +1172,55 @@ fun BrowserScreen(
         inputHistory
             .filter { q.isEmpty() || it.contains(q, ignoreCase = true) }
             .take(MaxInputHistory)
+    }
+
+    val density = LocalDensity.current
+    /**
+     * 点地址条右端箭头：先给即将长出按钮的那块网页区域拍一张快照，再把按钮抽屉展开。
+     * 快照用 PixelCopy 从窗口整帧取（含 WebView），失败或超时就退回无快照的玻璃底。
+     */
+    fun showActionDrawer(items: List<FathomPopupAction>) {
+        val n = items.size
+        if (n == 0) return
+        val token = ++actionCaptureToken
+        fun reveal(slices: List<ImageBitmap>) {
+            if (token != actionCaptureToken) return
+            actionSlices = slices
+            actionItems = items
+            actionsOpen = true
+        }
+        val edgePx = with(density) { ActionButtonEdge.roundToPx() }
+        val gapPx = with(density) { ActionButtonGap.roundToPx() }
+        val insetPx = with(density) { FathomSpace.md.roundToPx() }
+        val columnPx = edgePx * n + gapPx * (n - 1)
+        val originX = pageOrigin.x.roundToInt()
+        val originY = pageOrigin.y.roundToInt()
+        val left = pageSize.width - edgePx - insetPx
+        val top = with(density) { webTopBarHeight.roundToPx() } + insetPx
+        val window = context.findActivity()?.window
+        val bitmap = runCatching {
+            Bitmap.createBitmap(edgePx, columnPx, Bitmap.Config.ARGB_8888)
+        }.getOrNull()
+        if (window == null || bitmap == null || pageSize.width <= 0 || left < 0 || top < 0) {
+            reveal(emptyList())
+            return
+        }
+        val source = android.graphics.Rect(originX + left, originY + top, originX + left + edgePx, originY + top + columnPx)
+        runCatching {
+            PixelCopy.request(window, source, bitmap, { result ->
+                if (result != PixelCopy.SUCCESS) {
+                    reveal(emptyList())
+                } else {
+                    val step = edgePx + gapPx
+                    val slices = (0 until n).mapNotNull { i ->
+                        runCatching {
+                            Bitmap.createBitmap(bitmap, 0, i * step, edgePx, edgePx).asImageBitmap()
+                        }.getOrNull()
+                    }
+                    reveal(slices)
+                }
+            }, Handler(Looper.getMainLooper()))
+        }.onFailure { reveal(emptyList()) }
     }
 
     val screenWidth = LocalConfiguration.current.screenWidthDp.dp
@@ -929,7 +1279,18 @@ fun BrowserScreen(
     // 不挂左右滑动换页（2026-12-07 用户定）：网页里的横滑模块（轮播、表格、代码块）会被抢成
     // 前进/后退，前进后退只走地址条与系统返回。
     CompositionLocalProvider(LocalFathomBackdrop provides pageBackdrop) {
-    Box(modifier.fillMaxSize()) {
+    Box(
+        modifier
+            .fillMaxSize()
+            .onGloballyPositioned {
+                pageOrigin = it.positionInWindow()
+                pageSize = it.size
+            },
+    ) {
+        // 离开网页页或进全屏时收起操作面板，免得浮层留在书签首页/全屏上面
+        LaunchedEffect(showingWeb, immersive) {
+            if (!showingWeb || immersive) actionsOpen = false
+        }
         Row(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize()) {
                 when {
@@ -943,6 +1304,7 @@ fun BrowserScreen(
                             FathomTopBar(
                                 backdrop = pageBackdrop,
                                 statusBarInset = insetTop,
+                                onHeightChanged = { webTopBarHeight = it },
                             ) {
                                 // 地址栏与加载条叠在同一个 Box 里：进度条贴下沿、不占布局高度，
                                 // 加载开始/结束时页面区不再被顶一下（以前它是 Column 里的一行，会推挤内容）。
@@ -982,13 +1344,16 @@ fun BrowserScreen(
                                     // 扫一扫只挂在书签首页那一排（网页页这一格留给地址栏，不再放新建标签）
                                     onScan = null,
                                     compactActions = !wide,
+                                    actionsOpen = actionsOpen,
+                                    onShowActions = { items, _ -> showActionDrawer(items) },
+                                    onDismissActions = { actionsOpen = false },
                                     suggestions = suggestions,
                                     onPickSuggestion = { go(it) },
                                     focusRequester = addressRequester,
                                 )
                                 // 悬浮细线：只画进度本身，没有轨道底色，也不占一行高度。
                                 // 不做淡入：页面几百毫秒就到位时，淡入等于整段动画都被吃掉。
-                                if (loadingShown || tapLoading) {
+                                if (loadingShown) {
                                     FathomBarIndeterminate(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1007,6 +1372,8 @@ fun BrowserScreen(
                                 // 网页页不挂下拉刷新：网页里往下滚经常被当成下拉手势，误触刷新（用户 2026-12-13 定）。
                                 // 刷新走地址栏那颗重载钮。
                                 factory = { ctx -> session.attachHost(ctx) },
+                                // 网页页不挂下拉刷新：网页里往下滚经常被当成下拉手势，误触刷新（用户 2026-12-13 定）。
+                                // 刷新走地址栏那颗重载钮。
                                 modifier = Modifier.fillMaxSize(),
                             )
                             // 全屏没有地址条了，右上角留一颗小浮钮专门退出（返回键也认）
@@ -1058,7 +1425,7 @@ fun BrowserScreen(
                                 // 按住返回时缩成纸卡露出书签页（2026-12-14 用户定）
                                 FathomPageLayer(
                                     visible = homePanel == HomePanel.History,
-                                    predictiveBack = if (homePanel == HomePanel.History) {
+                                    predictiveBack = if (homePanel == HomePanel.History && historyMarked.isEmpty()) {
                                         ({ homePanel = HomePanel.Bookmarks })
                                     } else null,
                                 ) {
@@ -1078,14 +1445,12 @@ fun BrowserScreen(
                                             },
                                             onDelete = { historyDeleting = true },
                                             onCancel = { historyMarked = emptySet() },
-                                            onClear = { clearHistory() },
-                                            onBack = { homePanel = HomePanel.Bookmarks },
                                         )
                                     }
                                 }
                                 FathomPageLayer(
                                     visible = homePanel == HomePanel.Apps,
-                                    predictiveBack = if (homePanel == HomePanel.Apps) {
+                                    predictiveBack = if (homePanel == HomePanel.Apps && appsMarked.isEmpty()) {
                                         ({ homePanel = HomePanel.Bookmarks })
                                     } else null,
                                 ) {
@@ -1093,20 +1458,32 @@ fun BrowserScreen(
                                         AppsPanel(
                                             apps = apps,
                                             busy = appsBusy,
+                                            deleting = appsDeleting,
+                                            marked = appsMarked,
                                             downloaded = appsDownloaded,
                                             updatable = appsUpdatable,
                                             error = appsError,
-                                            onOpen = { openApp(it) },
+                                            onOpen = { openOrMarkApp(it) },
+                                            onMark = { markApp(it) },
                                             onDownload = { downloadApp(it) },
                                             onRemove = { removeApp(it) },
-                                            onReload = { scope.launch { loadApps() } },
-                                            onBack = { homePanel = HomePanel.Bookmarks },
+                                            onSelectAll = {
+                                                appsMarked = if (appsMarked.size == apps.size) {
+                                                    emptySet()
+                                                } else {
+                                                    apps.map { it.plugin }.toSet()
+                                                }
+                                            },
+                                            onDelete = { appsDeleteDialog = true },
+                                            onCancel = { appsMarked = emptySet() },
                                         )
                                     }
                                 }
                                 FathomPageLayer(
                                     visible = homePanel == HomePanel.Downloads,
-                                    predictiveBack = if (homePanel == HomePanel.Downloads) {
+                                    predictiveBack = if (homePanel == HomePanel.Downloads &&
+                                        downloadMarked.isEmpty() && taskMarked.isEmpty()
+                                    ) {
                                         ({ homePanel = HomePanel.Bookmarks })
                                     } else null,
                                 ) {
@@ -1115,20 +1492,28 @@ fun BrowserScreen(
                                             downloads = phoneDownloads,
                                             tasks = downloadTasks,
                                             marked = downloadMarked,
+                                            taskMarked = taskMarked,
                                             busy = downloadBusy,
                                             onOpen = { openOrMarkDownload(it) },
                                             onMark = { markDownload(it) },
-                                            onToggleTask = { DownloadService.toggle(context, it.id) },
+                                            onToggleTask = { openOrMarkTask(it) },
+                                            onMarkTask = { markTask(it) },
                                             onSelectAll = {
-                                                downloadMarked = if (downloadMarked.size == phoneDownloads.size) {
-                                                    emptySet()
+                                                val allSelected = downloadMarked.size == phoneDownloads.size &&
+                                                    taskMarked.size == downloadTasks.size
+                                                if (allSelected) {
+                                                    downloadMarked = emptySet()
+                                                    taskMarked = emptySet()
                                                 } else {
-                                                    phoneDownloads.map { it.id }.toSet()
+                                                    downloadMarked = phoneDownloads.map { it.id }.toSet()
+                                                    taskMarked = downloadTasks.map { it.id }.toSet()
                                                 }
                                             },
                                             onDelete = { downloadDeleting = true },
-                                            onCancel = { downloadMarked = emptySet() },
-                                            onBack = { homePanel = HomePanel.Bookmarks },
+                                            onCancel = {
+                                                downloadMarked = emptySet()
+                                                taskMarked = emptySet()
+                                            },
                                         )
                                     }
                                 }
@@ -1172,18 +1557,33 @@ fun BrowserScreen(
             }
         }
 
+        // 地址条右端箭头的按钮抽屉：照方寸聊天框的工具抽屉，一颗按钮一块自己的圆玻璃往下排，
+        // 不共套一块玻璃面板；画在页面层，玻璃才采得到页面画面。
+        BrowserActionOverlay(
+            open = actionsOpen && actionItems.isNotEmpty(),
+            actions = actionItems,
+            slices = actionSlices,
+            topInset = webTopBarHeight,
+            pageOrigin = pageOrigin,
+            pageWidthPx = pageSize.width,
+            onDismiss = {
+                actionCaptureToken++
+                actionsOpen = false
+            },
+        )
+
         // 设置页盖在书签首页/网页之上：底层页面原地不动，WebView 不被拆掉重挂，
         // 返回时向右滑出（与方寸子页面同一个转场，2026-11-17 用户提）。
         // 返回手势按住时的纸卡预览走组件库同一套口径（2026-12-02 用户定）；上面还有
         // 遮罩/选择态时让给普通返回，别抢它的优先级。
         val settingsPredictive = settingsOpen && !immersive && !drawerOpen &&
-            downloadMarked.isEmpty() && historyMarked.isEmpty()
+            downloadMarked.isEmpty() && taskMarked.isEmpty() && historyMarked.isEmpty() &&
+            appsMarked.isEmpty()
         FathomPageLayer(
             visible = settingsOpen,
             predictiveBack = if (settingsPredictive) ({ settingsOpen = false }) else null,
         ) {
             BrowserSettingsPage(
-                onBack = { settingsOpen = false },
                 insetTop = insetTop,
                 onDesktopModeChange = { session.applyUserAgent() },
                 onNotice = { notice = it },
@@ -1199,7 +1599,6 @@ fun BrowserScreen(
         ) {
             ScanPage(
                 insetTop = insetTop,
-                onClose = { scanOpen = false },
                 onOpen = { url ->
                     scanOpen = false
                     drawerOpen = false
@@ -1208,10 +1607,10 @@ fun BrowserScreen(
             )
         }
 
-        // 删除下载：确认后才连手机里的文件一起删（多选时一次删完）
+        // 删除下载：确认后取消进行中的任务、删掉已下完的文件（多选时一次删完）
         if (downloadDeleting) {
             DownloadDeleteDialog(
-                count = downloadMarked.size,
+                count = downloadMarked.size + taskMarked.size,
                 onConfirm = { deleteMarkedDownloads() },
                 onDismiss = { downloadDeleting = false },
             )
@@ -1223,6 +1622,15 @@ fun BrowserScreen(
                 count = historyMarked.size,
                 onConfirm = { deleteMarkedHistory() },
                 onDismiss = { historyDeleting = false },
+            )
+        }
+
+        // 删除应用：只清本机离线副本，需要时还能重新下载
+        if (appsDeleteDialog) {
+            AppsDeleteDialog(
+                count = appsMarked.size,
+                onConfirm = { deleteMarkedApps() },
+                onDismiss = { appsDeleteDialog = false },
             )
         }
 
@@ -1506,7 +1914,7 @@ private fun TabDrawerRow(
     FathomSwipeRow(
         locked = locked,
         onLockToggle = onLockToggle,
-        onDelete = onClose,
+        onAction = onClose,
         active = active,
         onClick = onPick,
     ) {
@@ -1568,6 +1976,11 @@ private fun TabFavicon(icon: Bitmap?) {
  */
 private val AddressFieldHeight = 38.dp
 
+/** 地址条右端按钮抽屉里的一颗圆钮：与方寸聊天框工具抽屉同档（32dp 圆钮、18dp 图标、竖排间距 8dp）。 */
+private val ActionButtonEdge = FathomSpace.huge
+private val ActionButtonIcon = 18.dp
+private val ActionButtonGap = FathomSpace.md
+
 /**
  * 地址栏横条（书签首页与网页页共用）：整页只有这一排操作，App 的返回钮就在这一排里。
  * 手机档书签/刷新收进最右「＋」左边的向下箭头盒子里，平板平铺（2026-11-18 用户定）。
@@ -1597,6 +2010,11 @@ private fun AddressStrip(
      * 平板一排够宽，照旧平铺（2026-11-18 用户定）。
      */
     compactActions: Boolean,
+    /** 手机档操作面板是否展开；状态由页面根持有，面板画在页面层的玻璃浮层里。 */
+    actionsOpen: Boolean = false,
+    /** 点向下箭头：把这组操作与箭头的窗口坐标交给页面根去摆玻璃面板。 */
+    onShowActions: (List<FathomPopupAction>, Rect) -> Unit = { _, _ -> },
+    onDismissActions: () -> Unit = {},
     /** 输入框展开时的候选：最近输入的记录（空输入时全给，敲了字就按输入过滤）；空列表不展开。 */
     suggestions: List<String>,
     onPickSuggestion: (String) -> Unit,
@@ -1617,10 +2035,9 @@ private fun AddressStrip(
     }
     // 手机档的「操作盒子」：向下箭头管开合，展开的按钮落在地址条下面（平板走平铺，不用这个）
     val hasActions = onAdd != null || onReload != null || onFullscreen != null || onDownloads != null
-    var actionsOpen by remember { mutableStateOf(false) }
     // 输入时候选一出来就收起盒子，免得两块浮层上下叠着
     LaunchedEffect(suggestions.isNotEmpty()) {
-        if (suggestions.isNotEmpty()) actionsOpen = false
+        if (suggestions.isNotEmpty()) onDismissActions()
     }
     Column(Modifier.fillMaxWidth()) {
         Row(
@@ -1699,67 +2116,49 @@ private fun AddressStrip(
             // 普通操作：手机收进向下箭头盒子，平板平铺；新建标签永远压在最右端
             if (hasActions) {
                 if (compactActions) {
-                    // 竖排弹出按钮走组件库同一份：右沿贴箭头、往下冒，进出动画与分层都由组件管。
-                    // 弹出方向按锚点位置给：地址条在页顶，所以往下排。
-                    FathomPopupActions(
-                        open = actionsOpen,
-                        onDismiss = { actionsOpen = false },
-                        side = FathomPopupSide.Below,
-                        actions = buildList {
-                            if (onAdd != null) {
-                                add(
-                                    FathomPopupAction(R.drawable.ic_bookmark, "加入书签") {
-                                        actionsOpen = false
-                                        onAdd()
-                                    },
-                                )
-                            }
-                            if (onReload != null) {
-                                add(
-                                    FathomPopupAction(R.drawable.ic_refresh, "刷新") {
-                                        actionsOpen = false
-                                        onReload()
-                                    },
-                                )
-                            }
-                            if (onDownloads != null) {
-                                add(
-                                    FathomPopupAction(R.drawable.ic_download, "下载") {
-                                        actionsOpen = false
-                                        onDownloads()
-                                    },
-                                )
-                            }
-                            if (onFullscreen != null) {
-                                add(
-                                    FathomPopupAction(R.drawable.ic_fullscreen, "全屏") {
-                                        actionsOpen = false
-                                        onFullscreen()
-                                    },
-                                )
-                            }
-                        },
-                        modifier = Modifier.padding(start = FathomSpace.xs),
-                    ) {
-                        Box(
-                            Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(FathomRadius.row))
-                                .background(FathomColors.PanelDark)
-                                .clickable(role = Role.Button) { actionsOpen = !actionsOpen },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Image(
-                                painter = painterResource(R.drawable.ic_chevron_down),
-                                contentDescription = if (actionsOpen) "收起操作" else "更多操作",
-                                colorFilter = ColorFilter.tint(
-                                    if (actionsOpen) FathomColors.White else FathomColors.FgSoft,
-                                ),
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .rotate(if (actionsOpen) 180f else 0f),
-                            )
+                    // 展开的按钮走页面根的按钮抽屉（BrowserActionOverlay），这里只留向下箭头当锚点：
+                    // 一颗颗小玻璃圆钮从箭头下沿往下排，不共套一块玻璃面板。
+                    var anchor by remember { mutableStateOf(Rect.Zero) }
+                    val actions = buildList {
+                        if (onAdd != null) {
+                            add(FathomPopupAction(R.drawable.ic_bookmark, "加入书签") { onAdd() })
                         }
+                        if (onReload != null) {
+                            add(FathomPopupAction(R.drawable.ic_refresh, "刷新") { onReload() })
+                        }
+                        if (onDownloads != null) {
+                            add(FathomPopupAction(R.drawable.ic_download, "下载") { onDownloads() })
+                        }
+                        if (onFullscreen != null) {
+                            add(FathomPopupAction(R.drawable.ic_fullscreen, "全屏") { onFullscreen() })
+                        }
+                    }
+                    Box(
+                        Modifier
+                            .padding(start = FathomSpace.xs)
+                            .onGloballyPositioned { anchor = it.boundsInWindow() }
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(FathomRadius.row))
+                            .background(FathomColors.PanelDark)
+                            .clickable(role = Role.Button) {
+                                if (actionsOpen) {
+                                    onDismissActions()
+                                } else if (anchor.width > 0f && actions.isNotEmpty()) {
+                                    onShowActions(actions, anchor)
+                                }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Image(
+                            painter = painterResource(R.drawable.ic_chevron_down),
+                            contentDescription = if (actionsOpen) "收起操作" else "更多操作",
+                            colorFilter = ColorFilter.tint(
+                                if (actionsOpen) FathomColors.White else FathomColors.FgSoft,
+                            ),
+                            modifier = Modifier
+                                .size(18.dp)
+                                .rotate(if (actionsOpen) 180f else 0f),
+                        )
                     }
                 } else {
                     if (onAdd != null) GlyphButton(R.drawable.ic_bookmark, "加入书签", onAdd)
@@ -1797,6 +2196,106 @@ private fun AddressStrip(
         }
         // 地址栏下方不再挂提示块（2026-11-28 用户定）：一句话提示走屏幕下侧的
         // FathomNoticeHost，不占地址条的高度、也不推动页面。
+    }
+}
+
+/**
+ * 地址条右端箭头展开的按钮抽屉：照方寸聊天框的工具抽屉，一列各自独立的玻璃圆钮往下排，
+ * 不把几颗按钮收进同一块玻璃面板。
+ *
+ * 画在页面层（不是独立窗口）：玻璃要采页面真实画面，塞进顶栏那一行又只能糊到行高那一小块。
+ * 整列只做位移＋缩放，淡入淡出交给每颗钮自己的玻璃（FathomIconButtonSlot.fade）；
+ * 给整列套 alpha 会成离屏图层，玻璃糊底丢圆角。
+ */
+@Composable
+private fun BrowserActionOverlay(
+    open: Boolean,
+    actions: List<FathomPopupAction>,
+    slices: List<ImageBitmap>,
+    topInset: Dp,
+    pageOrigin: Offset,
+    pageWidthPx: Int,
+    onDismiss: () -> Unit,
+) {
+    val enter by animateFloatAsState(
+        targetValue = if (open) 1f else 0f,
+        animationSpec = Motion.spatial,
+        label = "browserActions",
+    )
+    // 收完就整列不参与布局与命中，收起时不会留一块透明区域吃掉点击
+    if (enter <= 0f || actions.isEmpty()) return
+    val density = LocalDensity.current
+    val pageBackdrop = LocalFathomBackdrop.current
+    val edgePx = with(density) { ActionButtonEdge.roundToPx() }
+    val insetPx = with(density) { FathomSpace.md.roundToPx() }
+    val topBarPx = with(density) { topInset.roundToPx() }
+    // 右沿贴地址条右端（页面右边距内），与顶栏下边缘留一档缝：第一个按钮不贴着顶栏
+    val left = (pageWidthPx - edgePx - insetPx).coerceAtLeast(insetPx)
+    val top = (topBarPx + insetPx).coerceAtLeast(insetPx)
+    Box(Modifier.fillMaxSize()) {
+        // 垫层只接点击、不着色：点外面收起
+        Box(
+            Modifier
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss,
+                ),
+        )
+        Column(
+            Modifier
+                .align(Alignment.TopStart)
+                .offset { IntOffset(left, top) }
+                .graphicsLayer {
+                    // 从箭头那一角往下长：起点贴回去 8dp，放大到位
+                    translationY = -(1f - enter) * 8.dp.toPx()
+                    val scale = 0.88f + 0.12f * enter
+                    scaleX = scale
+                    scaleY = scale
+                    transformOrigin = TransformOrigin(1f, 0f)
+                },
+            verticalArrangement = Arrangement.spacedBy(ActionButtonGap),
+        ) {
+            actions.forEachIndexed { index, action ->
+                Box(Modifier.size(ActionButtonEdge), contentAlignment = Alignment.Center) {
+                    // 按钮底下的网页快照：标成录区让上面的玻璃按钮糊它，玻璃才真是磨砂透底
+                    val slice = slices.getOrNull(index)
+                    if (slice != null) {
+                        Image(
+                            bitmap = slice,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .matchParentSize()
+                                .clip(CircleShape)
+                                .then(
+                                    if (pageBackdrop != null) {
+                                        Modifier.fathomBackdropSource(pageBackdrop)
+                                    } else Modifier,
+                                ),
+                        )
+                    }
+                    FathomIconButtonSlot(
+                        contentDescription = action.label,
+                        onClick = {
+                            onDismiss()
+                            action.onClick()
+                        },
+                        edge = ActionButtonEdge,
+                        tint = FathomColors.Accent,
+                        fade = { enter },
+                    ) { tint, _ ->
+                        Image(
+                            painter = painterResource(action.iconRes),
+                            contentDescription = null,
+                            colorFilter = ColorFilter.tint(tint),
+                            modifier = Modifier.size(ActionButtonIcon),
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1898,43 +2397,6 @@ private fun BookmarkList(
 /** 书签页摆哪一屏：书签是默认，历史 / 应用 / 下载从侧栏下方常驻入口进（2026-12-14 用户定）。 */
 private enum class HomePanel { Bookmarks, History, Apps, Downloads }
 
-/** 历史/应用屏顶条：返回书签首页 + 标题 + 数量，右侧留给这一屏自己的动作。 */
-@Composable
-private fun PanelHeader(
-    title: String,
-    count: Int,
-    onBack: () -> Unit,
-    actions: @Composable RowScope.() -> Unit = {},
-) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(
-                start = FathomSpace.xs,
-                top = FathomSpace.xs,
-                end = FathomSpace.lg,
-                bottom = FathomSpace.xxs,
-            ),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        GlyphButton(R.drawable.ic_back, "返回书签首页", onBack)
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-            color = FathomColors.White,
-            maxLines = 1,
-        )
-        Text(
-            text = "$count",
-            style = MaterialTheme.typography.labelMedium,
-            color = FathomColors.MutedDim,
-            modifier = Modifier.padding(start = FathomSpace.sm),
-        )
-        Spacer(Modifier.weight(1f))
-        actions()
-    }
-}
-
 /** 历史屏：只留 48 小时，无痕不记；点一条回网页，长按进多选。 */
 @Composable
 private fun HistoryPanel(
@@ -1946,21 +2408,8 @@ private fun HistoryPanel(
     onSelectAll: () -> Unit,
     onDelete: () -> Unit,
     onCancel: () -> Unit,
-    onClear: () -> Unit,
-    onBack: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
-        PanelHeader(title = "历史", count = history.size, onBack = onBack) {
-            HistoryRetentionHint()
-            Spacer(Modifier.width(FathomSpace.md))
-            FathomButton(
-                text = "清空",
-                onClick = onClear,
-                tone = FathomButtonTone.Ghost,
-                size = FathomButtonSize.Small,
-                enabled = history.isNotEmpty() && !busy,
-            )
-        }
         if (marked.isNotEmpty()) {
             DownloadSelectBar(
                 count = marked.size,
@@ -1975,15 +2424,14 @@ private fun HistoryPanel(
                 ),
             )
         }
-        LazyColumn(
-            Modifier.weight(1f).fillMaxWidth(),
+        FathomSubPageList(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(
                 start = FathomSpace.pageEdge,
                 top = FathomSpace.xs,
                 end = FathomSpace.pageEdge,
                 bottom = FathomSpace.xxl,
             ),
-            verticalArrangement = Arrangement.spacedBy(FathomSpace.xxs),
         ) {
             if (history.isEmpty()) {
                 item {
@@ -2009,38 +2457,48 @@ private fun HistoryPanel(
     }
 }
 
-/** 应用屏：方寸的 H5 扩展清单；点整行打开（没下载就先下），右边的钮只管离线包。 */
+/** 应用屏：方寸的 H5 扩展清单；点整行打开（没下载就先下），右边的钮只管离线包，长按进多选。 */
 @Composable
 private fun AppsPanel(
     apps: List<H5App>,
     busy: Set<String>,
+    deleting: Boolean,
+    marked: Set<String>,
     downloaded: Set<String>,
     updatable: Set<String>,
     error: String?,
     onOpen: (H5App) -> Unit,
+    onMark: (H5App) -> Unit,
     onDownload: (H5App) -> Unit,
     onRemove: (H5App) -> Unit,
-    onReload: () -> Unit,
-    onBack: () -> Unit,
+    onSelectAll: () -> Unit,
+    onDelete: () -> Unit,
+    onCancel: () -> Unit,
 ) {
+    val selecting = marked.isNotEmpty()
     Column(Modifier.fillMaxSize()) {
-        PanelHeader(title = "应用", count = apps.size, onBack = onBack) {
-            FathomButton(
-                text = "重试",
-                onClick = onReload,
-                tone = FathomButtonTone.Ghost,
-                size = FathomButtonSize.Small,
+        if (selecting) {
+            DownloadSelectBar(
+                count = marked.size,
+                allSelected = marked.size == apps.size,
+                busy = deleting,
+                onSelectAll = onSelectAll,
+                onDelete = onDelete,
+                onCancel = onCancel,
+                modifier = Modifier.padding(
+                    horizontal = FathomSpace.pageEdge,
+                    vertical = FathomSpace.xxs,
+                ),
             )
         }
-        LazyColumn(
-            Modifier.weight(1f).fillMaxWidth(),
+        FathomSubPageList(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(
                 start = FathomSpace.pageEdge,
                 top = FathomSpace.xs,
                 end = FathomSpace.pageEdge,
                 bottom = FathomSpace.xxl,
             ),
-            verticalArrangement = Arrangement.spacedBy(FathomSpace.groupGap),
         ) {
             if (apps.isEmpty()) {
                 item {
@@ -2058,7 +2516,10 @@ private fun AppsPanel(
                         downloaded = app.plugin in downloaded,
                         updatable = app.plugin in updatable,
                         busy = app.plugin in busy,
+                        selecting = selecting,
+                        checked = app.plugin in marked,
                         onClick = { onOpen(app) },
+                        onLongClick = { onMark(app) },
                         onDownload = { onDownload(app) },
                         onRemove = { onRemove(app) },
                     )
@@ -2074,21 +2535,23 @@ private fun DownloadsPanel(
     downloads: List<PhoneDownload>,
     tasks: List<DownloadTask>,
     marked: Set<String>,
+    taskMarked: Set<String>,
     busy: Boolean,
     onOpen: (PhoneDownload) -> Unit,
     onMark: (PhoneDownload) -> Unit,
     onToggleTask: (DownloadTask) -> Unit,
+    onMarkTask: (DownloadTask) -> Unit,
     onSelectAll: () -> Unit,
     onDelete: () -> Unit,
     onCancel: () -> Unit,
-    onBack: () -> Unit,
 ) {
+    val selectedCount = marked.size + taskMarked.size
+    val selecting = selectedCount > 0
     Column(Modifier.fillMaxSize()) {
-        PanelHeader(title = "下载", count = downloads.size, onBack = onBack)
-        if (marked.isNotEmpty()) {
+        if (selecting) {
             DownloadSelectBar(
-                count = marked.size,
-                allSelected = marked.size == downloads.size,
+                count = selectedCount,
+                allSelected = marked.size == downloads.size && taskMarked.size == tasks.size,
                 busy = busy,
                 onSelectAll = onSelectAll,
                 onDelete = onDelete,
@@ -2099,15 +2562,14 @@ private fun DownloadsPanel(
                 ),
             )
         }
-        LazyColumn(
-            Modifier.weight(1f).fillMaxWidth(),
+        FathomSubPageList(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(
                 start = FathomSpace.pageEdge,
                 top = FathomSpace.xs,
                 end = FathomSpace.pageEdge,
                 bottom = FathomSpace.xxl,
             ),
-            verticalArrangement = Arrangement.spacedBy(FathomSpace.xxs),
         ) {
             if (downloads.isEmpty() && tasks.isEmpty()) {
                 item {
@@ -2120,12 +2582,18 @@ private fun DownloadsPanel(
                 }
             } else {
                 items(tasks, key = { "dl-task-" + it.id }) { task ->
-                    DownloadProgressRow(task, onClick = { onToggleTask(task) })
+                    DownloadProgressRow(
+                        item = task,
+                        selecting = selecting,
+                        checked = task.id in taskMarked,
+                        onClick = { onToggleTask(task) },
+                        onLongClick = { onMarkTask(task) },
+                    )
                 }
                 items(downloads, key = { "dl-" + it.id }) { item ->
                     DownloadRow(
                         item = item,
-                        selecting = marked.isNotEmpty(),
+                        selecting = selecting,
                         checked = item.id in marked,
                         onClick = { onOpen(item) },
                         onLongClick = { onMark(item) },
@@ -2137,7 +2605,8 @@ private fun DownloadsPanel(
 }
 
 /**
- * 一条应用：点整行打开（没下载就先下），右边的钮只管这一份离线包——下载 / 更新 / 卸载。
+ * 一条应用：点整行打开（没下载就先下），右边的钮只管这一份离线包——下载 / 更新 / 卸载；
+ * 长按进多选，选择态里点整行切换勾选并收起右侧钮。
  *
  * 已下载时钮是「卸载」而不是「打开」：打开是点整行，钮只留给有副作用的那个动作（2026-11-18 用户定）。
  * 状态行说人话：未下载 / 已离线 / 可更新 + 体积（与方寸「扩展」同一口径）。
@@ -2148,7 +2617,10 @@ private fun AppRow(
     downloaded: Boolean,
     updatable: Boolean,
     busy: Boolean,
+    selecting: Boolean,
+    checked: Boolean,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     onDownload: () -> Unit,
     onRemove: () -> Unit,
 ) {
@@ -2163,14 +2635,24 @@ private fun AppRow(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(FathomRadius.pill))
-            .background(FathomColors.Card)
-            .clickable(role = Role.Button) {
-                Haptics.tap(view)
-                onClick()
-            }
+            .background(if (checked) FathomColors.Track else FathomColors.Card)
+            .combinedClickable(
+                onClick = {
+                    Haptics.tap(view)
+                    onClick()
+                },
+                onLongClick = {
+                    Haptics.longPress(view)
+                    onLongClick()
+                },
+            )
             .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.sm + FathomSpace.xxs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (selecting) {
+            CheckMark(checked)
+            Spacer(Modifier.width(FathomSpace.md))
+        }
         Box(
             Modifier
                 .size(26.dp)
@@ -2201,39 +2683,53 @@ private fun AppRow(
                 modifier = Modifier.padding(top = FathomSpace.xxs),
             )
         }
-        Spacer(Modifier.size(FathomSpace.sm))
-        // 可更新时和方寸扩展页一样留两颗钮：更新 + 卸载；其余状态一颗
-        if (updatable && downloaded && !busy) {
-            FathomButton(
-                text = "更新",
-                onClick = onDownload,
-                tone = FathomButtonTone.Secondary,
-                size = FathomButtonSize.Small,
-                modifier = Modifier.padding(end = FathomSpace.sm),
-            )
-        }
-        when {
-            busy -> FathomButton(
-                text = "下载中",
-                onClick = {},
-                tone = FathomButtonTone.Ghost,
-                size = FathomButtonSize.Small,
-                enabled = false,
-            )
-            downloaded -> FathomButton(
-                text = "卸载",
-                onClick = onRemove,
-                tone = FathomButtonTone.Danger,
-                size = FathomButtonSize.Small,
-            )
-            else -> FathomButton(
-                text = "下载",
-                onClick = onDownload,
-                tone = FathomButtonTone.Primary,
-                size = FathomButtonSize.Small,
-            )
+        if (!selecting) {
+            Spacer(Modifier.size(FathomSpace.sm))
+            // 可更新时和方寸扩展页一样留两颗钮：更新 + 卸载；其余状态一颗
+            if (updatable && downloaded && !busy) {
+                FathomButton(
+                    text = "更新",
+                    onClick = onDownload,
+                    tone = FathomButtonTone.Secondary,
+                    size = FathomButtonSize.Small,
+                    modifier = Modifier.padding(end = FathomSpace.sm),
+                )
+            }
+            when {
+                busy -> FathomButton(
+                    text = "下载中",
+                    onClick = {},
+                    tone = FathomButtonTone.Ghost,
+                    size = FathomButtonSize.Small,
+                    enabled = false,
+                )
+                downloaded -> FathomButton(
+                    text = "卸载",
+                    onClick = onRemove,
+                    tone = FathomButtonTone.Danger,
+                    size = FathomButtonSize.Small,
+                )
+                else -> FathomButton(
+                    text = "下载",
+                    onClick = onDownload,
+                    tone = FathomButtonTone.Primary,
+                    size = FathomButtonSize.Small,
+                )
+            }
         }
     }
+}
+
+/** 应用删除确认：只删本机离线副本，不是把应用从服务端清单里删掉。 */
+@Composable
+private fun AppsDeleteDialog(count: Int, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    FathomDialog(
+        onDismiss = onDismiss,
+        title = if (count == 1) "删除这个应用的本机副本？" else "删除这 $count 个应用的本机副本？",
+        message = "只删本机离线副本，需要时还能重新下载。",
+        confirm = FathomDialogAction("删除", tone = FathomButtonTone.Danger, onClick = onConfirm),
+        cancel = FathomDialogAction("取消", tone = FathomButtonTone.Transparent, onClick = onDismiss),
+    )
 }
 
 /** 一块书签小卡：站点图标铺满上半区，下面一行名字。长按编辑/删除。 */
@@ -2456,6 +2952,9 @@ private fun browserFocusHookJs(): String =
 /** 普通标签的存档键：地址 + 网页图标，无痕标签永远不进来。 */
 private const val KeyTabs = "normal_tabs"
 
+/** 上次离开时停在哪个普通标签（存档里的序号，-1＝停在书签首页）：进 App 默认接回那一页。 */
+private const val KeyActive = "normal_active_index"
+
 /** 恢复上限：存档再长也只恢复这么多，别让一次冷启动建出一摞 WebView。 */
 private const val MaxRestoredTabs = 8
 
@@ -2590,6 +3089,7 @@ private class BrowserSession(
     /** 普通标签的存档（地址 + 网页图标）；无痕标签永远不进来。 */
     private val prefs = context.getSharedPreferences("browser_tabs", Context.MODE_PRIVATE)
     private var savedArchive: String = ""
+    private var savedActive: Int = -1
 
     /**
      * 网页已收起、人在书签首页。这时后台标签的加载/标题/地址回调一律不碰界面，
@@ -2604,8 +3104,6 @@ private class BrowserSession(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     var onAddress: (String) -> Unit = {}
     var onLoading: (Boolean) -> Unit = {}
-    /** 点下去先亮、猜错再撤的那条加载线：与 [onLoading] 分开，撤的时候不必等最短可见时间。 */
-    var onTapLoading: (Boolean) -> Unit = {}
     var onTitle: (String) -> Unit = {}
     var onNotice: (String) -> Unit = {}
     var onLoginFound: (BrowserLogin) -> Unit = {}
@@ -2619,6 +3117,17 @@ private class BrowserSession(
 
     /** 页面标题晚到：把历史里那条的标题补上。 */
     var onRetitle: (String, String) -> Unit = { _, _ -> }
+
+    /** 网页表单 `<input type=file>` 要选文件：把 accept / 多选 / capture 交给界面层拉起选择器。 */
+    var onFileChooser: (List<String>, Boolean, Boolean) -> Unit = { _, _, _ -> }
+    private var fileCallback: ValueCallback<Array<Uri>>? = null
+
+    /** 系统选择器回来：把选中 URI 交回 WebView；取消回 null（空数组会让表单卡住）。 */
+    fun acceptFiles(uris: List<Uri>) {
+        val cb = fileCallback ?: return
+        fileCallback = null
+        cb.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
+    }
 
     /** 应用页（`window.GuardNative`）要相机：由界面层先确认权限，再来 [bindCamera]。 */
     var onCameraRequest: (Boolean) -> Unit = {}
@@ -2655,9 +3164,6 @@ private class BrowserSession(
     /** 已经发出、还没提交完成的这次导航地址：刷新要靠它，不能靠 WebView 的"上一份文档"。 */
     private var navigating: String? = null
 
-    /** 手指抬起来那一刻先亮加载条：猜这一下是不是跳转，猜错就撤（见 [probeTap]）。 */
-    private var tapProbe: Runnable? = null
-
     /**
      * 用户导航票据：每发生一次"人要走"的动作（点链接、地址栏、返回、回书签页）就 +1。
      *
@@ -2670,41 +3176,12 @@ private class BrowserSession(
     private var loadingWatchdog: Runnable? = null
 
     /**
-     * 点一下就把加载条亮出来，不等 `onPageStarted`。
-     *
-     * WebView 的 `onPageStarted` 要等主框架真正发出请求才回调：页面用 JS 拼地址、
-     * 走测量跳转、或者只是首包慢，这几百毫秒到几秒里界面完全没有反馈，
-     * 用户的感觉就是"点了没反应，半天才跳"。所以抬手指就先亮，真开始加载就交接给它；
-     * 猜错（点的是输入框、按钮、纯文字）就按 [TAP_PROBE_MS] 撤掉，不留一条常亮的线。
-     */
-    private fun probeTap() {
-        if (navigating != null) return          // 已经在等页面，别重复亮
-        clearTapProbe()
-        onTapLoading(true)
-        val w = web ?: return
-        val undo = Runnable {
-            tapProbe = null
-            onTapLoading(false)                 // 猜错：这一下不是跳转，撤掉
-        }
-        tapProbe = undo
-        w.postDelayed(undo, TAP_PROBE_MS)
-    }
-
-    /** 拨掉"猜的加载条"：真加载接手时它已经被 [onLoading] 顶上了，所以这里一律撤。 */
-    private fun clearTapProbe() {
-        tapProbe?.let { web?.removeCallbacks(it) }
-        tapProbe = null
-        onTapLoading(false)
-    }
-
-    /**
-     * 已经确定要跳了（`shouldOverrideUrlLoading` 拦到 http 跳转）：把加载条从"猜"转成"真"。
+     * 已经确定要跳了（`shouldOverrideUrlLoading` 拦到 http 跳转）：立刻亮加载条。
      *
      * 这一步比 `onPageStarted` 早：点下去到主框架真正发出请求之间还可能隔着几百毫秒，
      * 期间加载条不能灭。留一个兜底，万一这次跳转被中途掐掉，不会让加载条一直挂着。
      */
     private fun beginNavFeedback() {
-        clearTapProbe()
         onLoading(true)
         if (loadingWatchdog != null) return
         val w = web ?: return
@@ -2972,23 +3449,44 @@ private class BrowserSession(
             .filter { (url, _) -> isHttp(url) }
             .take(MaxRestoredTabs)
             .toList()
+        // 只在真的停在网页上时记当前页；人在书签首页（parked）记 -1，下次进来还是首页
+        val visibleUrl = tabs.firstOrNull { it.id == activeId && !it.incognito && !parked }
+            ?.let { it.url.ifBlank { it.pending.orEmpty() } }
+            ?.takeIf { isHttp(it) }
+            .orEmpty()
+        val activeIndex = if (visibleUrl.isEmpty()) -1 else items.indexOfFirst { it.first == visibleUrl }
         val json = encodeArchive(items)
-        if (json == savedArchive) return
+        if (json == savedArchive && activeIndex == savedActive) return
         savedArchive = json
-        prefs.edit().putString(KeyTabs, json).apply()
+        savedActive = activeIndex
+        prefs.edit()
+            .putString(KeyTabs, json)
+            .putInt(KeyActive, activeIndex)
+            .apply()
+    }
+
+    /** 关掉 App 前是不是停在某一页网页上：有才跳过书签首屏预热、直接接回上次那页。 */
+    fun hasResumablePage(): Boolean {
+        if (incognito) return false
+        if (prefs.getInt(KeyActive, -1) < 0) return false
+        return decodeArchive(prefs.getString(KeyTabs, null) ?: return false).isNotEmpty()
     }
 
     /**
      * 恢复上次的普通标签：只建标签、地址与图标，不预先载入（点开才发请求）。
      * 冷启动就落在无痕模式时不做——那一批标签属于普通会话，等切回去再恢复。
+     *
+     * [resume] 为真且上次离开时停在某个网页上：默认接回那一页并载入（用户 2026-12-23 定：
+     * 进 App 默认用上次离开的页面，不要停在空白首页）。
      */
-    fun restoreTabs() {
+    fun restoreTabs(resume: Boolean = true) {
         if (incognito) return
         if (tabs.any { !it.incognito }) return
         val raw = prefs.getString(KeyTabs, null) ?: return
         val entries = decodeArchive(raw)
         if (entries.isEmpty()) return
         savedArchive = raw
+        savedActive = prefs.getInt(KeyActive, -1)
         restoring = true
         entries.forEach { (url, icon) ->
             openTab(context, activate = false).apply {
@@ -2999,7 +3497,14 @@ private class BrowserSession(
             }
         }
         restoring = false
-        // 不替用户挑"当前页"：首页点书签就该新开一个，别把恢复出来的那一页顶掉
+        val restored = tabs.filter { !it.incognito }
+        val resumeTab = if (resume && savedActive in restored.indices) restored[savedActive] else null
+        if (resumeTab != null && !isBlankTab(resumeTab)) {
+            parked = false
+            setActive(resumeTab.id)
+            return
+        }
+        // 上次停在书签首页（或这次不该接页）：不替用户挑"当前页"，下次点书签新开一个
         activeId = -1
         parked = true
         publishTabs()
@@ -3029,7 +3534,6 @@ private class BrowserSession(
         }
         parked = true
         tabs.forEach { it.web.visibility = View.GONE }
-        clearTapProbe()
         cancelNavFeedbackWatchdog()
         onLoading(false)
         onAddress("")
@@ -3067,7 +3571,6 @@ private class BrowserSession(
         parked = true
         suspendCamera()
         tabs.forEach { it.web.visibility = View.GONE }
-        clearTapProbe()
         cancelNavFeedbackWatchdog()
         onLoading(false)
         onAddress("")
@@ -3092,7 +3595,6 @@ private class BrowserSession(
             publishTabs()
             return
         }
-        clearTapProbe()
         cancelNavFeedbackWatchdog()
         onLoading(tab?.navigating != null)
         onAddress(tab?.url.orEmpty())
@@ -3104,6 +3606,7 @@ private class BrowserSession(
             tab.url = url
             onLoading(true)
             applyBridge(tab, h5OriginOf(url))
+            runCatching { tab.web.settings.textZoom = appTextZoomFor(url) }
             tab.web.loadUrl(url)
         }
         publishTabs()
@@ -3136,7 +3639,6 @@ private class BrowserSession(
             if (isBlankTab(next)) parkOnTab(next.id) else setActive(next.id)
             return
         }
-        clearTapProbe()
         cancelNavFeedbackWatchdog()
         onLoading(false)
         onAddress("")
@@ -3200,7 +3702,6 @@ private class BrowserSession(
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 if (isActive(tab)) {
-                    clearTapProbe()                 // 真加载接手，加载条改由 onLoading 管
                     cancelNavFeedbackWatchdog()     // 已经在加载了，兜底不用管了
                     onLoading(true)
                 }
@@ -3211,6 +3712,8 @@ private class BrowserSession(
                     syncUserAgent(tab, next)
                     // 应用页跳去别的来源（点了外链、换端口）：桥当场摘掉，别让新页拿到相机
                     tab.h5Base?.let { base -> if (originOf(next) != base) applyBridge(tab, null) }
+                    // 自研应用页（/h5/、/hetu/）按 100% 字号出；普通网页回到 84% 对齐 App 正文
+                    runCatching { tab.web.settings.textZoom = appTextZoomFor(next) }
                     // 换站就换图标：上一页的图不能跟到新页。比的是"图属于哪一站"（iconSite），
                     // 不是 tab.url——load() 进来时 tab.url 已经是新地址了
                     if (siteRootOf(next) != tab.iconSite) clearTabIcon(tab)
@@ -3234,8 +3737,7 @@ private class BrowserSession(
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 if (isActive(tab)) {
-                    clearTapProbe()
-                    cancelNavFeedbackWatchdog()
+                                cancelNavFeedbackWatchdog()
                     onLoading(false)
                 }
                 // about:blank 是回书签首页时的占位页：不进地址栏、不同步，等真页面
@@ -3270,8 +3772,7 @@ private class BrowserSession(
                 error: WebResourceError?,
             ) {
                 if (isActive(tab)) {
-                    clearTapProbe()
-                    cancelNavFeedbackWatchdog()
+                                cancelNavFeedbackWatchdog()
                     onLoading(false)
                 }
                 // 只报主框架失败，子资源失败是常态
@@ -3303,6 +3804,22 @@ private class BrowserSession(
             /** 网页自己 window.close()：把对应标签关掉，别留一个空白页在列表里。 */
             override fun onCloseWindow(window: WebView?) {
                 closeTab(tab.id)
+            }
+
+            /** 表单选文件：H5 应用（例如 3D 建模选多角度照片）靠这个才能打开系统选择器。 */
+            override fun onShowFileChooser(
+                view: WebView?,
+                callback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: FileChooserParams?,
+            ): Boolean {
+                if (callback == null) return false
+                fileCallback?.onReceiveValue(null)
+                fileCallback = callback
+                val types = fileChooserParams?.acceptTypes?.toList().orEmpty()
+                val multiple = fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE
+                val capture = fileChooserParams?.isCaptureEnabled == true
+                onFileChooser(types, multiple, capture)
+                return true
             }
 
             /** 表单钩子把账号密码塞进 prompt 的私有前缀送回：不用 @JavascriptInterface，
@@ -3404,27 +3921,6 @@ private class BrowserSession(
                 publishTabs()
             }
         }
-        // 点一下就亮加载条：等 onPageStarted 会让人以为"点了没反应"。只观察，不消费事件。
-        // 手指移动超过 touchSlop（滚动）或按住超过 350ms（长按/选字）都不算"点"。
-        val slop = ViewConfiguration.get(context).scaledTouchSlop
-        var downX = 0f
-        var downY = 0f
-        var downAt = 0L
-        w.setOnTouchListener { _, e ->
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    downX = e.x
-                    downY = e.y
-                    downAt = SystemClock.uptimeMillis()
-                }
-                MotionEvent.ACTION_UP -> {
-                    val quick = SystemClock.uptimeMillis() - downAt <= TAP_MAX_MS
-                    val still = abs(e.x - downX) <= slop && abs(e.y - downY) <= slop
-                    if (quick && still) probeTap()
-                }
-            }
-            false
-        }
         // 下载直接落这台手机的「下载」目录（MediaStore.Downloads，免存储权限）。
         // 交给下载前台服务跑：通知栏有进度条，切后台也不断；列表进度由 PhoneDownloads.tasks 同步。
         w.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
@@ -3480,6 +3976,7 @@ private class BrowserSession(
         tab.url = url
         // 只给守护自己的 /h5/ 页面挂能力桥；普通网页连桥的名字都不出现
         applyBridge(tab, h5OriginOf(url))
+        runCatching { tab.web.settings.textZoom = appTextZoomFor(url) }
         syncUserAgent(tab, url)
         tab.web.loadUrl(url)
         publishTabs()
@@ -3495,6 +3992,7 @@ private class BrowserSession(
             tab.navigating = url
             tab.url = url
             applyBridge(tab, h5OriginOf(url))
+            runCatching { tab.web.settings.textZoom = appTextZoomFor(url) }
             syncUserAgent(tab, url)
             tab.web.loadUrl(url)
             onLoading(true)
@@ -3547,7 +4045,6 @@ private class BrowserSession(
         parked = true
         suspendCamera()
         tabs.forEach { it.web.visibility = View.GONE }
-        clearTapProbe()
         cancelNavFeedbackWatchdog()
         onLoading(false)
         publishTabs()
@@ -3613,6 +4110,14 @@ private class BrowserSession(
         if (!path.startsWith("/h5/")) return null
         return originOf(url)
     }
+
+    /** 自研应用页（守护 /h5/ 与网关挂载的河图 /hetu/）本来就是按 App 字号口径排的，不再套普通网页压缩。 */
+    private fun isAppPage(url: String): Boolean {
+        val path = runCatching { java.net.URI(url).path }.getOrNull() ?: return false
+        return path.startsWith("/h5/") || path == "/hetu" || path.startsWith("/hetu/")
+    }
+
+    private fun appTextZoomFor(url: String): Int = if (isAppPage(url)) 100 else WEB_TEXT_ZOOM
 
     /** 绑相机：前后切换与换页都要重新绑（CameraX 不支持热切）。 */
     fun bindCamera(front: Boolean) {
@@ -4155,18 +4660,13 @@ private class BrowserSession(
         /** 注入给应用页面的桥名：与方寸同名，插件页 JS 一行都不用改。 */
         private const val BRIDGE = "GuardNative"
 
-        /** 猜错的加载条活多久：太短看不出来，太长会让人觉得"卡了"。 */
-        private const val TAP_PROBE_MS = 420L
-
         /** 拦截到跳转后，真加载最多迟到这么久；再不来就说明这次跳转被掐了，撤掉加载条。 */
         private const val FEEDBACK_TIMEOUT_MS = 8_000L
 
-        /** 按下到抬起超过这么久就不算"点"（长按、选字、拖拽取词）。 */
-        private const val TAP_MAX_MS = 350L
-
         /**
-         * 网页字号对齐 App 正文：CSS 正文按 16px 算，App 正文 [FathomText.body] 是 13.5sp，
+         * 普通网页字号对齐 App 正文：CSS 正文按 16px 算，App 正文 [FathomText.body] 是 13.5sp，
          * 13.5/16 ≈ 84%。系统与 App 字号倍率走资源层 fontScale，网页与 App 同比例放大，这里只补差值。
+         * 自研应用页（/h5/、/hetu/）按 100% 出，见 [appTextZoomFor]。
          */
         private const val WEB_TEXT_ZOOM = 84
 

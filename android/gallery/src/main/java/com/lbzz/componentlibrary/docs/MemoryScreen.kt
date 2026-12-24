@@ -43,9 +43,11 @@ import com.lbzz.guard.components.FathomIconButton
 import com.lbzz.guard.components.FathomPullRefresh
 import com.lbzz.guard.components.FathomSideNav
 import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.components.FathomSubPageList
 import com.lbzz.guard.components.fathomBackdropSource
 import com.lbzz.guard.components.fathomSidebarSwipe
 import com.lbzz.guard.components.LoadingBlock
+import com.lbzz.guard.components.runCatchingCancellable
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 
@@ -142,7 +144,7 @@ internal fun MemoryScreen(
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(base, token) {
-        runCatching { parseMemory(DocsApi.memoryIndex()) }
+        runCatchingCancellable { parseMemory(DocsApi.memoryIndex()) }
             .onSuccess {
                 catalog = it
                 error = null
@@ -309,7 +311,7 @@ private fun MemoryList(
     backdrop: FathomBackdrop?,
 ) {
     // 条目按分类重新取一份：sections 只带名字与篇数，具体条目仍在调用方那份目录里
-    LazyColumn(
+    FathomSubPageList(
         state = listState,
         modifier = Modifier
             .fillMaxSize()
@@ -319,7 +321,6 @@ private fun MemoryList(
             top = topInset + DocsLayout.headerToBody,
             bottom = FathomSpace.huge,
         ),
-        verticalArrangement = Arrangement.spacedBy(FathomSpace.xs),
     ) {
         sections.forEach { section ->
             item(key = "g:${section.group}") { GroupTitle(section.group, section.count) }

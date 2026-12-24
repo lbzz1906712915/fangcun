@@ -26,6 +26,7 @@ class ChatAttachment(
     name: String,
     image: Boolean = false,
     macPath: String? = null,
+    refUrl: String? = null,
 ) {
     private val serial: Long = nextSerial++
 
@@ -34,11 +35,14 @@ class ChatAttachment(
     var name by mutableStateOf(name)
     var image by mutableStateOf(image)
     var macPath by mutableStateOf(macPath)
+
+    /** 模型/网页地址引用：不落手机文件、不上传，随消息把地址交给 AI。 */
+    var refUrl by mutableStateOf(refUrl)
     var uploading by mutableStateOf(false)
     var err by mutableStateOf<String?>(null)
 
-    /** 已上传成功、可随消息发出。 */
-    val ready: Boolean get() = macPath != null && err == null && !uploading
+    /** 已上传成功或地址引用可直接随消息发出。 */
+    val ready: Boolean get() = (macPath != null || refUrl != null) && err == null && !uploading
 
     private companion object {
         var nextSerial = 0L
@@ -127,6 +131,23 @@ object ChatAttachments {
                 macPath = macPath,
             ),
         )
+    }
+
+    /** 地址引用：模型/网页只带 URL，不下载到手机、不上传回 Mac。 */
+    fun addUrl(url: String, name: String): String? {
+        val clean = url.trim()
+        if (clean.isEmpty()) return "引用地址为空"
+        if (items.size >= MAX) return "最多 $MAX 个附件"
+        if (items.any { it.refUrl == clean }) return null
+        items.add(
+            ChatAttachment(
+                name = name.ifBlank { "模型引用" },
+                image = false,
+                macPath = null,
+                refUrl = clean,
+            ),
+        )
+        return null
     }
 
     /**

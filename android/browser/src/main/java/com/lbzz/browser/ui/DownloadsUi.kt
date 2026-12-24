@@ -1,7 +1,6 @@
 package com.lbzz.browser.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -121,24 +120,41 @@ fun DownloadRow(
 
 /**
  * 正在下载的一行：和已下完的行同一套外观，只是右侧换成进度。
- * 点一下暂停、再点一下继续；总量未知（对方没报 Content-Length）时画不定量进度条，只报已下体积。
+ * 平时点一下暂停、再点一下继续；长按进多选，多选态里点一下切换勾选，和已下完的行一样可选中删除。
+ * 总量未知（对方没报 Content-Length）时画不定量进度条，只报已下体积。
  */
 @Composable
-fun DownloadProgressRow(item: DownloadTask, onClick: () -> Unit) {
+fun DownloadProgressRow(
+    item: DownloadTask,
+    selecting: Boolean,
+    checked: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
     val view = LocalView.current
     val fraction = if (item.total > 0) (item.read.toFloat() / item.total).coerceIn(0f, 1f) else null
     Row(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(FathomRadius.pill))
-            .background(FathomColors.Card)
-            .clickable {
-                Haptics.tap(view)
-                onClick()
-            }
+            .background(if (checked) FathomColors.Track else FathomColors.Card)
+            .combinedClickable(
+                onClick = {
+                    Haptics.tap(view)
+                    onClick()
+                },
+                onLongClick = {
+                    Haptics.longPress(view)
+                    onLongClick()
+                },
+            )
             .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.sm + FathomSpace.xxs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (selecting) {
+            CheckMark(checked)
+            Spacer(Modifier.width(FathomSpace.md))
+        }
         Box(
             Modifier
                 .size(26.dp)
@@ -257,13 +273,13 @@ fun DownloadSelectBar(
     }
 }
 
-/** 删除确认：说清是连手机里的文件一起删，不是只清列表。 */
+/** 删除确认：正在下的会取消并清掉半截文件，已下完的连手机里的文件一起删。 */
 @Composable
 fun DownloadDeleteDialog(count: Int, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     FathomDialog(
         onDismiss = onDismiss,
-        title = if (count == 1) "删除这个文件？" else "删除这 $count 个文件？",
-        message = "手机「下载」目录里的文件会一起删掉，不能恢复。",
+        title = if (count == 1) "删除这一项？" else "删除这 $count 项？",
+        message = "正在下载的会取消并清掉半截文件；已下完的手机「下载」目录里的文件会一起删掉，不能恢复。",
         confirm = FathomDialogAction("删除", tone = FathomButtonTone.Danger, onClick = onConfirm),
         cancel = FathomDialogAction("取消", tone = FathomButtonTone.Transparent, onClick = onDismiss),
     )

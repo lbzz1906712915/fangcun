@@ -35,6 +35,7 @@ import com.lbzz.guard.components.FathomFonts
 import com.lbzz.guard.components.FathomInput
 import com.lbzz.guard.components.FathomNoticeHost
 import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.components.FathomSubPageList
 import com.lbzz.guard.components.LoadingBlock
 import com.lbzz.servicemanager.ui.components.GuardSubPage
 import com.lbzz.guard.components.FathomSubPageHint
@@ -101,15 +102,14 @@ fun RulesScreen(
             } else if (list.isEmpty()) {
                 FathomSubPageHint("没有找到 AGENTS.md，或文件里没有规则条目")
             } else {
-                LazyColumn(
-                    Modifier.fillMaxSize(),
+                FathomSubPageList(
+                    modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         start = FathomSpace.pageEdge,
                         top = topInset + FathomSpace.xs,
                         end = FathomSpace.pageEdge,
                         bottom = FathomSpace.xxl,
                     ),
-                    verticalArrangement = Arrangement.spacedBy(FathomSpace.groupGap),
                 ) {
                     itemsIndexed(list, key = { _, rule -> rule.id }) { index, rule ->
                         Column(Modifier.fillMaxWidth()) {
@@ -144,7 +144,6 @@ fun RulesScreen(
                 onDismiss = { editing = null },
                 onSaved = { text ->
                     editing = null
-                    notice = "已保存这一条"
                     scope.launch {
                         // 本地先改，失败再整表重读：保存成功时列表立刻反映新内容，不用等一轮网
                         rules = rules?.map { if (it.id == target.id) it.copy(text = text) else it }
@@ -153,7 +152,6 @@ fun RulesScreen(
                 },
                 onDeleted = {
                     editing = null
-                    notice = "已删除这一条"
                     scope.launch { load() }
                 },
             )

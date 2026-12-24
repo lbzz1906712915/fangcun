@@ -19,10 +19,19 @@ type chatSub struct {
 }
 
 type chatSessionState struct {
-	status  string
-	turn    int
-	tools   map[string]map[string]any
-	pending map[string]map[string]any
+	status     string
+	turn       int
+	tools      map[string]map[string]any
+	pending    map[string]map[string]any
+	title      string
+	sub        bool
+	quiet      bool
+	turnActive bool
+	notified   bool
+	fused      bool
+	suppress   bool
+	errored    bool
+	lastError  string
 }
 
 // formField 是 OpenCode v2 表单的一个字段：App 按题序只认识展示文字，
@@ -41,15 +50,19 @@ type questionForm struct {
 
 // ChatHub 订阅 OpenCode 原始事件，翻译成手机端认识的聊天域契约并缓存最近 500 条。
 type ChatHub struct {
-	svc         *Service
-	mu          sync.Mutex
-	seq         int64
-	buffer      []map[string]any
-	subs        map[*chatSub]struct{}
-	sessions    map[string]*chatSessionState
-	toolName    map[string]string
-	forms       map[string]*questionForm
-	formsSynced bool
+	svc           *Service
+	mu            sync.Mutex
+	seq           int64
+	buffer        []map[string]any
+	subs          map[*chatSub]struct{}
+	sessions      map[string]*chatSessionState
+	toolName      map[string]string
+	forms         map[string]*questionForm
+	formsSynced   bool
+	notifyPath    string
+	notifySeq     int64
+	notifications []taskNotification
+	notifySubs    map[*notifySub]struct{}
 	// OpenCode /api/event 上游连接状态：App 的聊天实时事件全靠这条流，
 	// 断流时页面看着还在线但回复永远不会来，所以巡检必须能读到它。
 	upstreamOK    bool
@@ -58,13 +71,15 @@ type ChatHub struct {
 }
 
 func newChatHub(svc *Service) *ChatHub {
-	return &ChatHub{
+	h := &ChatHub{
 		svc:      svc,
 		subs:     map[*chatSub]struct{}{},
 		sessions: map[string]*chatSessionState{},
 		toolName: map[string]string{},
 		forms:    map[string]*questionForm{},
 	}
+	h.initNotifications(svc)
+	return h
 }
 
 func (h *ChatHub) sess(sid string) *chatSessionState {
@@ -320,29 +335,46 @@ func (h *ChatHub) handleRaw(raw map[string]any) {
 	}
 	switch t {
 	case "session.created":
-		h.sess(sid)
+		st := h.sess(sid)
+		if parent := chatString(props, "parentID", "parentId"); parent != "" {
+			st.sub = true
+		}
+		if title := chatString(props, "title"); title != "" {
+			st.title = title
+		}
+	case "session.renamed":
+		if title := chatString(props, "title"); title != "" {
+			h.sess(sid).title = title
+		}
 	case "session.execution.started", "session.step.started":
 		st := h.sess(sid)
 		if st.status != "busy" {
 			st.status = "busy"
-			st.turn++
+			beginTurn(st)
 			h.broadcastLocked(h.evFor(sid, "status", st, map[string]any{"status": "busy"}))
 		}
 	case "session.execution.succeeded":
 		st := h.sess(sid)
 		st.status = "idle"
 		h.broadcastLocked(h.evFor(sid, "status", st, map[string]any{"status": "idle"}))
+		h.finishTurnLocked(sid, st, "succeeded", "")
 	case "session.execution.interrupted":
 		st := h.sess(sid)
 		st.status = "idle"
+		st.suppress = true
 		h.broadcastLocked(h.evFor(sid, "status", st, map[string]any{"status": "idle", "reason": "interrupted"}))
+		h.finishTurnLocked(sid, st, "interrupted", "")
 	case "session.execution.failed":
 		st := h.sess(sid)
 		st.status = "idle"
-		if errText := chatErrText(props["error"]); errText != "" {
+		errText := chatErrText(props["error"])
+		if errText != "" {
+			st.errored = true
+			st.lastError = errText
 			h.broadcastLocked(h.evFor(sid, "status", st, map[string]any{"status": "error", "error": errText}))
 		}
 		h.broadcastLocked(h.evFor(sid, "status", st, map[string]any{"status": "idle"}))
+		h.finishTurnLocked(sid, st, "failed", errText)
 	case "session.retry.scheduled":
 		st := h.sess(sid)
 		st.status = "busy"
@@ -354,7 +386,7 @@ func (h *ChatHub) handleRaw(raw map[string]any) {
 		case "busy":
 			if st.status != "busy" {
 				st.status = "busy"
-				st.turn++
+				beginTurn(st)
 				h.broadcastLocked(h.evFor(sid, "status", st, map[string]any{"status": "busy"}))
 			}
 		case "retry", "retrying":
@@ -367,6 +399,13 @@ func (h *ChatHub) handleRaw(raw map[string]any) {
 				payload["reason"] = s
 			}
 			h.broadcastLocked(h.evFor(sid, "status", st, payload))
+			outcome := "succeeded"
+			errText := ""
+			if kind == "error" || st.errored {
+				outcome = "failed"
+				errText = st.lastError
+			}
+			h.finishTurnLocked(sid, st, outcome, errText)
 		}
 	case "session.idle":
 		st := h.sess(sid)
@@ -375,10 +414,30 @@ func (h *ChatHub) handleRaw(raw map[string]any) {
 		if s := chatString(props, "reason"); s != "" {
 			payload["reason"] = s
 		}
+		if r := chatString(props, "reason"); r == "interrupted" {
+			st.suppress = true
+		}
 		h.broadcastLocked(h.evFor(sid, "status", st, payload))
+		outcome := "succeeded"
+		errText := ""
+		if st.errored {
+			outcome = "failed"
+			errText = st.lastError
+		}
+		h.finishTurnLocked(sid, st, outcome, errText)
 	case "session.error":
 		st := h.sess(sid)
-		h.broadcastLocked(h.evFor(sid, "status", st, map[string]any{"status": "error", "error": chatErrText(props["error"])}))
+		errText := chatErrText(props["error"])
+		st.errored = true
+		st.lastError = errText
+		if isFuseText(errText) {
+			st.fused = true
+		}
+		h.broadcastLocked(h.evFor(sid, "status", st, map[string]any{"status": "error", "error": errText}))
+	case "session.step.failed":
+		if errText := chatErrText(props["error"]); isFuseText(errText) {
+			h.sess(sid).fused = true
+		}
 	case "session.deleted":
 		delete(h.sessions, sid)
 		h.broadcastLocked(map[string]any{"sessionId": sid, "turnId": nil, "type": "session", "action": "deleted"})
@@ -420,6 +479,14 @@ func (h *ChatHub) handleRaw(raw map[string]any) {
 	case "session.tool.success":
 		h.emitToolLocked(sid, props, "", map[string]any{"input": props["input"]}, "completed")
 	case "session.tool.failed":
+		if errText := chatErrText(props["error"]); errText != "" {
+			st := h.sess(sid)
+			if isFuseText(errText) {
+				st.fused = true
+			} else if isAbortText(errText) {
+				st.suppress = true
+			}
+		}
 		h.emitToolLocked(sid, props, "", map[string]any{"input": props["input"]}, "error")
 	case "message.part.updated":
 		h.handlePartLocked(sid, chatMap(props["part"]))
@@ -547,6 +614,47 @@ func (h *ChatHub) handleFormCreated(props map[string]any) {
 	h.emitQuestionLocked(qf.sessionID, rid, questions, "asked")
 }
 
+func (h *ChatHub) reconcileActive() {
+	if h.svc == nil {
+		return
+	}
+	code, raw, err := h.svc.call(http.MethodGet, "/api/session/active", nil, 2*time.Second)
+	if err != nil || code != http.StatusOK {
+		return
+	}
+	active := map[string]bool{}
+	if m, ok := unwrapData(raw).(map[string]any); ok {
+		for sid, v := range m {
+			if vm, ok := v.(map[string]any); ok && chatString(vm, "type") != "" {
+				active[sid] = true
+			}
+		}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for sid := range active {
+		if h.sessions[sid] == nil {
+			h.sessions[sid] = &chatSessionState{tools: map[string]map[string]any{}, pending: map[string]map[string]any{}}
+		}
+	}
+	for sid, st := range h.sessions {
+		if active[sid] {
+			if st.status != "busy" {
+				st.status = "busy"
+				beginTurn(st)
+				h.broadcastLocked(h.evFor(sid, "status", st, map[string]any{"status": "busy"}))
+			}
+			continue
+		}
+		if st.status == "busy" || len(st.tools) > 0 {
+			st.status = "idle"
+			st.tools = map[string]map[string]any{}
+			h.broadcastLocked(h.evFor(sid, "status", st, map[string]any{"status": "idle"}))
+			h.finishTurnLocked(sid, st, "interrupted", "")
+		}
+	}
+}
+
 func (h *ChatHub) snapshot() map[string]any {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -651,6 +759,9 @@ func (h *ChatHub) consume() error {
 	h.setUpstream(true, "")
 	// 事件流已接上：先用 /api/form 对齐一次待答提问，补回断线/重启期间错过的表单。
 	h.syncPendingForms()
+	// /api/event 是易失流，断线期间的终态事件会丢；按上游当前活跃会话校准 busy/idle，
+	// 避免错过的 idle 让端上永远停在“进行中”。
+	h.reconcileActive()
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
 	for sc.Scan() {

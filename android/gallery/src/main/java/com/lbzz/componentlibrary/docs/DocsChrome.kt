@@ -275,18 +275,13 @@ internal fun DevTopBar(
                 }
                 if (subtitle != null) {
                     Column(Modifier.weight(1f)) {
-                        Box(
-                            Modifier.heightIn(min = FathomDrawerHandleHeight),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            Text(
-                                text = title,
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = FathomColors.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = FathomColors.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                         DocsSubtitle(subtitle)
                     }
                 } else {

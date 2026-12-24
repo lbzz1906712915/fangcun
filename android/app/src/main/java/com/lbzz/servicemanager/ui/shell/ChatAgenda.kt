@@ -33,6 +33,7 @@ object ChatAgenda {
     var fork: (ChatSessionMeta) -> Unit = {}
     var remove: (ChatSessionMeta) -> Unit = {}
     var lock: (ChatSessionMeta, Boolean) -> Unit = { _, _ -> }
+    var archive: (ChatSessionMeta, Boolean) -> Unit = { _, _ -> }
 
     /** 切了设备：清单要按新设备重拉（每台机器的会话各不相干）。 */
     var reload: () -> Unit = {}

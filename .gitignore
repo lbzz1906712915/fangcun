@@ -21,7 +21,7 @@ target/
 # Windows 子机嵌入的第三方运行时（构建时从 assets/runtime 取，不进仓库）
 guard-exe/assets/*.exe.gz
 # Windows 资源对象（由 fangcun.ico 生成）
-guard-exe/rsrc_windows_amd64.syso
+guard-exe/**/rsrc_windows_amd64.syso
 
 # Python
 __pycache__/
@@ -34,3 +34,7 @@ venv/
 
 # 源码快照、热更包等打包中间产物不入库
 *.zip
+
+# Windows 端内嵌运行时与 Agent 仓库快照（构建脚本临时生成）
+guard-exe/internal/embedded/assets/*.gz
+guard-exe/internal/embedded/assets/*.tar.gz

@@ -18,6 +18,7 @@ import (
 
 	"fangcun-guard/internal/feature/envs"
 	"fangcun-guard/internal/gateway"
+	"fangcun-guard/internal/platform"
 )
 
 //go:embed worker.py
@@ -254,6 +255,7 @@ func (s *Service) spawnLocked() error {
 	}
 	cmd := exec.Command(s.uvBin(), "run", "--no-project", "--quiet",
 		"--with", asrPackage, "--python", python, runner, modelName)
+	platform.HideConsole(cmd)
 	cmd.Dir = work
 	cmd.Env = s.childEnv()
 	if logFile != nil {

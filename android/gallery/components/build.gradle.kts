@@ -30,6 +30,10 @@ dependencies {
     // View 层尺寸弹簧（AnimatedHeightLayout）：官方 SpringAnimation，别自己拿 ValueAnimator 拟弹簧
     implementation("androidx.dynamicanimation:dynamicanimation:1.0.0")
 
+    // 视频预览走 Media3 ExoPlayer：平台解码器之外再覆盖主流容器与流式源
+    implementation("androidx.media3:media3-exoplayer:1.4.1")
+    implementation("androidx.media3:media3-ui:1.4.1")
+
     // 组件库对外暴露 Compose 类型（Modifier/Color/TextStyle），必须 api 不能 implementation
     api(platform("androidx.compose:compose-bom:2026.12.00"))
     // 子页面的预测性返回（2026-12-02 用户定）：页面层自己接管系统返回手势，默认预览与各 App 同一份

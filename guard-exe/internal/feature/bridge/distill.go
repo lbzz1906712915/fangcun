@@ -29,6 +29,9 @@ func (s *Service) OpenDedicatedSession(text, provider, model string) (string, er
 	if sid == "" {
 		return "", errors.New("专用会话创建失败（未返回 sessionId）")
 	}
+	if s.chatHub != nil {
+		s.chatHub.markQuiet(sid)
+	}
 	if provider != "" && model != "" {
 		_, ref := normalizePromptModel(provider, model, "")
 		payload, _ := json.Marshal(map[string]any{"model": ref})

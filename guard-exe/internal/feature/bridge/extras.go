@@ -46,6 +46,29 @@ func (s *Service) handleInboxRemove(w http.ResponseWriter, r *http.Request) {
 	gateway.OK(w, map[string]any{"removed": true, "sessionId": sid, "id": iid})
 }
 
+// wakeQueued 把收件箱里最早的一条排队用户消息改成 steer，唤醒因打断而停下的会话；
+// 其余排队消息会在这一轮结束后照常按序投递。箱里没有排队消息就什么都不做。
+func (s *Service) wakeQueued(sid string) {
+	code, raw, err := s.call(http.MethodGet, "/session/"+url.PathEscape(sid)+"/inbox", nil, 5*time.Second)
+	if err != nil || code >= 400 {
+		return
+	}
+	list, _ := unwrapData(raw).([]any)
+	for _, row := range list {
+		m, _ := row.(map[string]any)
+		if m == nil || strVal(m, "type") != "user" || strVal(m, "delivery") != "queue" {
+			continue
+		}
+		iid := strVal(m, "id")
+		if iid == "" {
+			continue
+		}
+		payload, _ := json.Marshal(map[string]any{"delivery": "steer"})
+		_, _, _ = s.call(http.MethodPatch, "/session/"+url.PathEscape(sid)+"/inbox/"+url.PathEscape(iid), payload, 8*time.Second)
+		return
+	}
+}
+
 func (s *Service) handleQuestionReply(w http.ResponseWriter, r *http.Request) {
 	var body map[string]any
 	if err := gateway.DecodeJSON(r, &body); err != nil {

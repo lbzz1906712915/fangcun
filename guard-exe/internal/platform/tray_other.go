@@ -1,11 +1,9 @@
-//go:build !darwin
+//go:build !darwin && !windows
 
 package platform
 
 import "context"
 
-// NewTray is a no-op placeholder on non-darwin platforms until the Win32 tray
-// is ported into this package.
 type noopTray struct{}
 
 func NewTray() Tray { return &noopTray{} }

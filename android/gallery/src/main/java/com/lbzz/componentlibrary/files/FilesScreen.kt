@@ -19,6 +19,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,8 +28,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -72,13 +74,20 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.lbzz.componentlibrary.AppIntents
+import com.lbzz.guard.update.GuardChannel
 import com.lbzz.guard.components.FathomButtonShape
 import com.lbzz.guard.components.files.FathomFileScreen
+import com.lbzz.guard.components.files.WINDOWS_DRIVES_PATH
+import com.lbzz.guard.components.files.fileNameOf
+import com.lbzz.guard.components.files.isWindowsPath
+import com.lbzz.guard.components.files.parentPathOf
+import com.lbzz.guard.components.files.pathSeparatorOf
 import com.lbzz.guard.components.FathomButtonTone
 import androidx.activity.compose.BackHandler
 import com.lbzz.componentlibrary.docs.DocsApi
 import com.lbzz.componentlibrary.docs.DocsPageColumn
 import com.lbzz.componentlibrary.docs.DevHeaderRow
+import com.lbzz.guard.components.FathomSubPage
 import com.lbzz.guard.components.FathomButtonSize
 import com.lbzz.guard.components.FathomIconButton
 import com.lbzz.guard.components.FathomPullRefresh
@@ -96,9 +105,12 @@ import com.lbzz.guard.components.LocalFathomBackdrop
 import com.lbzz.guard.components.fathomBackdropSource
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.components.FathomSubPageList
 import com.lbzz.guard.components.LoadingBlock
 import com.lbzz.guard.components.LoadingHint
+import com.lbzz.guard.components.runCatchingCancellable
 import com.lbzz.componentlibrary.R
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
@@ -134,7 +146,7 @@ fun FilesScreen(
     onOpenHandled: () -> Unit = {},
 ) {
     val context = LocalContext.current
-    val pageBackdrop = LocalFathomBackdrop.current
+    val lite = GuardChannel.isLite(context)
     val prefs = remember { context.getSharedPreferences("file_view", android.content.Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
 
@@ -146,6 +158,8 @@ fun FilesScreen(
 
     var path by remember { mutableStateOf(initialPath) }
     var home by remember { mutableStateOf("") }
+    var volumeName by remember { mutableStateOf("") }
+    var volumePath by remember { mutableStateOf("") }
     var parent by remember { mutableStateOf<String?>(null) }
     var roots by remember { mutableStateOf<List<FileRoot>>(emptyList()) }
     var rows by remember { mutableStateOf<List<FileRow>>(emptyList()) }
@@ -200,6 +214,8 @@ fun FilesScreen(
             } else {
                 path = data.optString("path")
                 home = data.optString("home")
+                volumeName = data.optString("volumeName")
+                volumePath = data.optString("volumePath")
                 parent = if (data.isNull("parent")) null else data.optString("parent")
                 roots = parseRoots(data.optJSONArray("roots"))
                 rows = parseRows(data.optJSONArray("entries"))
@@ -236,6 +252,8 @@ fun FilesScreen(
             val data = DocsApi.files(api, "POST", body)
             if (!data.optBoolean("ok", true)) throw IllegalStateException(data.optString("message", "处理失败"))
             null
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             val msg = e.message ?: "处理失败"
             summary = "失败：$msg"
@@ -273,6 +291,8 @@ fun FilesScreen(
             zipEntries = parseZipEntries(arr)
             zipPrefix = ""
             zipName = row.name
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             notice = "打不开 zip：${e.message ?: "网络错误"}"
         }
@@ -325,10 +345,10 @@ fun FilesScreen(
         val want = openPath
         if (want.isBlank() || openedFor.value == want) return@LaunchedEffect
         openedFor.value = want
-        val dir = want.substringBeforeLast('/', "")
+        val dir = parentPathOf(want)
         if (dir.isNotEmpty() && dir != path) load(dir)
         val hit = rows.firstOrNull { it.path == want }
-        if (hit != null) openFile(hit) else notice = "找不到这个文件：${want.substringAfterLast('/')}"
+        if (hit != null) openFile(hit) else notice = "找不到这个文件：${fileNameOf(want)}"
         onOpenHandled()
     }
 
@@ -351,105 +371,103 @@ fun FilesScreen(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (loadedOnce) scope.launch { load(path) }
     }
-    // 目录返回上一级在页内处理；页内阅读器是叠在目录上的一层子页，
-    // 返回手势交给页面层（按住能看到纸卡预览），这里只在没有阅读页时接目录返回。
-    BackHandler(enabled = readerTarget == null && parent != null) {
-        parent?.let { up -> scope.launch { load(up) } }
-    }
     // 退场动画期间阅读页内容不能立刻清空，留一份最后打开的那条
     var keptRow by remember { mutableStateOf<FileRow?>(null) }
     LaunchedEffect(readerTarget) { if (readerTarget != null) keptRow = readerTarget }
     val row: FileRow? = readerTarget
 
+    val linkPending = AppIntents.pendingLink != null
     Box(modifier.fillMaxSize()) {
-        // 下拉刷新包住整页（含页头）：指示器从 App 最上方滑出，不从目录列表顶部冒出来。
-        // 状态栏由这一层让开，里面的 DocsPageColumn 不再让（2026-12-04 用户定）
-        FathomPullRefresh(
+        FathomSubPage(
+            title = "文件",
+            onBack = onBack,
+            titleContent = {
+                if (loading) {
+                    LoadingHint(summary)
+                } else {
+                    Text(
+                        text = summary,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
+                        color = summaryTone,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            },
+            actions = {
+                // 手机 → 电脑：系统文件器里选文件，传进电脑 ~/Project/.tmp/（2026-11-26 用户定）
+                IconChip(
+                    icon = R.drawable.ic_upload,
+                    description = "上传手机文件到电脑",
+                    tint = FathomColors.Accent,
+                    background = null,
+                    onClick = {
+                        if (uploading) {
+                            notice = "上一批还在传，稍等…"
+                        } else {
+                            runCatching { pickFiles.launch(arrayOf("*/*")) }
+                                .onFailure { notice = "打不开系统文件选择器：${it.message ?: "未知错误"}" }
+                        }
+                    },
+                )
+                Spacer(Modifier.width(FathomSpace.md))
+                // 隐藏/排序/排布三枚小按钮留在右侧
+                IconChip(
+                    icon = if (showHidden) R.drawable.ic_eye else R.drawable.ic_eye_off,
+                    description = if (showHidden) "隐藏隐藏文件" else "显示隐藏文件",
+                    tint = if (showHidden) FathomColors.Green else FathomColors.Muted,
+                    background = null,
+                    onClick = {
+                        showHidden = !showHidden
+                        prefs.edit().putBoolean("show_hidden", showHidden).apply()
+                        scope.launch { load(path) }
+                    },
+                )
+                Spacer(Modifier.width(FathomSpace.md))
+                IconChip(
+                    icon = R.drawable.ic_sort,
+                    description = if (sortByName) "当前按名称排序，点击切换为时间排序" else "当前按时间排序，点击切换为名称排序",
+                    tint = if (sortByName) FathomColors.Green else FathomColors.Accent,
+                    background = null,
+                    onClick = {
+                        sortByName = !sortByName
+                        prefs.edit().putBoolean("sort_by_name", sortByName).apply()
+                    },
+                )
+                Spacer(Modifier.width(FathomSpace.md))
+                IconChip(
+                    icon = if (grid) R.drawable.ic_layout_grid else R.drawable.ic_layout_list,
+                    description = if (grid) "切换到列表布局" else "切换到网格布局",
+                    tint = FathomColors.Accent,
+                    background = null,
+                    onClick = { grid = !grid },
+                )
+            },
             refreshing = refreshing,
             onRefresh = {
                 refreshing = true
                 scope.launch { load(path) }
             },
-            modifier = Modifier.fillMaxSize().statusBarsPadding(),
-        ) {
-            DocsPageColumn(modifier.fillMaxSize(), topInset = false) {
-                DevHeaderRow {
-                    FathomIconButton(
-                        icon = painterResource(R.drawable.ic_back),
-                        contentDescription = "返回首页",
-                        onClick = onBack,
-                        size = FathomButtonSize.Small,
-                        shape = FathomButtonShape.Square,
-                    )
-                    Spacer(Modifier.width(FathomSpace.sm))
-                    // 项数/隐藏数靠左，右侧留给三枚控制按钮
-                    Box(Modifier.weight(1f)) {
-                        if (loading) {
-                            LoadingHint(summary)
-                        } else {
-                            Text(
-                                text = summary,
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
-                                color = summaryTone,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    // 手机 → 电脑：系统文件器里选文件，传进电脑 ~/Project/.tmp/（2026-11-26 用户定）
-                    IconChip(
-                        icon = R.drawable.ic_upload,
-                        description = "上传手机文件到电脑",
-                        tint = FathomColors.Accent,
-                        onClick = {
-                            if (uploading) {
-                                notice = "上一批还在传，稍等…"
-                            } else {
-                                runCatching { pickFiles.launch(arrayOf("*/*")) }
-                                    .onFailure { notice = "打不开系统文件选择器：${it.message ?: "未知错误"}" }
-                            }
-                        },
-                    )
-                    Spacer(Modifier.width(FathomSpace.md))
-                    // 隐藏/排序/排布三枚小按钮留在右侧
-                    IconChip(
-                        icon = if (showHidden) R.drawable.ic_eye else R.drawable.ic_eye_off,
-                        description = if (showHidden) "隐藏隐藏文件" else "显示隐藏文件",
-                        tint = if (showHidden) FathomColors.Green else FathomColors.Muted,
-                        onClick = {
-                            showHidden = !showHidden
-                            prefs.edit().putBoolean("show_hidden", showHidden).apply()
-                            scope.launch { load(path) }
-                        },
-                    )
-                    Spacer(Modifier.width(FathomSpace.md))
-                    IconChip(
-                        icon = R.drawable.ic_sort,
-                        description = if (sortByName) "当前按名称排序，点击切换为时间排序" else "当前按时间排序，点击切换为名称排序",
-                        tint = if (sortByName) FathomColors.Green else FathomColors.Accent,
-                        onClick = {
-                            sortByName = !sortByName
-                            prefs.edit().putBoolean("sort_by_name", sortByName).apply()
-                        },
-                    )
-                    Spacer(Modifier.width(FathomSpace.md))
-                    IconChip(
-                        icon = if (grid) R.drawable.ic_layout_grid else R.drawable.ic_layout_list,
-                        description = if (grid) "切换到列表布局" else "切换到网格布局",
-                        tint = FathomColors.Accent,
-                        onClick = { grid = !grid },
+            modifier = Modifier.fillMaxSize(),
+        ) { topInset ->
+            Column(Modifier.fillMaxSize().navigationBarsPadding().padding(top = topInset)) {
+                if (linkPending && !lite) {
+                    // 站外点链接进来（「打开方式」选了 AI资产）：一条待办，问一句要不要下载到电脑。
+                    // AI资产不当浏览器：链接只交给守护代抓，落 ~/Project/.tmp/，与「浏览器」App 同一接口。
+                    // 精简版（Windows）没有浏览器代下接口，不显示这条入口。
+                    LinkDownloadBar(
+                        onNotice = { notice = it },
+                        modifier = Modifier.padding(
+                            start = FathomSpace.pageEdge,
+                            top = FathomSpace.md,
+                            end = FathomSpace.pageEdge,
+                        ),
                     )
                 }
-                // 站外点链接进来（「打开方式」选了 AI资产）：一条待办，问一句要不要下载到电脑。
-                // AI资产不当浏览器：链接只交给守护代抓，落 ~/Project/.tmp/，与「浏览器」App 同一接口。
-                LinkDownloadBar(
-                    onNotice = { notice = it },
-                    modifier = Modifier.padding(top = FathomSpace.md),
-                )
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                 Box(Modifier.fillMaxSize()) {
                     Column(Modifier.fillMaxSize()) {
-                        // 回上级（钉住不跟着滚）+ 同一尺寸的根目录快捷入口（可横向滚）
+                        // 回上级（钉住不跟着滚）+ 根目录快捷入口（可横向滚）
                         Row(
                             Modifier
                                 .fillMaxWidth()
@@ -487,8 +505,7 @@ fun FilesScreen(
                             Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
-                                // 目录列表贴满左右两边，不留 pageEdge 的空隙（2026-11-25 用户定：
-                                // 文件子页面下方清除左右两侧空隙），上下间距照旧
+                                // 目录列表左右留一点空白，不再贴屏幕边
                                 .padding(top = FathomSpace.lg),
                         ) {
                             val bottomInset = pathBarHeight + 6.dp
@@ -496,20 +513,15 @@ fun FilesScreen(
                                 LazyVerticalGrid(
                                     columns = GridCells.Adaptive(minSize = 150.dp),
                                     state = gridState,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .then(
-                                            if (pageBackdrop != null) Modifier.fathomBackdropSource(pageBackdrop)
-                                            else Modifier,
-                                        ),
+                                    modifier = Modifier.fillMaxSize(),
                                     contentPadding = PaddingValues(
-                                        start = 10.dp,
+                                        start = FathomSpace.lg,
                                         top = 10.dp,
-                                        end = 10.dp,
+                                        end = FathomSpace.lg,
                                         bottom = bottomInset,
                                     ),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(FathomSpace.md),
+                                    verticalArrangement = Arrangement.spacedBy(FathomSpace.subPageList),
                                 ) {
                                     if (sorted.isEmpty() && loading) {
                                         item(span = { GridItemSpan(maxLineSpan) }) {
@@ -527,15 +539,14 @@ fun FilesScreen(
                                     }
                                 }
                             } else {
-                                LazyColumn(
+                                FathomSubPageList(
                                     state = listState,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .then(
-                                            if (pageBackdrop != null) Modifier.fathomBackdropSource(pageBackdrop)
-                                            else Modifier,
-                                        ),
-                                    contentPadding = PaddingValues(bottom = bottomInset),
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(
+                                        start = FathomSpace.lg,
+                                        end = FathomSpace.lg,
+                                        bottom = bottomInset,
+                                    ),
                                 ) {
                                     if (sorted.isEmpty() && loading) {
                                         item { LoadingBlock("正在读取目录…") }
@@ -554,15 +565,17 @@ fun FilesScreen(
                         }
                     }
 
-                    // 底部地址条：撑满一整排，每一段都可点，直接跳到该层目录；超出宽度可左右拖
+                    // 底部地址条：完整路径自动换行，最外层是挂载盘，节点间用斜线连接；每段可点跳转
                     PathBar(
                         path = path,
                         home = home,
+                        volumeName = volumeName,
+                        volumePath = volumePath,
                         onJump = { scope.launch { load(it) } },
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            // 底部地址条也贴满左右两边（2026-11-25 用户定：清除左右空隙），只留底边距
-                            .padding(bottom = FathomSpace.md)
+                            // 底部地址条左右留与列表一致的空白
+                            .padding(start = FathomSpace.lg, end = FathomSpace.lg, bottom = FathomSpace.md)
                             .onSizeChanged { pathBarHeight = with(density) { it.height.toDp() } },
                     )
 
@@ -740,6 +753,8 @@ fun FilesScreen(
                             val tail = if (data.optBoolean("truncated")) "\n\n…（超过 40 万字节已截断）" else ""
                             zipEntryText = entry.name to (data.optString("text") + tail)
                         }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         notice = "读取失败：${e.message ?: "回包异常"}"
                     }
@@ -813,14 +828,16 @@ private fun parseRows(arr: JSONArray?): List<FileRow> {
     for (i in 0 until arr.length()) {
         val e = arr.optJSONObject(i) ?: continue
         val dir = e.optBoolean("dir")
-        val meta = if (dir) "目录 · " + e.optString("mtime") else e.optString("sizeText") + " · " + e.optString("mtime")
+        val mtime = e.optString("mtime")
+        val meta = if (dir) listOf("目录", mtime).filter { it.isNotBlank() }.joinToString(" · ")
+        else e.optString("sizeText") + " · " + mtime
         out.add(
             FileRow(
                 name = e.optString("name"),
                 path = e.optString("path"),
                 dir = dir,
                 meta = meta,
-                icon = iconFor(dir, e.optString("suffix")),
+                icon = iconFor(dir, e.optString("suffix").lowercase()),
             ),
         )
     }
@@ -864,32 +881,85 @@ private fun buildSummary(count: Int, data: JSONObject): String {
 private fun iconFor(dir: Boolean, suffix: String): Int {
     if (dir) return R.drawable.ic_file_dir
     return when (suffix) {
-        ".md", ".markdown" -> R.drawable.ic_file_doc
+        ".exe", ".msi", ".bat", ".cmd", ".com", ".scr", ".dll", ".sys", ".reg" -> R.drawable.ic_file_exe
+        ".apk", ".aab" -> R.drawable.ic_file_apk
+        ".pdf" -> R.drawable.ic_file_pdf
+        ".doc", ".docx", ".rtf", ".odt" -> R.drawable.ic_file_word
+        ".xls", ".xlsx", ".xlsm", ".xlsb", ".xltx", ".xltm", ".xlam", ".csv", ".tsv", ".tab", ".ods", ".fods" -> R.drawable.ic_file_sheet
+        ".ppt", ".pptx", ".odp" -> R.drawable.ic_file_slides
+        ".mp3", ".wav", ".flac", ".aac", ".m4a", ".ogg", ".opus", ".wma" -> R.drawable.ic_file_audio
+        ".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".flv", ".f4v", ".wmv", ".asf",
+        ".mpg", ".mpeg", ".mpe", ".vob", ".ogv", ".3gp", ".3g2", ".m2ts", ".mts",
+        ".rm", ".rmvb", ".divx", ".xvid", ".mj2", ".mjp2",
+        -> R.drawable.ic_file_video
         ".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".heif", ".avif", ".bmp", ".tif", ".tiff", ".ico", ".svg" -> R.drawable.ic_file_image
-        ".mp4", ".mov", ".m4a" -> R.drawable.ic_file_media
-        ".mp3", ".wav", ".flac" -> R.drawable.ic_file_media
-        ".zip", ".tar", ".gz", ".dmg", ".apk", ".pkg" -> R.drawable.ic_file_zip
-        ".json", ".yaml", ".yml", ".toml", ".py", ".js", ".ts", ".kt", ".java", ".sh", ".html", ".css" -> R.drawable.ic_file_code
+        ".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar" -> R.drawable.ic_file_zip
+        ".dmg", ".iso", ".img", ".pkg" -> R.drawable.ic_disk
+        ".json", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".env", ".properties",
+        ".py", ".js", ".mjs", ".ts", ".tsx", ".jsx", ".kt", ".kts", ".java", ".c", ".h",
+        ".cpp", ".hpp", ".cs", ".go", ".rs", ".rb", ".php", ".swift", ".sh", ".bash", ".zsh",
+        ".ps1", ".lua", ".sql", ".html", ".htm", ".css", ".scss", ".vue", ".svelte", ".gradle",
+        -> R.drawable.ic_file_code
         else -> R.drawable.ic_file_doc
     }
 }
 
-/** 地址条节点：显示名 → 该层绝对路径，由外到内（家目录收成 ~）。 */
-private fun pathNodes(path: String, home: String): List<Pair<String, String>> {
-    val segs = path.split('/').filter { it.isNotEmpty() }
-    val homeSegs = home.split('/').filter { it.isNotEmpty() }
-    val underHome = homeSegs.isNotEmpty() && segs.size >= homeSegs.size &&
-        segs.subList(0, homeSegs.size) == homeSegs
+/**
+ * 地址条节点：显示名 → 该层绝对路径，由外到内。
+ * Mac 从挂载盘根起完整展开（Macintosh HD → Users → mac → …），Windows 从「电脑 → X盘」起；
+ * 两套分支互不影响。
+ */
+private fun isWindowsFilesPath(path: String, home: String): Boolean =
+    isWindowsPath(path) || isWindowsPath(home) || path == WINDOWS_DRIVES_PATH
+
+private fun pathNodes(
+    path: String,
+    home: String,
+    volumeName: String,
+    volumePath: String,
+): List<Pair<String, String>> {
+    if (isWindowsFilesPath(path, home)) return windowsPathNodes(path, home)
+    val rootPath = volumePath.trim().trimEnd('/').ifEmpty { "/" }
+    val rootName = volumeName.trim().ifEmpty {
+        if (rootPath == "/") "Macintosh HD" else rootPath.substringAfterLast('/').ifBlank { "/" }
+    }
     val nodes = ArrayList<Pair<String, String>>()
-    if (underHome) {
-        nodes.add("~" to home)
-        for (i in homeSegs.size until segs.size) {
-            nodes.add(segs[i] to "/" + segs.subList(0, i + 1).joinToString("/"))
+    nodes.add(rootName to rootPath)
+    val rawPath = path.trim().ifEmpty { "/" }
+    val rel = when {
+        rootPath == "/" -> rawPath.trimStart('/')
+        rawPath == rootPath -> ""
+        rawPath.startsWith("$rootPath/") -> rawPath.removePrefix("$rootPath/")
+        else -> rawPath.trimStart('/')
+    }
+    var acc = if (rootPath == "/") "" else rootPath
+    rel.split('/').filter { it.isNotEmpty() }.forEach { seg ->
+        acc = if (acc.isEmpty()) "/$seg" else "$acc/$seg"
+        nodes.add(seg to acc)
+    }
+    return nodes
+}
+
+private fun windowsPathNodes(path: String, home: String): List<Pair<String, String>> {
+    if (path == WINDOWS_DRIVES_PATH) return listOf("电脑" to WINDOWS_DRIVES_PATH)
+    val normPath = path.replace('/', '\\')
+    val drive = if (normPath.length >= 2 && normPath[1] == ':') normPath.take(2) else ""
+    val segs = if (drive.isNotEmpty()) normPath.drop(2).split('\\').filter { it.isNotEmpty() }
+    else normPath.split('\\').filter { it.isNotEmpty() }
+    val nodes = ArrayList<Pair<String, String>>()
+    nodes.add("电脑" to WINDOWS_DRIVES_PATH)
+    if (drive.isNotEmpty()) {
+        var acc = "$drive\\"
+        nodes.add("${drive[0].uppercase()}盘" to acc)
+        for (seg in segs) {
+            acc = acc.trimEnd('\\') + "\\" + seg
+            nodes.add(seg to acc)
         }
     } else {
-        nodes.add("/" to "/")
-        for (i in segs.indices) {
-            nodes.add(segs[i] to "/" + segs.subList(0, i + 1).joinToString("/"))
+        var acc = "\\"
+        for (seg in segs) {
+            acc = acc.trimEnd('\\') + "\\" + seg
+            nodes.add(seg to acc)
         }
     }
     return nodes
@@ -1084,16 +1154,18 @@ private fun FileCell(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PathBar(
     path: String,
     home: String,
+    volumeName: String,
+    volumePath: String,
     onJump: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val scroll = rememberScrollState()
-    val nodes = remember(path, home) { pathNodes(path, home) }
-    LaunchedEffect(path, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
+    val nodes = remember(path, home, volumeName, volumePath) { pathNodes(path, home, volumeName, volumePath) }
+    val isWindows = isWindowsFilesPath(path, home)
     // 路径条压在目录列表上，是玻璃该待的地方（2026-11-23 用户定）：模糊+雾+断光边，
     // 不支持原生模糊的机器退回原来的实底 CardInner，版式不变
     FathomGlassSurface(
@@ -1101,36 +1173,62 @@ private fun PathBar(
         shape = RoundedCornerShape(FathomRadius.row),
         fallback = FathomColors.CardInner,
     ) {
-        Row(
+        FlowRow(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = FathomSpace.sm)
-                .horizontalScroll(scroll),
-            verticalAlignment = Alignment.CenterVertically,
+                .padding(horizontal = FathomSpace.sm, vertical = FathomSpace.xs),
+            horizontalArrangement = Arrangement.Start,
+            verticalArrangement = Arrangement.Center,
         ) {
             nodes.forEachIndexed { index, node ->
-                if (index > 0) {
-                    Text(
-                        text = "/",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
-                        color = FathomColors.Border,
-                        modifier = Modifier.padding(horizontal = 1.dp),
-                    )
+                val last = index == nodes.lastIndex
+                val tone = when {
+                    last -> FathomColors.White
+                    index == 0 -> FathomColors.FgSoft
+                    else -> FathomColors.Muted
                 }
-                Box(
-                    Modifier
-                        .heightIn(min = 32.dp)
-                        .clip(RoundedCornerShape(FathomSpace.sm))
-                        .clickable(onClick = { onJump(node.second) })
-                        .padding(horizontal = 7.dp),
-                    contentAlignment = Alignment.Center,
+                Row(
+                    Modifier.heightIn(min = 30.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = node.first,
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
-                        color = if (index == nodes.lastIndex) FathomColors.FgSoft else FathomColors.Muted,
-                        maxLines = 1,
-                    )
+                    Row(
+                        Modifier
+                            .heightIn(min = 28.dp)
+                            .clip(RoundedCornerShape(FathomSpace.sm))
+                            .then(
+                                if (node.second.isBlank()) Modifier
+                                else Modifier.clickable(onClick = { onJump(node.second) }),
+                            )
+                            .padding(horizontal = FathomSpace.sm),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (index == 0 && !isWindows) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_disk),
+                                contentDescription = null,
+                                tint = tone,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Spacer(Modifier.width(FathomSpace.xs))
+                        }
+                        Text(
+                            text = node.first,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = FathomFonts.Mono,
+                                fontWeight = if (last) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
+                            color = tone,
+                            maxLines = 1,
+                        )
+                    }
+                    if (!last) {
+                        Text(
+                            text = if (isWindows) "\\" else "/",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FathomFonts.Mono),
+                            color = FathomColors.MutedDim,
+                            modifier = Modifier.padding(horizontal = 1.dp),
+                        )
+                    }
                 }
             }
         }
@@ -1291,6 +1389,8 @@ private suspend fun shareToSystem(context: Context, targets: List<FileRow>): Str
                 val copy = File(dir, t.name)
                 copy.outputStream().use { out -> DocsApi.download(t.path, out) }
                 uris.add(FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", copy))
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 if (firstError == null) firstError = e.message ?: "未知错误"
             }
@@ -1352,6 +1452,8 @@ private suspend fun downloadToPhone(context: Context, targets: List<FileRow>): S
                     where = out.parent.orEmpty()
                 }
                 done++
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 if (firstError == null) firstError = e.message ?: "未知错误"
             }
@@ -1393,6 +1495,9 @@ private suspend fun installApk(context: Context, row: FileRow): String {
         withContext(Dispatchers.IO) {
             file.outputStream().use { out -> DocsApi.download(row.path, out) }
         }
+    } catch (e: CancellationException) {
+        runCatching { file.delete() }
+        throw e
     } catch (e: Exception) {
         runCatching { file.delete() }
         return "下载失败：${e.message ?: "未知错误"}"
@@ -1439,6 +1544,8 @@ private suspend fun uploadToComputer(context: Context, uris: List<Uri>): String 
                 } finally {
                     runCatching { temp.delete() }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 if (firstError == null) firstError = e.message ?: "未知错误"
             }
@@ -1447,7 +1554,7 @@ private suspend fun uploadToComputer(context: Context, uris: List<Uri>): String 
     return when {
         done == 0 -> "上传失败：${firstError ?: "没有可上传的文件"}"
         firstError != null -> "已传 $done/${uris.size} 个到 .tmp，失败：$firstError"
-        uris.size == 1 -> "已传到电脑 .tmp/${lastPath.substringAfterLast('/')}"
+        uris.size == 1 -> "已传到电脑 .tmp/${fileNameOf(lastPath)}"
         else -> "已传 $done 个到电脑 .tmp/"
     }
 }
@@ -1470,7 +1577,7 @@ private fun LinkDownloadBar(onNotice: (String) -> Unit, modifier: Modifier = Mod
         if (busy) return
         busy = true
         scope.launch {
-            runCatching {
+            runCatchingCancellable {
                 // 守护侧限公网 80/443、128MB/60s，同步等结果，读超时放到 75 秒
                 DocsApi.json(
                     "/api/v1/browser/download",

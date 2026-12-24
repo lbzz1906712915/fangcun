@@ -70,6 +70,7 @@ import com.lbzz.guard.components.FathomChipShape
 import com.lbzz.guard.components.FathomChipTone
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomDuration
+import com.lbzz.guard.components.FathomSubPage
 import com.lbzz.guard.components.FathomSubPageHint
 import com.lbzz.guard.components.FathomFonts
 import com.lbzz.guard.components.FathomRadius
@@ -77,14 +78,9 @@ import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.FathomText
 import com.lbzz.guard.components.LoadingBlock
 import com.lbzz.guard.components.LoadingHint
-import com.lbzz.guard.components.FathomButtonSize
-import com.lbzz.guard.components.FathomButtonShape
-import com.lbzz.guard.components.FathomIconButton
-import com.lbzz.guard.components.FathomPullRefresh
+import com.lbzz.guard.components.runCatchingCancellable
 import com.lbzz.componentlibrary.R
 import com.lbzz.componentlibrary.docs.DocsApi
-import com.lbzz.componentlibrary.docs.DocsPageColumn
-import com.lbzz.componentlibrary.docs.DevHeaderRow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -194,6 +190,8 @@ fun LogsScreen(
                 pendingBottom = true
                 pinToBottom()
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             buffer.addNotice("日志加载失败：${e.message ?: "无响应"}", atTop = true)
             loadedOnce = true
@@ -249,7 +247,7 @@ fun LogsScreen(
 
     // 接口名词典（/help 的 dict）：拉不到就保持空表、日志原样显示
     LaunchedEffect(Unit) {
-        runCatching { DocsApi.json("/help") }.onSuccess { root ->
+        runCatchingCancellable { DocsApi.json("/help") }.onSuccess { root ->
             val d = root.optJSONObject("dict") ?: return@onSuccess
             dict = PathDict(
                 paths = d.optJSONObject("paths").strMap(),
@@ -287,46 +285,31 @@ fun LogsScreen(
     // 选中的详情条目只在宽屏有意义；条目被挤出缓冲时自然失效
     val selectedEntry = selectedKey?.let { key -> buffer.entries.firstOrNull { it.key == key } }
 
-    DocsPageColumn(modifier.fillMaxSize()) {
-        DevHeaderRow {
-            FathomIconButton(
-                icon = painterResource(R.drawable.ic_back),
-                contentDescription = "返回",
-                onClick = onBack,
-                size = FathomButtonSize.Small,
-                shape = FathomButtonShape.Square,
+    FathomSubPage(
+        title = "$serviceName 日志",
+        onBack = onBack,
+        actions = { LiveBadge(link) },
+        subHeader = {
+            LogFilterBar(
+                filter = filter,
+                counts = model.counts,
+                onFilter = { filter = it },
             )
-            Spacer(Modifier.width(FathomSpace.sm))
-            Text(
-                text = "$serviceName 日志",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = FathomColors.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            LiveBadge(link)
-        }
-        LogFilterBar(
-            filter = filter,
-            counts = model.counts,
-            onFilter = { filter = it },
-        )
-        FathomPullRefresh(
-            refreshing = refreshing,
-            onRefresh = {
-                refreshing = true
-                buffer.before = Int.MAX_VALUE
-                buffer.earlier = true
-                scope.launch { loadPage(old = false) }
-            },
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-        ) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
+        },
+        refreshing = refreshing,
+        onRefresh = {
+            refreshing = true
+            buffer.before = Int.MAX_VALUE
+            buffer.earlier = true
+            scope.launch { loadPage(old = false) }
+        },
+        modifier = modifier,
+    ) { topInset ->
+        BoxWithConstraints(Modifier.fillMaxSize().navigationBarsPadding()) {
             val wide = maxWidth >= FathomBreakpoint.tablet
             when {
-                total == 0 && !loadedOnce -> LoadingBlock("正在读取日志…")
-                total == 0 -> FathomSubPageHint("这里还没有日志")
+                total == 0 && !loadedOnce -> LoadingBlock("正在读取日志…", Modifier.padding(top = topInset))
+                total == 0 -> FathomSubPageHint("这里还没有日志", Modifier.padding(top = topInset))
                 else -> Box(Modifier.fillMaxSize()) {
                     val list: @Composable (Modifier) -> Unit = { listModifier ->
                         LogList(
@@ -345,6 +328,7 @@ fun LogsScreen(
                                     entry.expanded = !entry.expanded
                                 }
                             },
+                            topInset = topInset,
                             modifier = listModifier,
                         )
                     }
@@ -361,7 +345,7 @@ fun LogsScreen(
                                 entry = selectedEntry,
                                 port = port,
                                 onClose = { selectedKey = null },
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).padding(top = topInset),
                             )
                         }
                     } else {
@@ -383,7 +367,6 @@ fun LogsScreen(
                     }
                 }
             }
-        }
         }
     }
 }
@@ -536,13 +519,14 @@ private fun LogList(
     filter: LogFilter,
     onFilter: (LogFilter) -> Unit,
     onOpen: (LogEntry) -> Unit,
+    topInset: androidx.compose.ui.unit.Dp,
     modifier: Modifier = Modifier,
 ) {
     if (model.visible == 0) {
         Box(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(top = FathomSpace.huge),
+                modifier = Modifier.padding(top = topInset + FathomSpace.huge),
             ) {
                 Text(
                     text = "这一档没有日志",
@@ -563,7 +547,10 @@ private fun LogList(
     LazyColumn(
         state = listState,
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = FathomSpace.md),
+        contentPadding = PaddingValues(
+            top = topInset + FathomSpace.sm,
+            bottom = FathomSpace.md,
+        ),
     ) {
         model.days.forEach { day ->
             stickyHeader(key = "day-${day.key}") {
@@ -810,6 +797,8 @@ private fun DetailBody(entry: LogEntry, port: Int, modifier: Modifier = Modifier
             val root = DocsApi.json("/api/v1/logs/detail?port=$port&n=${entry.lineNo}")
             val detail = root.optJSONObject("detail")
             if (detail == null) DetailFetch.Failed("这条日志没有接口详情") else DetailFetch.Loaded(detail)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             DetailFetch.Failed("详情加载失败：${e.message ?: "无响应"}")
         }

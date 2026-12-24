@@ -380,7 +380,7 @@ private fun QuotaSection(row: QuotaRow, last: Boolean) {
             }
         }
     }
-    if (!last) Spacer(Modifier.height(FathomSpace.md))
+    if (!last) Spacer(Modifier.height(FathomSpace.subPageList))
 }
 
 /** 段标题：名字在左、状态胶囊在右。不放描述小字（2026-11-15 用户定：描述全删）。 */

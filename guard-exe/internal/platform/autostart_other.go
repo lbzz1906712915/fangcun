@@ -1,8 +1,10 @@
-//go:build !darwin
+//go:build !darwin && !windows
 
 package platform
 
-import "errors"
+import (
+	"errors"
+)
 
 func SetAutostart(enabled bool, exe string) error {
 	return errors.New("当前平台暂未接入开机自启")

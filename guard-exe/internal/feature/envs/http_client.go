@@ -5,8 +5,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -25,23 +23,7 @@ func loadSystemProxy() *url.URL {
 			}
 		}
 	}
-	out, err := exec.Command("scutil", "--proxy").Output()
-	if err != nil {
-		return nil
-	}
-	vals := map[string]string{}
-	for _, line := range strings.Split(string(out), "\n") {
-		if k, v, ok := strings.Cut(line, ":"); ok {
-			vals[strings.TrimSpace(k)] = strings.TrimSpace(v)
-		}
-	}
-	if vals["HTTPSEnable"] != "1" || vals["HTTPSProxy"] == "" || vals["HTTPSPort"] == "" {
-		return nil
-	}
-	if _, err := strconv.Atoi(vals["HTTPSPort"]); err != nil {
-		return nil
-	}
-	return &url.URL{Scheme: "http", Host: net.JoinHostPort(vals["HTTPSProxy"], vals["HTTPSPort"])}
+	return platformSystemProxy()
 }
 
 func proxyFor(req *http.Request) (*url.URL, error) {
