@@ -23,7 +23,7 @@ func shellEnvFileFor(runtimeDir string) string {
 
 func writePlatformShellEnv(runtimeDir string, dirs []string, vars map[string]string) {
 	var b strings.Builder
-	b.WriteString("# 由方寸守护按当前运行时版本生成，请勿手改；环境升级或回滚后自动刷新\n")
+	b.WriteString("# 由方寸按当前运行时版本生成，请勿手改；环境升级或回滚后自动刷新\n")
 	keys := make([]string, 0, len(vars))
 	for k := range vars {
 		keys = append(keys, k)

@@ -121,11 +121,13 @@ $ws = New-Object -ComObject WScript.Shell
 $dirs = @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))
 foreach ($d in $dirs) {
     if (-not $d) { continue }
-    $lnk = $ws.CreateShortcut((Join-Path $d '方寸守护.lnk'))
+    $old = Join-Path $d '方寸守护.lnk'
+    if (Test-Path $old) { Remove-Item $old -Force -ErrorAction SilentlyContinue }
+    $lnk = $ws.CreateShortcut((Join-Path $d '方寸.lnk'))
     $lnk.TargetPath = '%s'
     $lnk.WorkingDirectory = '%s'
     $lnk.IconLocation = '%s,0'
-    $lnk.Description = '方寸守护'
+    $lnk.Description = '方寸'
     $lnk.Save()
 }
 `, esc(target), esc(dir), esc(target))
@@ -227,7 +229,10 @@ Get-CimInstance Win32_Process | ForEach-Object {
 $ws = New-Object -ComObject WScript.Shell
 $dirs = @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))
 foreach ($d in $dirs) {
-    if ($d) { Remove-Item (Join-Path $d '方寸守护.lnk') -Force -ErrorAction SilentlyContinue }
+    if ($d) {
+        Remove-Item (Join-Path $d '方寸.lnk') -Force -ErrorAction SilentlyContinue
+        Remove-Item (Join-Path $d '方寸守护.lnk') -Force -ErrorAction SilentlyContinue
+    }
 }
 Start-Sleep -Milliseconds 300
 Remove-Item -Recurse -Force '%s' -ErrorAction SilentlyContinue

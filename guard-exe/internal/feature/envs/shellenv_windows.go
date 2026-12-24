@@ -23,7 +23,7 @@ func writePlatformShellEnv(runtimeDir string, dirs []string, vars map[string]str
 	_ = os.MkdirAll(runtimeDir, 0o755)
 	// 1. 给当前用户/脚本 source 的文件
 	var ps strings.Builder
-	ps.WriteString("# 由方寸守护按当前运行时版本生成，请勿手改\n")
+	ps.WriteString("# 由方寸按当前运行时版本生成，请勿手改\n")
 	keys := make([]string, 0, len(vars))
 	for k := range vars {
 		keys = append(keys, k)

@@ -100,7 +100,7 @@ except Exception:
 items = [it for it in doc.get("items", []) if not (isinstance(it, dict) and it.get("project") == "fangcun-guard-windows")]
 entry = {
     "project": "fangcun-guard-windows",
-    "name": "方寸守护 EXE（Windows）",
+    "name": "方寸（Windows）",
     "platform": "windows",
     "edition": "exe",
     "versionName": ver,
