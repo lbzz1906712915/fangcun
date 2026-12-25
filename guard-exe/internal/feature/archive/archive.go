@@ -16,15 +16,20 @@ import (
 	"sync"
 	"time"
 
+	"fangcun-guard/internal/db"
 	"fangcun-guard/internal/gateway"
 	"fangcun-guard/internal/kernel"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	_ "modernc.org/sqlite"
 )
 
 type Service struct {
-	aiRoot string
-	mu     sync.Mutex
+	aiRoot   string
+	db       *db.Service
+	mu       sync.Mutex
+	imported bool
 }
 
 func aiRoot() string {
@@ -37,9 +42,10 @@ func aiRoot() string {
 	return filepath.Join(home, "Project")
 }
 
-func New() *Service { return &Service{aiRoot: aiRoot()} }
+func New(database *db.Service) *Service { return &Service{aiRoot: aiRoot(), db: database} }
 
-func (s *Service) ledgerPath() string {
+// legacyLedgerPath 是旧台账文件的位置：只在首次导入时读一次，导入成功后删除。
+func (s *Service) legacyLedgerPath() string {
 	if v := strings.TrimSpace(os.Getenv("GUARD_ARCHIVE_LEDGER")); v != "" {
 		return v
 	}
@@ -96,7 +102,8 @@ func writeToolFail(w http.ResponseWriter, status int, code, msg string) {
 
 // ---- ledger ----
 
-var ledgerMu sync.Mutex
+const ledgerAtLayout = "2006-01-02T15:04:05Z"
+
 var sessionIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{7,120}$`)
 
 func canonicalLedgerKey(v string) string {
@@ -118,62 +125,114 @@ func canonicalLedgerKey(v string) string {
 	return "opencode-" + tail
 }
 
-func (s *Service) ledgerRead() (map[string]any, error) {
-	out := map[string]any{"version": 1, "entries": map[string]any{}}
-	raw, err := os.ReadFile(s.ledgerPath())
-	if errors.Is(err, os.ErrNotExist) {
-		return out, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("提炼台账损坏: %w", err)
-	}
-	var doc map[string]any
-	if json.Unmarshal(raw, &doc) != nil {
-		return out, nil
-	}
-	if entries, ok := doc["entries"].(map[string]any); ok {
-		out["entries"] = entries
-	}
-	return out, nil
-}
-
-func (s *Service) ledgerWrite(doc map[string]any) error {
-	p := s.ledgerPath()
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		return err
-	}
-	raw, err := json.MarshalIndent(doc, "", " ")
-	if err != nil {
-		return err
-	}
-	tmp := p + fmt.Sprintf(".tmp-%d", time.Now().UnixNano())
-	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, p)
-}
-
-func (s *Service) LedgerGet() (map[string]any, error) {
-	ledgerMu.Lock()
-	defer ledgerMu.Unlock()
-	doc, err := s.ledgerRead()
+func (s *Service) ledgerPool(ctx context.Context) (*pgxpool.Pool, error) {
+	pool, err := s.db.Pool(ctx)
 	if err != nil {
 		return nil, err
 	}
-	rawEntries, _ := doc["entries"].(map[string]any)
-	entries := map[string]any{}
-	for sid, e := range rawEntries {
-		m, ok := e.(map[string]any)
-		if !ok {
+	if err := s.ensureImported(ctx, pool); err != nil {
+		return nil, err
+	}
+	return pool, nil
+}
+
+// ensureImported 把旧台账文件搬进库，只做一次，登记在 core.bootstraps。
+func (s *Service) ensureImported(ctx context.Context, pool *pgxpool.Pool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.imported {
+		return nil
+	}
+	var done bool
+	if err := pool.QueryRow(ctx, "select exists(select 1 from core.bootstraps where name='ledger-import')").Scan(&done); err != nil {
+		return err
+	}
+	if done {
+		s.imported = true
+		return nil
+	}
+	if err := importLegacyLedger(ctx, pool, s.legacyLedgerPath()); err != nil {
+		return err
+	}
+	if _, err := pool.Exec(ctx, "insert into core.bootstraps(name) values ('ledger-import') on conflict do nothing"); err != nil {
+		return err
+	}
+	s.imported = true
+	return nil
+}
+
+func importLegacyLedger(ctx context.Context, pool *pgxpool.Pool, path string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var doc struct {
+		Entries map[string]struct {
+			At string `json:"at"`
+		} `json:"entries"`
+	}
+	if json.Unmarshal(raw, &doc) != nil {
+		return nil
+	}
+	latest := map[string]time.Time{}
+	for sid, e := range doc.Entries {
+		at, err := time.Parse(time.RFC3339, e.At)
+		if err != nil {
 			continue
 		}
 		key := canonicalLedgerKey(sid)
-		at, _ := m["at"].(string)
-		if old, exists := entries[key].(map[string]any); !exists || at > fmt.Sprint(old["at"]) {
-			entries[key] = map[string]any{"at": at}
+		if old, ok := latest[key]; !ok || at.After(old) {
+			latest[key] = at
 		}
 	}
-	return map[string]any{"ledgerFile": s.ledgerPath(), "count": len(entries), "entries": entries}, nil
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	for key, at := range latest {
+		if _, err := tx.Exec(ctx, "insert into ledger.entries(session_id, processed_at) values ($1,$2) on conflict (session_id) do nothing", key, at.UTC()); err != nil {
+			_ = tx.Rollback(ctx)
+			return err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	// 旧文件搬完就删：留着只会被当成另一份真相源
+	return os.Remove(path)
+}
+
+func ledgerCount(ctx context.Context, pool *pgxpool.Pool) (int, error) {
+	var n int
+	err := pool.QueryRow(ctx, "select count(*) from ledger.entries").Scan(&n)
+	return n, err
+}
+
+func (s *Service) LedgerGet() (map[string]any, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	pool, err := s.ledgerPool(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := pool.Query(ctx, "select session_id, processed_at from ledger.entries")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	entries := map[string]any{}
+	for rows.Next() {
+		var sid string
+		var at time.Time
+		if err := rows.Scan(&sid, &at); err != nil {
+			return nil, err
+		}
+		entries[sid] = map[string]any{"at": at.UTC().Format(ledgerAtLayout)}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return map[string]any{"count": len(entries), "entries": entries}, nil
 }
 
 func (s *Service) LedgerAdd(id string) (map[string]any, error) {
@@ -182,84 +241,71 @@ func (s *Service) LedgerAdd(id string) (map[string]any, error) {
 		return nil, errors.New("sessionId 格式非法")
 	}
 	key := canonicalLedgerKey(id)
-	ledgerMu.Lock()
-	defer ledgerMu.Unlock()
-	doc, err := s.ledgerRead()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	pool, err := s.ledgerPool(ctx)
 	if err != nil {
 		return nil, err
 	}
-	entries, _ := doc["entries"].(map[string]any)
-	if entries == nil {
-		entries = map[string]any{}
-	}
-	entry := map[string]any{"at": time.Now().UTC().Format("2006-01-02T15:04:05Z")}
-	entries[key] = entry
-	doc["version"] = 1
-	doc["entries"] = entries
-	if err := s.ledgerWrite(doc); err != nil {
+	at := time.Now().UTC()
+	if _, err := pool.Exec(ctx, `insert into ledger.entries(session_id, processed_at, updated_at) values ($1,$2,now())
+on conflict (session_id) do update set processed_at=excluded.processed_at, updated_at=now()`, key, at); err != nil {
 		return nil, err
 	}
-	return map[string]any{"sessionId": key, "entry": entry, "count": len(entries)}, nil
+	count, err := ledgerCount(ctx, pool)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"sessionId": key, "entry": map[string]any{"at": at.Format(ledgerAtLayout)}, "count": count}, nil
 }
 
 func (s *Service) LedgerRemove(id string) (map[string]any, error) {
 	key := canonicalLedgerKey(id)
-	ledgerMu.Lock()
-	defer ledgerMu.Unlock()
-	doc, err := s.ledgerRead()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	pool, err := s.ledgerPool(ctx)
 	if err != nil {
 		return nil, err
 	}
-	entries, _ := doc["entries"].(map[string]any)
-	removed, ok := entries[key]
-	if !ok {
-		for k := range entries {
-			if canonicalLedgerKey(k) == key {
-				removed = entries[k]
-				delete(entries, k)
-				ok = true
-			}
-		}
-	}
-	if !ok {
-		return nil, errors.New("台账中没有该会话: " + id)
-	}
-	delete(entries, key)
-	doc["entries"] = entries
-	if err := s.ledgerWrite(doc); err != nil {
+	tag, err := pool.Exec(ctx, "delete from ledger.entries where session_id=$1", key)
+	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"sessionId": key, "removed": removed, "count": len(entries)}, nil
+	if tag.RowsAffected() == 0 {
+		return nil, errors.New("台账中没有该会话: " + id)
+	}
+	count, err := ledgerCount(ctx, pool)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"sessionId": key, "removed": true, "count": count}, nil
 }
 
 func (s *Service) LedgerPrune(liveKeys []string) (map[string]any, error) {
-	ledgerMu.Lock()
-	defer ledgerMu.Unlock()
-	doc, err := s.ledgerRead()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	pool, err := s.ledgerPool(ctx)
 	if err != nil {
 		return nil, err
 	}
-	entries, _ := doc["entries"].(map[string]any)
-	live := map[string]bool{}
+	live := []string{}
+	seen := map[string]bool{}
 	for _, k := range liveKeys {
-		if k != "" {
-			live[canonicalLedgerKey(k)] = true
+		key := canonicalLedgerKey(k)
+		if key != "" && !seen[key] {
+			seen[key] = true
+			live = append(live, key)
 		}
 	}
-	pruned := 0
-	for sid := range entries {
-		if !live[canonicalLedgerKey(sid)] {
-			delete(entries, sid)
-			pruned++
-		}
+	tag, err := pool.Exec(ctx, "delete from ledger.entries where not (session_id = any($1))", live)
+	if err != nil {
+		return nil, err
 	}
-	if pruned > 0 {
-		doc["entries"] = entries
-		if err := s.ledgerWrite(doc); err != nil {
-			return nil, err
-		}
+	count, err := ledgerCount(ctx, pool)
+	if err != nil {
+		return nil, err
 	}
-	return map[string]any{"pruned": pruned, "count": len(entries)}, nil
+	return map[string]any{"pruned": int(tag.RowsAffected()), "count": count}, nil
 }
 
 func (s *Service) handleLedgerGet(w http.ResponseWriter, r *http.Request) {

@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"fangcun-guard/internal/db"
 	"fangcun-guard/internal/embedded"
 	"fangcun-guard/internal/feature/android"
 	"fangcun-guard/internal/feature/apidocs"
@@ -257,7 +258,8 @@ func runDaemonWithOptions(opts kernel.Options) int {
 	overviewSvc.SetUnitsProvider(registry)
 
 	legacySvc := legacy.New()
-	archiveSvc := archive.New()
+	dbSvc := db.New(logger)
+	archiveSvc := archive.New(dbSvc)
 	memSvc := memory.New("")
 	scheduleSvc, err := schedule.New(
 		filepath.Join(opts.Paths.StateDir, "schedule.json"),
