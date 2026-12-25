@@ -547,15 +547,18 @@ func (s *Service) handleTunnelOverview(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleTunnelCheckin(w http.ResponseWriter, _ *http.Request) {
+	gateway.WriteJSON(w, 200, s.Checkin("手动"))
+}
+
+// Checkin 向 88FRP 面板签到并把赠送流量兑换进套餐；source 只用于日志区分触发来源。
+func (s *Service) Checkin(source string) map[string]any {
 	u, p := panelAccount()
 	if u == "" || p == "" {
-		gateway.WriteJSON(w, 200, map[string]any{"ok": false, "configured": false, "error": "88FRP 面板账号未配置"})
-		return
+		return s.checkinFailed(source, map[string]any{"ok": false, "configured": false, "error": "88FRP 面板账号未配置"})
 	}
 	payload, err := panelCall("/domain/value-added-rights/signIn", "POST", nil)
 	if err != "" {
-		gateway.WriteJSON(w, 200, map[string]any{"ok": false, "configured": true, "error": err})
-		return
+		return s.checkinFailed(source, map[string]any{"ok": false, "configured": true, "error": err})
 	}
 	message := fmt.Sprint(payload["message"])
 	if message == "<nil>" || message == "" {
@@ -602,7 +605,17 @@ func (s *Service) handleTunnelCheckin(w http.ResponseWriter, _ *http.Request) {
 	ovCache.mu.Lock()
 	ovCache.data = nil
 	ovCache.mu.Unlock()
-	gateway.WriteJSON(w, 200, result)
+	if signed {
+		s.log.Printf("隧道签到[%s]：%s，兑换 %g GB", source, message, toFloat(result["addedTrafficGb"]))
+	} else {
+		s.log.Printf("隧道签到[%s]未签上：%s", source, message)
+	}
+	return result
+}
+
+func (s *Service) checkinFailed(source string, result map[string]any) map[string]any {
+	s.log.Printf("隧道签到[%s]失败：%v", source, result["error"])
+	return result
 }
 
 func (s *Service) redeemGift() map[string]any {

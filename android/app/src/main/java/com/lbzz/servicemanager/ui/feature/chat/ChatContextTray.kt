@@ -36,11 +36,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -58,12 +59,21 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
+import kotlin.math.exp
 import kotlin.math.hypot
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.random.Random
 
 private const val HOLD_COMPACT_MS = 300L
+private const val MAX_WAVE_POINTS = 96
+private const val BUBBLE_SLOTS = 6
+private const val BUBBLE_STRIDE = 5 // 切向位置、重力向位置、半径、上升速度、年龄（0 = 空位）
+private const val SHAKE_GAIN = 0.05f
+private const val SHAKE_DEADZONE = 0.6f
+private const val ENERGY_TAU = 0.9f
 
 /**
  * 顶栏上下文水位球：圆内按百分比从下往上注水，数字直接压在球心。
@@ -118,13 +128,45 @@ internal fun ContextUsageGauge(
     val velX = remember { mutableFloatStateOf(0f) }
     val velY = remember { mutableFloatStateOf(0f) }
     val phase = remember { mutableFloatStateOf(0f) }
+    // 晃动能量：静置时接近 0（浪高与原来一致），手机一甩就累加，按 ENERGY_TAU 衰减
+    val energy = remember { mutableFloatStateOf(0f) }
+    val swellPhase = remember { mutableFloatStateOf(0f) }
+    val bubbleDebt = remember { mutableFloatStateOf(0f) }
+    val bubbles = remember { FloatArray(BUBBLE_SLOTS * BUBBLE_STRIDE) }
+    val wavePoints = remember { FloatArray(MAX_WAVE_POINTS * 2) }
+    val circlePath = remember { Path() }
+    val fillPath = remember { Path() }
+    val bandPath = remember { Path() }
+    val waterPath = remember { Path() }
+    val crestPath = remember { Path() }
+    val density = LocalDensity.current
+    val pxPerDp = with(density) { 1.dp.toPx() }
+    val innerPx = with(density) { 14.5.dp.toPx() }
     DisposableEffect(view) {
         val sensorManager = view.context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         val accel = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        var primed = false
+        var lastX = 0f
+        var lastY = 0f
+        var lastZ = 0f
         val listener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent) {
                 val rawX = event.values[0]
                 val rawY = event.values[1]
+                val rawZ = event.values[2]
+                if (primed) {
+                    // 只认加速度的变化量，并扣掉一段死区：静置噪声和走路不算晃，手一甩才累加
+                    val jx = rawX - lastX
+                    val jy = rawY - lastY
+                    val jz = rawZ - lastZ
+                    val jolt = (sqrt(jx * jx + jy * jy + jz * jz) - SHAKE_DEADZONE)
+                        .coerceAtLeast(0f)
+                    energy.floatValue = (energy.floatValue + jolt * SHAKE_GAIN).coerceAtMost(1.6f)
+                }
+                lastX = rawX
+                lastY = rawY
+                lastZ = rawZ
+                primed = true
                 // 加速度计是机身自然坐标（Y 朝上），按当前屏幕方向转成界面重力方向（Y 朝下）
                 val (dx, dy) = when (view.display?.rotation ?: Surface.ROTATION_0) {
                     Surface.ROTATION_90 -> rawY to rawX
@@ -157,13 +199,31 @@ internal fun ContextUsageGauge(
             val dt = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
             last = now
             val slosh = hypot(velX.floatValue, velY.floatValue)
-            phase.floatValue += dt * (2.4f + slosh * 1.2f)
-            velX.floatValue += ((targetX.floatValue - curX.floatValue) * 95f -
-                velX.floatValue * 7.5f) * dt
-            velY.floatValue += ((targetY.floatValue - curY.floatValue) * 95f -
-                velY.floatValue * 7.5f) * dt
+            val e = energy.floatValue
+            phase.floatValue += dt * (2.4f + slosh * 1.2f + e * 3.5f)
+            swellPhase.floatValue += dt * (5.2f + e * 3f)
+            energy.floatValue = e * exp(-dt / ENERGY_TAU)
+            // 弹簧调软、阻尼调小：姿态变化后水面要来回晃几下才停
+            velX.floatValue += ((targetX.floatValue - curX.floatValue) * 55f -
+                velX.floatValue * 3.6f) * dt
+            velY.floatValue += ((targetY.floatValue - curY.floatValue) * 55f -
+                velY.floatValue * 3.6f) * dt
             curX.floatValue += velX.floatValue * dt
             curY.floatValue += velY.floatValue * dt
+            // 气泡：静置时偶尔冒一个，晃得越厉害冒得越密
+            val lvl = ((percent() ?: 0f) / 100f).coerceIn(0f, 1f)
+            bubbleDebt.floatValue += (0.35f + e * 7f) * dt
+            while (bubbleDebt.floatValue >= 1f) {
+                bubbleDebt.floatValue -= 1f
+                if (lvl > 0.12f) spawnBubble(bubbles, innerPx, pxPerDp)
+            }
+            for (i in 0 until BUBBLE_SLOTS) {
+                val b = i * BUBBLE_STRIDE
+                if (bubbles[b + 4] <= 0f) continue
+                bubbles[b + 1] -= bubbles[b + 3] * dt
+                bubbles[b + 4] += dt
+                if (bubbles[b + 1] < -innerPx) bubbles[b + 4] = 0f
+            }
         }
     }
     Box(
@@ -222,67 +282,105 @@ internal fun ContextUsageGauge(
             val inner = radius - stroke / 2f
             drawCircle(color = FathomColors.Panel, radius = inner)
             if (level > 0f) {
-                val circle = Path().apply {
-                    addOval(
-                        Rect(
-                            center.x - inner,
-                            center.y - inner,
-                            center.x + inner,
-                            center.y + inner,
-                        ),
-                    )
-                }
                 val norm = hypot(curX.floatValue, curY.floatValue)
                 val dx = if (norm < 0.001f) 0f else curX.floatValue / norm
                 val dy = if (norm < 0.001f) 1f else curY.floatValue / norm
                 val tx = -dy
                 val ty = dx
-                val offset = surfaceOffset(level, inner)
                 val slosh = hypot(velX.floatValue, velY.floatValue)
-                val waveAmp = (0.5.dp.toPx() + slosh * 0.35.dp.toPx())
-                    .coerceAtMost(1.8.dp.toPx())
+                val e = energy.floatValue
+                // 静置时浪高与原先一致；晃动只把浪推高，并让整面水上下起伏
+                val edgeFade = min(1f, level / 0.05f) * min(1f, (1f - level) / 0.05f)
+                val waveAmp = ((0.5.dp.toPx() + slosh * 0.35.dp.toPx() + e * 2.2.dp.toPx())
+                    .coerceAtMost(3.2.dp.toPx())) * edgeFade
+                val swell = ((e * 1.8.dp.toPx() + slosh * 0.25.dp.toPx())
+                    .coerceAtMost(2.4.dp.toPx())) * edgeFade
+                val offset = surfaceOffset(level, inner) + swell * sin(swellPhase.floatValue)
                 val p = phase.floatValue
                 val reach = inner * 1.8f
                 val step = 1.dp.toPx()
-                val wave = Path()
+                var count = 0
                 var u = -reach
-                var first = true
-                while (u <= reach) {
-                    val along = offset +
+                while (u <= reach && count < MAX_WAVE_POINTS) {
+                    wavePoints[count * 2] = u
+                    wavePoints[count * 2 + 1] = offset +
                         waveAmp * sin(p + u / inner * 2.4f) +
                         waveAmp * 0.35f * sin(p * 0.7f + u / inner * 4.4f)
-                    val px = center.x + dx * along + tx * u
-                    val py = center.y + dy * along + ty * u
-                    if (first) {
-                        wave.moveTo(px, py)
-                        first = false
-                    } else {
-                        wave.lineTo(px, py)
-                    }
+                    count++
                     u += step
                 }
-                clipPath(circle) {
-                    val deep = inner * 3f
-                    val fill = Path().apply {
-                        addPath(wave)
-                        lineTo(
-                            center.x + dx * (offset + deep) + tx * reach,
-                            center.y + dy * (offset + deep) + ty * reach,
-                        )
-                        lineTo(
-                            center.x + dx * (offset + deep) - tx * reach,
-                            center.y + dy * (offset + deep) - ty * reach,
-                        )
-                        close()
-                    }
-                    drawPath(fill, color = fillColor.copy(alpha = 0.34f))
-                    if (level < 1f) {
-                        drawPath(
-                            path = wave,
-                            color = fillColor.copy(alpha = 0.85f),
-                            style = Stroke(width = stroke, cap = StrokeCap.Round),
-                        )
-                    }
+                circlePath.reset()
+                circlePath.addOval(
+                    Rect(
+                        center.x - inner,
+                        center.y - inner,
+                        center.x + inner,
+                        center.y + inner,
+                    ),
+                )
+                val deep = inner * 3f
+                fillPath.reset()
+                bandPath.reset()
+                for (i in 0 until count) {
+                    val uu = wavePoints[i * 2]
+                    val along = wavePoints[i * 2 + 1]
+                    val px = center.x + dx * along + tx * uu
+                    val py = center.y + dy * along + ty * uu
+                    if (i == 0) fillPath.moveTo(px, py) else fillPath.lineTo(px, py)
+                    val lx = center.x + dx * (along - stroke / 2f) + tx * uu
+                    val ly = center.y + dy * (along - stroke / 2f) + ty * uu
+                    if (i == 0) bandPath.moveTo(lx, ly) else bandPath.lineTo(lx, ly)
+                }
+                fillPath.lineTo(
+                    center.x + dx * (offset + deep) + tx * reach,
+                    center.y + dy * (offset + deep) + ty * reach,
+                )
+                fillPath.lineTo(
+                    center.x + dx * (offset + deep) - tx * reach,
+                    center.y + dy * (offset + deep) - ty * reach,
+                )
+                fillPath.close()
+                for (i in count - 1 downTo 0) {
+                    val uu = wavePoints[i * 2]
+                    val along = wavePoints[i * 2 + 1] + stroke / 2f
+                    bandPath.lineTo(
+                        center.x + dx * along + tx * uu,
+                        center.y + dy * along + ty * uu,
+                    )
+                }
+                bandPath.close()
+                // 求交代替 clipPath：硬件加速画布上裁切不带抗锯齿，水与圆的交界会出锯齿
+                waterPath.reset()
+                waterPath.op(fillPath, circlePath, PathOperation.Intersect)
+                drawPath(waterPath, color = fillColor.copy(alpha = 0.34f))
+                if (level < 1f) {
+                    crestPath.reset()
+                    crestPath.op(bandPath, circlePath, PathOperation.Intersect)
+                    drawPath(crestPath, color = fillColor.copy(alpha = 0.85f))
+                }
+                for (i in 0 until BUBBLE_SLOTS) {
+                    val b = i * BUBBLE_STRIDE
+                    val age = bubbles[b + 4]
+                    if (age <= 0f) continue
+                    val bu = bubbles[b]
+                    val along = bubbles[b + 1]
+                    val r = bubbles[b + 2]
+                    if (hypot(bu, along) + r > inner) continue
+                    val surface = offset +
+                        waveAmp * sin(p + bu / inner * 2.4f) +
+                        waveAmp * 0.35f * sin(p * 0.7f + bu / inner * 4.4f)
+                    val depth = along - r - surface
+                    if (depth <= 0f) continue
+                    val alpha = 0.75f * min(1f, age / 0.25f) *
+                        (depth / (1.5f * pxPerDp)).coerceIn(0f, 1f)
+                    drawCircle(
+                        color = textColor.copy(alpha = alpha),
+                        radius = r,
+                        center = Offset(
+                            center.x + dx * along + tx * bu,
+                            center.y + dy * along + ty * bu,
+                        ),
+                    )
                 }
             }
             if (holding) {
@@ -321,6 +419,27 @@ private fun surfaceOffset(level: Float, radius: Float): Float {
         if (frac > level) lo = mid else hi = mid
     }
     return (lo + hi) / 2f
+}
+
+/** 冒一个气泡：从重力方向那侧的圆底出发，逆重力上浮；没有空位就作罢。 */
+private fun spawnBubble(bubbles: FloatArray, inner: Float, pxPerDp: Float) {
+    var slot = -1
+    for (i in 0 until BUBBLE_SLOTS) {
+        if (bubbles[i * BUBBLE_STRIDE + 4] <= 0f) {
+            slot = i
+            break
+        }
+    }
+    if (slot < 0) return
+    val r = (0.45f + Random.nextFloat() * 0.4f) * pxPerDp
+    val u = (Random.nextFloat() * 2f - 1f) * (inner - r) * 0.75f
+    val bottom = sqrt((inner * inner - u * u).coerceAtLeast(0f))
+    val b = slot * BUBBLE_STRIDE
+    bubbles[b] = u
+    bubbles[b + 1] = bottom - r - 0.6f * pxPerDp
+    bubbles[b + 2] = r
+    bubbles[b + 3] = (5f + Random.nextFloat() * 4f) * pxPerDp
+    bubbles[b + 4] = 0.001f
 }
 
 /** 聊天内容里的压缩中标识：红色点阵球在前，后面跟「压缩中」。 */

@@ -168,7 +168,7 @@ func keepaliveAppProbes() []keepaliveProbe {
 	}
 }
 
-// keepaliveLiteProbes 是 Windows 精简版多出来的只读探测（工具页/热词不在精简版路由里）。
+// keepaliveLiteProbes 是 Windows 精简版多出来的只读探测（工具页不在精简版路由里）。
 func keepaliveLiteProbes() []keepaliveProbe {
 	return []keepaliveProbe{
 		{path: "/api/v1/units?kind=runtime", label: "环境", timeout: 8 * time.Second, check: func(doc map[string]any) string {
@@ -191,12 +191,6 @@ func keepaliveProbesForEdition() []keepaliveProbe {
 				return msg
 			}
 			return keepaliveArray(doc, "tools")
-		}},
-		keepaliveProbe{path: "/api/v1/asr/hotwords", label: "语音热词", timeout: 6 * time.Second, check: func(doc map[string]any) string {
-			if _, ok := doc["hotwords"].([]any); !ok {
-				return "hotwords 缺失"
-			}
-			return ""
 		}},
 	)
 	return probes

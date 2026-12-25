@@ -149,7 +149,7 @@ func validate(j Job) error {
 func New(jobsPath, statePath string, log *kernel.Logger) (*Service, error) {
 	seed := []Job{
 		{ID: "nightly", Name: "夜间固定链", Tag: "运维",
-			Description: "依次清理临时文件、确保服务与隧道在线；任何一步失败都不拦后面的步骤。",
+			Description: "依次清理临时文件、确保服务与隧道在线、隧道签到；任何一步失败都不拦后面的步骤。",
 			Enabled:     true, Trigger: Trigger{Type: "daily", At: "04:00"},
 			Action: Action{Kind: "builtin", Builtin: "nightly.run", TimeoutSec: 300}},
 		{ID: "repos_sync", Name: "仓库同步", Tag: "运维",

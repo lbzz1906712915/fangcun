@@ -1,11 +1,9 @@
 package com.lbzz.servicemanager.ui.feature.chat
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -15,11 +13,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -39,7 +35,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -259,6 +254,9 @@ internal fun ChatLine(
  *
  * 只截断字符串，不碰 MarkdownView：同一段正文前缀在它内部命中解析缓存，
  * 多出来的代价只是一次前缀比较。[live] 为 false 时不建任何动画，直接给全文。
+ *
+ * 整段包在 [SelectionContainer] 里：长按正文就能自由选字复制（2026-12-25 用户定，
+ * 取代原来正文底下那枚「复制」图标）。
  */
 @Composable
 private fun StreamingBody(text: String, live: Boolean, onLink: (String) -> Unit) {
@@ -267,7 +265,7 @@ private fun StreamingBody(text: String, live: Boolean, onLink: (String) -> Unit)
     // 于是收尾那几个字会继续追平，而不是一下跳到全文。
     val animate = remember { live }
     if (!animate) {
-        MarkdownView(text, onLink = onLink)
+        SelectionContainer { MarkdownView(text, onLink = onLink) }
         return
     }
     // 已画到第几个字。用普通 remember：滚出屏幕被回收时状态丢掉是好事——
@@ -294,7 +292,9 @@ private fun StreamingBody(text: String, live: Boolean, onLink: (String) -> Unit)
         }
     }
     // 取整后截断：不显示半个字（半个字宽度为 0，白触发一次重排）
-    MarkdownView(text.take(shown.toInt().coerceIn(0, goal)), onLink = onLink)
+    SelectionContainer {
+        MarkdownView(text.take(shown.toInt().coerceIn(0, goal)), onLink = onLink)
+    }
 }
 
 /** 逐字显现的基础速度（字/秒）：60 是"跟手"档，仍看得出是逐字（2026-11-28 用户定）。 */
@@ -342,99 +342,6 @@ internal fun FuseMark(reason: String) {
                 textAlign = TextAlign.Center,
             )
         }
-    }
-}
-
-/**
- * 每一轮正文底下那枚「复制」挂在哪一项：返回「本轮收尾那一项的 key → 该轮所有正文行」。
- *
- * 每轮都挂（2026-12-06 用户定：往上翻历史时也想把任意一轮拿走），只在轮次正常收尾时给；
- * 打断、出错、熔断的那一轮没有可复制的完整回答。
- *
- * 锚点取「本轮最后一个渲染项」而不是最后一段正文：一轮常常是「正文 → 工具面板 → 正文」，
- * 图标要贴在本轮最末，不能插在正文和过程面板中间。
- *
- * 一轮里可能有好几段正文，按出现顺序拼起来才是整段回答（[joinAnswer]）。
- *
- * 最后一轮还在跑（[live]）时不给：正文还在长，复制到的是半截。
- *
- * 只认角色、不读正文（note 那两行例外）：流式增量每 90ms 一次，正文一读进来，
- * 本函数就会跟着整段历史重算；拼正文留到绘图那一行自己做。
- */
-internal fun copyableTurns(items: List<ChatItem>, live: Boolean): Map<String, List<Line>> {
-    val out = HashMap<String, List<Line>>()
-    val parts = ArrayList<Line>()
-    var broken = false
-    var anchor: String? = null
-    fun flush(skip: Boolean) {
-        val key = anchor
-        if (!skip && !broken && key != null && parts.isNotEmpty()) out[key] = parts.toList()
-        parts.clear()
-        anchor = null
-        broken = false
-    }
-    for (item in items) {
-        val line = (item as? ChatItem.One)?.line
-        if (line != null && line.role == "user") {
-            flush(skip = false)
-            continue
-        }
-        // 「加载更早」是列表头的动作行，不属于任何一轮，别让它当锚点
-        if (line != null && line.role == "loadmore") continue
-        if (line != null) {
-            when (line.role) {
-                "abort", "fuse", "error" -> broken = true
-                "note" -> if (line.text.contains("已打断") || line.text.contains("熔断")) broken = true
-                "assistant" -> parts.add(line)
-            }
-        }
-        anchor = when (item) {
-            is ChatItem.One -> item.line.key
-            is ChatItem.Proc -> item.key
-        }
-    }
-    flush(skip = live)
-    return out
-}
-
-/** 把一轮里的几段正文拼成整段回答（段落之间空一行，和正文原样一致）。 */
-internal fun joinAnswer(parts: List<Line>): String =
-    parts.map { it.text.trim() }.filter { it.isNotEmpty() }.joinToString("\n\n")
-
-/**
- * 正文下面的「复制」：靠左摆一枚小图标，点一下把这一轮的整段回答写进剪贴板。
- *
- * 取代原来的「—— 已结束 ——」标记行（2026-12-06 用户定）：终态本身没什么可看的，
- * 有用的动作是「把这段话拿走」。形态是一枚裸图标（无底板、无边框）：
- * 它不是主要动作，摆成按钮会抢正文的注意力。
- */
-@Composable
-internal fun CopyAnswerRow(text: String, onCopied: () -> Unit) {
-    val context = LocalContext.current
-    val view = LocalView.current
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .padding(top = FathomSpace.xxs),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        Icon(
-            painter = painterResource(R.drawable.ic_copy),
-            contentDescription = "复制这段回答",
-            tint = FathomColors.MutedDim,
-            modifier = Modifier
-                .size(FathomSpace.xl)
-                .clip(RoundedCornerShape(FathomRadius.row))
-                .clickable {
-                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                    if (cm != null && text.isNotBlank()) {
-                        cm.setPrimaryClip(ClipData.newPlainText("回答", text))
-                        Haptics.softTap(view)
-                        onCopied()
-                    }
-                }
-                .padding(FathomSpace.xxs),
-        )
     }
 }
 

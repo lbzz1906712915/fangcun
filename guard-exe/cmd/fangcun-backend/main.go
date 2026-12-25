@@ -26,7 +26,6 @@ import (
 	"fangcun-guard/internal/feature/android"
 	"fangcun-guard/internal/feature/apidocs"
 	"fangcun-guard/internal/feature/archive"
-	"fangcun-guard/internal/feature/asr"
 	"fangcun-guard/internal/feature/assetgraph"
 	"fangcun-guard/internal/feature/autostart"
 	"fangcun-guard/internal/feature/bridge"
@@ -323,7 +322,6 @@ func runDaemonWithOptions(opts kernel.Options) int {
 		model3d.New().Register(gw)
 		portal.Register(gw)
 		vaultapi.New().Register(gw)
-		asr.New().Register(gw)
 		legacySvc.Register(gw)
 		apiDocsSvc := apidocs.New(accessStore)
 		apiDocsSvc.Register(gw)
@@ -431,6 +429,15 @@ func registerBuiltins(scheduleSvc *schedule.Service, paths kernel.Paths, port in
 			notes = append(notes, "隧道启动失败："+err.Error())
 		} else {
 			notes = append(notes, "隧道已拉起")
+		}
+		if res := tunnelSvc.Checkin("夜间链"); res["ok"] != true {
+			failed = true
+			notes = append(notes, "隧道签到失败："+fmt.Sprint(res["error"]))
+		} else if res["signed"] == true {
+			notes = append(notes, "隧道签到："+fmt.Sprint(res["message"]))
+		} else {
+			failed = true
+			notes = append(notes, "隧道签到未签上："+fmt.Sprint(res["message"]))
 		}
 		summary := strings.Join(notes, " · ")
 		if failed {
