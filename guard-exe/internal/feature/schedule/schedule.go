@@ -87,18 +87,47 @@ type ScriptRunner interface {
 }
 
 type Service struct {
-	store     *catalog.File[Job]
-	statePath string
-	mu        sync.Mutex
-	runtime   map[string]*jobRuntime
-	running   map[string]bool
-	builtins  map[string]BuiltinFunc
-	scripts   ScriptRunner
-	port      int
-	log       *kernel.Logger
-	stopCh    chan struct{}
-	started   bool
-	client    *http.Client
+	store      *catalog.File[Job]
+	statePath  string
+	mu         sync.Mutex
+	runtime    map[string]*jobRuntime
+	running    map[string]bool
+	builtins   map[string]BuiltinFunc
+	scripts    ScriptRunner
+	manualOnly map[string]bool
+	port       int
+	log        *kernel.Logger
+	stopCh     chan struct{}
+	started    bool
+	client     *http.Client
+}
+
+// SetManualOnly 把任务改成只能手动触发：定时器不再自动跑，接口仍可手动运行。
+func (s *Service) SetManualOnly(ids ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.manualOnly == nil {
+		s.manualOnly = map[string]bool{}
+	}
+	for _, id := range ids {
+		if id = strings.TrimSpace(id); id != "" {
+			s.manualOnly[id] = true
+		}
+	}
+}
+
+// autoEnabled 判断任务会不会被定时器自动触发。
+func (s *Service) autoEnabled(job Job) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return job.Enabled && !s.manualOnly[job.ID]
+}
+
+// manualOnlyJob 判断任务是否被钉成只能手动触发。
+func (s *Service) manualOnlyJob(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.manualOnly[id]
 }
 
 var idRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
@@ -229,7 +258,7 @@ func (s *Service) loop() {
 func (s *Service) tick(now time.Time) {
 	jobs := s.store.List()
 	for _, job := range jobs {
-		if !job.Enabled {
+		if !s.autoEnabled(job) {
 			continue
 		}
 		s.mu.Lock()
@@ -449,12 +478,13 @@ func (s *Service) view(job Job) map[string]any {
 	}
 	running := s.running[job.ID]
 	s.mu.Unlock()
-	if nextRunStr == "" && job.Enabled {
+	auto := s.autoEnabled(job)
+	if nextRunStr == "" && auto {
 		nextRunStr = nextRun(job.Trigger, time.Now()).Format(time.RFC3339)
 	}
 	return map[string]any{
 		"id": job.ID, "name": job.Name, "description": job.Description,
-		"enabled": job.Enabled, "trigger": job.Trigger, "action": job.Action,
+		"enabled": auto, "manualOnly": s.manualOnlyJob(job.ID), "trigger": job.Trigger, "action": job.Action,
 		"running": running, "lastRun": lastRun, "nextRun": nextRunStr, "lastResult": lastResult,
 	}
 }
@@ -548,11 +578,13 @@ func (s *Service) taskMap(id string) map[string]any {
 		// 老 Python 守护的运行流水是 Reversed? 直接应收录旧字段；目录兼容旧状态文件。
 	}
 	s.mu.Unlock()
-	if nextRunStr == "" && job.Enabled {
+	auto := s.autoEnabled(job)
+	manualOnly := s.manualOnlyJob(job.ID)
+	if nextRunStr == "" && auto {
 		nextRunStr = nextRun(job.Trigger, time.Now()).Format(time.RFC3339)
 	}
 	var nextRunAt any = nil
-	if job.Enabled && nextRunStr != "" {
+	if auto && nextRunStr != "" {
 		if t, err := time.Parse(time.RFC3339, nextRunStr); err == nil {
 			nextRunAt = t.UnixMilli()
 		} else if t, err := time.Parse(time.RFC3339Nano, nextRunStr); err == nil {
@@ -572,12 +604,17 @@ func (s *Service) taskMap(id string) map[string]any {
 		timeStr = job.Trigger.At
 		scheduleLabel = "每天 " + job.Trigger.At
 	}
+	if manualOnly {
+		timeStr = ""
+		everySeconds = nil
+		scheduleLabel = "仅手动触发"
+	}
 	tag := job.Tag
 	if tag == "" {
 		tag = "系统"
 	}
 	return map[string]any{
-		"id": job.ID, "name": job.Name, "enabled": job.Enabled,
+		"id": job.ID, "name": job.Name, "enabled": auto, "manualOnly": manualOnly,
 		"tag": tag, "purpose": job.Description, "description": job.Description,
 		"ai": job.AI, "time": timeStr, "scheduleLabel": scheduleLabel,
 		"everySeconds": everySeconds, "nextRunAt": nextRunAt, "lastRunAt": lastRunAt,
@@ -600,20 +637,21 @@ func (s *Service) Tasks() []units.TaskInfo {
 			lastRun, nextRunStr, lastResult, lastOK = rt.LastRun, rt.NextRun, rt.LastResult, rt.LastOK
 		}
 		s.mu.Unlock()
-		if nextRunStr == "" && job.Enabled {
+		auto := s.autoEnabled(job)
+		if nextRunStr == "" && auto {
 			nextRunStr = nextRun(job.Trigger, time.Now()).Format(time.RFC3339)
 		}
 		status := "enabled"
 		if running {
 			status = "running"
-		} else if !job.Enabled {
+		} else if !auto {
 			status = "disabled"
 		} else if rt != nil && rt.LastError != "" {
 			status = "failed"
 		}
 		out = append(out, units.TaskInfo{
 			ID: job.ID, Name: job.Name, Description: job.Description,
-			Enabled: job.Enabled, Running: running, Healthy: lastOK,
+			Enabled: auto, Running: running, Healthy: lastOK,
 			NextRun: nextRunStr, LastRun: lastRun, LastResult: lastResult,
 			Status: status, Actions: []string{"enable", "disable", "run", "set-time", "remove", "restore"},
 			Detail: s.taskMap(job.ID),

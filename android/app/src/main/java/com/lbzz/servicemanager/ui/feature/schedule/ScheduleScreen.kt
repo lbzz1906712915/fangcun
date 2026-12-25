@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -377,7 +378,7 @@ private fun ScheduleCard(
         title = if (task.name.length > 8) task.name.take(8) + "…" else task.name,
         subtitle = sub,
         subtitleColor = if (failed) FathomColors.Amber else FathomColors.Muted,
-        description = task.purpose.ifBlank { null },
+        descriptionContent = { PurposeBlock(task.purpose) },
         // AI 角标贴标题右侧（2026-11-22 用户定）：不再跟右端的立即运行挤成一排
         titleTrailing = if (task.ai || task.retireDate != null) {
             {
@@ -410,6 +411,65 @@ private fun ScheduleCard(
             )
         },
     )
+}
+
+/**
+ * 用途那块：一句说完的照旧整句摆；多步的（夜里那条链：清理、巡检、签到……）拆成紧凑的小点列表，
+ * 每步一行、一行一颗小点，行距贴紧；句尾的补充说明接在列表下面。
+ */
+@Composable
+private fun PurposeBlock(purpose: String) {
+    if (purpose.isBlank()) return
+    val parsed = remember(purpose) { splitPurpose(purpose) }
+    Column(Modifier.padding(top = FathomSpace.xxs)) {
+        if (parsed.steps.size < 2) {
+            Text(
+                text = purpose,
+                style = MaterialTheme.typography.labelSmall,
+                color = FathomColors.MutedDim,
+            )
+            return@Column
+        }
+        parsed.steps.forEachIndexed { index, step ->
+            Row(
+                modifier = Modifier.padding(top = if (index == 0) 0.dp else FathomSpace.xxs),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Box(
+                    Modifier
+                        .padding(top = 5.dp)
+                        .size(4.dp)
+                        .clip(CircleShape)
+                        .background(FathomColors.MutedDim),
+                )
+                Spacer(Modifier.width(FathomSpace.xs))
+                Text(
+                    text = step,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = FathomColors.MutedDim,
+                )
+            }
+        }
+        if (parsed.note != null) {
+            Text(
+                text = parsed.note,
+                style = MaterialTheme.typography.labelSmall,
+                color = FathomColors.MutedDim,
+                modifier = Modifier.padding(top = FathomSpace.xxs),
+            )
+        }
+    }
+}
+
+private data class PurposeSteps(val steps: List<String>, val note: String?)
+
+/** 拆用途：句首的「依次」是连接词、不算一步；「、」隔开的是步骤，「；」后面那截是补充说明。 */
+private fun splitPurpose(purpose: String): PurposeSteps {
+    val text = purpose.trim().removeSuffix("。")
+    val head = text.substringBefore('；')
+    val note = text.substringAfter('；', "").trim().ifBlank { null }
+    val steps = head.removePrefix("依次").split('、').map { it.trim() }.filter { it.isNotBlank() }
+    return PurposeSteps(steps, note)
 }
 
 /** 右侧的小圆片动作：立即运行（▶），忙时压暗且不可点。 */

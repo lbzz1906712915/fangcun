@@ -620,7 +620,7 @@ object FathomCatalog {
             group = FathomGroup.Container,
             zh = "列表项卡",
             purpose = "列表页的统一项形态：一项一张卡，标题与副标题左对齐、动作贴右端；卡面就是 FathomCard，透明主题或玻璃面板（底部抽屉）里自动是真玻璃",
-            params = "title、subtitle、subtitleColor、leading、titleTrailing、trailing、onClick、modifier",
+            params = "title、subtitle、subtitleColor、description、descriptionContent、leading、titleTrailing、trailing、onClick、modifier",
             source = "$SOURCE_ROOT/FathomListCard.kt",
             usage = listOf(
                 "items(services) { service ->",
@@ -639,6 +639,8 @@ object FathomCatalog {
                 FathomParam("title", "String", note = "主标题：服务名、任务名、运行时名，一行，超出省略"),
                 FathomParam("subtitle", "String?", "null", "一行补充说明：端口、时刻、版本；不传就只画标题"),
                 FathomParam("subtitleColor", "Color", "FathomColors.Muted", "副标题颜色；这一行表达状态（可更新/已是最新）时传状态色"),
+                FathomParam("description", "String?", "null", "第三行说明，完整展示不截断；不需要就不传"),
+                FathomParam("descriptionContent", "(@Composable () -> Unit)?", "null", "第三行的自定义排布（说明拆成多行小点）；传了就画它、不画 description"),
                 FathomParam("leading", "(@Composable () -> Unit)?", "null", "标题左侧小块（图标）；不要放按钮，状态也别放这里"),
                 FathomParam("titleTrailing", "(@Composable () -> Unit)?", "null", "标题右边紧挨着的小块：运行状态胶囊、类型标签；状态属于条目本身时放这里"),
                 FathomParam("trailing", "(@Composable () -> Unit)?", "null", "右端动作，多个动作自己用 Row 排；整卡可点时动作自己的点击不会串到整卡"),

@@ -30,6 +30,7 @@ import androidx.compose.ui.text.style.TextOverflow
  * @param subtitle 副标题：端口、时刻、版本、端口说明这类一句补充说明，一行、超出省略。
  * @param subtitleColor 副标题颜色：默认次要灰；这一行要表达状态（可更新/已是最新）时传状态色。
  * @param description 第三行说明：这项是干什么用的，完整展示、不截断；不需要就不传。
+ * @param descriptionContent 第三行的自定义内容：说明要拆成多行小点这类排布时传它，优先于 [description]。
  * @param leading 标题左边的一小块：状态竖条、图标。不要在这里放按钮。
  * @param titleTrailing 标题右边紧挨着的一小块：运行状态胶囊、类型标签。
  *   状态属于这个条目本身时就放这里，别甩到最右端跟开关混在一排。
@@ -43,6 +44,7 @@ fun FathomListCard(
     subtitle: String? = null,
     subtitleColor: Color = FathomColors.Muted,
     description: String? = null,
+    descriptionContent: (@Composable () -> Unit)? = null,
     leading: (@Composable () -> Unit)? = null,
     titleTrailing: (@Composable () -> Unit)? = null,
     onClick: (() -> Unit)? = null,
@@ -86,7 +88,9 @@ fun FathomListCard(
                         modifier = Modifier.padding(top = FathomSpace.xxs),
                     )
                 }
-                if (description != null) {
+                if (descriptionContent != null) {
+                    descriptionContent()
+                } else if (description != null) {
                     Text(
                         text = description,
                         style = MaterialTheme.typography.labelSmall,

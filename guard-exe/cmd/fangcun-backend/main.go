@@ -270,6 +270,10 @@ func runDaemonWithOptions(opts kernel.Options) int {
 		return 1
 	}
 	registerBuiltins(scheduleSvc, opts.Paths, opts.Port, tunnelSvc, registry, reposSvc, bridgeSvc, archiveSvc, memSvc, logger)
+	if liteEdition() {
+		// Windows 不自动精炼记忆：跨端资产只在 Mac 落账，要精炼由用户手动触发。
+		scheduleSvc.SetManualOnly("opencode_distill")
+	}
 	registry.SetTaskProvider(scheduleSvc)
 	registry.SetRuntimeProvider(envsSvc)
 
