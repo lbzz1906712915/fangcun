@@ -2167,7 +2167,7 @@ object FathomCatalog {
                 "页头动作不用 App 摆：编辑/保存（正文可编辑）、分享（文档/图片/SVG）都在组件里",
                 "打印不单摆按钮：分享面板里本来就有系统的打印项",
                 "正文里的目录项与本地文件链接在页内换文件，返回先退这一摞；系统返回键同一口径",
-                "站外链接统一开在浏览器自己的任务里（openExternalLink），裸文件名按同段正文的目录补全（inlineFilePaths）",
+                "站外链接默认开在浏览器自己的任务里（openExternalLink），B 站链接优先交已安装的哔哩派；裸文件名按同段正文的目录补全（inlineFilePaths）",
                 "分享要 FileProvider（authority <applicationId>.fileprovider），组件库清单已合并",
                 "App 不要再自己写阅读页外壳，也不要按扩展名自己分支",
             ),

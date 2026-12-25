@@ -13,21 +13,50 @@ import java.net.URLEncoder
  */
 
 /**
- * 站外链接一律开在「浏览器」App 自己的任务里。
+ * 站外链接默认开在「浏览器」App 自己的任务里；B 站链接优先交已安装的哔哩派。
  *
  * 两条硬要求（2026-11-17 用户报「浏览器跟方寸合并到一个应用里、切不回来」）：
  * - **指定包名 `com.lbzz.browser`**：宿主自己也可能声明 `VIEW` + `http/https`，
  *   不点名就会弹「打开方式」，还可能落回宿主自己；
  * - **带 `FLAG_ACTIVITY_NEW_TASK`**：不带它，浏览器会挂进宿主的任务栈，最近任务只剩一张卡。
  *   浏览器有自己的 taskAffinity，NEW_TASK 落成独立任务；再点链接复用同一个任务、不叠新的。
+ * B 站链接点名 `com.android.purebilibili`（哔哩派），没装或拉起失败再走浏览器。
  * 没装浏览器时退回任意能开链接的应用（带 `CATEGORY_BROWSABLE`，同样不会再落回宿主）。
  *
  * 非 http(s) 的形态不落任何位置：落点本身不完整，跳过去只会打开不存在的东西。
  */
+private const val BILIBILI_APP = "com.android.purebilibili"
+
+private val bilibiliHosts = setOf(
+    "www.bilibili.com",
+    "bilibili.com",
+    "m.bilibili.com",
+    "b23.tv",
+    "live.bilibili.com",
+    "space.bilibili.com",
+    "t.bilibili.com",
+    "search.bilibili.com",
+    "music.bilibili.com",
+)
+
+private fun isBilibiliHost(host: String?): Boolean =
+    host?.lowercase() in bilibiliHosts
+
+private fun openInNamedApp(context: Context, uri: Uri, packageName: String): Boolean =
+    runCatching {
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW, uri)
+                .addCategory(Intent.CATEGORY_BROWSABLE)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .setPackage(packageName),
+        )
+    }.isSuccess
+
 fun openExternalLink(context: Context, url: String) {
     val raw = url.trim()
     if (!raw.startsWith("http://", ignoreCase = true) && !raw.startsWith("https://", ignoreCase = true)) return
     val uri = Uri.parse(raw)
+    if (isBilibiliHost(uri.host) && openInNamedApp(context, uri, BILIBILI_APP)) return
     val named = Intent(Intent.ACTION_VIEW, uri)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         .setPackage("com.lbzz.browser")
