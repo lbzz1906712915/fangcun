@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -50,6 +51,10 @@ type Service struct {
 	tokenHub *tokenHubProxy
 	chatOnce sync.Once
 	chatHub  *ChatHub
+
+	sessionDigest  func(id string, maxMessages, maxChars int) (map[string]any, error)
+	importSessions func() []map[string]any
+	importHistory  func(id string) (map[string]any, bool)
 }
 
 func OpencodeConfigDir(paths kernel.Paths) string {
@@ -64,7 +69,8 @@ func mcpHubCommand() []string {
 	return []string{exe, "mcp"}
 }
 
-func PrepareOpenCode(paths kernel.Paths) (string, error) {
+// lite 为 true 时不注入主机专属规则（项目目录、构建与同步接口只在主机存在）。
+func PrepareOpenCode(paths kernel.Paths, lite bool) (string, error) {
 	for _, d := range []string{
 		filepath.Join(paths.DataDir, "xdg", "config", "opencode"),
 		filepath.Join(paths.DataDir, "xdg", "data"),
@@ -84,6 +90,7 @@ func PrepareOpenCode(paths kernel.Paths) (string, error) {
 		"model":              "opencode-go/deepseek-v4.1-flash",
 		"disabled_providers": []string{"commandcode"},
 		"compaction":         map[string]any{"auto": true, "keep": map[string]any{"tokens": 30000}, "buffer": "20%"},
+		"tool_output":        map[string]any{"max_lines": 2000, "max_bytes": 51200},
 		"agents": map[string]any{
 			"compaction": map[string]any{"model": "opencode-go/deepseek-v4.1-flash"},
 			"title":      map[string]any{"model": "opencode-go/deepseek-v4.1-flash"},
@@ -121,7 +128,7 @@ func PrepareOpenCode(paths kernel.Paths) (string, error) {
 			},
 		},
 	}
-	if files := opencodeInstructions(); len(files) > 0 {
+	if files := opencodeInstructions(lite); len(files) > 0 {
 		doc["instructions"] = files
 	}
 	raw, _ := json.MarshalIndent(doc, "", "  ")
@@ -132,16 +139,24 @@ func PrepareOpenCode(paths kernel.Paths) (string, error) {
 }
 
 // 方寸自己生成的 opencode.json 会覆盖用户配置，这里带上规则文件，否则新会话读不到 AGENTS.md。
-func opencodeInstructions() []string {
+func opencodeInstructions(lite bool) []string {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		return nil
 	}
-	var out []string
-	for _, p := range []string{
+	return existingInstructionPaths(home, lite)
+}
+
+func existingInstructionPaths(home string, lite bool) []string {
+	paths := []string{
 		filepath.Join(home, "Project", "agent", "AGENTS.md"),
-		filepath.Join(home, "Project", "agents", "opencode", "rules", "execution-loop-fuses.md"),
-	} {
+		filepath.Join(home, "Project", "assets", "state", "memory-core.md"),
+	}
+	if !lite {
+		paths = append(paths, filepath.Join(home, "Project", "assets", "state", "host-rules.md"))
+	}
+	var out []string
+	for _, p := range paths {
 		if st, err := os.Stat(p); err == nil && !st.IsDir() {
 			out = append(out, p)
 		}
@@ -197,6 +212,15 @@ func New(paths kernel.Paths, port int, password string, log *kernel.Logger) *Ser
 
 func (s *Service) SetEnsurer(fn func() error) { s.ensure = fn }
 
+func (s *Service) SetSessionDigest(fn func(id string, maxMessages, maxChars int) (map[string]any, error)) {
+	s.sessionDigest = fn
+}
+
+func (s *Service) SetImportHooks(list func() []map[string]any, history func(id string) (map[string]any, bool)) {
+	s.importSessions = list
+	s.importHistory = history
+}
+
 func (s *Service) ID() string   { return "bridge" }
 func (s *Service) Name() string { return "Bridge 聊天桥" }
 func (s *Service) Port() int    { return 0 }
@@ -251,7 +275,13 @@ func (s *Service) call(method, path string, body []byte, timeout time.Duration) 
 	if body != nil {
 		rd = bytes.NewReader(body)
 	}
-	req, err := http.NewRequest(method, u, rd)
+	reqCtx := context.Background()
+	var cancel context.CancelFunc
+	if timeout > 0 {
+		reqCtx, cancel = context.WithTimeout(reqCtx, timeout)
+		defer cancel()
+	}
+	req, err := http.NewRequestWithContext(reqCtx, method, u, rd)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -259,9 +289,11 @@ func (s *Service) call(method, path string, body []byte, timeout time.Duration) 
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	// 复用同一个 http.Client/Transport 的连接池，只按次用 context 限时；
+	// 每次 new http.Client 会让高频桥调用反复建连。
 	c := s.client
-	if timeout > 0 {
-		c = &http.Client{Timeout: timeout}
+	if c == nil {
+		c = &http.Client{}
 	}
 	resp, err := c.Do(req)
 	if err != nil {
@@ -365,6 +397,7 @@ func (s *Service) Register(g *gateway.Gateway) {
 	g.POST("/api/v1/bridge/model", "保存当前模型选择", s.handleModelPost)
 	g.GET("/api/v1/bridge/sessions", "会话列表", s.handleSessions)
 	g.GET("/api/v1/bridge/session", "会话消息历史", s.handleSessionHistory)
+	g.GET("/api/v1/bridge/session/digest", "会话纯文本摘要（子机导出用）", s.handleSessionDigest)
 	g.POST("/api/v1/bridge/prompt", "发送聊天消息", s.handlePrompt)
 	g.POST("/api/v1/bridge/abort", "打断当前轮次", s.handleAbort)
 	g.POST("/api/v1/bridge/session/delete", "删除会话", s.handleSessionDelete)
@@ -488,9 +521,15 @@ func (s *Service) handleSessions(w http.ResponseWriter, r *http.Request) {
 			"messageCount": int(numVal(m["messageCount"])), "sub": false,
 			"locked": locks[id], "archived": archives[id], "model": model,
 		})
-		if len(out) >= limit {
-			break
-		}
+	}
+	if s.importSessions != nil {
+		out = append(out, s.importSessions()...)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return strVal(out[i], "updatedAt") > strVal(out[j], "updatedAt")
+	})
+	if len(out) > limit {
+		out = out[:limit]
 	}
 	s.attachSessionContext(out, s.modelContextLimits())
 	gateway.OK(w, map[string]any{"sessions": out, "compactThreshold": 10})
@@ -527,7 +566,7 @@ func (s *Service) attachSessionContext(rows []map[string]any, limits map[string]
 	var wg sync.WaitGroup
 	for _, row := range rows {
 		sid := strVal(row, "id")
-		if sid == "" {
+		if sid == "" || strVal(row, "sourceDeviceId") != "" {
 			continue
 		}
 		wg.Add(1)
@@ -684,11 +723,54 @@ func tokenTotal(tokens map[string]any) int {
 	return total
 }
 
+func (s *Service) handleSessionDigest(w http.ResponseWriter, r *http.Request) {
+	if s.sessionDigest == nil {
+		gateway.Fail(w, http.StatusServiceUnavailable, "digest-unavailable", "当前后端不支持会话摘要")
+		return
+	}
+	q := r.URL.Query()
+	sid := strings.TrimSpace(q.Get("id"))
+	if sid == "" {
+		sid = strings.TrimSpace(q.Get("sessionId"))
+	}
+	maxMessages := 500
+	if v := strings.TrimSpace(q.Get("maxMessages")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			maxMessages = min(n, 500)
+		}
+	}
+	maxChars := 80000
+	if v := strings.TrimSpace(q.Get("maxChars")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			maxChars = min(n, 160000)
+		}
+	}
+	res, err := s.sessionDigest(sid, maxMessages, maxChars)
+	if err != nil {
+		status := http.StatusServiceUnavailable
+		if strings.Contains(err.Error(), "不存在") {
+			status = http.StatusNotFound
+		}
+		if strings.Contains(err.Error(), "格式非法") {
+			status = http.StatusBadRequest
+		}
+		gateway.Fail(w, status, "digest-failed", err.Error())
+		return
+	}
+	gateway.OK(w, res)
+}
+
 func (s *Service) handleSessionHistory(w http.ResponseWriter, r *http.Request) {
 	sid := r.URL.Query().Get("id")
 	if sid == "" {
 		gateway.Fail(w, http.StatusBadRequest, "bad-request", "缺少 id")
 		return
+	}
+	if s.importHistory != nil {
+		if payload, ok := s.importHistory(sid); ok {
+			gateway.OK(w, payload)
+			return
+		}
 	}
 	_ = s.ensureReady()
 	q := "/api/session/" + url.PathEscape(sid)
@@ -821,10 +903,7 @@ func historyAttachTags(files []any) []string {
 		if raw == "" {
 			continue
 		}
-		path := strings.TrimPrefix(raw, "file://")
-		if decoded, err := url.PathUnescape(path); err == nil {
-			path = decoded
-		}
+		path := fileURIToPath(raw)
 		if path == "" {
 			continue
 		}
@@ -913,7 +992,7 @@ func (s *Service) handlePrompt(w http.ResponseWriter, r *http.Request) {
 	}
 	payload := map[string]any{"text": text}
 	if files, ok := body["files"]; ok {
-		payload["files"] = files
+		payload["files"] = normalizePromptFiles(files)
 	}
 	if delivery := strVal(body, "delivery"); delivery != "" {
 		payload["delivery"] = delivery

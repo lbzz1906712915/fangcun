@@ -31,10 +31,10 @@ import com.lbzz.servicemanager.ui.feature.chat.ChatAttachments
 import com.lbzz.servicemanager.ui.shell.GuardApp
 import com.lbzz.servicemanager.ui.shell.GuardLaunch
 import com.lbzz.servicemanager.ui.shell.GuardSettings
+import com.lbzz.servicemanager.ui.shell.PairingState
 import com.lbzz.servicemanager.ui.shell.LinkDownload
 import com.lbzz.servicemanager.ui.shell.ShareQuote
-import com.lbzz.guard.update.FathomUpdateGate
-import com.lbzz.guard.update.UpdateCenter
+import com.lbzz.guard.components.FathomUpdateGate
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.concurrent.Executors
@@ -92,8 +92,8 @@ class GuardComposeActivity : ComponentActivity() {
         setContent {
             FathomTheme {
                 Box(Modifier.fillMaxSize().background(FathomColors.Bg)) {
-                    // 启动先过强更闸门：低于守护要求的最低版本就整屏拦住，只有下载安装一条路。
-                    FathomUpdateGate { GuardApp() }
+                    // 启动始终查更新：强制更新无视自动更新开关整屏拦住，非强制更新按设置决定是否展示。
+                    FathomUpdateGate(autoUpdate = GuardSettings.autoUpdate) { GuardApp() }
                 }
             }
         }
@@ -113,15 +113,8 @@ class GuardComposeActivity : ComponentActivity() {
         // 回前台＝正要操作设备的时刻，顺手发一次上线信号；通知服务也立刻补拉一次错过的任务提醒
         NetAnnouncer.onFront(applicationContext)
         TaskNotifyService.start(applicationContext, sync = true)
-        // 下载完成时只有前台才能直接拉起安装器（Android 10 起禁止后台启动 Activity）
-        UpdateCenter.foreground = true
         purgeWebViewCacheOnce()
         maybeCleanCache()
-    }
-
-    override fun onPause() {
-        UpdateCenter.foreground = false
-        super.onPause()
     }
 
     override fun onDestroy() {
@@ -151,6 +144,18 @@ class GuardComposeActivity : ComponentActivity() {
     private fun handleIntent(intent: Intent?, linkEntry: Boolean) {
         if (intent == null) return
         if (linkEntry) {
+            val data = intent.data
+            if (intent.action == Intent.ACTION_VIEW && data?.scheme?.lowercase() == "fangcun" &&
+                data.host?.lowercase() == "pair"
+            ) {
+                val code = data.getQueryParameter("code").orEmpty()
+                val base = data.getQueryParameter("base").orEmpty()
+                val name = data.getQueryParameter("name").orEmpty()
+                if (code.isNotBlank()) {
+                    PairingState.offer(base, code, name)
+                    return
+                }
+            }
             val openSession = intent.getStringExtra("openSession")?.trim().orEmpty()
             if (openSession.isNotEmpty()) {
                 intent.removeExtra("openSession")

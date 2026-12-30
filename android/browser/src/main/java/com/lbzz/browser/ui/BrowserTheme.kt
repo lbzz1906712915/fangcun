@@ -199,7 +199,7 @@ object BrowserTheme {
      * 登录完跳回业务站点，又按 [desktopMode] 恢复桌面 UA。
      */
     fun userAgentFor(url: String?): String {
-        val host = runCatching { java.net.URI(url.orEmpty()).host?.lowercase() }.getOrNull()
+        val host = browserHost(url.orEmpty())
         return if (host == "accounts.google.com" || host == "accounts.youtube.com") {
             mobileUserAgent
         } else {

@@ -322,13 +322,13 @@ internal fun CopyChip(text: String, modifier: Modifier = Modifier, label: String
             .clip(RoundedCornerShape(FathomRadius.row))
             .background(if (copied) FathomColors.AccentSoft else Color.Transparent)
             .clickable {
-                copyToClipboard(context, text)
+                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                    as? android.content.ClipboardManager
+                cm?.setPrimaryClip(android.content.ClipData.newPlainText("复制", text))
                 copied = true
             }
             .padding(horizontal = FathomSpace.sm, vertical = FathomSpace.xs),
     )
 }
 
-/** 文档里的 `{{base}}` 换成设置页里的当前接口地址（没设置时是自动选中的那一档）。 */
-internal fun withBase(markdown: String, base: String): String =
-    if (markdown.contains(DocsApi.BASE_TOKEN)) markdown.replace(DocsApi.BASE_TOKEN, base) else markdown
+

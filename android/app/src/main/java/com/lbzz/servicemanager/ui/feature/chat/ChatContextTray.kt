@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,8 +50,10 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.lbzz.guard.components.FathomBackdrop
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomFonts
+import com.lbzz.guard.components.FathomGlassSurface
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.Haptics
 import com.lbzz.guard.components.WorkingOrb
@@ -86,6 +89,7 @@ internal fun ContextUsageGauge(
     compacting: Boolean = false,
     onCompact: () -> Unit,
     modifier: Modifier = Modifier,
+    backdrop: FathomBackdrop? = null,
 ) {
     val view = LocalView.current
     var holding by remember { mutableStateOf(false) }
@@ -275,12 +279,18 @@ internal fun ContextUsageGauge(
             },
         contentAlignment = Alignment.Center,
     ) {
+        // 上下文气泡跟组件库默认走磨砂玻璃
+        FathomGlassSurface(
+            modifier = Modifier.matchParentSize(),
+            backdrop = backdrop,
+            shape = CircleShape,
+            fallback = FathomColors.Panel,
+        ) {}
         Canvas(Modifier.matchParentSize()) {
             val stroke = 1.dp.toPx()
             val radius = size.minDimension / 2f
             val center = Offset(size.width / 2f, size.height / 2f)
             val inner = radius - stroke / 2f
-            drawCircle(color = FathomColors.Panel, radius = inner)
             if (level > 0f) {
                 val norm = hypot(curX.floatValue, curY.floatValue)
                 val dx = if (norm < 0.001f) 0f else curX.floatValue / norm

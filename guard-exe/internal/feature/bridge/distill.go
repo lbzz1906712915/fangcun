@@ -208,20 +208,80 @@ func (s *Service) DeleteSessionViaServe(sid string) bool {
 	return err == nil && code < 400
 }
 
-// ActiveSessions 返回当前仍在跑的会话 id：serve 会话信息里 busy 晚于 idle 就是在跑。
+// AssistantText 取专用会话里助手输出的纯文本（供夜间整理收集 JSON 计划或反思正文）。
+func (s *Service) AssistantText(sid string) string {
+	sid = strings.TrimSpace(sid)
+	if sid == "" {
+		return ""
+	}
+	for attempt := 0; attempt < 4; attempt++ {
+		code, raw, err := s.call(http.MethodGet, "/api/session/"+url.PathEscape(sid)+"/message?limit=30", nil, 10*time.Second)
+		if err == nil && code < 400 {
+			var texts []string
+			for _, item := range sliceVal(unwrapData(raw)) {
+				m, ok := item.(map[string]any)
+				if !ok {
+					continue
+				}
+				role := strings.ToLower(strVal(m, "type", "role"))
+				if info := mapVal(m, "info"); info != nil {
+					if rv := strVal(info, "role"); rv != "" {
+						role = strings.ToLower(rv)
+					}
+				}
+				if role != "" && role != "assistant" {
+					continue
+				}
+				parts := sliceVal(m, "content")
+				if parts == nil {
+					parts = sliceVal(m, "parts")
+				}
+				var b strings.Builder
+				if parts == nil {
+					b.WriteString(strVal(m, "text"))
+				} else {
+					for _, p := range parts {
+						pm, _ := p.(map[string]any)
+						if pm == nil {
+							continue
+						}
+						if typ := strings.ToLower(strVal(pm, "type")); typ == "text" || typ == "" {
+							b.WriteString(strVal(pm, "text"))
+						}
+					}
+				}
+				if strings.TrimSpace(b.String()) != "" {
+					texts = append(texts, b.String())
+				}
+			}
+			if len(texts) > 0 {
+				return strings.Join(texts, "\n")
+			}
+		}
+		if attempt < 3 {
+			time.Sleep(300 * time.Millisecond)
+		}
+	}
+	return ""
+}
+
+// ActiveSessions 返回当前仍在跑的会话 id。
+// 有终态 outcome 的会话已经收尾；旧进程中断留下的 busy 没有 idle/outcome，
+// 更新停在一小时前的也不再当作在跑，否则归档会话会被精炼任务永久跳过。
 func (s *Service) ActiveSessions() map[string]bool {
 	out := map[string]bool{}
 	code, raw, err := s.call(http.MethodGet, "/api/session", nil, 5*time.Second)
 	if err != nil || code != http.StatusOK {
 		return out
 	}
+	now := time.Now()
 	for _, item := range sliceVal(unwrapData(raw)) {
 		m, _ := item.(map[string]any)
 		if m == nil {
 			continue
 		}
 		sid := strVal(m, "id")
-		if sid == "" {
+		if sid == "" || strVal(m, "outcome") != "" {
 			continue
 		}
 		tm := mapVal(m, "time")
@@ -230,9 +290,17 @@ func (s *Service) ActiveSessions() map[string]bool {
 		}
 		busy := int64(numVal(tm["busy"]))
 		idle := int64(numVal(tm["idle"]))
-		if busy > 0 && busy > idle {
-			out[sid] = true
+		if busy <= 0 || busy <= idle {
+			continue
 		}
+		updated := int64(numVal(tm["updated"]))
+		if updated <= 0 {
+			updated = int64(numVal(tm["created"]))
+		}
+		if updated > 0 && now.Sub(time.UnixMilli(updated)) > time.Hour {
+			continue
+		}
+		out[sid] = true
 	}
 	return out
 }

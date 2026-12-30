@@ -99,8 +99,8 @@ private val PillCorner = RoundedCornerShape(FathomRadius.pill)
  * 走 [FathomGlassSurface]——Haze 模糊 + 一层雾 + 断光边。雾默认跟主题走
  * （深色档黑雾、浅色档白雾），所以看上去就是透过一块磨砂玻璃看到后面的封面光晕。
  *
- * 画在玻璃面板里（[LocalFathomGlassPanel]：底部抽屉、侧栏）时也自动切玻璃面，
- * 雾同样跟主题走，卡片不会在面板上落成一块实心贴纸。
+ * 画在玻璃面板里（[LocalFathomInsideGlass]：底部抽屉、侧栏、整页玻璃）时不再叠玻璃，
+ * 也不铺任何不透明底或边框，只当透明容器用（设计口径 2026-12-27）。
  *
  * @param solid 给独立窗口（Dialog / Popup）用：Haze 取不到跨窗口的下层画面，
  *              会退化成不明底色的薄纱，改用近不透明的 Sheet 面。
@@ -130,6 +130,12 @@ fun FathomCard(
                 }
             } else Modifier,
         )
+
+    // 设计口径：玻璃面板里的内部容器不再叠玻璃，也不铺不透明底，只做透明容器。
+    if (LocalFathomInsideGlass.current) {
+        Column(modifier.then(press).then(clickable)) { content() }
+        return
+    }
 
     if (!solid && (LocalFathomGlassPanel.current || FathomThemeState.mode == FathomThemeMode.Transparent)) {
         FathomGlassSurface(
@@ -186,11 +192,11 @@ fun FathomCardGroup(
 
 /** 区块小标题：卡片上方那行灰字。 */
 @Composable
-fun SectionLabel(text: String, modifier: Modifier = Modifier) {
+fun SectionLabel(text: String, modifier: Modifier = Modifier, color: Color = FathomColors.MutedDim) {
     Text(
         text = text,
         style = MaterialTheme.typography.labelMedium,
-        color = FathomColors.MutedDim,
+        color = color,
         modifier = modifier.padding(horizontal = 4.dp, vertical = 6.dp),
     )
 }
@@ -252,11 +258,12 @@ fun FathomButton(
     }
     // 圆形只装一个图标：宽度夹到与高度相同，左右内边距归零，否则会拉成椭圆
     val circle = shape == FathomButtonShape.Circle
-    // 幽灵档的底色就是面板色：画在玻璃面板里（底部抽屉、侧栏）或透明主题下，
-    // 平涂一块面板色会在玻璃上落成一块实心贴纸，所以这一档跟着切玻璃（2026-11-22 用户定）。
+    // 幽灵档在透明主题下切玻璃；玻璃面板里其余元素一律不再叠玻璃，幽灵档直接透明无底。
     // 其余观感是语义色（主色、危险色、柔色底），照旧平涂。
-    val useGlass = tone == FathomButtonTone.Ghost &&
+    val insideGlass = LocalFathomInsideGlass.current
+    val useGlass = tone == FathomButtonTone.Ghost && !insideGlass &&
         (LocalFathomGlassPanel.current || FathomThemeState.mode == FathomThemeMode.Transparent)
+    val flatBg = if (tone == FathomButtonTone.Ghost && insideGlass) Color.Transparent else bg
     val content: @Composable RowScope.() -> Unit = {
         if (leading != null) {
             Icon(leading, contentDescription = null, tint = fg.copy(alpha = alpha), modifier = Modifier.size(dims.icon))
@@ -305,7 +312,7 @@ fun FathomButton(
     Row(
         modifier = frame
             .clip(corner)
-            .background(bg)
+            .background(flatBg)
             .then(if (border != null) Modifier.border(1.dp, border, corner) else Modifier)
             .then(tap)
             .padding(horizontal = if (circle) 0.dp else dims.padH),
@@ -333,6 +340,10 @@ fun FathomIconButton(
     size: FathomButtonSize = FathomButtonSize.Medium,
     shape: FathomButtonShape = FathomButtonShape.Pill,
     glass: Boolean = true,
+    /** 玻璃背后是否加背景磨砂（同 FathomGlassSurface.frosted），默认磨砂模糊。 */
+    frosted: Boolean = FathomGlass.frostedDefault,
+    /** 边框显示开关：默认 None 不带边框；传 FathomRim.All 等才画边光。 */
+    rim: FathomRim = FathomRim.None,
 ) {
     IconButtonShell(
         contentDescription = contentDescription,
@@ -343,6 +354,8 @@ fun FathomIconButton(
         size = size,
         shape = shape,
         glass = glass,
+        frosted = frosted,
+        rim = rim,
     ) { tint, iconEdge ->
         Icon(painter = icon, contentDescription = null, tint = tint, modifier = Modifier.size(iconEdge))
     }
@@ -366,6 +379,8 @@ fun FathomIconToggleButton(
     enabled: Boolean = true,
     size: FathomButtonSize = FathomButtonSize.Medium,
     shape: FathomButtonShape = FathomButtonShape.Circle,
+    /** 边框显示开关：默认 None 不带边框；传 FathomRim.All 等才画边光。 */
+    rim: FathomRim = FathomRim.None,
 ) {
     IconButtonShell(
         contentDescription = contentDescription,
@@ -375,6 +390,7 @@ fun FathomIconToggleButton(
         enabled = enabled,
         size = size,
         shape = shape,
+        rim = rim,
     ) { tint, iconEdge ->
         AnimatedContent(
             targetState = checked,
@@ -420,6 +436,10 @@ private fun IconButtonShell(
     background: Color? = null,
     tint: Color? = null,
     glass: Boolean = true,
+    /** 玻璃背后是否加背景磨砂（同 FathomGlassSurface.frosted），默认磨砂模糊。 */
+    frosted: Boolean = FathomGlass.frostedDefault,
+    /** 边框显示开关：默认 [FathomRim.None] 不带边框；传 All / OnlyRight / Top 等才画边光。 */
+    rim: FathomRim = FathomRim.None,
     /** 玻璃的进出场进度 0..1（见 [FathomGlassSurface.fade]）；不传就是常亮。 */
     fade: () -> Float = { 1f },
     onLongClick: (() -> Unit)? = null,
@@ -440,11 +460,19 @@ private fun IconButtonShell(
     val view = LocalView.current
     val interaction = remember { MutableInteractionSource() }
     val alpha by animateFloatAsState(if (enabled) 1f else 0.45f, label = "iconAlpha")
-    val bg = background ?: if (active) FathomColors.AccentSoft else FathomColors.Panel
+    // 玻璃面板内部不再用玻璃，也不铺默认 Panel 实底；语义底色（强调柔色、红色这类）保留。
+    val insideGlass = LocalFathomInsideGlass.current
+    val defaultSurface = background == null || background == FathomColors.Panel
+    val bg = when {
+        background != null -> if (insideGlass && background == FathomColors.Panel) Color.Transparent else background
+        active -> FathomColors.AccentSoft
+        insideGlass -> Color.Transparent
+        else -> FathomColors.Panel
+    }
     val fg = tint ?: if (active) FathomColors.AccentHi else FathomColors.FgSoft
     // 默认那一档（Panel / 选中态柔色）就是"面"：默认走 Haze 玻璃，没有可用录区时退回原底色。
     // 调用点显式给了别的底色（透明、危险色这类）仍然是平涂——那是语义色，不是玻璃。
-    val useGlass = glass && (background == null || background == FathomColors.Panel)
+    val useGlass = glass && defaultSurface && !insideGlass
     // 带 onLongClick 的按钮走 combinedClickable：长按阈值固定用系统那档（500ms），
     // 拖动超过触摸容差会自动取消，等于自带一份「按住才触发」的防误触。
     // combinedClickable 自己会在判定成长按那一刻震一下；这里关掉它，统一由下面手写的
@@ -493,6 +521,8 @@ private fun IconButtonShell(
             blurRadius = if (stacked) FathomGlass.stackedBlurRadius else FathomGlass.blurRadius,
             blurStrength = fade,
             fade = fade,
+            frosted = frosted,
+            rim = rim,
             fallback = bg,
         ) {
             Box(
@@ -548,6 +578,10 @@ fun FathomIconButtonSlot(
     background: Color = FathomColors.Panel,
     tint: Color = FathomColors.FgSoft,
     glass: Boolean = true,
+    /** 玻璃背后是否加背景磨砂（同 FathomGlassSurface.frosted），默认磨砂模糊。 */
+    frosted: Boolean = FathomGlass.frostedDefault,
+    /** 边框显示开关：默认 [FathomRim.None] 不带边框；传 All / OnlyRight / Top 等才画边光。 */
+    rim: FathomRim = FathomRim.None,
     /** 玻璃的进出场进度 0..1（见 [FathomGlassSurface.fade]）；不传就是常亮。 */
     fade: () -> Float = { 1f },
     /** 传了就走长按：按住系统阈值（500ms）才回调，单击回到 [onClick]。防擦边误触用。 */
@@ -571,6 +605,8 @@ fun FathomIconButtonSlot(
         background = background,
         tint = tint,
         glass = glass,
+        frosted = frosted,
+        rim = rim,
         fade = fade,
         onLongClick = onLongClick,
         tapHaptic = tapHaptic,
@@ -584,6 +620,7 @@ fun FathomRow(
     title: String,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
+    subtitleColor: Color = FathomColors.Muted,
     status: String? = null,
     statusColor: Color = FathomColors.Muted,
     onClick: (() -> Unit)? = null,
@@ -614,7 +651,7 @@ fun FathomRow(
                 Text(
                     subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = FathomColors.Muted,
+                    color = subtitleColor,
                     maxLines = 1,
                 )
             }
@@ -772,7 +809,10 @@ fun ExpandableCard(
                 shrinkTowards = Alignment.Top,
             ),
         ) {
-            Surface(color = FathomColors.CardInner, modifier = Modifier.fillMaxWidth()) {
+            Surface(
+                color = if (LocalFathomInsideGlass.current) Color.Transparent else FathomColors.CardInner,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) { body() }
             }
         }

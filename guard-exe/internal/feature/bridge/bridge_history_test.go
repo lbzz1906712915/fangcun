@@ -36,6 +36,19 @@ func TestHistoryAttachTags(t *testing.T) {
 	if got != want {
 		t.Fatalf("historyAttachTags() = %q, want %q", got, want)
 	}
+	win := []any{
+		map[string]any{
+			"name": "a.png",
+			"mime": "image/png",
+			"source": map[string]any{
+				"type": "uri",
+				"uri":  "file:///C:/Users/mac/Project/.tmp/a.png",
+			},
+		},
+	}
+	if got, want := strings.Join(historyAttachTags(win), "\n"), "[图片 a.png](C:/Users/mac/Project/.tmp/a.png)"; got != want {
+		t.Fatalf("historyAttachTags(windows) = %q, want %q", got, want)
+	}
 }
 
 func TestHistoryToolLine(t *testing.T) {

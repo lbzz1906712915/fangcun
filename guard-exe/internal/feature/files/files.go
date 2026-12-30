@@ -3,14 +3,12 @@ package files
 import (
 	"archive/zip"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"mime"
 	"net/http"
 	"net/url"
 	"os"
-	"path"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -18,6 +16,7 @@ import (
 	"time"
 
 	"fangcun-guard/internal/gateway"
+	"fangcun-guard/internal/kernel"
 )
 
 const (
@@ -45,15 +44,7 @@ type Service struct {
 	aiRoot string
 }
 
-func DefaultAIRoot() string {
-	for _, k := range []string{"FANGCUN_AI_ROOT", "GUARD_AI_ROOT"} {
-		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
-			return v
-		}
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "Project")
-}
+func DefaultAIRoot() string { return kernel.AIRoot() }
 
 func New() *Service { return &Service{aiRoot: DefaultAIRoot()} }
 
@@ -67,8 +58,7 @@ func (s *Service) tmpDir() string {
 }
 
 func (s *Service) memoryRoot() string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "Project", "agent", "knowledge")
+	return filepath.Join(kernel.AgentRoot(), "knowledge")
 }
 
 func (s *Service) Register(g *gateway.Gateway) {
@@ -211,7 +201,17 @@ func (s *Service) handleList(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 		}
-		info, err := os.Stat(filepath.Join(target, name))
+		full := filepath.Join(target, name)
+		link := e.Type()&os.ModeSymlink != 0
+		// DirEntry 自带类型：普通文件/目录直接用 e.Info()，只有符号链接才跟一次 os.Stat，
+		// 大目录在 NAS 上少掉每项两次 stat 系统调用。
+		var info os.FileInfo
+		var err error
+		if link {
+			info, err = os.Stat(full)
+		} else {
+			info, err = e.Info()
+		}
 		if err != nil {
 			denied++
 			continue
@@ -225,16 +225,12 @@ func (s *Service) handleList(w http.ResponseWriter, r *http.Request) {
 		if !isDir {
 			suffix = strings.ToLower(filepath.Ext(name))
 		}
-		link := false
-		if li, err := os.Lstat(filepath.Join(target, name)); err == nil {
-			link = li.Mode()&os.ModeSymlink != 0
-		}
 		sizeStr := ""
 		if !isDir {
 			sizeStr = sizeText(info.Size())
 		}
 		items = append(items, map[string]any{
-			"name": name, "path": filepath.Join(target, name), "dir": isDir, "size": size,
+			"name": name, "path": full, "dir": isDir, "size": size,
 			"sizeText": sizeStr, "mtime": mtimeText(info.ModTime()), "hidden": hidden,
 			"link": link, "suffix": suffix,
 		})
@@ -347,16 +343,11 @@ func (s *Service) handleContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if suffix == ".pdf" {
-		if size > 32*1024*1024 {
-			gateway.OK(w, map[string]any{"path": target, "name": name, "kind": "pdf", "size": size, "sizeText": sizeStr, "data": nil, "message": "PDF 超过 32 MB，暂不支持预览"})
-			return
-		}
-		raw, err := os.ReadFile(target)
-		if err != nil {
-			fail(w, 400, "read-failed", "读取失败："+err.Error(), map[string]any{"path": target})
-			return
-		}
-		gateway.OK(w, map[string]any{"path": target, "name": name, "kind": "pdf", "size": size, "sizeText": sizeStr, "data": rawBase64(raw)})
+		// 只回地址，正文由客户端走 /api/v1/files/raw 流式落盘：32MB 的 base64 字符串会把内存翻三倍。
+		gateway.OK(w, map[string]any{
+			"path": target, "name": name, "kind": "pdf", "size": size, "sizeText": sizeStr,
+			"data": nil, "url": "/api/v1/files/raw?path=" + url.QueryEscape(target),
+		})
 		return
 	}
 	kind := "unknown"
@@ -455,10 +446,10 @@ func (s *Service) handleRaw(w http.ResponseWriter, r *http.Request) {
 	}
 	defer f.Close()
 	w.Header().Set("Content-Type", contentTypeFor(info.Name()))
-	w.Header().Set("Content-Length", fmt.Sprintf("%d", info.Size()))
 	w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(info.Name()))
-	w.WriteHeader(200)
-	_, _ = io.Copy(w, f)
+	// ServeContent 负责 Range/Content-Range/206/416 与 Accept-Ranges：
+	// 播放器在线拖动和分段缓冲都靠它，不能整份 200 从头重发。
+	http.ServeContent(w, r, info.Name(), info.ModTime(), f)
 }
 
 func (s *Service) handlePreview(w http.ResponseWriter, r *http.Request) {
@@ -943,6 +934,3 @@ func (s *Service) handleCompress(w http.ResponseWriter, r *http.Request) {
 		"sourceSizeText": sizeText(total), "size": st.Size(), "sizeText": sizeText(st.Size()),
 	})
 }
-
-var _ = errors.New
-var _ = path.Base

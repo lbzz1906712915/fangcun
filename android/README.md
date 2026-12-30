@@ -40,6 +40,13 @@ APK 构建、打包和安装统一走 Guard 的普通 HTTP 接口 `POST /v1/andr
 - 日常：`./build-install-debug.sh`（或 `POST /v1/android/build`，body `{"project":"service-manager"}`）。
 - 临时断点/布局检查：`./gradlew :app:assembleDebug -Pdebuggable=true`，用完立刻按默认参数重装。
 
+## 热更模块与 R8 规范
+
+- 底座 APK 开启 R8（`isMinifyEnabled = true`，规则在 `app/proguard-rules.pro`）；热更模块只做 `d8` 转 DEX，不跑 R8，类名方法名原样保留。
+- 底座必须整组保留热更模块按名称调用的共享 ABI：`com.lbzz.guard.plugin.**`、`com.lbzz.guard.components.**`、`androidx.compose.**`、`androidx.activity.compose.**`、`kotlinx.coroutines.**`、`kotlin.**`，不要删减。
+- 模块构建对共享依赖一律用 `compileOnly`，运行时从底座加载；模块里新引入底座已打包的第三方库或新共享包时，必须同步在 `app/proguard-rules.pro` 补 `-keep`，否则 R8 会把底座那份改名或裁掉，模块运行时报找不到类。
+- 改完 keep 后构建，按 `app/build/outputs/mapping/debug/mapping.txt` 复核模块 DEX 引用的底座类没有被重命名，再装机验证。
+
 ## 状态显示约定
 
 异步数据未返回前显示“读取中…”或加载动画，只有收到真实字段后才显示“开/关”“运行中/已停止”这类结论；接口失败与尚未加载分开显示。口径写在开发文档「组件库·草稿口径」。

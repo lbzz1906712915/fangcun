@@ -26,6 +26,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.TextView
 import java.util.concurrent.Executors
+import kotlin.math.floor
 
 /** 逐页 PDF 容器：每页按屏宽自适应，渲染带位图缓存，避免一次性把所有页加载进内存造成 OOM 闪退。 */
 class PdfPageView @JvmOverloads constructor(
@@ -65,6 +66,9 @@ class PdfPageView @JvmOverloads constructor(
     }
     // 当前已加载的页号集合；按页号升序保存位图
     private val loadedPages = LinkedHashMap<Int, Bitmap>()
+    // onDraw 逐帧复用，避免每页每帧 new RectF
+    private val pageRect = RectF()
+    private val pageBitmapRect = RectF()
     // 文档元信息
     private var pageCount: Int = 0
     private var pageWidth: Int = 0
@@ -375,14 +379,26 @@ class PdfPageView @JvmOverloads constructor(
         val groupLeft = if (groupW < viewportWidth) (viewportWidth - groupW) / 2f else 0f
         canvas.save()
         canvas.translate(translateX + groupLeft, translateY)
-        var y = 0f
-        for (index in 0 until pageCount) {
-            val h = pageHeight * scale
-            val drawW = pageWidth * scale
+        val h = pageHeight * scale
+        val drawW = pageWidth * scale
+        val step = h + spacing
+        if (step <= 0f) {
+            canvas.restore()
+            return
+        }
+        // 只画视口内（含上下各一页预热）的页：几百页 PDF 不再每帧把全部页和 RectF 画一遍。
+        val viewportTop = -translateY
+        val viewportBottom = viewportTop + height
+        val first = floor((viewportTop - step) / step).toInt().coerceIn(0, pageCount - 1)
+        val last = floor((viewportBottom + step) / step).toInt().coerceIn(first, pageCount - 1)
+        for (index in first..last) {
+            val y = index * step
             val bmp = loadedPages[index]
-            canvas.drawRect(RectF(0f, y, drawW, y + h), bgPaint)
+            pageRect.set(0f, y, drawW, y + h)
+            canvas.drawRect(pageRect, bgPaint)
             if (bmp != null && !bmp.isRecycled) {
-                canvas.drawBitmap(bmp, null, RectF(0f, y, drawW, y + h), paint)
+                pageBitmapRect.set(0f, y, drawW, y + h)
+                canvas.drawBitmap(bmp, null, pageBitmapRect, paint)
             } else {
                 paint.color = Color.argb(180, 110, 110, 110)
                 paint.textSize = 12f * resources.displayMetrics.density
@@ -390,7 +406,6 @@ class PdfPageView @JvmOverloads constructor(
                 canvas.drawText(msg, 12f, y + 20f * resources.displayMetrics.density, paint)
                 paint.color = Color.WHITE
             }
-            y += h + spacing
         }
         canvas.restore()
     }

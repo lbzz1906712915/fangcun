@@ -11,29 +11,32 @@ import (
 	"sync/atomic"
 	"time"
 
-	"fangcun-guard/internal/feature/repos"
 	"fangcun-guard/internal/feature/updates"
-	"fangcun-guard/internal/feature/schedule"
 	"fangcun-guard/internal/gateway"
 	"fangcun-guard/internal/kernel"
 )
 
 const exitRestart = 75
 
+type restartStopper interface{ Stop() }
+
 type restartController struct {
 	once       sync.Once
 	restarting atomic.Bool
 	logger     *kernel.Logger
-	repos      *repos.Service
-	schedule   *schedule.Service
+	repos      restartStopper
+	schedule   restartStopper
 
-	mu  sync.RWMutex
-	srv *http.Server
+	mu     sync.RWMutex
+	srv    *http.Server
+	before func()
 }
 
-func newRestartController(logger *kernel.Logger, reposSvc *repos.Service, scheduleSvc *schedule.Service) *restartController {
+func newRestartController(logger *kernel.Logger, reposSvc, scheduleSvc restartStopper) *restartController {
 	return &restartController{logger: logger, repos: reposSvc, schedule: scheduleSvc}
 }
+
+func (r *restartController) SetBeforeExit(fn func()) { r.before = fn }
 
 func (r *restartController) setServer(srv *http.Server) {
 	r.mu.Lock()
@@ -67,6 +70,9 @@ func (r *restartController) Trigger() {
 		}
 		if r.schedule != nil {
 			r.schedule.Stop()
+		}
+		if r.before != nil {
+			r.before()
 		}
 		r.mu.RLock()
 		srv := r.srv

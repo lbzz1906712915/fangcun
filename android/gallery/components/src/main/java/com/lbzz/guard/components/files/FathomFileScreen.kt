@@ -42,6 +42,8 @@ import kotlinx.coroutines.launch
  *
  * @param source 各 App 自己的连接层（基址解析口径不同，组件不统一实现）
  * @param insetTop 是否自己让开状态栏；嵌在已经让过状态栏的外壳里时传 false
+ * @param modelPane 三维模型预览实现（stl/obj/ply/3mf/glb/gltf）：引擎放 App 侧，
+ *        只在需要 3D 预览的 App 里接；不传时模型文件页提示当前 App 不支持。
  */
 @Composable
 fun FathomFileScreen(
@@ -50,12 +52,13 @@ fun FathomFileScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     insetTop: Boolean = true,
+    modelPane: (@Composable (FathomFileOpenerState, Modifier) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var stack by remember(path) { mutableStateOf(listOf(path)) }
     val openHtml: (String) -> Unit = { target ->
-        scope.launch { openHtmlInBrowser(context, target, { source.baseUrl() }, source.deviceId) }
+        scope.launch { openHtmlInBrowser(context, target, { source.baseUrl() }, source.deviceId, source.authToken) }
     }
     val opener = rememberFathomFileOpener(
         path = stack.last(),
@@ -137,6 +140,6 @@ fun FathomFileScreen(
             }
         },
     ) { topInset ->
-        FathomFileOpener(opener, Modifier.weight(1f).padding(top = topInset))
+        FathomFileOpener(opener, Modifier.weight(1f).padding(top = topInset), modelPane = modelPane)
     }
 }

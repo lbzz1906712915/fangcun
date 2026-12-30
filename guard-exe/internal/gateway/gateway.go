@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -13,16 +15,33 @@ import (
 )
 
 type route struct {
-	method  string
-	pattern string
-	parts   []string
+	method   string
+	pattern  string
+	parts    []string
+	summary  string
+	module   string
+	fallback bool
+	handler  http.HandlerFunc
+}
+
+type prefixRoute struct {
+	prefix  string
 	summary string
-	handler http.HandlerFunc
+	module  string
+	handler http.Handler
+}
+
+// shared 是同一张路由表；WithModule 出来的视图共用它，只多带一个模块归属（供清单统计）。
+type shared struct {
+	mu       sync.RWMutex
+	routes   []route
+	prefixes []prefixRoute
+	observer func(method, pattern string, r *http.Request)
 }
 
 type Gateway struct {
-	mu      sync.RWMutex
-	routes  []route
+	shared  *shared
+	module  string
 	name    string
 	version string
 	edition string
@@ -30,21 +49,49 @@ type Gateway struct {
 	log     *kernel.Logger
 }
 
+// SetObserver 在命中已注册路由、进入 handler 之前回调，供用量统计等横切功能使用。
+func (g *Gateway) SetObserver(fn func(method, pattern string, r *http.Request)) {
+	g.shared.mu.Lock()
+	g.shared.observer = fn
+	g.shared.mu.Unlock()
+}
+
+// WithModule 返回共享同一张路由表、但把新注册接口归属到指定功能模块的网关视图。
+func (g *Gateway) WithModule(module string) *Gateway {
+	cp := *g
+	cp.module = module
+	return &cp
+}
+
 func New(name, version, edition string, bus *kernel.Bus, log *kernel.Logger) *Gateway {
-	return &Gateway{name: name, version: version, edition: edition, bus: bus, log: log}
+	return &Gateway{
+		shared: &shared{}, name: name, version: version, edition: edition, bus: bus, log: log,
+	}
 }
 
 func (g *Gateway) Handle(method, pattern, summary string, h http.HandlerFunc) {
+	g.handleRoute(method, pattern, summary, h, false)
+}
+
+// HandleFallback 注册保底精确路由：仅当没有普通精确路由、也没有模块前缀处理器时才命中。
+// 供核心内置的最小文件 I/O 使用，文件模块装好后由模块自己的完整处理器接管同名接口。
+func (g *Gateway) HandleFallback(method, pattern, summary string, h http.HandlerFunc) {
+	g.handleRoute(method, pattern, summary, h, true)
+}
+
+func (g *Gateway) handleRoute(method, pattern, summary string, h http.HandlerFunc, fallback bool) {
 	parts := splitPath(pattern)
-	g.mu.Lock()
-	g.routes = append(g.routes, route{
-		method:  strings.ToUpper(method),
-		pattern: pattern,
-		parts:   parts,
-		summary: summary,
-		handler: h,
+	g.shared.mu.Lock()
+	g.shared.routes = append(g.shared.routes, route{
+		method:   strings.ToUpper(method),
+		pattern:  pattern,
+		parts:    parts,
+		summary:  summary,
+		module:   g.module,
+		fallback: fallback,
+		handler:  h,
 	})
-	g.mu.Unlock()
+	g.shared.mu.Unlock()
 }
 
 func (g *Gateway) GET(pattern, summary string, h http.HandlerFunc) {
@@ -63,21 +110,119 @@ func (g *Gateway) DELETE(pattern, summary string, h http.HandlerFunc) {
 	g.Handle(http.MethodDelete, pattern, summary, h)
 }
 
+// HandlePrefix 按路径前缀把请求交给独立模块进程的处理器；精确路由优先于前缀。
+func (g *Gateway) HandlePrefix(prefix, summary string, h http.Handler) {
+	prefix = strings.TrimSuffix(strings.TrimSpace(prefix), "/")
+	if prefix == "" || !strings.HasPrefix(prefix, "/") {
+		return
+	}
+	g.shared.mu.Lock()
+	out := g.shared.prefixes[:0]
+	for _, p := range g.shared.prefixes {
+		if p.prefix != prefix {
+			out = append(out, p)
+		}
+	}
+	out = append(out, prefixRoute{prefix: prefix, summary: summary, module: g.module, handler: h})
+	g.shared.prefixes = out
+	g.shared.mu.Unlock()
+}
+
+// RemovePrefix 撤掉某个前缀处理器（模块卸载时）。
+func (g *Gateway) RemovePrefix(prefix string) {
+	prefix = strings.TrimSuffix(strings.TrimSpace(prefix), "/")
+	g.shared.mu.Lock()
+	out := g.shared.prefixes[:0]
+	for _, p := range g.shared.prefixes {
+		if p.prefix != prefix {
+			out = append(out, p)
+		}
+	}
+	g.shared.prefixes = out
+	g.shared.mu.Unlock()
+}
+
+func matchPrefix(prefix, path string) bool {
+	if prefix == "" {
+		return false
+	}
+	if path == prefix {
+		return true
+	}
+	return strings.HasPrefix(path, prefix+"/")
+}
+
 func (g *Gateway) Routes() []map[string]any {
-	g.mu.RLock()
-	defer g.mu.RUnlock()
-	out := make([]map[string]any, 0, len(g.routes))
-	for _, r := range g.routes {
+	g.shared.mu.RLock()
+	defer g.shared.mu.RUnlock()
+	out := make([]map[string]any, 0, len(g.shared.routes))
+	for _, r := range g.shared.routes {
 		out = append(out, map[string]any{
-			"method": r.method, "path": r.pattern, "summary": r.summary,
+			"method": r.method, "path": r.pattern, "summary": r.summary, "module": r.module,
 		})
 	}
 	return out
 }
 
+// HostOnlyName 去掉端口与方括号，返回主机名。
+func HostOnlyName(hostport string) string {
+	hostport = strings.TrimSpace(hostport)
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		hostport = h
+	} else if strings.HasPrefix(hostport, "[") && strings.HasSuffix(hostport, "]") {
+		hostport = strings.Trim(hostport, "[]")
+	}
+	return strings.TrimSuffix(strings.ToLower(hostport), ".")
+}
+
+// IsLocalHostname 判断 Host 或 URL 里的主机名是不是本机回环。
+func IsLocalHostname(hostport string) bool {
+	host := HostOnlyName(hostport)
+	if host == "" {
+		return false
+	}
+	if host == "localhost" || host == "tauri.localhost" {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return true
+	}
+	return false
+}
+
+// OriginAllowed 只放行本机来源（桌面预览/本机网页）与同源请求，拒绝任意第三方站点跨域调用。
+func OriginAllowed(origin, requestHost string) bool {
+	origin = strings.TrimSpace(origin)
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	if u.Scheme == "tauri" && (u.Host == "localhost" || u.Host == "127.0.0.1") {
+		return true
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return false
+	}
+	if IsLocalHostname(u.Host) {
+		return true
+	}
+	return strings.EqualFold(u.Host, strings.TrimSpace(requestHost))
+}
+
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Device-ID")
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin != "" {
+		if !OriginAllowed(origin, r.Host) {
+			Fail(w, http.StatusForbidden, "bad-origin", "不允许的跨域来源")
+			return
+		}
+		w.Header().Set("Access-Control-Allow-Origin", origin)
+		w.Header().Add("Vary", "Origin")
+	}
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Device-ID, Authorization")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusNoContent)
@@ -88,11 +233,23 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		path = "/"
 	}
 	segments := splitPath(path)
-	g.mu.RLock()
-	routes := append([]route(nil), g.routes...)
-	g.mu.RUnlock()
+	g.shared.mu.RLock()
+	routes := append([]route(nil), g.shared.routes...)
+	prefixes := append([]prefixRoute(nil), g.shared.prefixes...)
+	observer := g.shared.observer
+	g.shared.mu.RUnlock()
 	methodMismatch := false
+	serve := func(rt route, params map[string]string) {
+		if observer != nil {
+			observer(rt.method, rt.pattern, r)
+		}
+		ctx := context.WithValue(r.Context(), paramsKey{}, params)
+		rt.handler(w, r.WithContext(ctx))
+	}
 	for _, rt := range routes {
+		if rt.fallback {
+			continue
+		}
 		params, ok := match(rt.parts, segments)
 		if !ok {
 			continue
@@ -101,8 +258,39 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			methodMismatch = true
 			continue
 		}
-		ctx := context.WithValue(r.Context(), paramsKey{}, params)
-		rt.handler(w, r.WithContext(ctx))
+		serve(rt, params)
+		return
+	}
+	var chosen *prefixRoute
+	for i := range prefixes {
+		p := &prefixes[i]
+		if !matchPrefix(p.prefix, path) {
+			continue
+		}
+		if chosen == nil || len(p.prefix) > len(chosen.prefix) {
+			chosen = p
+		}
+	}
+	if chosen != nil {
+		if observer != nil {
+			observer(r.Method, chosen.prefix+"/{...}", r)
+		}
+		chosen.handler.ServeHTTP(w, r)
+		return
+	}
+	for _, rt := range routes {
+		if !rt.fallback {
+			continue
+		}
+		params, ok := match(rt.parts, segments)
+		if !ok {
+			continue
+		}
+		if rt.method != r.Method {
+			methodMismatch = true
+			continue
+		}
+		serve(rt, params)
 		return
 	}
 	if methodMismatch {

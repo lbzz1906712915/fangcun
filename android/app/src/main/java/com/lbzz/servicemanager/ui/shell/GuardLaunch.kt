@@ -3,19 +3,22 @@ package com.lbzz.servicemanager.ui.shell
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.receiveAsFlow
 
 /**
  * 站外入口落到哪个子页面（通知、分享、文件管理器）。
  *
- * Activity 收到 Intent 时只写这里，不自己找页面；Compose 外壳起来后读一次、把路由压进栈。
- * 这样入口逻辑与页面栈不互相知道对方结构，迁移期也不用在 Activity 里复刻一份路由表。
+ * Activity 收到 Intent 时只写这里，不自己找页面；Compose 外壳起来后收集、把路由压进栈。
+ * 队列用 Channel 缓存：冷启动外壳还没挂上时入口不丢，挂上后按到达顺序处理，空闲不轮询。
  */
 object GuardLaunch {
-    var pending by mutableStateOf<Route?>(null)
-        private set
+    private val routeChannel = Channel<Route>(Channel.UNLIMITED)
+    val routes: Flow<Route> = routeChannel.receiveAsFlow()
 
     fun open(id: String, title: String = id) {
-        pending = Route(id, title)
+        routeChannel.trySend(Route(id, title))
     }
 
     /** 点任务通知进来：直接落到对应会话（外壳负责退子页面再交给聊天页打开）。 */
@@ -23,13 +26,6 @@ object GuardLaunch {
 
     fun openChat(sessionId: String) {
         if (sessionId.isNotBlank()) chatRequest = sessionId
-    }
-
-    /** 取走并清空：外壳处理完就不再重放（否则每次重组都会再跳一次）。 */
-    fun consume(): Route? {
-        val route = pending ?: return null
-        pending = null
-        return route
     }
 }
 

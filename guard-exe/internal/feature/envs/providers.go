@@ -13,6 +13,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"fangcun-guard/internal/kernel"
 )
 
 var providerClient = newHTTPClient(20 * time.Second)
@@ -102,6 +104,26 @@ func pyTargetTriple() string {
 
 func providerRelease(rt Runtime) (Release, string, error) {
 	switch rt.ID {
+	case "git":
+		rel, err := githubLatest("git-for-windows/git")
+		if err != nil {
+			return Release{}, "", err
+		}
+		ver := strings.TrimPrefix(rel.TagName, "v")
+		want := "MinGit-" + strings.Replace(strings.TrimSuffix(ver, ".windows.2"), ".windows.", ".", 1) + "-64-bit.zip"
+		name := ""
+		for _, a := range rel.Assets {
+			if strings.HasPrefix(a.Name, "MinGit-") && strings.HasSuffix(a.Name, "-64-bit.zip") && !strings.Contains(a.Name, "busybox") {
+				name = a.Name
+				break
+			}
+		}
+		if name == "" {
+			return Release{}, "", errors.New("GitHub release 没有 MinGit 包: " + want)
+		}
+		a, _ := pickAsset(rel, name)
+		mapped := strings.TrimSuffix(strings.TrimPrefix(name, "MinGit-"), "-64-bit.zip")
+		return Release{Version: strings.Replace(mapped, ".2", ".2", 1), URL: a.BrowserDownloadURL, SHA256: digestSHA(a), Size: a.Size, BinPath: "cmd/git.exe"}, "", nil
 	case "opencode":
 		rel, err := githubLatest("anomalyco/opencode")
 		if err != nil {
@@ -467,12 +489,5 @@ func (s *Service) writeRuntimeManifest(id string, rel Release) {
 		return
 	}
 	doc := Manifest{ID: id, Latest: rel, Releases: []Release{rel}}
-	raw, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return
-	}
-	tmp := filepath.Join(dir, ".manifest.json.part")
-	if os.WriteFile(tmp, append(raw, '\n'), 0o644) == nil {
-		_ = os.Rename(tmp, filepath.Join(dir, "manifest.json"))
-	}
+	_ = kernel.WriteJSONAtomic(filepath.Join(dir, "manifest.json"), doc, 0o644)
 }

@@ -69,6 +69,7 @@ import com.lbzz.guard.components.FathomDuration
 import com.lbzz.guard.components.FathomIconButtonSlot
 import com.lbzz.guard.components.FathomInput
 import com.lbzz.guard.components.FathomRadius
+import com.lbzz.guard.components.FathomRim
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.Haptics
 import com.lbzz.guard.components.Motion
@@ -87,92 +88,6 @@ import org.json.JSONObject
  * 2026-11-26 审计从 ChatScreen.kt 拆出。
  */
 /**
- * 「下载到电脑」条：别的 App 点链接、在「打开方式」里选了「方寸·下载到电脑」时挂在输入区上方。
- *
- * 方寸不渲染网页，也不当浏览器：链接进来只是一件待办——点一下让守护去抓，
- * 落电脑 ~/Project/.tmp/，回执与「浏览器」App 里点下载完全同一套（同一接口、同一句提示）。
- * 抓完自动收条；失败只把原因留在页面上，条不动，方便再点一次。
- */
-@Composable
-internal fun LinkDownloadBar(onNotice: (String) -> Unit) {
-    val url = LinkDownload.pending ?: return
-    var busy by remember(url) { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val host = remember(url) { Uri.parse(url).host.orEmpty().ifBlank { url } }
-
-    fun grab() {
-        if (busy) return
-        busy = true
-        scope.launch {
-            runCatching {
-                // 守护侧限公网 80/443、128MB/60s，同步等结果，读超时放到 75 秒
-                GuardApi.json(
-                    "/api/v1/browser/download",
-                    "POST",
-                    JSONObject().put("url", url).toString(),
-                    readTimeoutMs = 75_000,
-                )
-            }.onSuccess { r ->
-                val name = r.optString("name").ifBlank { "文件" }
-                val days = r.optInt("expiresDays", 0)
-                onNotice("已存到电脑 .tmp/$name" + if (days > 0) "（$days 天后自动清理）" else "")
-                LinkDownload.dismiss()
-            }.onFailure { e ->
-                onNotice("下载失败：${e.message ?: "网络错误"}")
-            }
-            busy = false
-        }
-    }
-
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = FathomSpace.pageEdge, vertical = FathomSpace.xxs)
-            .clip(RoundedCornerShape(FathomRadius.pill))
-            .background(FathomColors.Panel.copy(alpha = 0.95f))
-            .clickable(enabled = !busy) { grab() }
-            .padding(start = FathomSpace.lg, end = FathomSpace.xs, top = FathomSpace.sm, bottom = FathomSpace.sm),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            painter = painterResource(R.drawable.ic_download),
-            contentDescription = null,
-            tint = FathomColors.Accent,
-            modifier = Modifier.size(FathomSpace.xl),
-        )
-        Spacer(Modifier.width(FathomSpace.md))
-        Column(Modifier.weight(1f)) {
-            Text(
-                if (busy) "正在交给电脑下载…" else "下载到电脑",
-                style = MaterialTheme.typography.labelLarge,
-                color = FathomColors.White,
-            )
-            Text(
-                host,
-                style = MaterialTheme.typography.bodySmall,
-                color = FathomColors.Muted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        FathomIconButtonSlot(
-            contentDescription = "不下载了",
-            onClick = { LinkDownload.dismiss() },
-            edge = FathomSpace.huge,
-            background = Color.Transparent,
-            tint = FathomColors.Muted,
-        ) { tint, _ ->
-            Icon(
-                painter = painterResource(R.drawable.ic_close),
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(FathomSpace.xl),
-            )
-        }
-    }
-}
-
-/**
  * 输入卡片：一条圆角卡，里面就是「加号 · 输入 · 发送」一行（2026-12-02 用户定）。
  *
  * 曾经试过上下两层（文字一层、按钮一层），单行时整块高出一截，中间空一块；
@@ -190,8 +105,7 @@ internal fun LinkDownloadBar(onNotice: (String) -> Unit) {
  * 输入框照常收下这一下——弹输入法、移光标、滚字都还是它自己的事。
  * 只有真的按下不动、跨过系统长按时限，才吃掉这一局并原地转成录音。
  *
- * [onTopPositioned] 把卡片顶边交给调用方：工具托盘按这条边往上弹，
- * 卡片长高时托盘不会跟着往下滑。
+ * 左侧展开钮由页面放在这张卡外面（[ComposerLeftButton]），工具托盘按展开钮顶边定位。
  */
 @Composable
 internal fun ChatComposerCard(
@@ -205,12 +119,10 @@ internal fun ChatComposerCard(
     busy: Boolean,
     queuing: Boolean,
     toolsOpen: Boolean,
-    onToggleTools: () -> Unit,
     onHoldStart: () -> Unit,
     onHoldEnd: (cancelled: Boolean) -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
-    onTopPositioned: (Int) -> Unit,
     /** lite 设备没有语音识别：关掉长按说话，输入框只负责打字。 */
     voiceEnabled: Boolean = true,
     modifier: Modifier = Modifier,
@@ -231,11 +143,6 @@ internal fun ChatComposerCard(
     var gestureOrigin by remember { mutableStateOf(Offset.Zero) }
     val leaveSlack = with(LocalDensity.current) { 8.dp.toPx() }
 
-    val plusAngle by animateFloatAsState(
-        targetValue = if (toolsOpen) 45f else 0f,
-        animationSpec = Motion.spatialFast,
-        label = "attachPlus",
-    )
     // 卡框：常态一档几乎看不见的细边（只负责让卡片从深底上分出来），
     // 开工具区偏强调色，在听偏红——颜色变化只做透明度过渡，不弹簧，免得边线抖。
     val edge by animateColorAsState(
@@ -254,7 +161,6 @@ internal fun ChatComposerCard(
     Box(
         modifier
             .onGloballyPositioned {
-                onTopPositioned(it.positionInRoot().y.toInt())
                 cardBounds = it.boundsInRoot()
             }
             .fathomResize()
@@ -292,39 +198,6 @@ internal fun ChatComposerCard(
                 .padding(horizontal = FathomSpace.xs, vertical = FathomSpace.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // 左槽固定一颗钮：平时是加号，在听时只留等宽占位——
-            // 波形已经铺在整张卡底下了，左槽让出位置才不会被按钮挡住
-            Box(Modifier.size(BUTTON_EDGE), contentAlignment = Alignment.Center) {
-                AnimatedContent(
-                    targetState = voiceOn || transcribing,
-                    transitionSpec = {
-                        fadeIn(animationSpec = Motion.fade) togetherWith fadeOut(animationSpec = Motion.fade)
-                    },
-                    label = "leftSlot",
-                ) { listening ->
-                    if (listening) {
-                        Spacer(Modifier.size(BUTTON_EDGE))
-                    } else {
-                        FathomIconButtonSlot(
-                            contentDescription = if (toolsOpen) "收起工具" else "展开工具",
-                            onClick = onToggleTools,
-                            edge = BUTTON_EDGE,
-                            tint = FathomColors.Accent,
-                            // 卡本身已经是玻璃面板，这颗钮走玻璃就是双层叠加：
-                            // 组件库按叠层加一档模糊（2026-12-21 用户定）
-                        ) { tint, _ ->
-                            Icon(
-                                painter = painterResource(R.drawable.ic_plus),
-                                contentDescription = null,
-                                tint = tint,
-                                modifier = Modifier
-                                    .size(BUTTON_ICON)
-                                    .rotate(plusAngle),
-                            )
-                        }
-                    }
-                }
-            }
         // 中间就是同一块地方：轻点是输入框（弹输入法），按住不动转成语音条（松手发）。
         // 手势挂在这块的外层、只在 Initial 阶段观察——自己没认定成长按时一个事件都不吃，
         // 输入框照常收下这次点击/拖动；认定成长按才吃掉这一局、收起输入法并开录。
@@ -459,6 +332,55 @@ internal fun ChatComposerCard(
     }
 }
 
+/**
+ * 输入框左侧独立的展开钮：玻璃圆钮放在输入框玻璃容器外面，不再被消息框包着。
+ * 在听与转写时留等宽占位，消息框宽度不跟着抖。
+ */
+@Composable
+internal fun ComposerLeftButton(
+    voiceOn: Boolean,
+    transcribing: Boolean,
+    toolsOpen: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val plusAngle by animateFloatAsState(
+        targetValue = if (toolsOpen) 45f else 0f,
+        animationSpec = Motion.spatialFast,
+        label = "attachPlus",
+    )
+    Box(modifier.size(BUTTON_EDGE), contentAlignment = Alignment.Center) {
+        AnimatedContent(
+            targetState = voiceOn || transcribing,
+            transitionSpec = {
+                fadeIn(animationSpec = Motion.fade) togetherWith fadeOut(animationSpec = Motion.fade)
+            },
+            label = "leftSlot",
+        ) { listening ->
+            if (listening) {
+                Spacer(Modifier.size(BUTTON_EDGE))
+            } else {
+                FathomIconButtonSlot(
+                    contentDescription = if (toolsOpen) "收起工具" else "展开工具",
+                    onClick = onClick,
+                    edge = BUTTON_EDGE,
+                    tint = FathomColors.Accent,
+                    rim = FathomRim.None,
+                ) { tint, _ ->
+                    Icon(
+                        painter = painterResource(R.drawable.ic_plus),
+                        contentDescription = null,
+                        tint = tint,
+                        modifier = Modifier
+                            .size(BUTTON_ICON)
+                            .rotate(plusAngle),
+                    )
+                }
+            }
+        }
+    }
+}
+
 /** 底栏三颗钮共用一档尺寸：一样大、一样高，看着才是排在一起的。 */
 private val BUTTON_EDGE = 40.dp
 
@@ -581,7 +503,7 @@ internal fun ComposerToolTray(
                 transformOrigin = TransformOrigin(0.5f, 1f)
             }
             .padding(
-                start = FathomSpace.pageEdge + FathomSpace.xs + (BUTTON_EDGE - FathomSpace.huge) / 2,
+                start = FathomSpace.pageEdge + (BUTTON_EDGE - FathomSpace.huge) / 2,
             ),
         verticalArrangement = Arrangement.spacedBy(FathomSpace.md),
     ) {
@@ -609,8 +531,9 @@ internal fun ComposerToolButton(
         onClick = onClick,
         edge = FathomSpace.huge,
         tint = FathomColors.Accent,
-        // 浮在正文上的一列小圆钮：跟抽屉里一样走玻璃（2026-11-22 用户定，
-        // 2026-12-02 再次确认保留玻璃面板）。进出场靠玻璃自己的强度推进，不套图层透明度
+        // 浮在正文上的一列小圆钮：跟抽屉里一样走默认磨砂玻璃，不要边框。
+        // 进出场靠玻璃自己的强度推进，不套图层透明度
+        rim = FathomRim.None,
         fade = fade,
     ) { tint, _ ->
         Icon(

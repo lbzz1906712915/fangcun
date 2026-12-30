@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+
+	"fangcun-guard/internal/kernel"
 )
 
 type apiLogWriter struct {
@@ -18,17 +21,9 @@ type apiLogWriter struct {
 }
 
 func newAPILogWriter() *apiLogWriter {
-	home, _ := os.UserHomeDir()
-	aiRoot := strings.TrimSpace(os.Getenv("FANGCUN_AI_ROOT"))
-	if aiRoot == "" {
-		aiRoot = strings.TrimSpace(os.Getenv("GUARD_AI_ROOT"))
-	}
-	if aiRoot == "" {
-		aiRoot = filepath.Join(home, "Project")
-	}
 	dir := strings.TrimSpace(os.Getenv("GUARD_API_LOGS_DIR"))
 	if dir == "" {
-		dir = filepath.Join(aiRoot, "assets", "state", "api-logs")
+		dir = filepath.Join(kernel.AIRoot(), "assets", "state", "api-logs")
 	}
 	_ = os.MkdirAll(dir, 0o755)
 	return &apiLogWriter{path: filepath.Join(dir, "8888.log")}
@@ -77,8 +72,33 @@ func skipLog(path string) bool {
 		return true
 	case path == "/" || path == "/help" || path == "/api/v1/help":
 		return true
+	// 配对页、鉴权接口的请求/回包里带配对码与一次性令牌，不落 API 日志。
+	case path == "/pair" || strings.HasPrefix(path, "/api/v1/auth/"):
+		return true
+	// 面板账号下发给已配对客户端，凭据不能落本机 API 日志。
+	case path == "/api/v1/tunnel/panel-access":
+		return true
 	}
 	return false
+}
+
+// redactQuery 把 token/code 等敏感查询参数替换成 ***，避免写进本机 API 日志。
+func redactQuery(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	parts := strings.Split(raw, "&")
+	for i, part := range parts {
+		key := part
+		if j := strings.IndexByte(part, '='); j >= 0 {
+			key = part[:j]
+		}
+		switch strings.ToLower(key) {
+		case "token", "code", "ticket", "sig", "signature":
+			parts[i] = key + "=***"
+		}
+	}
+	return strings.Join(parts, "&")
 }
 
 func (w *apiLogWriter) wrap(next http.Handler) http.Handler {
@@ -120,11 +140,11 @@ func (w *apiLogWriter) wrap(next http.Handler) http.Handler {
 		now := time.Now().UTC().Format(time.RFC3339)
 		path := p
 		if r.URL.RawQuery != "" {
-			path += "?" + r.URL.RawQuery
+			path += "?" + redactQuery(r.URL.RawQuery)
 		}
 		rec := map[string]any{
 			"t": now, "port": 8888, "m": r.Method, "p": path,
-			"in": map[string]any{"query": r.URL.Query()}, "status": status, "out": out,
+			"in": map[string]any{"query": redactedQueryMap(r.URL.Query())}, "status": status, "out": out,
 			"via": via, "d": now + " :8888 " + r.Method + " " + path,
 		}
 		raw, err := json.Marshal(rec)
@@ -139,4 +159,17 @@ func (w *apiLogWriter) wrap(next http.Handler) http.Handler {
 			_ = f.Close()
 		}
 	})
+}
+
+func redactedQueryMap(q url.Values) map[string]any {
+	out := map[string]any{}
+	for k, vs := range q {
+		switch strings.ToLower(k) {
+		case "token", "code", "ticket", "sig", "signature":
+			out[k] = "***"
+		default:
+			out[k] = vs
+		}
+	}
+	return out
 }

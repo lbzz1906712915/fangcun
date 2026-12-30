@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"fangcun-guard/internal/gateway"
+	"fangcun-guard/internal/kernel"
 )
 
 type BuiltinCatalog func() ([]map[string]any, error)
@@ -18,18 +19,7 @@ type Service struct {
 	builtins  BuiltinCatalog
 }
 
-func DefaultRoot() string {
-	for _, key := range []string{"FANGCUN_AGENT_ROOT", "GUARD_AGENT_ROOT", "FANGCUN_AI_ROOT", "GUARD_AI_ROOT"} {
-		if v := strings.TrimSpace(os.Getenv(key)); v != "" {
-			return v
-		}
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "."
-	}
-	return filepath.Join(home, "Project", "agent")
-}
+func DefaultRoot() string { return kernel.AgentRoot() }
 
 func New(aiRoot string, builtins BuiltinCatalog) *Service {
 	if strings.TrimSpace(aiRoot) == "" {

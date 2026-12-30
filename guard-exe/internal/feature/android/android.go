@@ -21,6 +21,7 @@ import (
 
 	"fangcun-guard/internal/feature/envs"
 	"fangcun-guard/internal/gateway"
+	"fangcun-guard/internal/kernel"
 	"fangcun-guard/internal/platform"
 )
 
@@ -34,17 +35,7 @@ type Service struct {
 	lastScan time.Time
 }
 
-func aiRoot() string {
-	for _, k := range []string{"FANGCUN_AI_ROOT", "GUARD_AI_ROOT"} {
-		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
-			return v
-		}
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "Project")
-}
-
-func New() *Service { return &Service{aiRoot: aiRoot()} }
+func New() *Service { return &Service{aiRoot: kernel.AIRoot()} }
 
 func (s *Service) Register(g *gateway.Gateway) {
 	g.POST("/v1/android/pair", "无线调试配对并连接", s.handlePair)
@@ -91,15 +82,12 @@ func (s *Service) projects() map[string]project {
 		"music": {Key: "music", Name: "音乐（洛雪音源播放器）", Root: music,
 			APK: "app/build/outputs/apk/debug/app-debug.apk", PackageName: "com.lbzz.music",
 			GradleTask: ":app:assembleDebug"},
-		"component-library": {Key: "component-library", Name: "控制台", Root: root,
+		"component-library": {Key: "component-library", Name: "组件库", Root: root,
 			APK: "gallery/build/outputs/apk/debug/gallery-debug.apk", PackageName: "com.lbzz.componentlibrary",
 			GradleTask: ":gallery:assembleDebug"},
 		"browser": {Key: "browser", Name: "浏览器", Root: root,
 			APK: "browser/build/outputs/apk/debug/browser-debug.apk", PackageName: "com.lbzz.browser",
 			GradleTask: ":browser:assembleDebug"},
-		"scan": {Key: "scan", Name: "扫描", Root: root,
-			APK: "scan/build/outputs/apk/debug/scan-debug.apk", PackageName: "com.lbzz.scan",
-			GradleTask: ":scan:assembleDebug"},
 	}
 }
 
@@ -134,7 +122,58 @@ func (s *Service) devices() ([]string, string, error) {
 	if err != nil {
 		return nil, out + errb, err
 	}
-	return parseTransports(out), out, nil
+	return s.dedupeTransports(parseTransports(out)), out, nil
+}
+
+// dedupeTransports 同一台手机既在 IP:port 又在 mDNS 名称上在线时统一用 mDNS 名称，
+// 并断开多余的 IP 连接，所有无线设备按同一套标识展示和装机。
+func (s *Service) dedupeTransports(list []string) []string {
+	if len(list) <= 1 {
+		return list
+	}
+	type transportEntry struct {
+		transport string
+		serial    string
+		mdns      bool
+	}
+	entries := make([]transportEntry, 0, len(list))
+	for _, transport := range list {
+		serial := transport
+		if out, _, err := s.run(s.adbBin(), "-s", transport, "shell", "getprop", "ro.serialno"); err == nil {
+			if cleaned := strings.TrimSpace(out); cleaned != "" {
+				serial = cleaned
+			}
+		}
+		entries = append(entries, transportEntry{transport: transport, serial: serial, mdns: isMDNSTransport(transport)})
+	}
+	chosen := map[string]transportEntry{}
+	order := make([]string, 0, len(entries))
+	for _, e := range entries {
+		if cur, ok := chosen[e.serial]; !ok {
+			chosen[e.serial] = e
+			order = append(order, e.serial)
+		} else if e.mdns && !cur.mdns {
+			chosen[e.serial] = e
+		}
+	}
+	out := make([]string, 0, len(order))
+	for _, serial := range order {
+		out = append(out, chosen[serial].transport)
+	}
+	for _, e := range entries {
+		keep := chosen[e.serial]
+		if e.transport == keep.transport || !keep.mdns {
+			continue
+		}
+		if strings.Contains(e.transport, ":") && !isMDNSTransport(e.transport) {
+			_, _, _ = s.run(s.adbBin(), "disconnect", e.transport)
+		}
+	}
+	return out
+}
+
+func isMDNSTransport(transport string) bool {
+	return strings.HasPrefix(transport, "adb-") && strings.Contains(transport, "._adb-tls-connect")
 }
 
 var hostRe = regexp.MustCompile(`^[A-Za-z0-9.:-]+$`)
@@ -361,7 +400,7 @@ func intVal(v any) int {
 	return 0
 }
 
-func publishAPK(aiRoot, key, name, pkg string, apk string, version map[string]any, level string) map[string]any {
+func publishAPK(aiRoot, key, name, pkg string, apk string, version map[string]any, level, updateType string) map[string]any {
 	root := filepath.Join(aiRoot, "assets", "dl")
 	_ = os.MkdirAll(root, 0o755)
 	raw, err := os.ReadFile(apk)
@@ -392,7 +431,13 @@ func publishAPK(aiRoot, key, name, pkg string, apk string, version map[string]an
 	// 版本号与校验值必须以本次构建为准，更新通道才认得出新包；其余旧字段照留
 	if code := intVal(version["versionCode"]); code > 0 {
 		entry["versionCode"] = code
-		entry["minVersionCode"] = code
+		entry["updateType"] = updateType
+		if updateType == "optional" {
+			// 非强制：旧客户端只认 minVersionCode，写成 1 才不会把老版本整屏拦住
+			entry["minVersionCode"] = 1
+		} else {
+			entry["minVersionCode"] = code
+		}
 		if vn, _ := version["versionName"].(string); vn != "" {
 			entry["versionName"] = vn
 		}
@@ -418,7 +463,7 @@ func publishAPK(aiRoot, key, name, pkg string, apk string, version map[string]an
 		_ = os.WriteFile(manifest+".part", append(out, '\n'), 0o644)
 		_ = os.Rename(manifest+".part", manifest)
 	}
-	return map[string]any{"ok": true, "path": latest, "url": "/dl/" + key + "-latest.apk", "size": len(raw)}
+	return map[string]any{"ok": true, "path": latest, "url": "/dl/" + key + "-latest.apk", "size": len(raw), "updateType": updateType}
 }
 
 func (s *Service) buildEnv(root string) []string {
@@ -492,6 +537,27 @@ func (s *Service) handleBuild(w http.ResponseWriter, r *http.Request) {
 		gateway.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": map[string]any{"code": "INVALID_BUMP", "message": "bump 只能是 patch / minor / major"}})
 		return
 	}
+	updateType, updateTypeSource := "", ""
+	if v, ok := body["updateType"].(string); ok && strings.TrimSpace(v) != "" {
+		updateType, updateTypeSource = strings.ToLower(strings.TrimSpace(v)), "explicit"
+	} else if v, ok := body["force"].(bool); ok {
+		if v {
+			updateType = "force"
+		} else {
+			updateType = "optional"
+		}
+		updateTypeSource = "explicit"
+	} else if level == "major" {
+		// 不兼容的大版本会影响正常使用，构建链自动走强制更新
+		updateType, updateTypeSource = "force", "bump-major"
+	} else {
+		// patch / minor 默认不强制，用户可取消继续用旧版
+		updateType, updateTypeSource = "optional", "default-optional"
+	}
+	if updateType != "force" && updateType != "optional" {
+		gateway.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": map[string]any{"code": "INVALID_UPDATE_TYPE", "message": "updateType 只能是 force / optional"}})
+		return
+	}
 	version, verFile, _ := bumpVersion(p.Root, p.APK, level)
 	var cmd *exec.Cmd
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
@@ -542,7 +608,10 @@ func (s *Service) handleBuild(w http.ResponseWriter, r *http.Request) {
 		gateway.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": map[string]any{"code": "ARTIFACT_NOT_FOUND", "message": "APK不存在: " + p.APK}})
 		return
 	}
-	published := publishAPK(s.aiRoot, key, p.Name, p.PackageName, apk, version, level)
+	published := publishAPK(s.aiRoot, key, p.Name, p.PackageName, apk, version, level, updateType)
+	if published != nil {
+		published["updateTypeSource"] = updateTypeSource
+	}
 	devices, _, _ := s.devices()
 	serial, _ := body["deviceSerial"].(string)
 	if serial == "" {

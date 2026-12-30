@@ -17,12 +17,11 @@ import (
 	"time"
 
 	"fangcun-guard/internal/db"
+	"fangcun-guard/internal/feature/sessiondigest"
 	"fangcun-guard/internal/gateway"
 	"fangcun-guard/internal/kernel"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-
-	_ "modernc.org/sqlite"
 )
 
 type Service struct {
@@ -32,17 +31,7 @@ type Service struct {
 	imported bool
 }
 
-func aiRoot() string {
-	for _, k := range []string{"FANGCUN_AI_ROOT", "GUARD_AI_ROOT"} {
-		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
-			return v
-		}
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "Project")
-}
-
-func New(database *db.Service) *Service { return &Service{aiRoot: aiRoot(), db: database} }
+func New(database *db.Service) *Service { return &Service{aiRoot: kernel.AIRoot(), db: database} }
 
 // legacyLedgerPath 是旧台账文件的位置：只在首次导入时读一次，导入成功后删除。
 func (s *Service) legacyLedgerPath() string {
@@ -67,6 +56,9 @@ func (s *Service) dbPath() string {
 func (s *Service) Register(g *gateway.Gateway) {
 	g.GET("/v1/archive/ledger", "提炼台账（sessionId→处理时间）", s.handleLedgerGet)
 	g.POST("/v1/archive/ledger", "写/删提炼台账条目", s.handleLedgerPost)
+	g.GET("/v1/archive/imports", "子机归档会话转存清单", s.handleImportList)
+	g.POST("/v1/archive/import", "导入子机归档会话摘要", s.handleImportPost)
+	g.POST("/v1/archive/import/remove", "删除导入的子机归档会话", s.handleImportRemove)
 	g.GET("/v1/opencode/sessions", "列 OpenCode 全部会话（v1/v2 双布局）", s.handleSessions)
 	g.GET("/v1/opencode/session/digest", "读 OpenCode 单会话干净正文", s.handleDigest)
 }
@@ -343,6 +335,302 @@ func (s *Service) handleLedgerPost(w http.ResponseWriter, r *http.Request) {
 	gateway.WriteJSON(w, 200, envelope(r, "archive.ledger", res))
 }
 
+// ---- 子机归档会话转存 ----
+
+type ImportRecord struct {
+	SessionID        string           `json:"sessionId"`
+	SourceDeviceID   string           `json:"sourceDeviceId"`
+	SourceDeviceName string           `json:"sourceDeviceName"`
+	Title            string           `json:"title"`
+	Agent            string           `json:"agent"`
+	UpdatedAt        string           `json:"updatedAt"`
+	TimeCreated      int64            `json:"timeCreated"`
+	TimeUpdated      int64            `json:"timeUpdated"`
+	MessageCount     int              `json:"messageCount"`
+	Messages         []map[string]any `json:"messages"`
+	TotalChars       int              `json:"totalChars"`
+}
+
+func mapOfImport(v any) map[string]any {
+	m, _ := v.(map[string]any)
+	return m
+}
+
+func listOfImport(v any) []any {
+	a, _ := v.([]any)
+	return a
+}
+
+func importTimeMs(updated string, explicit int64) int64 {
+	if explicit > 0 {
+		return explicit
+	}
+	if updated != "" {
+		for _, layout := range []string{"2006-01-02T15:04:05", time.RFC3339} {
+			loc := time.Local
+			if layout == time.RFC3339 {
+				loc = time.UTC
+			}
+			if t, err := time.ParseInLocation(layout, updated, loc); err == nil {
+				return t.UnixMilli()
+			}
+		}
+	}
+	return time.Now().UnixMilli()
+}
+
+func sanitizeImportMessages(raw []any) ([]map[string]any, int) {
+	out := []map[string]any{}
+	total := 0
+	for _, item := range raw {
+		m := mapOfImport(item)
+		if m == nil {
+			continue
+		}
+		role := strings.ToLower(strings.TrimSpace(strOf(m, "role")))
+		if role != "user" && role != "assistant" {
+			continue
+		}
+		text := strOf(m, "text")
+		if strings.TrimSpace(text) == "" {
+			continue
+		}
+		if len(out) >= 500 || total >= 80000 {
+			break
+		}
+		shown := runeTake(text, 12000)
+		if rem := 80000 - total; runeLen(shown) > rem {
+			shown = runeTake(shown, rem)
+		}
+		chars := runeLen(shown)
+		if chars <= 0 {
+			break
+		}
+		out = append(out, map[string]any{
+			"role": role, "chars": chars, "truncated": runeLen(shown) < runeLen(text), "text": shown,
+		})
+		total += chars
+	}
+	return out, total
+}
+
+func (s *Service) ImportSession(body map[string]any) (map[string]any, error) {
+	sid := strings.TrimSpace(strOf(body, "sessionId"))
+	if !sessionIDRe.MatchString(sid) {
+		return nil, errors.New("sessionId 格式非法")
+	}
+	digest := mapOfImport(body["digest"])
+	if digest == nil {
+		digest = body
+	}
+	raw := listOfImport(digest["messages"])
+	messages, totalChars := sanitizeImportMessages(raw)
+	updatedAt := strings.TrimSpace(strOf(body, "updatedAt"))
+	if updatedAt == "" {
+		updatedAt = time.Now().Format("2006-01-02T15:04:05")
+	}
+	timeUpdated := importTimeMs(updatedAt, numOf(body, "timeUpdated"))
+	timeCreated := numOf(body, "timeCreated")
+	if timeCreated <= 0 {
+		timeCreated = timeUpdated
+	}
+	rec := ImportRecord{
+		SessionID:        sid,
+		SourceDeviceID:   runeTake(strings.TrimSpace(strOf(body, "sourceDeviceId")), 120),
+		SourceDeviceName: runeTake(strings.TrimSpace(strOf(body, "sourceDeviceName")), 80),
+		Title:            runeTake(strings.TrimSpace(strOf(body, "title")), 200),
+		Agent:            runeTake(strings.TrimSpace(strOf(body, "agent")), 40),
+		UpdatedAt:        runeTake(updatedAt, 40),
+		TimeCreated:      timeCreated,
+		TimeUpdated:      timeUpdated,
+		MessageCount:     int(numOf(body, "messageCount")),
+		Messages:         messages,
+		TotalChars:       totalChars,
+	}
+	if rec.Title == "" {
+		rec.Title = sid
+	}
+	rawJSON, _ := json.Marshal(messages)
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	pool, err := s.db.Pool(ctx)
+	if err != nil {
+		return nil, err
+	}
+	_, err = pool.Exec(ctx, `insert into archive.session_imports
+(session_id, source_device_id, source_device_name, title, agent, updated_at, time_created, time_updated, message_count, messages, total_chars)
+values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11)
+on conflict (session_id) do update set
+ source_device_id=excluded.source_device_id, source_device_name=excluded.source_device_name,
+ title=excluded.title, agent=excluded.agent, updated_at=excluded.updated_at,
+ time_created=excluded.time_created, time_updated=excluded.time_updated,
+ message_count=excluded.message_count, messages=excluded.messages,
+ total_chars=excluded.total_chars, imported_at=now()`,
+		rec.SessionID, rec.SourceDeviceID, rec.SourceDeviceName, rec.Title, rec.Agent, rec.UpdatedAt,
+		rec.TimeCreated, rec.TimeUpdated, rec.MessageCount, string(rawJSON), rec.TotalChars)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"sessionId": sid, "imported": true, "messages": len(messages), "totalChars": totalChars}, nil
+}
+
+func (s *Service) ImportList() ([]ImportRecord, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	pool, err := s.db.Pool(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := pool.Query(ctx, `select session_id, source_device_id, source_device_name, title, agent,
+updated_at, time_created, time_updated, message_count, messages::text, total_chars
+from archive.session_imports order by time_updated desc, imported_at desc`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ImportRecord{}
+	for rows.Next() {
+		var r ImportRecord
+		var rawMsgs string
+		if err := rows.Scan(&r.SessionID, &r.SourceDeviceID, &r.SourceDeviceName, &r.Title, &r.Agent,
+			&r.UpdatedAt, &r.TimeCreated, &r.TimeUpdated, &r.MessageCount, &rawMsgs, &r.TotalChars); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(rawMsgs), &r.Messages)
+		if r.Messages == nil {
+			r.Messages = []map[string]any{}
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *Service) ImportGet(sessionID string) (*ImportRecord, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	pool, err := s.db.Pool(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var r ImportRecord
+	var rawMsgs string
+	err = pool.QueryRow(ctx, `select session_id, source_device_id, source_device_name, title, agent,
+updated_at, time_created, time_updated, message_count, messages::text, total_chars
+from archive.session_imports where session_id=$1`, sessionID).Scan(
+		&r.SessionID, &r.SourceDeviceID, &r.SourceDeviceName, &r.Title, &r.Agent,
+		&r.UpdatedAt, &r.TimeCreated, &r.TimeUpdated, &r.MessageCount, &rawMsgs, &r.TotalChars)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	_ = json.Unmarshal([]byte(rawMsgs), &r.Messages)
+	if r.Messages == nil {
+		r.Messages = []map[string]any{}
+	}
+	return &r, nil
+}
+
+func (s *Service) ImportRemove(sessionID string) (map[string]any, error) {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return nil, errors.New("缺少 sessionId")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	pool, err := s.db.Pool(ctx)
+	if err != nil {
+		return nil, err
+	}
+	tag, err := pool.Exec(ctx, `delete from archive.session_imports where session_id=$1`, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"sessionId": sessionID, "removed": tag.RowsAffected() > 0}, nil
+}
+
+// ImportViews 把导入记录转成宿主会话清单和侧栏归档能直接用的行。
+func (s *Service) ImportViews() []map[string]any {
+	recs, err := s.ImportList()
+	if err != nil {
+		return nil
+	}
+	out := make([]map[string]any, 0, len(recs))
+	for _, r := range recs {
+		updatedAt := r.UpdatedAt
+		if updatedAt == "" {
+			updatedAt = msISO(r.TimeUpdated)
+		}
+		count := r.MessageCount
+		if count <= 0 {
+			count = len(r.Messages)
+		}
+		out = append(out, map[string]any{
+			"id": r.SessionID, "name": r.Title, "agent": r.Agent, "updatedAt": updatedAt,
+			"messageCount": count, "sub": false, "locked": false, "archived": true,
+			"deviceTag": r.SourceDeviceName, "sourceDeviceId": r.SourceDeviceID, "imported": true,
+		})
+	}
+	return out
+}
+
+// ImportHistory 给归档里的导入副本提供只读历史（就是精炼用过的轮次摘要）。
+func (s *Service) ImportHistory(sessionID string) (map[string]any, bool) {
+	rec, err := s.ImportGet(strings.TrimSpace(sessionID))
+	if err != nil || rec == nil {
+		return nil, false
+	}
+	lines := make([]map[string]any, 0, len(rec.Messages))
+	for i, m := range rec.Messages {
+		lines = append(lines, map[string]any{
+			"role": strOf(m, "role"), "text": strOf(m, "text"), "id": fmt.Sprintf("import-%d", i),
+		})
+	}
+	return map[string]any{
+		"session":  map[string]any{"id": rec.SessionID, "name": rec.Title, "messageCount": len(lines)},
+		"messages": lines, "totalMessages": len(lines), "olderMessages": 0, "hasMore": false,
+	}, true
+}
+
+func (s *Service) handleImportList(w http.ResponseWriter, r *http.Request) {
+	recs, err := s.ImportList()
+	if err != nil {
+		writeToolFail(w, 503, "ARCHIVE_UNAVAILABLE", err.Error())
+		return
+	}
+	gateway.WriteJSON(w, 200, envelope(r, "archive.imports.list", map[string]any{"imports": recs, "count": len(recs)}))
+}
+
+func (s *Service) handleImportPost(w http.ResponseWriter, r *http.Request) {
+	var body map[string]any
+	if err := gateway.DecodeJSON(r, &body); err != nil || body == nil {
+		writeToolFail(w, 400, "INVALID_ARGUMENT", "请求体要是一段 JSON")
+		return
+	}
+	res, err := s.ImportSession(body)
+	if err != nil {
+		writeToolFail(w, 400, "INVALID_ARGUMENT", err.Error())
+		return
+	}
+	gateway.WriteJSON(w, 200, envelope(r, "archive.import", res))
+}
+
+func (s *Service) handleImportRemove(w http.ResponseWriter, r *http.Request) {
+	var body map[string]any
+	if err := gateway.DecodeJSON(r, &body); err != nil || body == nil {
+		writeToolFail(w, 400, "INVALID_ARGUMENT", "请求体要是一段 JSON")
+		return
+	}
+	sid := strings.TrimSpace(strOf(body, "sessionId"))
+	res, err := s.ImportRemove(sid)
+	if err != nil {
+		writeToolFail(w, 503, "ARCHIVE_UNAVAILABLE", err.Error())
+		return
+	}
+	gateway.WriteJSON(w, 200, envelope(r, "archive.import.remove", res))
+}
+
 // ---- sqlite（Go 驱动，直接读写 OpenCode 本地会话库） ----
 
 func (s *Service) openDB(readOnly bool) (*sql.DB, error) {
@@ -546,6 +834,22 @@ func (s *Service) ListSessions() ([]Session, error) {
 			})
 		}
 	}
+	if recs, err := s.ImportList(); err == nil {
+		for _, r := range recs {
+			updated := r.UpdatedAt
+			if updated == "" {
+				updated = msISO(r.TimeUpdated)
+			}
+			created := msISO(r.TimeCreated)
+			if created == "" {
+				created = updated
+			}
+			out = append(out, Session{
+				ID: r.SessionID, Title: r.Title, Layout: "import", MessageCount: r.MessageCount,
+				CreatedAt: created, UpdatedAt: updated, TimeCreated: r.TimeCreated, TimeUpdated: r.TimeUpdated,
+			})
+		}
+	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].TimeUpdated > out[j].TimeUpdated })
 	return out, nil
 }
@@ -560,6 +864,13 @@ func (s *Service) DeleteSession(sessionID string) (map[string]any, error) {
 		return nil, err
 	}
 	if layout == "" {
+		res, err := s.ImportRemove(sessionID)
+		if err != nil {
+			return nil, err
+		}
+		if removed, _ := res["removed"].(bool); removed {
+			return map[string]any{"id": sessionID, "deleted": true, "layout": "import", "method": "import"}, nil
+		}
 		return map[string]any{"id": sessionID, "deleted": false, "layout": nil, "method": "none"}, nil
 	}
 	tables := []string{"part", "message", "session"}
@@ -588,18 +899,6 @@ func (s *Service) DeleteSession(sessionID string) (map[string]any, error) {
 	}
 	return map[string]any{"id": sessionID, "deleted": true, "layout": layout, "method": "sqlite"}, nil
 }
-
-var skipPrefixes = []string{
-	"Current runtime context",
-	"This is an automatically generated checkpoint",
-	"[长期记忆召回",
-	"<compacted-summary",
-	"<system-reminder",
-}
-
-var normWS = regexp.MustCompile(`[\s\x{200b}\x{200c}\x{200d}\x{feff}]+`)
-
-func normKey(text string) string { return normWS.ReplaceAllString(text, "") }
 
 func runeTake(s string, n int) string {
 	r := []rune(s)
@@ -631,130 +930,49 @@ func (s *Service) Digest(sessionID string, maxMessages, maxChars int) (map[strin
 	if maxChars > 160000 {
 		maxChars = 160000
 	}
-	layout, err := s.layoutOf(sessionID)
+	dbPath := s.dbPath()
+	layout, err := sessiondigest.Layout(dbPath, sessionID)
 	if err != nil {
 		return nil, err
 	}
-	if layout == "" {
+	if layout != "" {
+		return sessiondigest.Digest(dbPath, sessionID, layout, maxMessages, maxChars)
+	}
+	rec, err := s.ImportGet(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if rec == nil {
 		return nil, fmt.Errorf("会话不存在: %s", sessionID)
 	}
-	title := ""
-	table := "session"
-	if layout == "v2" {
-		table = "session_v2"
-	}
-	if rows, err := s.sqliteJSON("select title from " + table + " where id=" + sqlStr(sessionID)); err == nil && len(rows) > 0 {
-		title = strOf(rows[0], "title")
-	}
-	type msg struct{ role, text string }
-	var raw []msg
-	if layout == "v1" {
-		rows, _ := s.sqliteJSON("select id, data from message where session_id=" + sqlStr(sessionID) + " order by time_created, id")
-		for _, r := range rows {
-			var d map[string]any
-			if json.Unmarshal([]byte(strOf(r, "data")), &d) != nil {
-				continue
-			}
-			role := strOf(d, "role")
-			if role != "user" && role != "assistant" {
-				continue
-			}
-			parts, _ := s.sqliteJSON("select data from part where message_id=" + sqlStr(strOf(r, "id")) + " order by time_created, id")
-			for _, p := range parts {
-				var pd map[string]any
-				if json.Unmarshal([]byte(strOf(p, "data")), &pd) != nil || strOf(pd, "type") != "text" {
-					continue
-				}
-				if t := strOf(pd, "text"); strings.TrimSpace(t) != "" {
-					raw = append(raw, msg{role, t})
-				}
-			}
-		}
-	} else {
-		rows, _ := s.sqliteJSON("select id, type, data from session_message where session_id=" + sqlStr(sessionID) + " and type in ('user','assistant') order by seq, time_created")
-		segs := map[string][]any{}
-		if s.tableExists("session_part") {
-			if pRow, err := s.sqliteJSON("select message_id, data from session_part where session_id=" + sqlStr(sessionID) + " order by message_id, ordinal"); err == nil {
-				for _, pr := range pRow {
-					var d any
-					if json.Unmarshal([]byte(strOf(pr, "data")), &d) == nil {
-						segs[strOf(pr, "message_id")] = append(segs[strOf(pr, "message_id")], d)
-					}
-				}
-			}
-		}
-		for _, r := range rows {
-			role, id := strOf(r, "type"), strOf(r, "id")
-			var d map[string]any
-			if json.Unmarshal([]byte(strOf(r, "data")), &d) != nil {
-				continue
-			}
-			if role == "user" {
-				if t := strOf(d, "text"); t != "" {
-					raw = append(raw, msg{role, t})
-				}
-				continue
-			}
-			content, _ := d["content"].([]any)
-			if len(content) == 0 {
-				content = segs[id]
-			}
-			for _, item := range content {
-				im, ok := item.(map[string]any)
-				if !ok || strOf(im, "type") != "text" {
-					continue
-				}
-				if t := strOf(im, "text"); t != "" {
-					raw = append(raw, msg{role, t})
-				}
-			}
-		}
-	}
-	messages := []map[string]any{}
-	seen := map[string]bool{}
-	skippedInjected, skippedDup, totalChars := 0, 0, 0
-	truncated := false
-	for _, m := range raw {
-		if len(messages) >= maxMessages || totalChars >= maxChars {
-			truncated = true
+	msgs := []map[string]any{}
+	total := 0
+	for _, m := range rec.Messages {
+		if len(msgs) >= maxMessages || total >= maxChars {
 			break
 		}
-		text := m.text
+		text := strOf(m, "text")
 		if strings.TrimSpace(text) == "" {
 			continue
 		}
-		skip := false
-		for _, p := range skipPrefixes {
-			if strings.HasPrefix(text, p) {
-				skip = true
-				break
-			}
-		}
-		if skip {
-			skippedInjected++
-			continue
-		}
-		key := runeTake(normKey(text), 400)
-		if seen[key] {
-			skippedDup++
-			continue
-		}
-		seen[key] = true
 		shown := runeTake(text, 12000)
 		take := runeLen(shown)
-		if rem := maxChars - totalChars; take > rem {
+		if rem := maxChars - total; take > rem {
 			take = rem
 		}
-		messages = append(messages, map[string]any{
-			"role": m.role, "chars": take, "truncated": runeLen(shown) < runeLen(text),
+		if take <= 0 {
+			break
+		}
+		msgs = append(msgs, map[string]any{
+			"role": strOf(m, "role"), "chars": take, "truncated": runeLen(shown) < runeLen(text),
 			"text": runeTake(shown, take),
 		})
-		totalChars += take
+		total += take
 	}
 	return map[string]any{
-		"sessionId": sessionID, "layout": layout, "title": title, "messages": messages,
-		"totalMessages": len(messages), "totalChars": totalChars,
-		"skippedInjected": skippedInjected, "skippedDuplicate": skippedDup, "truncated": truncated,
+		"sessionId": sessionID, "layout": "import", "title": rec.Title, "messages": msgs,
+		"totalMessages": len(msgs), "totalChars": total,
+		"skippedInjected": 0, "skippedDuplicate": 0, "truncated": len(msgs) < len(rec.Messages),
 	}, nil
 }
 

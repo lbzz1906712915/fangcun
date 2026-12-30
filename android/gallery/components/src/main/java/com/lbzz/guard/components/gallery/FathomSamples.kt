@@ -1,5 +1,16 @@
 package com.lbzz.guard.components.gallery
 
+import com.lbzz.guard.components.FathomTheme
+import com.lbzz.guard.components.SelectableRow
+import com.lbzz.guard.components.PaletteBackground
+import com.lbzz.guard.components.ListGate
+import com.lbzz.guard.components.HeatFlame
+import com.lbzz.guard.components.CoverImage
+import com.lbzz.guard.components.CoverBlurBackground
+import com.lbzz.guard.components.CoverAuraBackground
+import com.lbzz.guard.components.CheckMark
+import com.lbzz.guard.components.BarsLoading
+import com.lbzz.guard.components.AvatarImage
 import android.widget.TextView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -100,6 +111,7 @@ import com.lbzz.guard.components.FathomIconButton
 import com.lbzz.guard.components.FathomIconToggleButton
 import com.lbzz.guard.components.FathomNoticeHost
 import com.lbzz.guard.components.FathomPageLayer
+import com.lbzz.guard.components.FathomPageStack
 import com.lbzz.guard.components.FathomOverflowFade
 import com.lbzz.guard.components.FathomPopupAction
 import com.lbzz.guard.components.FathomPopupActions
@@ -123,7 +135,7 @@ import com.lbzz.guard.components.R
 import com.lbzz.guard.components.SectionLabel
 import com.lbzz.guard.components.ToolLine
 import com.lbzz.guard.components.WorkingOrb
-import com.lbzz.guard.components.FireworkField
+import com.lbzz.guard.components.FoldLightField
 import com.lbzz.guard.components.FathomFade
 import com.lbzz.guard.components.FathomFullScreenLoading
 import com.lbzz.guard.components.springIn
@@ -174,9 +186,10 @@ val FathomSamples: Map<String, @Composable () -> Unit> = mapOf(
     "FathomSlider" to { FathomSliderSample() },
     "FathomFontSizeRow" to { FathomFontSizeRowSample() },
     "FathomPageLayer" to { FathomPageLayerSample() },
+    "FathomPageStack" to { FathomPageStackSample() },
     "AnimatedHeightLayout" to { AnimatedHeightLayoutSample() },
     "WorkingOrb" to { WorkingOrbSample() },
-    "FireworkField" to { FireworkFieldSample() },
+    "FoldLightField" to { FoldLightFieldSample() },
     "FathomFullScreenLoading" to { FullScreenLoadingSample() },
     "FathomFade" to { FathomFadeSample() },
     "springIn" to { SpringInSample() },
@@ -223,6 +236,17 @@ val FathomSamples: Map<String, @Composable () -> Unit> = mapOf(
     "rememberFathomBackdrop" to { FathomBackdropSample() },
     "FathomGlassSurface" to { FathomGlassSurfaceSample() },
     "fathomScrollEdgeFade" to { FathomScrollEdgeFadeSample() },
+    "FathomTheme" to { FathomThemeSample() },
+    "SelectableRow" to { SelectableRowSample() },
+    "CheckMark" to { CheckMarkSample() },
+    "BarsLoading" to { BarsLoadingSample() },
+    "ListGate" to { ListGateSample() },
+    "CoverImage" to { CoverImageSample() },
+    "AvatarImage" to { AvatarImageSample() },
+    "CoverBlurBackground" to { CoverBlurBackgroundSample() },
+    "CoverAuraBackground" to { CoverAuraBackgroundSample() },
+    "PaletteBackground" to { PaletteBackgroundSample() },
+    "HeatFlame" to { HeatFlameSample() },
 )
 
 /** 按钮：三档尺寸 × 六种观感 × 三种形态（胶囊 / 圆角方 / 正圆）。 */
@@ -552,6 +576,63 @@ private fun FathomPageLayerSample() {
         }
     }
 }
+/** 多级子页面栈：两级子页叠放，按住返回只缩当前层，露出上一级子页面。 */
+@Composable
+private fun FathomPageStackSample() {
+    var pages by remember { mutableStateOf(listOf("一级", "二级")) }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(220.dp)
+            .clip(RoundedCornerShape(FathomRadius.card))
+            .background(FathomColors.Bg),
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            FathomButton(
+                text = if (pages.isEmpty()) "重置演示" else "底层主页",
+                onClick = { if (pages.isEmpty()) pages = listOf("一级", "二级") },
+                tone = FathomButtonTone.Ghost,
+            )
+        }
+        FathomPageStack(
+            pages = pages,
+            pageId = { it },
+            onBack = { pages = pages.dropLast(1) },
+        ) { page ->
+            Column(
+                Modifier.fillMaxSize().padding(FathomSpace.lg),
+                verticalArrangement = Arrangement.spacedBy(FathomSpace.md),
+            ) {
+                Text(
+                    text = page,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = FathomColors.White,
+                )
+                Text(
+                    text = if (page == "一级") "第一级；按住返回缩成纸卡露出主页" else "第二级；按住返回缩成纸卡露出第一级",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FathomColors.FgSoft,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(FathomSpace.sm)) {
+                    if (page == "一级") {
+                        FathomButton(
+                            text = "进入二级",
+                            onClick = { pages = listOf("一级", "二级") },
+                            size = FathomButtonSize.Small,
+                        )
+                    }
+                    FathomButton(
+                        text = "返回",
+                        onClick = { pages = pages.dropLast(1) },
+                        tone = FathomButtonTone.Ghost,
+                        size = FathomButtonSize.Small,
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun AnimatedHeightLayoutSample() {
     var expanded by remember { mutableStateOf(true) }
@@ -603,9 +684,9 @@ private fun WorkingOrbSample() {
     }
 }
 
-/** 火箭升空整屏点阵：加载中一直从下往上射，点「加载完成」看它整屏淡掉。 */
+/** 折光整屏动画：加载中折面一直翻浪，点「加载完成」看它整屏淡掉。 */
 @Composable
-private fun FireworkFieldSample() {
+private fun FoldLightFieldSample() {
     var loading by remember { mutableStateOf(true) }
     var shown by remember { mutableStateOf(true) }
     Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.md)) {
@@ -615,7 +696,7 @@ private fun FireworkFieldSample() {
                 .height(260.dp)
                 .background(FathomColors.Bg),
         ) {
-            if (shown) FireworkField(loading = loading, onGone = { shown = false })
+            if (shown) FoldLightField(loading = loading, onGone = { shown = false })
         }
         FathomButton(
             text = if (loading) "加载完成" else "重新加载",
@@ -632,7 +713,7 @@ private fun FireworkFieldSample() {
     }
 }
 
-/** 整屏加载遮罩：加载中火箭一直升，点「加载完成」看它整屏淡掉并自己撤掉。 */
+/** 整屏加载遮罩：加载中折面一直翻浪，点「加载完成」看它整屏淡掉并自己撤掉。 */
 @Composable
 private fun FullScreenLoadingSample() {
     var loading by remember { mutableStateOf(true) }
@@ -1945,3 +2026,109 @@ private fun FathomSubPageHintSample() {
         FathomSubPageHint("这里还没有内容")
     }
 }
+
+/** 主题入口：包一层即接上组件库配色与字体。 */
+@Composable
+private fun FathomThemeSample() {
+    FathomTheme {
+        Text("主题内的正文", style = MaterialTheme.typography.bodyMedium, color = FathomColors.White)
+    }
+}
+
+/** 可多选行：选择态出勾选框，长按/点按切换。 */
+@Composable
+private fun SelectableRowSample() {
+    var selecting by remember { mutableStateOf(true) }
+    var checked by remember { mutableStateOf(false) }
+    SelectableRow(
+        selecting = selecting,
+        checked = checked,
+        onClick = { checked = !checked },
+        onLongClick = { selecting = !selecting },
+    ) {
+        Text("一条可多选的列表项", style = MaterialTheme.typography.bodyMedium, color = FathomColors.White)
+    }
+}
+
+/** 勾选方块：选中与未选中两态。 */
+@Composable
+private fun CheckMarkSample() {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(FathomSpace.md),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CheckMark(true)
+        CheckMark(false)
+    }
+}
+
+/** 竖条加载动画：三根错相律动。 */
+@Composable
+private fun BarsLoadingSample() {
+    BarsLoading()
+}
+
+/** 列表加载闸门：加载中只显示竖条，完成切内容。 */
+@Composable
+private fun ListGateSample() {
+    var loading by remember { mutableStateOf(true) }
+    Column(verticalArrangement = Arrangement.spacedBy(FathomSpace.md)) {
+        FathomButton(text = if (loading) "显示内容" else "切回加载", onClick = { loading = !loading })
+        Box(Modifier.fillMaxWidth().height(120.dp)) {
+            ListGate(loading = loading) {
+                Text("列表内容已就位", style = MaterialTheme.typography.bodyMedium, color = FathomColors.White)
+            }
+        }
+    }
+}
+
+/** 封面图：空地址显示占位渐变。 */
+@Composable
+private fun CoverImageSample() {
+    Row(horizontalArrangement = Arrangement.spacedBy(FathomSpace.md)) {
+        CoverImage(url = "", size = 64.dp, radius = 10.dp)
+        CoverImage(url = "", size = 48.dp, radius = 8.dp)
+    }
+}
+
+/** 头像：空地址显示深色底。 */
+@Composable
+private fun AvatarImageSample() {
+    AvatarImage(url = "", size = 48.dp)
+}
+
+/** 封面模糊底：无封面时显示近黑占位。 */
+@Composable
+private fun CoverBlurBackgroundSample() {
+    Box(Modifier.fillMaxWidth().height(120.dp).clip(RoundedCornerShape(FathomRadius.card))) {
+        CoverBlurBackground(url = "", startColor = 0xFF2B2B3A, endColor = 0xFF0B0B0F)
+    }
+}
+
+/** 封面光晕底：封面未到位时用调色板色斑兜底。 */
+@Composable
+private fun CoverAuraBackgroundSample() {
+    Box(Modifier.fillMaxWidth().height(120.dp).clip(RoundedCornerShape(FathomRadius.card))) {
+        CoverAuraBackground(url = "", colors = listOf(0xFF5B5BD6, 0xFFEC4141, 0xFF22C7D6, 0xFF1A1A24))
+    }
+}
+
+/** 调色板背景：四色柔和色斑构图。 */
+@Composable
+private fun PaletteBackgroundSample() {
+    Box(Modifier.fillMaxWidth().height(120.dp).clip(RoundedCornerShape(FathomRadius.card))) {
+        PaletteBackground(colors = listOf(0xFF5B5BD6, 0xFFEC4141, 0xFF22C7D6, 0xFF1A1A24), animated = true)
+    }
+}
+
+/** 热度火苗：四档热度形态。 */
+@Composable
+private fun HeatFlameSample() {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(FathomSpace.md),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        listOf(20, 65, 90, 100).forEach { HeatFlame(popularity = it) }
+    }
+}
+

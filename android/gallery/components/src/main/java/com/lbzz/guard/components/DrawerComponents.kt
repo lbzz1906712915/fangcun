@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -178,6 +180,9 @@ enum class FathomDrawerToggle { External, Handle }
  *
  * [handleContent] 换掉把手里的图形：默认是三根横线（展开时转 90° 变三根竖线），
  * 传了就整块换成宿主给的内容，尺寸、贴边、圆角与外侧描边仍由把手管，宿主管好内部排版。
+ *
+ * [handleReveal] 是把手跟着顶栏显隐的进度（1f 完全露出、0f 完全滑出屏幕上沿）：
+ * 宿主按顶栏的显隐给值，把手与顶栏同进退。面板展开时把手始终挂在面板外沿，不受它影响。
  */
 @Composable
 fun FathomDrawer(
@@ -203,6 +208,12 @@ fun FathomDrawer(
     onToggle: (() -> Unit)? = null,
     /** 把手里的内容：null 用默认三根横线；给了就整块换掉（浏览器用一个带数字的框）。 */
     handleContent: (@Composable () -> Unit)? = null,
+    /**
+     * 把手露出程度：1f 完全露出，0f 整块滑出屏幕上沿（面板展开时不起作用）。
+     *
+     * 传 lambda 是为了在布局阶段读：滚动时每帧都在变，直接传值会让整页跟着每帧重组。
+     */
+    handleReveal: () -> Float = { 1f },
 ) {
     val fromStart = side == FathomDrawerSide.Start
     val scrimSource = remember { MutableInteractionSource() }
@@ -255,6 +266,8 @@ fun FathomDrawer(
             )
         }
         if (toggle == FathomDrawerToggle.Handle) {
+            // 面板展开时把手挂在面板外沿，不跟着页面滚动收起；收起态才按宿主的进度让位
+            val handleShown: () -> Float = { if (visible) 1f else handleReveal() }
             // 把手档：面板与把手是同一个整体，一起平移。收起后把手正好停在屏幕边上，
             // 它就是再次展开的入口；展开后把手停在面板外沿的连接处。
             val travel = with(LocalDensity.current) { width.toPx() }
@@ -438,6 +451,7 @@ fun FathomDrawer(
                         onToggle = onToggle,
                         onDismiss = onDismiss,
                         content = handleContent,
+                        reveal = handleShown,
                     )
                 }
                 Box(
@@ -463,6 +477,7 @@ fun FathomDrawer(
                         onToggle = onToggle,
                         onDismiss = onDismiss,
                         content = handleContent,
+                        reveal = handleShown,
                     )
                 }
             }
@@ -489,6 +504,9 @@ fun FathomDrawer(
         }
     }
 }
+
+/** 玻璃底在贴屏几边外扩的距离：盖过 Haze Regular 的边缘折射带与曲边高光衰减（约 20dp 折射带＋光晕）。 */
+private val DrawerGlassBleed = 56.dp
 
 /** 面板本体：内容铺满，脚栏压暗一层，手机档再让开底部手势条；抽屉、把手档与常驻栏共用。
  *
@@ -525,6 +543,13 @@ private fun DrawerBody(
         // 边光只描朝正文那一侧：上、下和屏幕那一侧的边已经贴着画面外沿，
         // 再描线就是给屏幕加一圈内框，侧栏看着像嵌进去的一块板（2026-11-22 用户定）。
         rim = if (side == FathomDrawerSide.Start) FathomRim.OnlyRight else FathomRim.OnlyLeft,
+        // 贴屏幕的几边再把玻璃底推出去同等距离：Glass 自身的折射/曲边高光也以形状边界为起点，
+        // 不推出去上、下边仍会留一条边光线（2026-12-27 用户报）。
+        bleed = if (side == FathomDrawerSide.Start) {
+            FathomGlassBleed(top = DrawerGlassBleed, bottom = DrawerGlassBleed, left = DrawerGlassBleed)
+        } else {
+            FathomGlassBleed(top = DrawerGlassBleed, bottom = DrawerGlassBleed, right = DrawerGlassBleed)
+        },
         // 没有可用录区或低内存机时退回原来的实心底
         fallback = FathomColors.Panel,
     ) {
@@ -636,6 +661,8 @@ private fun DockedHandleDrawer(
  *
  * [content] 不为空时整块换掉中间的图形（比如浏览器那个带标签数的框），
  * 外框尺寸、贴边与描边仍然不变，所以宿主内容得自己排进 40×38dp。
+ *
+ * [reveal] 是露出程度：1f 完全露出，0f 连状态栏带把手整块滑出屏幕上沿（宿主按顶栏显隐给值，布局阶段读）。
  */
 @Composable
 private fun DrawerHandle(
@@ -645,6 +672,7 @@ private fun DrawerHandle(
     onDismiss: () -> Unit,
     content: (@Composable () -> Unit)? = null,
     solid: Boolean = false,
+    reveal: () -> Float = { 1f },
 ) {
     val fromStart = side == FathomDrawerSide.Start
     val shape = if (fromStart) {
@@ -654,8 +682,12 @@ private fun DrawerHandle(
     }
     val view = LocalView.current
     val context = LocalContext.current
-    // 把手贴在面板外沿，是同一块玻璃的延伸：跟着面板一起糊、一起下雾。
-    // 它自己描外侧三条边（靠面板那侧不描线），所以不走 FathomGlassSurface，手工挂 Haze 模糊。
+    val density = LocalDensity.current
+    // 收起要滑出的距离：状态栏 + 上边距 + 把手自身高度，正好整块离开屏幕上沿
+    val hidePx = with(density) { (FathomDrawerHandleHeight + FathomSpace.sm).toPx() } +
+        WindowInsets.statusBars.getTop(density)
+    // 把手是浮在正文上的小件：走背景磨砂把底下内容糊开，不再透出清晰底图（2026-12-28 用户定）。
+    // 它自己描外侧三条边（靠面板那侧不描线），所以不走 FathomGlassSurface，手工挂 Haze Glass。
     // 雾与浓度跟面板同一套（深色黑雾、浅色白雾，组件库默认档）。
     val hazeBackdrop = LocalFathomBackdrop.current?.takeIf { HazeBlurSupported }
     val blurAllowed = remember(context, hazeBackdrop != null) {
@@ -667,23 +699,27 @@ private fun DrawerHandle(
     val edge = FathomGlass.edgeColor(mist).copy(alpha = FathomGlass.edgeAlphaTop)
     Box(
         Modifier
+            .offset { IntOffset(0, -(hidePx * (1f - reveal().coerceIn(0f, 1f))).roundToInt()) }
             .statusBarsPadding()
             .padding(top = FathomSpace.sm)
             .width(FathomDrawerHandleWidth)
             .height(FathomDrawerHandleHeight)
             .clip(shape)
+            // 磨砂档底下要垫不透明面板色：Haze 采不到时退回实底，也不让下层清晰内容从半透明兜底透上来
+            .background(FathomColors.Panel, shape)
             .then(
                 if (blurAllowed && hazeBackdrop != null) {
-                    Modifier.fathomHazeBlur(
-                        hazeBackdrop,
-                        FathomGlass.blurRadius,
+                    Modifier.fathomHazeGlass(
+                        backdrop = hazeBackdrop,
+                        radius = FathomGlass.blurRadius,
                         shape = shape,
+                        mistColor = FathomGlass.mistColor(mist),
+                        mistAlpha = mistAlpha,
                     )
                 } else {
-                    Modifier.background(FathomColors.Panel)
+                    Modifier
                 }
             )
-            .background(FathomGlass.mistColor(mist).copy(alpha = mistAlpha))
             .drawBehind {
                 // 只描外侧三条边：贴着面板的那一侧不画线，线条在那一端渐隐，
                 // 看起来像是从侧栏里长出来的，而不是贴上去的一块

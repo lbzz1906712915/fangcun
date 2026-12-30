@@ -1,8 +1,11 @@
 package com.lbzz.browser.ui
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 
 /**
  * LocalContext 可能被 Compose 包装过（ContextThemeWrapper 之类），
@@ -15,3 +18,8 @@ fun Context.findActivity(): Activity? = when (this) {
     is ContextWrapper -> baseContext.findActivity()
     else -> null
 }
+
+/** 相机权限判断：扫码页与网页表单拍照共用这一份。 */
+internal fun hasCameraPermission(context: Context): Boolean =
+    ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+        PackageManager.PERMISSION_GRANTED

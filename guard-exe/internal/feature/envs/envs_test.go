@@ -33,8 +33,10 @@ func zipBytes(t *testing.T, name, content string) []byte {
 }
 
 func TestInstallUpdateRollback(t *testing.T) {
-	pkg1 := zipBytes(t, "opencode", "v1")
-	pkg2 := zipBytes(t, "opencode", "v2")
+	const script1 = "#!/bin/sh\necho v1\n"
+	const script2 = "#!/bin/sh\necho v2\n"
+	pkg1 := zipBytes(t, "opencode", script1)
+	pkg2 := zipBytes(t, "opencode", script2)
 	sum := func(b []byte) string {
 		h := sha256.Sum256(b)
 		return hex.EncodeToString(h[:])
@@ -79,7 +81,7 @@ func TestInstallUpdateRollback(t *testing.T) {
 	if !ok || ver != "1.0" {
 		t.Fatalf("resolve after install: ok=%v ver=%q bin=%q", ok, ver, bin)
 	}
-	if raw, _ := os.ReadFile(bin); string(raw) != "v1" {
+	if raw, _ := os.ReadFile(bin); string(raw) != script1 {
 		t.Fatalf("installed content = %q", raw)
 	}
 
@@ -93,17 +95,13 @@ func TestInstallUpdateRollback(t *testing.T) {
 		t.Fatalf("resolve after update: ok=%v ver=%q", ok, ver)
 	}
 
-	// rollback path
+	// 新版本通过自检后清理旧版本目录与历史记录，只保留当前版本。
 	rt, _ = svc.store.Get("opencode")
-	if rt.Previous != "1.0" {
-		t.Fatalf("previous = %q", rt.Previous)
+	if rt.Current != "2.0" || rt.Previous != "" {
+		t.Fatalf("current=%q previous=%q", rt.Current, rt.Previous)
 	}
-	rt.Current, rt.Previous = rt.Previous, rt.Current
-	if err := svc.store.Upsert(rt); err != nil {
-		t.Fatal(err)
-	}
-	if bin, ver, ok := svc.Resolve("opencode"); !ok || ver != "1.0" {
-		t.Fatalf("resolve after rollback: ok=%v ver=%q bin=%q", ok, ver, bin)
+	if _, err := os.Stat(filepath.Join(dir, "runtime", "opencode", "1.0")); !os.IsNotExist(err) {
+		t.Fatalf("旧版本目录应已清理: %v", err)
 	}
 }
 
@@ -145,5 +143,47 @@ func TestExtractRejectsTraversal(t *testing.T) {
 	}
 	if err := extractArchive(pkg, filepath.Join(dir, "out")); err == nil {
 		t.Fatal("expected traversal rejection")
+	}
+}
+
+func TestUninstallRemovesRuntimeContentAndKeepsDeclaration(t *testing.T) {
+	dir := t.TempDir()
+	log := kernel.NewLogger(filepath.Join(dir, "test.log"))
+	svc, err := New(filepath.Join(dir, "envs.json"), filepath.Join(dir, "runtime"), filepath.Join(dir, "update"),
+		func() string { return "" }, kernel.NewBus(), log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(dir, "runtime", "gradle", "9.9.2", "bin")
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, "gradle"), []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rt, _ := svc.store.Get("gradle")
+	rt.Current = "9.9.2"
+	rt.Installed = []Installed{{Version: "9.9.2", Dir: "gradle/9.9.2", BinPath: "bin/gradle"}}
+	if err := svc.store.Upsert(rt); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Uninstall("gradle"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "runtime", "gradle")); !os.IsNotExist(err) {
+		t.Fatalf("runtime content should be removed: %v", err)
+	}
+	after, ok := svc.store.Get("gradle")
+	if !ok {
+		t.Fatal("declaration should stay")
+	}
+	if after.Current != "" || after.Previous != "" || len(after.Installed) != 0 {
+		t.Fatalf("installed state should be cleared: %+v", after)
+	}
+	if _, _, ok := svc.Resolve("gradle"); ok {
+		t.Fatal("resolve should report missing after uninstall")
+	}
+	if after.LastSize != 1 || svc.RuntimeSize("gradle") != 1 {
+		t.Fatalf("uninstall should keep last size for display: last=%d size=%d", after.LastSize, svc.RuntimeSize("gradle"))
 	}
 }

@@ -12,10 +12,13 @@ import (
 	"time"
 
 	"fangcun-guard/internal/gateway"
+	"fangcun-guard/internal/kernel"
 )
 
 var alwaysOn = map[string]bool{
 	"GET /api/v1/discovery":     true,
+	"GET /api/v1/peers/events":  true,
+	"DELETE /api/v1/peers/{id}": true,
 	"GET /api/v1/api-docs":      true,
 	"GET /api/v1/api-docs/md":   true,
 	"POST /api/v1/tunnel/route": true,
@@ -63,17 +66,9 @@ type Store struct {
 }
 
 func New() *Store {
-	home, _ := os.UserHomeDir()
-	aiRoot := strings.TrimSpace(os.Getenv("FANGCUN_AI_ROOT"))
-	if aiRoot == "" {
-		aiRoot = strings.TrimSpace(os.Getenv("GUARD_AI_ROOT"))
-	}
-	if aiRoot == "" {
-		aiRoot = filepath.Join(home, "Project")
-	}
 	p := strings.TrimSpace(os.Getenv("GUARD_TUNNEL_ACCESS_FILE"))
 	if p == "" {
-		p = filepath.Join(aiRoot, "assets", "state", "tunnel-routes.json")
+		p = filepath.Join(kernel.AIRoot(), "assets", "state", "tunnel-routes.json")
 	}
 	return &Store{path: p}
 }
@@ -173,23 +168,7 @@ func (s *Store) Set(method, path string, flag bool) error {
 	}
 	sort.Strings(list)
 	doc := map[string]any{"allowed": list, "updated": time.Now().Format("2006-01-02T15:04:05")}
-	return writeJSONAtomic(s.path, doc, 0o644)
-}
-
-func writeJSONAtomic(path string, v any, perm os.FileMode) error {
-	raw, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
-	}
-	raw = append(raw, '\n')
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, raw, perm); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return kernel.WriteJSONAtomic(s.path, doc, 0o644)
 }
 
 func (s *Store) Register(g *gateway.Gateway) {

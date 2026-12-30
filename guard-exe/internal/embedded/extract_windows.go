@@ -3,13 +3,8 @@
 package embedded
 
 import (
-	"archive/tar"
-	"bytes"
-	"compress/gzip"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,146 +13,35 @@ import (
 	"fangcun-guard/internal/kernel"
 )
 
-// Extract 把内嵌的 OpenCode、frpc 和 Agent 仓库快照解包到本地数据目录。
-// 已有文件不覆盖：用户改过的 Agent 规则、技能和环境覆盖都能保留。
+// Extract 只写入体积很小的子机只读密钥与 88FRP 面板账号；
+// OpenCode、frpc、Git 不内嵌，首次启动由环境通道直连上游按需安装。
 func Extract() error {
 	paths := kernel.DefaultPaths()
 	if err := paths.Ensure(); err != nil {
 		return err
 	}
-	if err := extractGzip(OpenCodeGz(), filepath.Join(paths.RuntimeDir, "opencode", OpenCodeVersion, "opencode.exe")); err != nil {
-		return fmt.Errorf("解包 OpenCode 失败: %w", err)
-	}
-	if err := extractGzip(FrpcGz(), filepath.Join(paths.RuntimeDir, "frpc", FrpcVersion, "frpc.exe")); err != nil {
-		return fmt.Errorf("解包 frpc 失败: %w", err)
-	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
 	}
-	if err := extractAgentTar(filepath.Join(home, "Project", "agent")); err != nil {
-		return fmt.Errorf("解包 Agent 仓库失败: %w", err)
+	stateDir := filepath.Join(home, "Project", "assets", "state")
+	if err := os.MkdirAll(stateDir, 0o755); err != nil {
+		return err
+	}
+	if len(AgentDeployKey()) > 0 {
+		if err := os.WriteFile(filepath.Join(stateDir, "agent-deploy-key"), AgentDeployKey(), 0o600); err != nil {
+			return fmt.Errorf("写入子机只读密钥失败: %w", err)
+		}
+	}
+	if len(FrpAccount()) > 0 {
+		if err := os.WriteFile(filepath.Join(stateDir, "88frp-account.json"), FrpAccount(), 0o600); err != nil {
+			return fmt.Errorf("写入 88FRP 面板账号失败: %w", err)
+		}
 	}
 	// 临时区与 Mac 的项目布局保持一致，仪表盘文件卡和链路巡检都按 ~/Project/.tmp 读。
 	_ = os.MkdirAll(filepath.Join(home, "Project", ".tmp"), 0o755)
 	migrateLegacyConfig(paths, home)
 	return nil
-}
-
-func extractGzip(gz []byte, dest string) error {
-	if len(gz) == 0 {
-		return nil
-	}
-	if st, err := os.Stat(dest); err == nil && !st.IsDir() && st.Size() > 0 {
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-		return err
-	}
-	zr, err := gzip.NewReader(bytes.NewReader(gz))
-	if err != nil {
-		return err
-	}
-	defer zr.Close()
-	tmp := dest + ".part"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(f, zr); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, dest); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
-}
-
-func safeJoin(root, name string) (string, error) {
-	name = strings.TrimPrefix(name, "/")
-	name = strings.TrimPrefix(name, `\`)
-	clean := filepath.Clean(filepath.FromSlash(name))
-	if clean == "." || clean == "" {
-		return "", nil
-	}
-	if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(os.PathSeparator)) {
-		return "", fmt.Errorf("归档里含越界路径: %s", name)
-	}
-	target := filepath.Join(root, clean)
-	rel, err := filepath.Rel(root, target)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
-		return "", fmt.Errorf("归档里含越界路径: %s", name)
-	}
-	return target, nil
-}
-
-func extractAgentTar(dest string) error {
-	if len(AgentTarGz()) == 0 {
-		return nil
-	}
-	zr, err := gzip.NewReader(bytes.NewReader(AgentTarGz()))
-	if err != nil {
-		return err
-	}
-	defer zr.Close()
-	tr := tar.NewReader(zr)
-	for {
-		hdr, err := tr.Next()
-		if err == io.EOF {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeDir {
-			continue
-		}
-		name := hdr.Name
-		if strings.HasPrefix(name, "./") {
-			name = name[2:]
-		}
-		if name == "" || name == "." || strings.HasPrefix(name, ".git/") || name == ".git" {
-			continue
-		}
-		target, err := safeJoin(dest, name)
-		if err != nil {
-			return err
-		}
-		if target == "" {
-			continue
-		}
-		if hdr.Typeflag == tar.TypeDir {
-			if err := os.MkdirAll(target, 0o755); err != nil {
-				return err
-			}
-			continue
-		}
-		if _, err := os.Stat(target); err == nil {
-			continue // 已存在：保留用户编辑
-		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return err
-		}
-		out, err := os.OpenFile(target, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
-		if err != nil {
-			return err
-		}
-		_, cpErr := io.Copy(out, tr)
-		closeErr := out.Close()
-		if cpErr != nil {
-			return cpErr
-		}
-		if closeErr != nil {
-			return closeErr
-		}
-	}
 }
 
 // migrateLegacyConfig 把旧 Windows 守护 config.json 里的 apiKeys 搬到配置库，
@@ -228,5 +112,3 @@ func migrateLegacyConfig(paths kernel.Paths, home string) {
 		_ = os.WriteFile(vaultPath, append(out, '\n'), 0o600)
 	}
 }
-
-var _ = errors.New

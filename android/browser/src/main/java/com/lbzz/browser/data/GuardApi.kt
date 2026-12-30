@@ -3,6 +3,7 @@ package com.lbzz.browser.data
 import android.content.Context
 import android.provider.Settings
 import com.lbzz.guard.update.GuardChannel
+import com.lbzz.guard.update.GuardTransport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -12,20 +13,11 @@ import java.net.URL
 /**
  * 守护管理面客户端（浏览器独立 App 用的最小面）。
  *
- * 浏览器只用到书签、下载代取、cookie/localStorage 同步、密钥库填充这几组接口，
- * 所以这里只保留 `raw` / `json` 两条通道；地址优先级与鉴权头跟方寸里的
- * `ui/data/GuardApi.kt` 完全一致（先局域网、失败退隧道，每请求带 X-Device-ID）。
- *
- * 地址不写死（2026-12-15 统一）：全 App 共用组件库的 [GuardChannel]（discovery + 更新清单
- * 两条来源、局域网优先、隧道兜底），改网关地址只改组件库一处。
+ * 浏览器只用到书签、密钥库这几组接口，所以这里只保留 `raw` / `json` 两条通道；
+ * 地址优先级与鉴权头跟方寸里的 `ui/data/GuardApi.kt` 同口径（先局域网、失败退隧道，
+ * 每请求带 X-Device-ID）。地址不写死：全 App 共用组件库的 [GuardChannel]。
  */
 object GuardApi {
-    /**
-     * 当前候选基址：局域网优先，局域网不通才退到隧道。
-     *
-     * 隧道档给两个：缓存里的当前节点 + 内置兜底节点。缓存落后（换节点后还没回过家）
-     * 时，兜底那一档能让 App 在外面自行救回来——探通后顺手刷新缓存。
-     */
     private fun bases(): List<String> = appContext?.let { GuardChannel.candidates(it) } ?: emptyList()
 
     @Volatile
@@ -48,10 +40,6 @@ object GuardApi {
     @Volatile
     private var lastPreferredSavedAt = 0L
 
-    /** 上次连通过的基址：守护暂时不通时，离线包里的应用页仍要能按原来源打开。 */
-    @Volatile
-    private var lastBase: String? = null
-
     /** 记基址要落盘，init 时留一份 applicationContext。 */
     @Volatile
     private var appContext: Context? = null
@@ -60,10 +48,6 @@ object GuardApi {
         androidId = Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown"
         appContext = context.applicationContext
         val prefs = context.getSharedPreferences("browser_guard", Context.MODE_PRIVATE)
-        // 上次连通的基址可能是换节点前的隧道地址：不是局域网、也不是当前隧道地址就丢弃，
-        // 免得「应用」栏按一个已经下线的旧节点拼页面地址。
-        lastBase = prefs.getString("last_base", null)
-            ?.takeIf { it in bases() }
         // 上次是在外面（走隧道）通的，10 分钟内再开就别先白等一次局域网超时：
         // 直接以隧道开头，局域网交给紧接着的后台回探（回探成功就切回来）。
         val savedMode = prefs.getInt("preferred", 0)
@@ -71,50 +55,22 @@ object GuardApi {
         if (savedMode > 0 && System.currentTimeMillis() - savedAt < REMOTE_HINT_MS) {
             preferred = 1
         }
+        // 启动查 88FRP 当前节点、换网重拉、与主 App 共用面板账号都在组件库一层完成。
+        GuardChannel.bootstrap(context.applicationContext)
     }
 
-    /** 设备标识：H5 应用页与上传/下载接口都按它认设备。 */
-    fun deviceId(): String = androidId
-
-    /** 上次连通的基址（没探到就用它拼应用页地址：页面资源全在本机离线包里，不必真连上）。 */
-    fun lastBase(): String? {
-        val value = lastBase ?: return null
-        val ctx = appContext ?: return value
-        // 隧道换了节点（别人在家刷新过缓存）：旧地址不再拼页面，交给 base() 现探
-        return value.takeIf { GuardChannel.isLan(it) || it == GuardChannel.current(ctx) }
-    }
-
-    /** 记一笔基址，跨进程也留着。 */
-    private fun rememberBase(context: Context, base: String) {
-        lastBase = base
-        context.getSharedPreferences("browser_guard", Context.MODE_PRIVATE)
-            .edit().putString("last_base", base).apply()
-    }
-
-    /**
-     * 当前连得通的守护基址（「应用」栏开 H5 页要用它拼地址：WebView 只认完整 URL，
-     * 不能像接口那样每次现挑）。探 /help，局域网优先、失败退隧道；都探不通回 null。
-     */
-    suspend fun base(): String? = withContext(Dispatchers.IO) {
-        for (base in orderedBases()) {
-            val ok = runCatching {
-                val c = URL("$base/help").openConnection() as HttpURLConnection
-                c.connectTimeout = 1500
-                c.readTimeout = 2500
-                c.setRequestProperty("X-Device-ID", androidId)
-                val code = c.responseCode
-                c.inputStream?.use { it.readBytes() }
-                c.disconnect()
-                code in 200..299
-            }.getOrDefault(false)
-            if (ok) {
-                noteSuccess(base)
-                appContext?.let { rememberBase(it, base) }
-                return@withContext base
-            }
-        }
-        null
-    }
+    /** 探活：只认 /help 返回 2xx，后台回探局域网也走这一份。 */
+    private fun probeHelp(base: String): Boolean = runCatching {
+        val c = URL("$base/help").openConnection() as HttpURLConnection
+        c.connectTimeout = 1500
+        c.readTimeout = 2500
+        c.setRequestProperty("X-Device-ID", androidId)
+        applyAuth(c)
+        val code = c.responseCode
+        c.inputStream?.use { it.readBytes() }
+        c.disconnect()
+        code in 200..299
+    }.getOrDefault(false)
 
     /** 原始 JSON 字符串；失败抛异常，调用方按"如实文案"展示。 */
     suspend fun raw(
@@ -123,23 +79,15 @@ object GuardApi {
         body: String? = null,
         readTimeoutMs: Int = 8000,
     ): String = withContext(Dispatchers.IO) {
-        val list = orderedBases()
-        var lastError: Exception? = null
-        for (base in list) {
-            try {
-                // 局域网只值得等 1.5 秒（同网段要么立刻通，要么就是不在家）；
-                // 出门时不为它白吃满 2.5 秒。隧道走公网，连得慢一点是正常的。
-                val result = call(
-                    "$base$path", method, body, readTimeoutMs,
-                    connectMs = if (GuardChannel.isLan(base)) 1500 else 4000,
-                )
-                noteSuccess(base)
-                return@withContext result
-            } catch (e: Exception) {
-                lastError = e
-            }
+        val app = appContext ?: throw IllegalStateException("无法连接守护")
+        GuardTransport.request(app, preferred, onSuccess = { _, base -> noteSuccess(base) }) { base ->
+            // 局域网只值得等 1.5 秒（同网段要么立刻通，要么就是不在家）；
+            // 出门时不为它白吃满 2.5 秒。隧道走公网，连得慢一点是正常的。
+            call(
+                "$base$path", method, body, readTimeoutMs,
+                connectMs = if (GuardChannel.isLan(base)) 1500 else 4000,
+            )
         }
-        throw lastError ?: IllegalStateException("无法连接守护")
     }
 
     /**
@@ -158,28 +106,11 @@ object GuardApi {
             ctx.getSharedPreferences("browser_guard", Context.MODE_PRIVATE)
                 .edit().putInt("preferred", mode).putLong("preferred_at", System.currentTimeMillis()).apply()
         }
-        // 不管哪一档通了都顺手拉一次 discovery：局域网通了能跟节点，
-        // 走隧道时如果入口没变、只是远端改了口，也能跟着换。
-        GuardChannel.refreshAsync(ctx, base)
         if (mode == 0) {
             lastLanProbeAt = 0L
         } else {
             scheduleLanReprobe(ctx)
         }
-    }
-
-    /**
-     * 候选地址按"上次成功的那档优先"排：[局域网, 缓存的隧道节点, 内置兜底节点]。
-     *
-     * 只记「在家」还是「在外面」两态：在家的那档永远排第一；在外面时以隧道开头
-     * （缓存节点在前、兜底在后），局域网垫底，由 [scheduleLanReprobe] 在后台探回来。
-     * 不按具体下标轮转，免得兜底节点偶尔成功一次就把局域网挤到后面。
-     */
-    private fun orderedBases(): List<String> {
-        val list = bases()
-        if (list.size < 2) return list
-        val start = if (preferred == 0) 0 else 1
-        return list.indices.sortedBy { (it - start + list.size) % list.size }.map { list[it] }
     }
 
     /**
@@ -196,17 +127,7 @@ object GuardApi {
         val app = context.applicationContext
         Thread {
             val lan = bases().firstOrNull { GuardChannel.isLan(it) } ?: return@Thread
-            val ok = runCatching {
-                val c = URL("$lan/help").openConnection() as HttpURLConnection
-                c.connectTimeout = 1500
-                c.readTimeout = 2500
-                c.setRequestProperty("X-Device-ID", androidId)
-                val code = c.responseCode
-                c.inputStream?.use { it.readBytes() }
-                c.disconnect()
-                code in 200..299
-            }.getOrDefault(false)
-            if (ok) {
+            if (probeHelp(lan)) {
                 preferred = 0
                 lastLanProbeAt = 0L
                 GuardChannel.refreshAsync(app, lan)
@@ -224,6 +145,11 @@ object GuardApi {
         JSONObject(raw(path, method, body, readTimeoutMs))
     }
 
+    private fun applyAuth(c: HttpURLConnection) {
+        val token = appContext?.let { GuardChannel.authToken(it) }.orEmpty()
+        if (token.isNotEmpty()) c.setRequestProperty("Authorization", "Bearer $token")
+    }
+
     private fun call(
         url: String,
         method: String,
@@ -237,6 +163,7 @@ object GuardApi {
         c.readTimeout = readTimeoutMs
         c.setRequestProperty("Accept", "application/json")
         c.setRequestProperty("X-Device-ID", androidId)
+        applyAuth(c)
         if (body != null) {
             c.doOutput = true
             c.setRequestProperty("Content-Type", "application/json")
@@ -246,6 +173,7 @@ object GuardApi {
         val stream = if (code in 200..299) c.inputStream else c.errorStream
         val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
         if (code in 200..299) return text
-        throw IllegalStateException("HTTP $code")
+        val msg = runCatching { JSONObject(text).optString("message") }.getOrNull()?.takeIf { it.isNotBlank() }
+        throw IllegalStateException(msg ?: "HTTP $code")
     }
 }

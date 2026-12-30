@@ -28,19 +28,19 @@ import kotlin.concurrent.thread
  * 为什么要前台服务：20MB 走一分钟，用户点完就切走是常态；普通后台线程会被 Doze 掐掉，
  * 前台服务才能把通知栏进度一直挂着，也让「取消」有个能点的入口。
  *
- * 完成后的两种走法（Android 10 起后台不允许启动 Activity，这是硬规矩）：
- * - App 在前台：直接拉起系统安装器；
- * - App 在后台：只发「下载完成 · 点此安装」通知，由用户点一下进安装器。
+ * 完成后一律发「下载完成」通知（点通知能再次拉起安装器）；App 在前台时再自动拉一次安装器，
+ * 被安装拦截或误点返回后点通知还能继续装。Android 10 起后台不允许启动 Activity，后台完成只留通知。
  */
 class UpdateService : Service() {
 
     companion object {
         private const val CHANNEL_ID = "app_update"
-        private const val NOTIFICATION_ID = 7717
+        internal const val NOTIFICATION_ID = 7717
         private const val ACTION_START = "com.lbzz.guard.update.START"
         private const val ACTION_CANCEL = "com.lbzz.guard.update.CANCEL"
         private const val EXTRA_URL = "url"
         private const val EXTRA_NAME = "versionName"
+        private const val EXTRA_CODE = "versionCode"
         private const val EXTRA_SIZE = "size"
         private const val EXTRA_SHA = "sha256"
 
@@ -49,10 +49,16 @@ class UpdateService : Service() {
                 action = ACTION_START
                 putExtra(EXTRA_URL, item.url)
                 putExtra(EXTRA_NAME, item.versionName)
+                putExtra(EXTRA_CODE, item.versionCode)
                 putExtra(EXTRA_SIZE, item.size)
                 putExtra(EXTRA_SHA, item.sha256)
             }
             ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun cancel(context: Context) {
+            val intent = Intent(context, UpdateService::class.java).setAction(ACTION_CANCEL)
+            runCatching { context.startService(intent) }
         }
     }
 
@@ -85,15 +91,22 @@ class UpdateService : Service() {
         cancelled = false
         val url = intent.getStringExtra(EXTRA_URL) ?: run { stopSelf(); return }
         val versionName = intent.getStringExtra(EXTRA_NAME) ?: ""
+        val versionCode = intent.getLongExtra(EXTRA_CODE, 0L)
         val declaredSize = intent.getLongExtra(EXTRA_SIZE, 0L)
         val sha256 = intent.getStringExtra(EXTRA_SHA) ?: ""
         startForegroundCompat(progressNotification(0, declaredSize, preparing = true))
         worker = thread(name = "update-download") {
-            runDownload(url, versionName, declaredSize, sha256)
+            runDownload(url, versionName, versionCode, declaredSize, sha256)
         }
     }
 
-    private fun runDownload(url: String, versionName: String, declaredSize: Long, sha256: String) {
+    private fun runDownload(
+        url: String,
+        versionName: String,
+        versionCode: Long,
+        declaredSize: Long,
+        sha256: String,
+    ) {
         var apk: File? = null
         try {
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -135,15 +148,11 @@ class UpdateService : Service() {
                 target.delete()
                 throw IOException("安装包校验没通过，已删除，请重试")
             }
+            UpdateCenter.markReady(applicationContext, target, versionCode)
             UpdateCenter.publish(UpdateState.Ready(versionName))
-            UpdateCenter.markReady(target)
-            if (UpdateCenter.foreground) {
-                // 前台直接拉起安装器，不再留一条「点此安装」通知让人多点一次。
-                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-                startActivity(UpdateCenter.installIntent(this, target))
-            } else {
-                doneNotification(target, versionName)
-            }
+            // 完成通知始终留着：安装拦截或误点返回后，点通知还能重新拉起安装器
+            doneNotification(target, versionName)
+            if (UpdateCenter.foreground) UpdateCenter.autoInstallIfPending(this)
         } catch (e: CancellationException) {
             apk?.delete()
             UpdateCenter.publish(UpdateState.Idle)
@@ -162,14 +171,15 @@ class UpdateService : Service() {
         )
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
-            .setContentTitle("新版本 $versionName 已下载")
-            .setContentText("点此安装")
+            .setContentTitle("下载完成")
+            .setContentText("新版本 $versionName，点此安装")
             .setContentIntent(install)
-            .setAutoCancel(true)
+            // 不随点击消失：安装器里返回后还能再点通知重试
+            .setAutoCancel(false)
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .build()
-        // 同一个通知 id 原地换成「已下载」，不留两条更新通知。
+        // 同一个通知 id 原地换成「下载完成」，不留两条更新通知。
         stopForegroundCompat(remove = true)
         (getSystemService(NotificationManager::class.java))?.notify(NOTIFICATION_ID, notification)
     }

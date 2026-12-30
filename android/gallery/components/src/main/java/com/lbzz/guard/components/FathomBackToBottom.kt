@@ -45,7 +45,11 @@ fun FathomBackToBottom(
     modifier: Modifier = Modifier,
     contentDescription: String = "回到底部",
     slack: Dp = 1.dp,
-    backdrop: FathomBackdrop? = null,
+    backdrop: FathomBackdrop? = LocalFathomBackdrop.current,
+    /** 玻璃背后加背景磨砂（同 FathomGlassSurface.frosted），默认磨砂模糊。 */
+    frosted: Boolean = FathomGlass.frostedDefault,
+    /** 边框显示开关：默认 [FathomRim.None] 不带边框；传 FathomRim.All 才画边光。 */
+    rim: FathomRim = FathomRim.None,
 ) {
     val slackPx = with(LocalDensity.current) { slack.roundToPx() }
     val hiddenBelow by remember(state, slackPx) {
@@ -68,21 +72,27 @@ fun FathomBackToBottom(
                 backdrop = backdrop,
                 edge = FathomSpace.huge,
                 tint = FathomColors.Accent,
+                frosted = frosted,
+                rim = rim,
                 content = ::BackToBottomChevron,
             )
         } else {
-            // 不传录区的宿主（独立窗口、桌面端）别硬做玻璃：透明圆 + 一圈 1dp、14% 白的断光线，指到哪儿都成立
+            // 不传录区的宿主（独立窗口、桌面端）别硬做玻璃：透明圆，要边框才加一圈 1dp、14% 白的断光线
             FathomIconButtonSlot(
                 contentDescription = contentDescription,
                 onClick = onClick,
                 edge = FathomSpace.huge,
                 background = Color.Transparent,
                 tint = FathomColors.Accent,
-                modifier = Modifier.border(
-                    width = 1.dp,
-                    color = FathomColors.White.copy(alpha = 0.14f),
-                    shape = CircleShape,
-                ),
+                modifier = if (rim == FathomRim.None) {
+                    Modifier
+                } else {
+                    Modifier.border(
+                        width = 1.dp,
+                        color = FathomColors.White.copy(alpha = 0.14f),
+                        shape = CircleShape,
+                    )
+                },
                 content = ::BackToBottomChevron,
             )
         }

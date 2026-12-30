@@ -92,7 +92,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -133,7 +132,7 @@ import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.Motion
 import com.lbzz.guard.components.ScrollPause
-import com.lbzz.guard.components.FireworkField
+import com.lbzz.guard.components.FoldLightField
 import com.lbzz.guard.components.fathomBackdropSource
 import com.lbzz.guard.components.prewarmMarkdown
 import com.lbzz.guard.components.rememberFathomBackdrop
@@ -147,7 +146,10 @@ import com.lbzz.servicemanager.ui.data.GuardApi
 import com.lbzz.servicemanager.ui.data.TaskNotifyService
 import com.lbzz.servicemanager.ui.data.body
 import com.lbzz.servicemanager.ui.data.parseModels
+import com.lbzz.servicemanager.ui.components.LinkDownloadBar
+import com.lbzz.servicemanager.ui.feature.quota.ModelsCache
 import com.lbzz.servicemanager.ui.feature.quota.TopQuota
+import com.lbzz.servicemanager.ui.feature.quota.refreshModelsCache
 import com.lbzz.servicemanager.ui.shell.AgentMode
 import com.lbzz.servicemanager.ui.shell.ChatAgenda
 import com.lbzz.servicemanager.ui.shell.GuardSettings
@@ -174,6 +176,13 @@ private fun estimatedCompactPct(current: Int, threshold: Int): Int {
     if (current <= 1) return current.coerceAtLeast(0)
     val cap = (threshold / 2).coerceAtLeast(1)
     return (current / 4).coerceIn(1, cap).coerceAtMost(current)
+}
+
+/** 顶栏水位以设置里的自动压缩阈值为满格：原始占用到线就是 100%。 */
+private fun gaugePctOf(contextPct: Int?, threshold: Int): Float? {
+    if (contextPct == null) return null
+    if (threshold <= 0) return 0f
+    return (contextPct * 100f / threshold).coerceIn(0f, 100f)
 }
 
 /** 重连退避：首轮 300ms 逐次翻倍封顶 4 秒，带 0~150ms 抖动避免多端同时撞车。 */
@@ -295,18 +304,20 @@ fun ChatScreen(
     var sessions by remember { mutableStateOf<List<ChatSessionMeta>>(emptyList()) }
     var sessionsLoaded by remember { mutableStateOf(false) }
     var sessionsError by remember { mutableStateOf<String?>(null) }
-    // 压缩入口的用量阈值（守护回包默认 10）：超阈值才放出主动压缩
-    var compactThreshold by remember { mutableIntStateOf(10) }
     var histPages by remember { mutableStateOf(0) }
     var loadingOlder by remember { mutableStateOf(false) }
     var userSelected by remember { mutableStateOf(false) }
     var missingSid by remember { mutableStateOf<String?>(null) }
     var missingCount by remember { mutableStateOf(0) }
     var sessionGonePending by remember { mutableStateOf(false) }
+    // 点了别的设备的会话：先切设备，等设备切换 effect 换完运行态再打开
+    var pendingOpen by remember { mutableStateOf<ChatSessionMeta?>(null) }
 
     var running by remember { mutableStateOf<Set<String>>(emptySet()) }
     var waiting by remember { mutableStateOf<Map<String, Set<String>>>(emptyMap()) }
     var compacting by remember { mutableStateOf<Set<String>>(emptySet()) }
+    // 发送前等额度状态查清：避免刚进页就点发送，过期模型漏过拦截直接发出去
+    var quotaChecking by remember { mutableStateOf(false) }
     var forking by remember { mutableStateOf<Set<String>>(emptySet()) }
     var deleting by remember { mutableStateOf<Set<String>>(emptySet()) }
     // 正在上锁/解锁的会话：连点不重复发请求
@@ -332,17 +343,17 @@ fun ChatScreen(
     var queuedShown by remember { mutableStateOf<Set<String>>(emptySet()) }
     var reconnecting by remember { mutableStateOf(false) }
     // 首屏加载：快照 + 会话清单 + 最近一页正文取齐之前不画消息区。
-    // 这样打开时不会先空一帧、再随着回包逐块跳出来，加载中由消息区的整屏点阵顶着。
+    // 这样打开时不会先空一帧、再随着回包逐块跳出来，加载中由消息区的整屏折光顶着。
     var booting by remember { mutableStateOf(true) }
     // 换会话落底遮罩：历史是按「最旧→最新」装进列表的，第一帧必然停在顶部，
     // 再补一次滚到底，就成了「先看到最旧的消息、一闪又跳到最新」。
     // 落底完成前先把列表藏着，装好并落到底再露出来（2026-12-02 用户报）。
     var landing by remember { mutableStateOf(false) }
-    // 换会话加载遮罩：点阵从下往上打，外观跟空态同一套（中间三分之一、稀疏）；落底完成才整屏淡掉。
-    // orbShown 一直留到淡出播完，不然点阵会在半空被撤掉。
+    // 换会话加载遮罩：折光翻浪，外观跟空态同一套折面；落底完成才整屏淡掉。
+    // orbShown 一直留到淡出播完，不然折光会在半路被撤掉。
     var orbShown by remember { mutableStateOf(false) }
     var orbLoading by remember { mutableStateOf(false) }
-    // 开始淡掉了：内容可以在这时露脸，不必等点阵完全消失
+    // 开始淡掉了：内容可以在这时露脸，不必等折光完全消失
     var orbCollapsed by remember { mutableStateOf(false) }
     // 事件流的重建键：值一变，LaunchedEffect(streamGen) 整条重连（回前台补数时用）
     var streamGen by remember { mutableStateOf(0) }
@@ -522,7 +533,7 @@ fun ChatScreen(
     // 落盘那份（chat_model prefs）= 新对话的默认；同步灌进进程内状态（不能等 LaunchedEffect，
     // 否则首帧顶栏会空一下），之后每次在新对话里选模型再同步更新
     remember {
-        ChatModelSelection.loadFallback(ChatExtras.readModel(context), readVariant(context))
+        ChatModelSelection.loadFallback(readDefaultSelection(context), readVariant(context))
     }
     // 本进程里每个会话最近一次手选的模型（还没发消息时也记住，切走再回来不丢）
     val sessionPicks = remember { mutableStateMapOf<String, Pair<Pair<String, String>, String?>>() }
@@ -620,7 +631,7 @@ fun ChatScreen(
             val added = ArrayList<Line>()
             gone.forEach { item ->
                 val tags = item.files.joinToString("\n") { (name, path) ->
-                    ChatExtras.attachTag(name, image = ChatExtras.isImageName(name), path = path)
+                    ChatExtras.attachTag(name, image = ChatAttachments.isImageName(name), path = path)
                 }
                 val body = when {
                     item.files.isEmpty() -> item.text
@@ -720,6 +731,14 @@ fun ChatScreen(
     }
 
     fun openSession(meta: ChatSessionMeta, byUser: Boolean = true) {
+        val owner = meta.deviceId
+        val currentDevice = GuardChannel.activeId(context)
+            .ifBlank { GuardChannel.activeDevice(context).id }
+        if (owner.isNotBlank() && owner != currentDevice) {
+            pendingOpen = meta
+            GuardChannel.selectDevice(context, owner)
+            return
+        }
         if (nav.stack.isEmpty()) TaskNotifyService.markSessionViewed(context, meta.id)
         if (byUser) userSelected = true
         if (chat.sessionId == meta.id && chat.lines.isNotEmpty()) return
@@ -916,18 +935,15 @@ fun ChatScreen(
         if (sessions.isEmpty()) {
             ChatExtras.cachedSessions(context)?.let { data ->
                 sessions = data.list
-                compactThreshold = data.compactThreshold
                 locks = data.list.filter { it.locked }.map { it.id }.toSet()
             }
         }
         runCatching { ChatExtras.sessions(context) }
             .onSuccess { data ->
                 sessions = data.list
-                compactThreshold = data.compactThreshold
                 locks = data.list.filter { it.locked }.map { it.id }.toSet()
                 sessionsError = null
                 sessionsLoaded = true
-                ChatAgenda.loading = false
                 val current = chat.sessionId
                 if (current != null && data.list.none { it.id == current }) {
                     if (missingSid != current) {
@@ -950,7 +966,9 @@ fun ChatScreen(
                     missingCount = 0
                 }
                 if (openDefault && chat.sessionId == null && !userSelected) {
-                    data.list.firstOrNull()?.let { openSession(it, byUser = false) }
+                    val activeId = GuardChannel.activeDevice(context).id
+                    data.list.firstOrNull { it.deviceId == activeId || it.deviceId.isBlank() }
+                        ?.let { openSession(it, byUser = false) }
                 }
                 // 当前会话还没手选过模型：清单刷新时按会话自己的模型对齐（别的端换过模型也能跟上）。
                 // 已手选过（sessionPicks 有）就不动，正在跑的一轮也不会被切走。
@@ -972,7 +990,6 @@ fun ChatScreen(
                 // 刷新失败：已有清单就保留（数据是真的，只是可能过时）；从没读到才如实报错
                 if (sessions.isEmpty()) sessionsError = error.message ?: "未连接守护"
                 sessionsLoaded = true
-                ChatAgenda.loading = false
             }
     }
 
@@ -1005,7 +1022,7 @@ fun ChatScreen(
         }
     }
 
-    /** 归档/取消归档一个会话：左滑切归档列表，原位只留今天且未归档的会话。 */
+    /** 归档/取消归档一个会话：按会话所属设备下发，归档后始终留在折叠栏里。 */
     fun archiveSession(meta: ChatSessionMeta, archived: Boolean = true) {
         val id = meta.id
         if (id in archiving) return
@@ -1021,7 +1038,8 @@ fun ChatScreen(
         sessions = sessions.map { if (it.id == id) it.copy(archived = archived) else it }
         scope.launch {
             if (beforeArchived != archived) {
-                runCatching { ChatExtras.archiveSession(id, archived) }
+                runCatching { ChatExtras.archiveSession(context, meta, archived) }
+                    .onSuccess { loadSessions() }
                     .onFailure { error ->
                         restored = if (beforeRestored) restored + id else restored - id
                         sessions = sessions.map {
@@ -1146,6 +1164,26 @@ fun ChatScreen(
             android.util.Log.i("ChatSend", "空文本且无附件，不发送")
             return
         }
+        // 发送前先看模型额度：已过期就直接摆额度警告，不发、也不进入压缩判断
+        val selected = sendSelection()
+        val provider = selected?.first
+        TopQuota.expiredMessage(provider)?.let { warning ->
+            notice = warning
+            return
+        }
+        if (TopQuota.isManaged(provider) && !TopQuota.loaded) {
+            if (!quotaChecking) {
+                quotaChecking = true
+                notice = "正在确认模型额度…"
+                scope.launch {
+                    TopQuota.load(context)
+                    quotaChecking = false
+                    val warning = TopQuota.expiredMessage(sendSelection()?.first)
+                    if (warning != null) notice = warning else send(textOverride)
+                }
+            }
+            return
+        }
         if (chat.busy) {
             queueSend(text, ready)
             return
@@ -1172,8 +1210,7 @@ fun ChatScreen(
         drafts.remove(chat.sessionId ?: "")
         val sid = chat.sessionId
         val wasNew = sid == null
-        // 本会话自己的模型优先（2026-12-02 用户定：各会话各用各的）；新对话回落到落盘默认
-        val selected = sendSelection()
+        // 本会话自己的模型优先（2026-12-02 用户定：各会话各用各的）；发送前已按它查过额度
         // 思考强度只在当前模型支持这个档位时才带，避免把 A 的档位塞给 B
         val selectedVariant = sendVariant(selected)
         scope.launch {
@@ -1406,7 +1443,7 @@ fun ChatScreen(
         }
         deleting = deleting + meta.id
         scope.launch {
-            runCatching { ChatExtras.deleteSession(meta.id) }
+            runCatching { ChatExtras.deleteSession(context, meta.deviceId, meta.id) }
                 .onSuccess {
                     sessions = sessions.filterNot { it.id == meta.id }
                     if (chat.sessionId == meta.id) resetToNew()
@@ -1426,7 +1463,7 @@ fun ChatScreen(
         locks = if (locked) locks + meta.id else locks - meta.id
         sessions = sessions.map { if (it.id == meta.id) it.copy(locked = locked) else it }
         scope.launch {
-            runCatching { ChatExtras.lockSession(meta.id, locked) }
+            runCatching { ChatExtras.lockSession(context, meta.deviceId, meta.id, locked) }
                 .onSuccess { confirmed ->
                     locks = if (confirmed) locks + meta.id else locks - meta.id
                     sessions = sessions.map { if (it.id == meta.id) it.copy(locked = confirmed) else it }
@@ -1445,7 +1482,7 @@ fun ChatScreen(
         if (meta.id in forking) return
         forking = forking + meta.id
         scope.launch {
-            runCatching { ChatExtras.forkSession(meta.id) }
+            runCatching { ChatExtras.forkSession(context, meta.deviceId, meta.id) }
                 .onSuccess { newId ->
                     if (newId.isBlank()) {
                         notice = "创建分支失败：没拿到新会话"
@@ -1455,7 +1492,8 @@ fun ChatScreen(
                         // 分支沿用源会话的模式与模型，别在切过去时把按钮和顶栏刷回默认
                         openSession(
                             ChatSessionMeta(newId, "分支会话", meta.agent, "", 0, null, false,
-                                model = meta.model, variant = meta.variant),
+                                model = meta.model, variant = meta.variant,
+                                deviceId = meta.deviceId, deviceTag = meta.deviceTag),
                         )
                     }
                 }
@@ -1468,7 +1506,7 @@ fun ChatScreen(
         if (meta.id in compacting) return
         compacting = compacting + meta.id
         scope.launch {
-            runCatching { ChatExtras.compactSession(meta.id) }
+            runCatching { ChatExtras.compactSession(context, meta.deviceId, meta.id) }
                 .onSuccess { ok ->
                     if (!ok) {
                         notice = "压缩请求失败"
@@ -1709,7 +1747,8 @@ fun ChatScreen(
     // 2026-11-26 审计：原来挂在 nav.stack.size 上，进出任何子页面都把整包模型 JSON 重新拉一遍、
     // 重新解析一遍（这是启动期最大的一包 JSON）。改成起壳取一次，要选模型时再取一次新鲜的。
     suspend fun refreshCatalog() {
-        runCatching { withContext(Dispatchers.IO) { parseModels(GuardApi.json("/api/v1/models").body()) } }
+        val root = refreshModelsCache(context) ?: return
+        runCatching { withContext(Dispatchers.Default) { parseModels(root) } }
             .onSuccess { catalog -> modelCatalog = catalog }
     }
     LaunchedEffect(Unit) { refreshCatalog() }
@@ -1719,7 +1758,10 @@ fun ChatScreen(
         if (device == catalogDevice) return@LaunchedEffect
         catalogDevice = device
         modelCatalog = null
+        ModelsCache.invalidate()
+        TopQuota.clearForDevice()
         refreshCatalog()
+        TopQuota.load(context)
     }
     // 模型库到得比会话晚：打开会话时没能翻成分组 id 的，等清单回来再补一次
     LaunchedEffect(modelCatalog, sessionModelRaw, chat.sessionId) {
@@ -1738,7 +1780,7 @@ fun ChatScreen(
 
     // 顶栏额度：进聊天页取一次，从余额页退回来再取一次（额度是即时量，不轮询）
     LaunchedEffect(nav.stack.isEmpty()) {
-        if (nav.stack.isEmpty()) TopQuota.load()
+        if (nav.stack.isEmpty()) TopQuota.load(context)
     }
     // 在聊天页露脸（含从子页面退出、回前台）当前会话即算看过：撤掉常驻通知里的该任务提醒
     LaunchedEffect(nav.stack.isEmpty(), chatResumed.value, chat.sessionId) {
@@ -1823,7 +1865,7 @@ fun ChatScreen(
         landing = false
     }
 
-    // 整屏点阵：冷启动（booting）与换会话（landing）走同一条路——先等一小会儿，真需要等才铺开
+    // 整屏折光：冷启动（booting）与换会话（landing）走同一条路——先等一小会儿，真需要等才铺开
     // （几十毫秒就装完的，不闪这一下）；装完落底才触发整屏淡掉
     val orbWant = booting || landing
     LaunchedEffect(orbWant) {
@@ -1878,35 +1920,30 @@ fun ChatScreen(
         animationSpec = tween(if (reflowing) 120 else 200),
         label = "chatReflow",
     )
-    // 点阵在场上时消息区整块空着：开始淡掉时才让内容淡进来
+    // 折光在场上时消息区整块空着；开始淡掉时直接露出内容，只让遮罩自己渐隐，
+    // 不再叠一层内容淡入（两层 alpha 重叠时每帧重录 Haze 录区，内容露脸就掉帧）
     val blank = orbWant || (orbShown && !orbCollapsed)
-    val revealAlpha by animateFloatAsState(
-        targetValue = if (blank) 0f else 1f,
-        animationSpec = Motion.reveal,
-        label = "chatReveal",
-    )
 
-    // 切了设备：清单属于上一台机器，先换成新设备的缓存（没有就空着），再后台刷新。
+    // 切了设备：运行态属于上一台机器，先重置再按新设备重连；会话清单仍是全设备汇总。
     // 用上面订阅的 deviceRevision——activeId 是普通变量，不订阅就永远是第一次读到的那个。
-    var shownDevice by remember { mutableStateOf(GuardChannel.activeId(context)) }
+    var shownDevice by remember {
+        mutableStateOf(GuardChannel.activeId(context).ifBlank { GuardChannel.activeDevice(context).id })
+    }
     LaunchedEffect(deviceRevision) {
         val device = GuardChannel.activeId(context)
+            .ifBlank { GuardChannel.activeDevice(context).id }
         if (device == shownDevice) return@LaunchedEffect
         shownDevice = device
-        // 切设备后旧设备的会话和事件序号都不属于新设备：先回新会话，重置序号并换台重连 SSE。
-        newChat()
+        val target = pendingOpen
+        pendingOpen = null
         bufferedEvents.clear()
         running = emptySet()
         waiting = emptyMap()
         restored = emptySet()
         chat.lastSeq = 0L
-        val cached = ChatExtras.cachedSessions(context)
-        sessions = cached?.list ?: emptyList()
-        compactThreshold = cached?.compactThreshold ?: 10
-        locks = cached?.list?.filter { it.locked }?.map { it.id }?.toSet() ?: emptySet()
-        sessionsLoaded = false
-        ChatAgenda.loading = true
-        loadSessions()
+        // 会话清单是全设备汇总的，切设备不用重读；只换当前设备的运行态与事件流
+        // 切设备点的是别的设备的会话就直接打开它；普通切设备回新会话
+        if (target != null) openSession(target) else newChat()
         runCatching { rebuild() }
         streamGen++
     }
@@ -1916,6 +1953,8 @@ fun ChatScreen(
     SideEffect {
         ChatAgenda.sessions = sessions
         ChatAgenda.currentId = chat.sessionId
+        ChatAgenda.activeDeviceId = GuardChannel.activeId(context)
+            .ifBlank { GuardChannel.activeDevice(context).id }
         ChatAgenda.running = running
         ChatAgenda.waiting = waiting
         ChatAgenda.compacting = compacting
@@ -1941,10 +1980,17 @@ fun ChatScreen(
         openSession(meta ?: ChatSessionMeta(request, request, "", "", 0, null, false))
     }
 
-    // 自动压缩：只有当前会话到线才压，每个会话过线只触发一次，掉回线下重新计
+    // 自动压缩：只有当前会话到线才压，每个会话过线只触发一次，掉回线下重新计。
+    // 切到高水位会话、本轮收尾、额度状态回来都要重新判一次，不能等下一次清单刷新（常是发完一条消息）才补触发；
+    // 模型额度已确认过期或还在查时先不压，免得把额度错误表现成「压缩中」。
+    val currentSessionMeta = chat.sessionId?.let { sid -> sessions.firstOrNull { it.id == sid } }
+    val currentContextPct = currentSessionMeta?.contextPct
     val autoPct = GuardSettings.autoCompact
+    val autoProvider = currentSessionMeta?.model?.first ?: ChatModelSelection.effective?.first
+    val autoQuotaPending = TopQuota.isManaged(autoProvider) && !TopQuota.loaded
+    val autoProviderExpired = TopQuota.isExpired(autoProvider)
     var autoCompacted by remember { mutableStateOf<Set<String>>(emptySet()) }
-    LaunchedEffect(sessions, autoPct) {
+    LaunchedEffect(sessions, autoPct, chat.sessionId, chat.busy, autoQuotaPending, autoProviderExpired) {
         val next = autoCompacted.toMutableSet()
         sessions.forEach { meta ->
             val pct = meta.contextPct
@@ -1953,20 +1999,20 @@ fun ChatScreen(
                 return@forEach
             }
             if (meta.id != chat.sessionId) return@forEach
-            if (meta.id in running || meta.id in compacting || meta.id in deleting) return@forEach
+            if (autoQuotaPending || autoProviderExpired) return@forEach
+            if (chat.busy || meta.id in running || meta.id in compacting || meta.id in deleting) return@forEach
             if (!next.add(meta.id)) return@forEach
             compactSession(meta)
         }
         if (next != autoCompacted) autoCompacted = next
     }
 
-    // 顶栏上下文水位与主动压缩：用量取当前会话清单里的 contextPct，到阈值才允许按住压缩
-    val currentSessionMeta = chat.sessionId?.let { sid -> sessions.firstOrNull { it.id == sid } }
-    val currentContextPct = currentSessionMeta?.contextPct
+    // 顶栏上下文水位与主动压缩：用量取当前会话清单里的 contextPct，
+    // 显示以设置里的自动压缩阈值为 100%，到满格才允许按住压缩
     val currentCompacting = chat.sessionId != null && chat.sessionId in compacting
-    val canCompact = currentContextPct != null && currentContextPct >= compactThreshold &&
+    val canCompact = currentContextPct != null && currentContextPct >= autoPct &&
         !currentCompacting
-    LaunchedEffect(chat.sessionId, currentContextPct, currentCompacting, compactThreshold) {
+    LaunchedEffect(chat.sessionId, currentContextPct, currentCompacting, autoPct) {
         if (gaugeSession != chat.sessionId) {
             gaugeSession = chat.sessionId
             compactStartPct = -1
@@ -1979,7 +2025,7 @@ fun ChatScreen(
         if (currentCompacting) {
             if (compactStartPct < 0) {
                 compactStartPct = currentContextPct ?: 0
-                gaugeTarget = estimatedCompactPct(compactStartPct, compactThreshold).toFloat()
+                gaugeTarget = gaugePctOf(estimatedCompactPct(compactStartPct, autoPct), autoPct)
             }
             return@LaunchedEffect
         }
@@ -1988,7 +2034,7 @@ fun ChatScreen(
             delay(1500)
             compactStartPct = -1
         }
-        gaugeTarget = currentContextPct?.toFloat()
+        gaugeTarget = gaugePctOf(currentContextPct, autoPct)
     }
     LaunchedEffect(gaugeTarget, currentCompacting) {
         val target = gaugeTarget ?: return@LaunchedEffect
@@ -2017,14 +2063,12 @@ fun ChatScreen(
                 pageWidthPx = coords.size.width
             },
     ) {
-        // 空态整屏烟花：铺在页面最底层，顶栏和输入卡都压在它上面（behind 走 TextureView 才落得到它们后面）
-        if (chat.lines.isEmpty() && !booting && !blank) {
-            FireworkField(
+        // 空态整屏折光：铺在页面最底层，顶栏和输入卡都压在它上面（behind 走 TextureView 才落得到它们后面）；
+        // 载入遮罩淡完再上，避免两张折光同时跑
+        if (chat.lines.isEmpty() && !booting && !orbShown) {
+            FoldLightField(
                 loading = true,
-                sparse = true,
                 behind = true,
-                // 空态只打中间三分之一高度（2026-12-11 用户定）
-                centerBand = true,
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -2071,8 +2115,8 @@ fun ChatScreen(
                             .fillMaxSize()
                             .padding(top = statusBarInset)
                             // 换会话装历史期间先藏着：等落到底再露，不去闪最旧那几条；
-                            // 漩涡球在场上时整块空着，球收成一点才淡进来
-                            .graphicsLayer { alpha = if (blank) 0f else reflowAlpha * revealAlpha }
+                            // 遮罩开始淡掉就整块露出，渐隐只由遮罩一层负责
+                            .graphicsLayer { alpha = if (blank) 0f else reflowAlpha }
                             .fathomBackdropSource(glassBackdrop),
                         contentPadding = PaddingValues(
                             start = FathomSpace.pageEdge,
@@ -2158,13 +2202,11 @@ fun ChatScreen(
                 }
                 // 空态不进 LazyColumn：撑满视口的占位会被内容内边距顶成"可滚动"，
                 // 收起/展开输入法时视口逐帧变化，canScrollForward 跟着抖、「↓」按钮闪成一片。
-                // 空态的点阵铺在页面最底层（见本函数开头），这里不再铺第二张
-                // 换会话加载遮罩：与空态同一套打法（只打中间三分之一、稀疏），淡出播完自己撤掉
+                // 空态的折光铺在页面最底层（见本函数开头），这里不再铺第二张
+                // 换会话加载遮罩：与空态同一套折面，加载档翻浪并铺底，淡出播完自己撤掉
                 if (orbShown) {
-                    FireworkField(
+                    FoldLightField(
                         loading = orbLoading,
-                        sparse = true,
-                        centerBand = true,
                         modifier = Modifier.fillMaxSize(),
                         onFading = { orbCollapsed = true },
                         onGone = { orbShown = false },
@@ -2176,8 +2218,7 @@ fun ChatScreen(
                         onClick = { scope.launch { scrollToBottom() } },
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(start = FathomSpace.lg, end = FathomSpace.lg, top = FathomSpace.lg, bottom = FathomSpace.lg + bottomBarInset)
-                            .graphicsLayer { alpha = revealAlpha },
+                            .padding(start = FathomSpace.lg, end = FathomSpace.lg, top = FathomSpace.lg, bottom = FathomSpace.lg + bottomBarInset),
                         backdrop = glassBackdrop,
                     )
                 }
@@ -2226,7 +2267,12 @@ fun ChatScreen(
                 }
 
                 // ---- 别的 App 点链接选方寸进来：底部给一条「下载到电脑」 ----
-                LinkDownloadBar(onNotice = { notice = it })
+                LinkDownloadBar(
+                    onNotice = { notice = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = FathomSpace.pageEdge, vertical = FathomSpace.xxs),
+                )
                 Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
                         // ---- 待发附件条 ----
                         if (ChatAttachments.items.isNotEmpty()) {
@@ -2255,16 +2301,25 @@ fun ChatScreen(
                             }
                         }
 
-                        // ---- 输入卡片：玻璃只包这一张圆角卡，四周不铺底，像悬浮在聊天上方 ----
-                        // 加号/发送收进卡内底栏；中间那块不分模式——轻点弹输入法、按住说话。
-                        // 卡片顶边量给工具托盘，卡长高时托盘不跟着滑。
-                        Box(
+                        // ---- 输入区：左侧展开钮独立在玻璃框外，玻璃只包消息框本身 ----
+                        // 发送钮留在消息框内；中间那块不分模式——轻点弹输入法、按住说话。
+                        Row(
                             Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = FathomSpace.pageEdge, vertical = FathomSpace.md),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            Box(Modifier.onGloballyPositioned { plusTopPx = it.positionInRoot().y.toInt() }) {
+                                ComposerLeftButton(
+                                    voiceOn = voiceOn,
+                                    transcribing = voiceBusy,
+                                    toolsOpen = toolsOpen,
+                                    onClick = { toolsOpen = !toolsOpen },
+                                )
+                            }
+                            Spacer(Modifier.width(FathomSpace.md))
                             FathomGlassSurface(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.weight(1f),
                                 backdrop = glassBackdrop,
                                 shape = RoundedCornerShape(FathomRadius.sheet),
                                 rim = FathomRim.None,
@@ -2288,9 +2343,6 @@ fun ChatScreen(
                                 input.text.isNotBlank() || ChatAttachments.readyItems.isNotEmpty()
                                 ),
                             toolsOpen = toolsOpen,
-                            onToggleTools = {
-                                toolsOpen = !toolsOpen
-                            },
                             onHoldStart = {
                                 if (!voiceEnabled) return@ChatComposerCard
                                 // 按住就开始录：松手后由 onHoldEnd 收尾并直接发出去
@@ -2320,7 +2372,6 @@ fun ChatScreen(
                             },
                             onSend = { send() },
                             onStop = { abortTurn() },
-                            onTopPositioned = { plusTopPx = it },
                             voiceEnabled = voiceEnabled,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -2360,7 +2411,7 @@ fun ChatScreen(
                         // 会话标题换成模型选择器（2026-11-25 用户定）：点开不再跳「模型」页，
                         // 就地在这行正下方弹悬浮面板挑（2026-11-25 用户定），挑完写 chat_model 偏好
                         // 并推守护，下一发聊天即生效。顶栏摆模型名，厂商看分组（2026-12-14 用户定：
-                        // 名称精简成 Flash/Pro 这类后缀后，顶栏跟着显示模型名，不再显示分组名）。
+                        // 名称补成 DeepSeek Flash 这类短名后，顶栏跟着显示模型名，不再显示分组名）。
                         // 2026-12-02 用户定：模型是会话自己的——有会话按会话的（ChatModelSelection
                         // 在 openSession 里已绑定），新对话才用落盘默认。
                         val shownModel = sendSelection()
@@ -2370,7 +2421,7 @@ fun ChatScreen(
                         }
                         val modelLabel = shownSelection?.let { (provider, model) ->
                             modelCatalog?.modelName(provider, model) ?: model.substringAfterLast('/')
-                        } ?: "选择模型"
+                        }?.let(::modelSuffix) ?: "选择模型"
                         Row(
                             Modifier
                                 // 触发区只占模型名本身的宽度，不占满整排（2026-11-30 用户定）：
@@ -2381,7 +2432,7 @@ fun ChatScreen(
                                     // 展开面板那一下的触觉由 FathomGlassPopover 自己出，这里不再手写
                                     modelPickerOpen = true
                                     // 打开时顺手刷新一次各家用量（有缓存密钥，不回包也不挡面板）
-                                    scope.launch { TopQuota.load() }
+                                    scope.launch { TopQuota.load(context) }
                                 }
                                 // 只报位置：面板贴着这一格的下沿弹出
                                 .onGloballyPositioned { coords ->
@@ -2399,16 +2450,8 @@ fun ChatScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Spacer(Modifier.width(FathomSpace.xxs))
-                            // 模型选择器右端是「切换」图标，不是向下箭头（2026-11-26 用户定）：
-                            // 点它不是展开一个下拉，而是把模型/档位面板就地切出来，所以给互换箭头。
-                            Image(
-                                painter = painterResource(R.drawable.ic_model_switch),
-                                contentDescription = "选择模型",
-                                modifier = Modifier.size(14.dp),
-                                colorFilter = ColorFilter.tint(FathomColors.MutedDim),
-                            )
                         }
+                        Spacer(Modifier.width(FathomSpace.lg))
                         // 模型名靠左自然排，空出来的地方由这条 spacer 吃掉，
                         // 右侧依次是上下文水位球与执行/规划按钮（2026-12-24 用户定）。
                         Spacer(Modifier.weight(1f))
@@ -2425,6 +2468,7 @@ fun ChatScreen(
                             active = canCompact,
                             compacting = currentCompacting,
                             onCompact = { currentSessionMeta?.let { compactSession(it) } },
+                            backdrop = glassBackdrop,
                         )
                         Spacer(Modifier.width(FathomSpace.xs))
                         // 「思考构建」切换（执行／规划）：原在输入框左侧工具区，2026-11-25 用户定挪到
@@ -2433,7 +2477,7 @@ fun ChatScreen(
                     }
 
                     // 顶栏状态行：只在「正在重连」时占位，回到常态就把这一行的高度收掉。
-                    // 加载中不再摆这一行：整屏点阵已经在消息区说清楚了（2026-12-07 用户定）。
+                    // 加载中不再摆这一行：整屏折光已经在消息区说清楚了（2026-12-07 用户定）。
                     // 2026-11-15 用户报「重连成功后占位没撤，上方留一条空白」——常驻留白不合格。
                     // 收起走弹簧而不是硬消失：列表已经在底部时视口从上方长出来、正在看的消息不动，
                     // 只有短会话/空态会跟着上移一点，弹簧收比硬跳干净。
@@ -2544,14 +2588,19 @@ fun ChatScreen(
                 val sid = chat.sessionId
                 if (sid != null) {
                     // 已有会话：只改这个会话自己的模型（2026-12-02 用户定），
-                    // 不落盘、不推守护——否则换个会话发消息就把新对话的默认带跑
+                    // 不落盘、不推守护——否则换个会话发消息就把默认模型带跑
                     ChatModelSelection.bind(sid, provider to model, variant)
                     sessionPicks[sid] = (provider to model) to variant?.takeIf { it.isNotBlank() }
                 } else {
-                    // 新对话（还没建号）：这次选择就是"下次新对话的默认"
-                    writeSelection(context, provider, model, variant)
-                    scope.launch { pushSelection(provider, model, variant) }
+                    // 新对话里点选只改本次对话，不改默认模型（默认靠长按单独设置）
+                    ChatModelSelection.update(provider to model, variant)
                 }
+            },
+            onSetDefaultModel = { provider, model, variant ->
+                writeDefaultSelection(context, provider, model, variant)
+                // 还没建号的新对话直接沿用新默认；已有会话的模型不受影响
+                if (chat.sessionId == null) ChatModelSelection.clear()
+                scope.launch { pushSelection(provider, model, variant) }
             },
         )
     }
@@ -2654,6 +2703,13 @@ private const val GEAR_TURN_SECONDS = 8f
 
 /** 顶栏模型触发区的宽度上限：长模型名不把右端按钮挤走，到上限就省略。 */
 private val ModelLabelMaxWidth = 200.dp
+
+/** 顶栏只展示模型名后缀：DeepSeek Flash → Flash，DeepSeek Flash Free → Free。 */
+private fun modelSuffix(name: String): String {
+    val trimmed = name.trim()
+    if (trimmed.isEmpty()) return trimmed
+    return trimmed.substringAfterLast(' ', missingDelimiterValue = trimmed)
+}
 
 /** 天平一个来回的时长（秒）：一次"称重—倒向另一边"的完整往复。 */
 private const val SCALE_CYCLE_SECONDS = 3.6f

@@ -5,7 +5,7 @@ Android library 模块（`:gallery:components`），挂在这个工程里由「A
 「组件库 App」；方寸和浏览器只是消费者（2026-11-18 用户定：公共模块放组件库，方寸只承担调试宿主）。
 **取值、规则、入库流程都不在这里写**——规则只留有闸门的那几条（`tools/check-design-rules.py` 的 R1–R8），
 组件本体的口径是 `FathomCatalog.kt`（AI资产 App 的组件页与 AI 的 `assets/components.json` 都从它来），
-查组件用 `python3 tools/component-lookup.py <关键词>`。
+在 `fangcun/android` 目录下查组件用 `python3 tools/component-lookup.py <关键词>`。
 
 ```
 gallery/components/src/main/java/com/lbzz/guard/components/
@@ -34,13 +34,13 @@ gallery/components/src/main/java/com/lbzz/guard/components/
 | 导航与抽屉 `Navigation` | 抽屉、侧栏、回到顶部、横滑侧滑、拖拽调宽 |
 | 浮层与菜单 `Overlay` | 对话框、菜单、气泡菜单、通知条 |
 | 玻璃与背景 `Glass` | 玻璃面、玻璃图标钮、背景模糊源 |
-| 加载与状态 `Feedback` | 加载三档、整屏点阵、进行中球、空态、下拉刷新 |
+| 加载与状态 `Feedback` | 加载三档、整屏折光、进行中球、空态、下拉刷新 |
 | 动效与过渡 `Motion` | 淡入淡出容器、溢出渐隐 |
 | 内容展示 `Content` | 消息气泡、工具步骤行、Markdown、文档正文、数字滚动 |
 
 两条成体系的口径：
 
-- **加载态三档**：行内 `LoadingHint`、整块 `LoadingBlock`、整屏 `FathomFullScreenLoading`（画面本体是 `FireworkField`，
+- **加载态三档**：行内 `LoadingHint`、整块 `LoadingBlock`、整屏 `FathomFullScreenLoading`（画面本体是 `FoldLightField`，
   加载完成整屏淡掉、内容同时露脸）。页面不许自己拼转圈 + 灰字。
 - **淡入淡出**：显隐一律套 `FathomFade`；整块内容从无到有传 `reveal = true` 走长一档，页面不要自己写 alpha 动画。
 

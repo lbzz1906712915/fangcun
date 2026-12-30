@@ -7,6 +7,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -169,15 +170,18 @@ private fun NoticeShell(
             .graphicsLayer { translationY = slide.value * size.height * NOTICE_SLIDE_FRACTION },
     ) {
         // 玻璃和文字分成两层兄弟：玻璃这层不带层透明度，只收模糊强度与自带 fade
-        FathomGlassSurface(
-            modifier = Modifier.matchParentSize(),
-            shape = NoticeShape,
-            blurStrength = { fade.value },
-            fade = { fade.value },
-            // 有可用录区时走 Haze 真玻璃；没有或系统不支持时退回原来的实心底
-            fallback = FathomColors.Panel,
-            content = {},
-        )
+        // 提示条是独立浮层，即使宿主在某块玻璃面板里也仍按外层玻璃渲染。
+        CompositionLocalProvider(LocalFathomInsideGlass provides false) {
+            FathomGlassSurface(
+                modifier = Modifier.matchParentSize(),
+                shape = NoticeShape,
+                blurStrength = { fade.value },
+                fade = { fade.value },
+                // 有可用录区时走 Haze 真玻璃；没有或系统不支持时退回原来的实心底
+                fallback = FathomColors.Panel,
+                content = {},
+            )
+        }
         // 文字那层可以放心压 alpha：它不在玻璃那层的绘制里，裁不到糊底
         Box(
             Modifier

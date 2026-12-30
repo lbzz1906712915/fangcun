@@ -368,20 +368,25 @@ func (c *childRunner) noteHealthKill(port int) {
 }
 
 func (c *childRunner) runAppLinkCheck(port int) {
-	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()
-	issues := keepaliveHTTPChecks(ctx, port)
-	if len(issues) > 0 {
+	// 隧道切节点后 88FRP 要同步订阅权限（实测约 45 秒），失败先重试到窗口结束再报修。
+	deadline := time.Now().Add(90 * time.Second)
+	var issues []string
+	for {
+		issues = keepaliveHTTPChecks(ctx, port)
+		if len(issues) == 0 {
+			c.log.Printf("方寸 App 依赖链路巡检通过")
+			return
+		}
+		if !time.Now().Before(deadline) || ctx.Err() != nil {
+			break
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(3 * time.Second):
+		case <-time.After(5 * time.Second):
 		}
-		issues = keepaliveHTTPChecks(ctx, port)
-	}
-	if len(issues) == 0 {
-		c.log.Printf("方寸 App 依赖链路巡检通过")
-		return
 	}
 	c.log.Printf("方寸 App 依赖链路巡检未通过: %s", strings.Join(issues, "；"))
 	c.reportRepairAsync(port, issues)

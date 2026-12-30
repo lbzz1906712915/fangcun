@@ -16,7 +16,7 @@ R8 `ui/**` 下公开 `@Composable` 必须在 `FathomCatalog.kt` 登记，或是�
    （`Screen`/`Page`/`App` 结尾），或列在 `tools/design-gate-allowlist.txt`——
    新写的通用小组件先入库，不在页面里自造
 
-覆盖范围：方寸 `app`、AI资产 `gallery`、浏览器 `browser`、扫描 `scan` 四个模块的界面代码与各自 manifest；
+覆盖范围：方寸 `app`、AI资产 `gallery`、浏览器 `browser`、聆 `music` 四个宿主的界面代码与各自 manifest；
 组件库模块只查 R4 与 R6。
 """
 import re
@@ -27,7 +27,6 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 APP_SRC = ROOT / 'app/src/main/java'
 GALLERY_SRC = ROOT / 'gallery/src/main/java'
 BROWSER_SRC = ROOT / 'browser/src/main/java'
-SCAN_SRC = ROOT / 'scan/src/main/java'
 COMP = ROOT / 'gallery/components/src/main/java/com/lbzz/guard/components'
 # 聆是独立工程，但引用同一份组件库（settings.gradle.kts 里 include(":components") 指到本仓库），
 # 闸门口径必须一样，所以把它一起纳入。
@@ -39,7 +38,6 @@ MODULES = (
     (APP_SRC, '方寸', lambda rel: '/ui/' in rel),
     (GALLERY_SRC, 'AI资产', lambda rel: True),
     (BROWSER_SRC, '浏览器', lambda rel: '/ui/' in rel),
-    (SCAN_SRC, '扫描', lambda rel: '/ui/' in rel),
     (MUSIC_SRC, '聆', lambda rel: '/ui/' in rel),
 )
 
@@ -53,7 +51,6 @@ MANIFESTS = (
     (ROOT / 'app/src/main/AndroidManifest.xml', '方寸'),
     (ROOT / 'gallery/src/main/AndroidManifest.xml', 'AI资产'),
     (ROOT / 'browser/src/main/AndroidManifest.xml', '浏览器'),
-    (ROOT / 'scan/src/main/AndroidManifest.xml', '扫描'),
     (ROOT.parent.parent / 'music/app/src/main/AndroidManifest.xml', '聆'),
 )
 

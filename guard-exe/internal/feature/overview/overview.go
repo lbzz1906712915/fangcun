@@ -7,9 +7,11 @@ import (
 	"os"
 	"runtime"
 	"sort"
+	"strings"
+	"sync"
 	"time"
 
-	"fangcun-guard/internal/feature/systeminfo"
+	fcauth "fangcun-guard/internal/feature/auth"
 	"fangcun-guard/internal/gateway"
 	"fangcun-guard/internal/kernel"
 )
@@ -25,12 +27,22 @@ type UnitsProvider interface {
 }
 
 type Service struct {
-	port         int
-	devices      DeviceCounter
-	units        UnitsProvider
-	tunnel       func() (addr string, port int, healthy bool)
-	autoRelaunch func() bool
+	port          int
+	devices       DeviceCounter
+	units         UnitsProvider
+	tunnel        func() (addr string, port int, healthy bool)
+	autoRelaunch  func() bool
+	metrics       func() map[string]any
+	peerMu        sync.Mutex
+	peerConns     map[string]peerSession
+	peerSeq       uint64
+	knownPeers    map[string]knownPeer
+	peerStorePath string
+	bus           *kernel.Bus
+	auth          *fcauth.Service
 }
+
+func (s *Service) SetAuth(svc *fcauth.Service) { s.auth = svc }
 
 func New(port int, devices DeviceCounter) *Service {
 	return &Service{port: port, devices: devices}
@@ -42,12 +54,31 @@ func (s *Service) SetTunnelProvider(fn func() (string, int, bool)) { s.tunnel = 
 
 func (s *Service) SetAutoRelaunchProvider(fn func() bool) { s.autoRelaunch = fn }
 
-func (s *Service) Register(g *gateway.Gateway) {
+func (s *Service) SetMetricsProvider(fn func() map[string]any) { s.metrics = fn }
+
+func (s *Service) SetBus(bus *kernel.Bus) { s.bus = bus }
+
+func (s *Service) SetPeerStore(path string) {
+	if strings.TrimSpace(path) == "" {
+		return
+	}
+	s.peerMu.Lock()
+	defer s.peerMu.Unlock()
+	s.peerStorePath = path
+	s.loadKnownPeersLocked()
+}
+
+// RegisterCore 始终由底座注册：健康、运行快照、发现与子机长连接是巡检、重启就绪判断和 App 联网的基础，不能随模块卸载。
+func (s *Service) RegisterCore(g *gateway.Gateway) {
 	g.GET("/health", "综合健康检查", s.handleHealth)
 	g.GET("/api/v1/snapshot", "运行快照", s.handleSnapshot)
 	g.GET("/status", "运行状态", s.handleSnapshot)
-	g.GET("/api/v1/discovery", "设备发现：局域网与隧道路由", s.handleDiscovery)
+	g.GET("/api/v1/discovery", "设备发现：局域网、隧道路由与主机维护的设备列表", s.handleDiscovery)
 	g.GET("/.well-known/guard.json", "设备发现：局域网与隧道路由", s.handleDiscovery)
+	g.POST("/api/v1/peers/connect", "子机登记身份与路由并与主机保持长连接", s.handlePeerConnect)
+	g.POST("/api/v1/peers/routes", "子机更新自己的可用路由", s.handlePeerRoutes)
+	g.GET("/api/v1/peers/events", "设备在线状态事件流（主机下发的设备表变化时推送）", s.handlePeerEvents)
+	g.DELETE("/api/v1/peers/{id}", "主机忘记一台已知子机", s.handlePeerForget)
 }
 
 func firstLANIP() string {
@@ -72,7 +103,7 @@ func firstLANIP() string {
 	return out[0]
 }
 
-func (s *Service) handleDiscovery(w http.ResponseWriter, _ *http.Request) {
+func (s *Service) discoveryPayload() map[string]any {
 	routes := []map[string]any{}
 	if ip := firstLANIP(); ip != "" {
 		routes = append(routes, map[string]any{
@@ -82,8 +113,12 @@ func (s *Service) handleDiscovery(w http.ResponseWriter, _ *http.Request) {
 	}
 	if s.tunnel != nil {
 		if addr, port, healthy := s.tunnel(); addr != "" && port > 0 {
+			scheme := "http"
+			if net.ParseIP(strings.TrimSpace(addr)) == nil {
+				scheme = "https"
+			}
 			routes = append(routes, map[string]any{
-				"name": "frp", "baseUrl": fmt.Sprintf("http://%s:%d/", addr, port),
+				"name": "frp", "baseUrl": fmt.Sprintf("%s://%s:%d/", scheme, addr, port),
 				"transport": "frp", "priority": 20, "healthy": healthy,
 			})
 		}
@@ -93,14 +128,26 @@ func (s *Service) handleDiscovery(w http.ResponseWriter, _ *http.Request) {
 	if len(routes) > 0 {
 		state = "running"
 	}
-	gateway.OK(w, map[string]any{
+	return map[string]any{
 		"schema": "guard.discovery.v1", "instanceId": instanceID(), "host": host,
 		"platform": runtime.GOOS, "edition": editionName(),
 		"generatedAt": time.Now().UTC().Format(time.RFC3339), "ttlSec": 30,
 		"services": map[string]any{
 			"daemon-gateway": map[string]any{"state": state, "routes": routes},
 		},
-	})
+	}
+}
+
+func (s *Service) handleDiscovery(w http.ResponseWriter, r *http.Request) {
+	payload := s.discoveryPayload()
+	// 设备列表由主机统一给出：主机自己 + 已经和主机建链的子机；子机不维护也不覆盖这张表。
+	// 设备表属于已认证内容，未配对客户端只拿到本机身份与路由用于探活和配对引导。
+	if runtime.GOOS != "windows" && editionName() == "full" {
+		if _, ok := fcauth.PrincipalFrom(r.Context()); ok {
+			payload["devices"] = s.HostDevices()
+		}
+	}
+	gateway.OK(w, payload)
 }
 
 func (s *Service) handleHealth(w http.ResponseWriter, _ *http.Request) {
@@ -144,9 +191,13 @@ func (s *Service) handleSnapshot(w http.ResponseWriter, r *http.Request) {
 	}
 	devices := []map[string]any{}
 	if runtime.GOOS != "windows" {
+		var metrics map[string]any
+		if s.metrics != nil {
+			metrics = s.metrics()
+		}
 		devices = append(devices, map[string]any{
 			"key": "mac", "name": "我的 Mac", "deviceId": "mac", "serial": "",
-			"busy": false, "self": false, "metrics": systeminfo.Metrics(),
+			"busy": false, "self": false, "metrics": metrics,
 		})
 	}
 	auto := true

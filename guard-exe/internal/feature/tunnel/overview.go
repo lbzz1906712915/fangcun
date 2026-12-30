@@ -2,6 +2,7 @@ package tunnel
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"fangcun-guard/internal/gateway"
+	"fangcun-guard/internal/kernel"
 )
 
 const panelBase = "https://api.88frp.com/api"
@@ -33,15 +35,7 @@ type panelState struct {
 var panel = &panelState{}
 
 func initPanel() {
-	home, _ := os.UserHomeDir()
-	aiRoot := strings.TrimSpace(os.Getenv("FANGCUN_AI_ROOT"))
-	if aiRoot == "" {
-		aiRoot = strings.TrimSpace(os.Getenv("GUARD_AI_ROOT"))
-	}
-	if aiRoot == "" {
-		aiRoot = filepath.Join(home, "Project")
-	}
-	state := filepath.Join(aiRoot, "assets", "state")
+	state := filepath.Join(kernel.AIRoot(), "assets", "state")
 	panel.mu.Lock()
 	defer panel.mu.Unlock()
 	if v := strings.TrimSpace(os.Getenv("GUARD_PANEL_ACCOUNT_FILE")); v != "" {
@@ -75,24 +69,15 @@ func panelAccount() (string, string) {
 }
 
 func readJSONFile(path string) map[string]any {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil
-	}
 	var doc map[string]any
-	if json.Unmarshal(raw, &doc) != nil {
+	if kernel.ReadJSON(path, &doc) != nil {
 		return nil
 	}
 	return doc
 }
 
 func writeJSONFile(path string, doc any) {
-	raw, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return
-	}
-	_ = os.MkdirAll(filepath.Dir(path), 0o755)
-	_ = os.WriteFile(path, append(raw, '\n'), 0o600)
+	_ = kernel.WriteJSONAtomic(path, doc, 0o600)
 }
 
 func panelLogin() (string, error) {
@@ -124,6 +109,10 @@ func panelLogin() (string, error) {
 }
 
 func panelCall(path, method string, body []byte) (map[string]any, string) {
+	return panelCallCtx(context.Background(), path, method, body)
+}
+
+func panelCallCtx(ctx context.Context, path, method string, body []byte) (map[string]any, string) {
 	u, p := panelAccount()
 	if u == "" || p == "" {
 		return nil, "88FRP 面板账号未配置"
@@ -143,7 +132,7 @@ func panelCall(path, method string, body []byte) (map[string]any, string) {
 		if body != nil {
 			rd = bytes.NewReader(body)
 		}
-		req, _ := http.NewRequest(method, panelBase+path, rd)
+		req, _ := http.NewRequestWithContext(ctx, method, panelBase+path, rd)
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("Accept", "application/json")
 		if body != nil {
@@ -278,7 +267,7 @@ func probeTunnels(serverAddr string, ports map[string]int) map[string]bool {
 			conn, err := net.DialTimeout("tcp", addr, 4*time.Second)
 			if err == nil {
 				_ = conn.SetDeadline(time.Now().Add(4 * time.Second))
-				_, _ = conn.Write([]byte("GET / HTTP/1.0\r\nHost: probe.invalid\r\n\r\n"))
+				_, _ = conn.Write([]byte("GET /api/v1/discovery HTTP/1.0\r\nHost: " + serverAddr + "\r\n\r\n"))
 				buf := make([]byte, 256)
 				n, _ := conn.Read(buf)
 				if n > 12 && strings.HasPrefix(string(buf[:n]), "HTTP/") {
@@ -414,14 +403,30 @@ func (s *Service) fetchOverview() map[string]any {
 	}
 	cfg := s.settings.Get().Tunnel
 	ports := proxyPorts(s.cfgPath)
-	live := probeTunnels(cfg.ServerAddr, ports)
-	states := frpcProxyStates(filepath.Join(filepath.Dir(s.cfgPath), "..", "logs", "tunnel.log"))
 	var tunnels []any
 	if arr, ok := tunRes.payload["data"].([]any); ok {
 		tunnels = arr
 	} else if m, ok := tunRes.payload["data"].(map[string]any); ok {
 		tunnels = []any{m}
 	}
+	// 子机隧道不在本机 tunnel.toml 里，按订阅列表里的 proxies_name + remote_port 一起探测在线状态。
+	for _, raw := range tunnels {
+		t, _ := raw.(map[string]any)
+		if t == nil {
+			continue
+		}
+		name := strings.TrimSpace(fmt.Sprint(t["proxies_name"]))
+		if name == "" || name == "<nil>" {
+			continue
+		}
+		if _, exists := ports[name]; !exists {
+			if rp := int(toInt64(t["remote_port"])); rp > 0 {
+				ports[name] = rp
+			}
+		}
+	}
+	live := probeTunnels(cfg.ServerAddr, ports)
+	states := frpcProxyStates(filepath.Join(filepath.Dir(s.cfgPath), "..", "logs", "tunnel.log"))
 	items := make([]map[string]any, 0, len(tunnels))
 	for _, raw := range tunnels {
 		t, _ := raw.(map[string]any)

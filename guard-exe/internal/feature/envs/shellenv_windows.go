@@ -5,7 +5,6 @@ package envs
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -106,6 +105,8 @@ func platformBinOverride(id, fallback string) string {
 		return "platform-tools/adb.exe"
 	case "frpc":
 		return "frpc.exe"
+	case "git":
+		return "cmd/git.exe"
 	case "go":
 		return "bin/go.exe"
 	case "gradle":
@@ -136,5 +137,3 @@ func platformCommand(bin string, args ...string) (string, []string) {
 func platformJavaHome(bin string) string {
 	return filepath.Dir(filepath.Dir(bin))
 }
-
-var _ = exec.Command

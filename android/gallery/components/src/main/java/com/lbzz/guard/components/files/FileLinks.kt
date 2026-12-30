@@ -88,10 +88,12 @@ suspend fun openHtmlInBrowser(
     path: String,
     baseUrl: suspend () -> String?,
     deviceId: String,
+    authToken: String = "",
 ): Boolean {
     val base = runCatching { baseUrl() }.getOrNull() ?: return false
     val url = "$base/api/v1/files/preview?path=" + URLEncoder.encode(path, "UTF-8") +
-        "&device_id=" + URLEncoder.encode(deviceId, "UTF-8")
+        "&device_id=" + URLEncoder.encode(deviceId, "UTF-8") +
+        authToken.takeIf { it.isNotBlank() }?.let { "&token=" + URLEncoder.encode(it, "UTF-8") }.orEmpty()
     openExternalLink(context, url)
     return true
 }

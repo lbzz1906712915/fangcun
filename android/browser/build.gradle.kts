@@ -11,8 +11,8 @@ android {
         applicationId = "com.lbzz.browser"
         minSdk = 26
         targetSdk = 34
-        versionCode = 41
-        versionName = "1.7.22.202612241950"
+        versionCode = 83
+        versionName = "1.7.64.202612301608"
     }
     buildTypes {
         debug {
@@ -41,16 +41,14 @@ dependencies {
     implementation("androidx.core:core-ktx:1.20.0")
     implementation("androidx.activity:activity-ktx:1.13.1")
 
-    // 「应用」栏的相机桥：CameraX 出帧，页面侧只认 window.onNativeFrame
+    // 扫一扫：相机预览用 CameraX，解码用纯 Java 的 ZXing（不依赖 Play 服务，离线可用）
     implementation("androidx.camera:camera-core:1.4.2")
     implementation("androidx.camera:camera-camera2:1.4.2")
     implementation("androidx.camera:camera-lifecycle:1.4.2")
+    implementation("androidx.camera:camera-view:1.4.2")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.11.1")
     // 相机绑定要 LifecycleOwner；Compose 里的 LocalLifecycleOwner 在 lifecycle-runtime-compose
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
-
-    // 扫一扫：相机预览用 camera-view，解码用纯 Java 的 ZXing（不依赖 Play 服务，离线可用）
-    implementation("androidx.camera:camera-view:1.4.2")
     implementation("com.google.zxing:core:3.5.3")
 
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))

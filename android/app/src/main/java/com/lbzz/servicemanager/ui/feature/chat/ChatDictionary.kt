@@ -12,7 +12,7 @@ object ChatDictionary {
         "powershell" to "执行命令", "read" to "读取文件",
         "write" to "写入文件", "edit" to "修改文件", "grep" to "搜索内容",
         "find" to "查找文件", "glob" to "查找文件", "ls" to "列目录", "list" to "列目录",
-        "webfetch" to "抓取网页", "websearch" to "网页搜索", "task" to "派发子任务",
+        "websearch" to "网页搜索", "task" to "派发子任务",
         "subagent" to "派发子任务", "todowrite" to "更新任务清单",
         "skill" to "加载技能", "codemode" to "调用守护工具",
     )

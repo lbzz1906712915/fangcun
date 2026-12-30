@@ -43,10 +43,6 @@ import java.nio.ByteBuffer
 internal data class ChatImageRef(val alt: String, val path: String)
 
 internal object ChatImages {
-    private val IMAGE_EXTS = setOf(
-        "png", "jpg", "jpeg", "webp", "gif", "bmp", "heic", "heif", "avif",
-    )
-
     /** `![说明](路径)` 与 `[名称](图片路径)` 共用：只要目标是本地图片文件就转为内嵌图片。 */
     private val MD_LINK = Regex("""!?\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)""")
 
@@ -100,8 +96,7 @@ internal object ChatImages {
                 Uri.parse(target).getQueryParameter("path")
             else -> null
         } ?: return null
-        val ext = path.substringAfterLast('.', "").lowercase()
-        return path.takeIf { ext in IMAGE_EXTS }
+        return path.takeIf { ChatAttachments.isImageName(path) }
     }
 }
 

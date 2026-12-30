@@ -15,6 +15,7 @@ import (
 	"fangcun-guard/internal/feature/apidocs"
 	"fangcun-guard/internal/feature/memory"
 	"fangcun-guard/internal/gateway"
+	"fangcun-guard/internal/kernel"
 )
 
 type UnitsFunc func() []map[string]any
@@ -30,15 +31,7 @@ type Service struct {
 }
 
 func New(mem *memory.Service, api *apidocs.Service, units UnitsFunc) *Service {
-	home, _ := os.UserHomeDir()
-	root := strings.TrimSpace(os.Getenv("FANGCUN_AI_ROOT"))
-	if root == "" {
-		root = strings.TrimSpace(os.Getenv("GUARD_AI_ROOT"))
-	}
-	if root == "" {
-		root = filepath.Join(home, "Project")
-	}
-	return &Service{mem: mem, api: api, units: units, aiRoot: root}
+	return &Service{mem: mem, api: api, units: units, aiRoot: kernel.AIRoot()}
 }
 
 func (s *Service) Register(g *gateway.Gateway) {

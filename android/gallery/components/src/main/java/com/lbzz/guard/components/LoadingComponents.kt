@@ -77,12 +77,12 @@ fun LoadingBlock(text: String = "正在读取…", modifier: Modifier = Modifier
 }
 
 /**
- * 整屏加载遮罩：铺满内容区，火箭点阵从下往上射；[loading] 变 false 时整屏一起淡掉。
- * 打法与聊天空态同一套（稀疏、只打中间三分之一），切换会话时不至于比空态多出半屏特效。
+ * 整屏加载遮罩：铺满内容区，折光翻浪；[loading] 变 false 时整屏一起淡掉。
+ * 打法与聊天空态同一套（三片玻璃折面开合、扫光），只是加载档节奏更快并铺一层底色。
  *
  * 生命周期自己管：淡完自己从树上撤掉，页面不用再拿一个 shown 状态吊着它。
  * [onRevealed] 在开始淡掉的那一刻回调——内容要跟着一起露脸就接这个。
- * 想换遮罩样式（别的点阵、别的节奏）改 [FireworkField]，页面只认这一个入口。
+ * 想换遮罩样式（别的折面、别的节奏）改 [FoldLightField]，页面只认这一个入口。
  */
 @Composable
 fun FathomFullScreenLoading(
@@ -92,10 +92,8 @@ fun FathomFullScreenLoading(
 ) {
     var present by remember { mutableStateOf(true) }
     if (!present) return
-    FireworkField(
+    FoldLightField(
         loading = loading,
-        sparse = true,
-        centerBand = true,
         modifier = modifier,
         onFading = onRevealed,
         onGone = { present = false },

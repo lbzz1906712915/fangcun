@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -15,8 +16,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.lbzz.guard.components.FathomBreakpoint
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomDrawerWidth
@@ -27,8 +36,11 @@ import com.lbzz.guard.components.LocalFathomGlassMenu
 import com.lbzz.guard.components.fathomSidebarSwipe
 import com.lbzz.guard.components.rememberFathomBackdrop
 import com.lbzz.guard.update.GuardChannel
+import com.lbzz.servicemanager.ui.components.findActivity
+import com.lbzz.servicemanager.plugin.PluginManager
 import com.lbzz.servicemanager.ui.feature.chat.ChatScreen
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * 外壳（全 App 的最终形态）。
@@ -48,6 +60,20 @@ import kotlinx.coroutines.delay
 @Composable
 fun GuardApp(modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    val view = LocalView.current
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    // 打开侧栏或子页面时收起已展开的输入法：输入框留在原页，键盘不能跟着盖到新层上。
+    // 除了清焦点与 Compose 键盘控制，再向窗口要一次收起：部分机型只清焦点不落键盘。
+    val dismissKeyboard: () -> Unit = remember(context, view, focusManager, keyboard) {
+        {
+            focusManager.clearFocus(force = true)
+            keyboard?.hide()
+            context.findActivity()?.window?.let { window ->
+                WindowCompat.getInsetsController(window, view).hide(WindowInsetsCompat.Type.ime())
+            }
+        }
+    }
     // 设置页改字号要重建 Activity（资源级配置）；重建后把用户送回设置页，别把人甩回聊天页。
     val reopenSettings = remember { GuardSettings.consumeReopenSettings() }
     val nav = remember {
@@ -83,6 +109,40 @@ fun GuardApp(modifier: Modifier = Modifier) {
             var drawer by remember { mutableStateOf(false) }
             // 平板常驻栏默认展开，可以收起（与手机同一套把手，2026-11-17 用户定）
             var sidebarOpen by remember { mutableStateOf(true) }
+            LaunchedEffect(drawer) { if (drawer) dismissKeyboard() }
+            var devicePickerOpen by remember { mutableStateOf(false) }
+            var deviceAnchor by remember { mutableStateOf(Rect.Zero) }
+            val sidebarActions: @Composable RowScope.() -> Unit = {
+                SidebarDeviceAction(
+                    onClick = { devicePickerOpen = true },
+                    onAnchor = { deviceAnchor = it },
+                )
+            }
+            var sidebarWasOpen by remember { mutableStateOf(sidebarOpen) }
+            LaunchedEffect(sidebarOpen) {
+                if (wide && sidebarOpen && !sidebarWasOpen) dismissKeyboard()
+                sidebarWasOpen = sidebarOpen
+            }
+            var navDepth by remember { mutableStateOf(nav.stack.size) }
+            LaunchedEffect(nav.stack) {
+                val depth = nav.stack.size
+                if (depth > navDepth) dismissKeyboard()
+                navDepth = depth
+            }
+
+            // 启动时后台对齐一次功能模块清单，打开模块页时还会再对一次，保证主机换包后自动热更。
+            LaunchedEffect(Unit) {
+                withContext(Dispatchers.IO) { runCatching { PluginManager.sync(context) } }
+            }
+
+            // 设备在线状态与主机长连接同一口径：前台常驻主机状态事件流，回前台重连即收整表，不再定时探活。
+            var appForeground by remember { mutableStateOf(true) }
+            LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { appForeground = true }
+            LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { appForeground = false }
+            LaunchedEffect(appForeground) {
+                if (!appForeground) return@LaunchedEffect
+                DeviceDock.watch(context)
+            }
 
             // 抽屉里点会话：交给聊天页切过去；手机顺手把抽屉收起来
             fun openFromDrawer(id: String) {
@@ -94,17 +154,13 @@ fun GuardApp(modifier: Modifier = Modifier) {
                 ChatAgenda.openRequest = id
             }
 
-            // 侧栏底部入口（定时任务）：点了就压子页面，抽屉先收起
-            fun openTool(id: String, title: String) {
-                drawer = false
-                nav.push(Route(id, title))
-            }
-
-            // 侧栏入口上的数量（在排班项数）：起壳时取一次，
-            // 拉开抽屉、从子页面退干净再刷——任务加了，数字得跟着变。
-            LaunchedEffect(Unit) { SidebarDock.load(GuardChannel.isLite(context)) }
-            LaunchedEffect(drawer, sidebarOpen, nav.stack.isEmpty()) {
-                if (drawer || (wide && sidebarOpen) || nav.stack.isEmpty()) SidebarDock.load(GuardChannel.isLite(context))
+            // 工具子页面的读数：起壳时取一次，
+            // 拉开抽屉、从子页面退干净、切设备再刷——工具里的内容变了，卡上数字跟着变。
+            val deviceRevision = GuardChannel.revision
+            LaunchedEffect(drawer, sidebarOpen, nav.stack.isEmpty(), deviceRevision) {
+                if (drawer || (wide && sidebarOpen) || nav.stack.isEmpty()) {
+                    SidebarDock.load()
+                }
             }
 
             Row(Modifier.fillMaxSize()) {
@@ -116,10 +172,9 @@ fun GuardApp(modifier: Modifier = Modifier) {
                         onOpen = ::openFromDrawer,
                         // 新建会话：与抽屉里点空 id 同一条路（聊天页收到 "" 就开新会话）
                         onNew = { openFromDrawer("") },
-                        onSchedule = { openTool("schedule", "定时任务") },
-                        onRules = { openTool("rules", "规则") },
-                        onSkills = { openTool("skills", "技能") },
+                        onTools = { nav.push(Route("tools", "工具")) },
                         onSettings = { nav.push(Route("settings", "设置")) },
+                        footerActions = sidebarActions,
                     )
                 }
                 Box(
@@ -154,13 +209,15 @@ fun GuardApp(modifier: Modifier = Modifier) {
                             onToggle = { drawer = !drawer },
                             onOpen = ::openFromDrawer,
                             onNew = { openFromDrawer("") },
-                            onSchedule = { openTool("schedule", "定时任务") },
-                            onRules = { openTool("rules", "规则") },
-                            onSkills = { openTool("skills", "技能") },
+                            onTools = {
+                                drawer = false
+                                nav.push(Route("tools", "工具"))
+                            },
                             onSettings = {
                                 drawer = false
                                 nav.push(Route("settings", "设置"))
                             },
+                            footerActions = sidebarActions,
                         )
                     }
                     // 子页面压在聊天页上：整页滑入或底部抽屉，退干净就回到聊天
@@ -168,12 +225,9 @@ fun GuardApp(modifier: Modifier = Modifier) {
                 }
             }
 
-            // 站外入口（分享/通知/文件器）先登记路由，外壳起来后再压栈：入口不认识页面栈结构
+            // 站外入口（分享/通知/文件器）先登记路由，外壳起来后按顺序压栈：入口不认识页面栈结构
             LaunchedEffect(Unit) {
-                while (true) {
-                    GuardLaunch.consume()?.let { nav.push(it) }
-                    delay(120)
-                }
+                GuardLaunch.routes.collect { nav.push(it) }
             }
 
             // 分享面板「引用到聊天」进来：附件条在聊天页底部，停在子页面时看不见，直接退回聊天页
@@ -183,6 +237,24 @@ fun GuardApp(modifier: Modifier = Modifier) {
                     drawer = false
                 }
             }
+
+            // 配对弹窗：扫码深链与设置页手动输入都落到这里
+            PairingDialogHost()
+
+            // 侧栏脚栏的设备列表：挂在根层，面板贴在设备按钮正上方
+            DevicePickerHost(
+                open = devicePickerOpen,
+                anchor = deviceAnchor,
+                onPick = { device ->
+                    devicePickerOpen = false
+                    val current = GuardChannel.activeDevice(context).id
+                    if (device.id != current) {
+                        GuardChannel.selectDevice(context, device.id)
+                        ChatAgenda.openRequest = ""
+                    }
+                },
+                onDismiss = { devicePickerOpen = false },
+            )
 
             // 会话行长按菜单画在页面这一层，玻璃只糊菜单底下那一块
             FathomGlassMenuHost(state = glassMenu, modifier = Modifier.fillMaxSize())

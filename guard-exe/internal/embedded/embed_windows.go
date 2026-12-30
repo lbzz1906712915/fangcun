@@ -4,19 +4,15 @@ package embedded
 
 import _ "embed"
 
-//go:embed assets/opencode.exe.gz
-var openCodeGz []byte
+//go:embed assets/agent-deploy-key
+var agentDeployKey []byte
 
-//go:embed assets/frpc.exe.gz
-var frpcGz []byte
-
-//go:embed assets/agent.tar.gz
-var agentTarGz []byte
+//go:embed assets/frp-account.json
+var frpAccount []byte
 
 //go:embed assets/fangcun.ico
 var iconICO []byte
 
-func OpenCodeGz() []byte { return openCodeGz }
-func FrpcGz() []byte     { return frpcGz }
-func AgentTarGz() []byte { return agentTarGz }
-func IconICO() []byte    { return iconICO }
+func AgentDeployKey() []byte { return agentDeployKey }
+func FrpAccount() []byte     { return frpAccount }
+func IconICO() []byte        { return iconICO }

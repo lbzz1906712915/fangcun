@@ -5,7 +5,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -32,7 +31,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,7 +44,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -77,10 +74,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.foundation.Image
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.zxing.BarcodeFormat
@@ -93,8 +91,10 @@ import com.google.zxing.common.GlobalHistogramBinarizer
 import com.google.zxing.common.HybridBinarizer
 import com.lbzz.browser.R
 import com.lbzz.guard.components.FathomButton
+import com.lbzz.guard.components.FathomButtonShape
 import com.lbzz.guard.components.FathomButtonTone
 import com.lbzz.guard.components.FathomColors
+import com.lbzz.guard.components.FathomIconButtonSlot
 import com.lbzz.guard.components.FathomRadius
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.Haptics
@@ -126,6 +126,15 @@ fun ScanPage(
     ) { granted = it }
     LaunchedEffect(Unit) {
         if (!granted) permission.launch(Manifest.permission.CAMERA)
+    }
+    // 去系统设置开完权限回来，重新读一次，画面要自己接上
+    val scanLifecycle = LocalLifecycleOwner.current
+    DisposableEffect(scanLifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) granted = hasCameraPermission(context)
+        }
+        scanLifecycle.lifecycle.addObserver(observer)
+        onDispose { scanLifecycle.lifecycle.removeObserver(observer) }
     }
 
     var result by remember { mutableStateOf<String?>(null) }
@@ -652,14 +661,8 @@ private fun loadScaledBitmap(context: Context, uri: Uri): Bitmap? = runCatching 
     }
 }.getOrNull()
 
-/** 扫到的内容像不像网址：只有 http(s) 或裸域名才给「打开」，其余一律只复制。 */
-internal fun scanHttpUrl(text: String): String? {
-    val s = text.trim()
-    if (s.isEmpty()) return null
-    if (s.startsWith("http://", true) || s.startsWith("https://", true)) return s
-    val host = Regex("^([a-zA-Z0-9-]+\\.)+[a-zA-Z]{2,}(:\\d+)?(/\\S*)?$")
-    return if (host.matches(s)) "https://$s" else null
-}
+/** 扫到的内容像不像网址：认 http(s)、IP/localhost、裸域名，与地址栏同一份口径。 */
+internal fun scanHttpUrl(text: String): String? = httpUrlOrNull(text)
 
 /** 扫到的内容是不是某个 App 的链接（`tg://login?token=…`、`weixin://`、`mailto:` 这类）。
  *  只认 ASCII 字母开头的 scheme、且不含空白——中文正文里冒号很常见，不能当成链接；
@@ -693,26 +696,23 @@ private fun RoundGlassButton(
     onClick: () -> Unit,
     tint: Color = FathomColors.FgSoft,
 ) {
-    Box(
-        Modifier
-            .size(38.dp)
-            .clip(CircleShape)
-            .background(FathomColors.PanelDark.copy(alpha = 0.72f))
-            .clickable(role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
+    FathomIconButtonSlot(
+        contentDescription = desc,
+        onClick = onClick,
+        edge = 38.dp,
+        shape = FathomButtonShape.Circle,
+        background = FathomColors.PanelDark.copy(alpha = 0.72f),
+        tint = tint,
+        glass = false,
+    ) { slotTint, _ ->
         Image(
             painter = painterResource(icon),
             contentDescription = desc,
-            colorFilter = ColorFilter.tint(tint),
+            colorFilter = ColorFilter.tint(slotTint),
             modifier = Modifier.size(19.dp),
         )
     }
 }
-
-private fun hasCameraPermission(context: Context): Boolean =
-    ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-        PackageManager.PERMISSION_GRANTED
 
 private fun copyText(context: Context, text: String) {
     val manager = context.getSystemService(ClipboardManager::class.java) ?: return

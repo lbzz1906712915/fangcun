@@ -123,6 +123,8 @@ fun FathomInput(
     state: TextFieldState,
     modifier: Modifier = Modifier,
     placeholder: String = "",
+    /** 占位描述的字色：默认次要色；页面要它跟正文同一海拔时传正文色（深色白、浅色黑）。 */
+    placeholderColor: Color = FathomColors.MutedDim,
     maxLines: Int = INPUT_MAX_LINES,
     fade: Boolean = true,
     glass: Boolean = true,
@@ -170,7 +172,7 @@ fun FathomInput(
                     Text(
                         text = placeholder,
                         style = textStyle,
-                        color = FathomColors.MutedDim,
+                        color = placeholderColor,
                     )
                 }
                 BasicTextField(
@@ -203,12 +205,14 @@ fun FathomInput(
         }
     } else {
         // 不要玻璃的调用点：默认铺与卡面同色的实底，不给底色就只是一颗圆角框；
-        // 给了 [fill] 就按调用点自己的透明度来（聆的搜索框要透出封面，铺一层淡白）
+        // 给了 [fill] 就按调用点自己的透明度来（聆的搜索框要透出封面，铺一层淡白）；
+        // 画在玻璃面板里时不再铺不透明底，保持透明容器。
+        val insideGlass = LocalFathomInsideGlass.current
         Box(
             modifier
                 .fathomResize()
                 .clip(shape)
-                .background(fill ?: FathomColors.Card, shape),
+                .background(fill ?: if (insideGlass) Color.Transparent else FathomColors.Card, shape),
         ) {
             body()
         }

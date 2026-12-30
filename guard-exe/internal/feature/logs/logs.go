@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fsnotify/fsnotify"
+
 	"fangcun-guard/internal/gateway"
 	"fangcun-guard/internal/kernel"
 )
@@ -25,14 +27,7 @@ type Service struct {
 }
 
 func New(paths kernel.Paths) *Service {
-	home, _ := os.UserHomeDir()
-	aiRoot := strings.TrimSpace(os.Getenv("FANGCUN_AI_ROOT"))
-	if aiRoot == "" {
-		aiRoot = strings.TrimSpace(os.Getenv("GUARD_AI_ROOT"))
-	}
-	if aiRoot == "" {
-		aiRoot = filepath.Join(home, "Project")
-	}
+	aiRoot := kernel.AIRoot()
 	apiLogs := strings.TrimSpace(os.Getenv("GUARD_API_LOGS_DIR"))
 	if apiLogs == "" {
 		apiLogs = filepath.Join(aiRoot, "assets", "state", "api-logs")
@@ -300,77 +295,99 @@ func (s *Service) handleStream(w http.ResponseWriter, r *http.Request) {
 	if info, err := os.Stat(path); err == nil {
 		offset = info.Size()
 	}
-	lastBeat := time.Now()
-	ticker := time.NewTicker(800 * time.Millisecond)
-	defer ticker.Stop()
+	readMore := func() {
+		info, err := os.Stat(path)
+		if err != nil {
+			return
+		}
+		size := info.Size()
+		if size < offset {
+			offset = 0
+		}
+		if size == offset {
+			return
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			return
+		}
+		if _, err := f.Seek(offset, io.SeekStart); err != nil {
+			f.Close()
+			return
+		}
+		chunk, _ := io.ReadAll(f)
+		f.Close()
+		if len(chunk) == 0 {
+			return
+		}
+		lastNL := bytes.LastIndexByte(chunk, '\n')
+		if lastNL < 0 {
+			return
+		}
+		complete := chunk[:lastNL+1]
+		offset += int64(len(complete))
+		for _, raw := range bytes.Split(complete, []byte("\n")) {
+			if len(raw) == 0 {
+				continue
+			}
+			line := string(raw)
+			if port == 10585 {
+				line = ansiRe.ReplaceAllString(line, "")
+			}
+			if rec := parseRecord(line); rec != nil {
+				dis := rec.D
+				if dis == "" {
+					dis = fmt.Sprintf("%s :%d %s %s", rec.T, rec.Port, rec.M, rec.P)
+				}
+				if healthLineRe.MatchString(dis) {
+					continue
+				}
+				emit(map[string]any{"line": dis, "detail": map[string]any{
+					"m": rec.M, "path": rec.P, "status": rec.Status, "t": rec.T,
+					"n": offset, "via": rec.Via,
+				}})
+			} else {
+				if healthLineRe.MatchString(line) {
+					continue
+				}
+				emit(map[string]any{"line": line, "detail": nil})
+			}
+		}
+	}
+
+	watcher, err := fsnotify.NewWatcher()
+	var watchEvents <-chan fsnotify.Event
+	var watchErrors <-chan error
+	if err == nil {
+		if addErr := watcher.Add(filepath.Dir(path)); addErr == nil {
+			defer watcher.Close()
+			watchEvents = watcher.Events
+			watchErrors = watcher.Errors
+		} else {
+			_ = watcher.Close()
+		}
+	}
+	heartbeat := time.NewTicker(15 * time.Second)
+	defer heartbeat.Stop()
 	for {
 		select {
 		case <-r.Context().Done():
 			return
-		case <-ticker.C:
-			if time.Since(lastBeat) >= 15*time.Second {
-				_, _ = io.WriteString(w, ": ping\n\n")
-				flusher.Flush()
-				lastBeat = time.Now()
-			}
-			info, err := os.Stat(path)
-			if err != nil {
+		case ev, ok := <-watchEvents:
+			if !ok {
+				watchEvents = nil
 				continue
 			}
-			size := info.Size()
-			if size < offset {
-				offset = size
-				continue
+			if ev.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Rename) != 0 && filepath.Clean(ev.Name) == filepath.Clean(path) {
+				readMore()
 			}
-			if size == offset {
-				continue
+		case _, ok := <-watchErrors:
+			if !ok {
+				watchErrors = nil
 			}
-			f, err := os.Open(path)
-			if err != nil {
-				continue
-			}
-			if _, err := f.Seek(offset, io.SeekStart); err != nil {
-				f.Close()
-				continue
-			}
-			chunk, _ := io.ReadAll(f)
-			f.Close()
-			if len(chunk) == 0 {
-				continue
-			}
-			lastNL := bytes.LastIndexByte(chunk, '\n')
-			if lastNL < 0 {
-				continue
-			}
-			complete := chunk[:lastNL+1]
-			offset += int64(len(complete))
-			for _, raw := range bytes.Split(complete, []byte("\n")) {
-				if len(raw) == 0 {
-					continue
-				}
-				line := string(raw)
-				if port == 10585 {
-					line = ansiRe.ReplaceAllString(line, "")
-				}
-				if rec := parseRecord(line); rec != nil {
-					dis := rec.D
-					if dis == "" {
-						dis = fmt.Sprintf("%s :%d %s %s", rec.T, rec.Port, rec.M, rec.P)
-					}
-					if healthLineRe.MatchString(dis) {
-						continue
-					}
-					emit(map[string]any{"line": dis, "detail": map[string]any{
-						"m": rec.M, "path": rec.P, "status": rec.Status, "t": rec.T,
-						"n": offset, "via": rec.Via,
-					}})
-				} else {
-					if healthLineRe.MatchString(line) {
-						continue
-					}
-					emit(map[string]any{"line": line, "detail": nil})
-				}
-			}
+		case <-heartbeat.C:
+			_, _ = io.WriteString(w, ": ping\n\n")
+			flusher.Flush()
 		}
 	}
 }

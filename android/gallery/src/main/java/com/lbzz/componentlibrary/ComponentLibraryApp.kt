@@ -27,7 +27,7 @@ import com.lbzz.guard.components.FathomPageLayer
  */
 @Composable
 fun ComponentLibraryApp(
-    onBack: () -> Unit,
+    onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var pickedName by rememberSaveable { mutableStateOf<String?>(null) }

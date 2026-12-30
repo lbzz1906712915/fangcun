@@ -86,7 +86,7 @@ func (s *Service) modelsPayload() map[string]any {
 			"bridgeProvider": "opencode-go", "source": "opengo", "group": "DeepSeek",
 			"quota": quotaBlock("opencode-go"),
 			"models": []map[string]any{
-				row("deepseek-v4.1-flash", "Flash",
+				row("deepseek-v4.1-flash", "DeepSeek Flash",
 					variantsFor("opencode-go/deepseek-v4.1-flash", []string{"low", "high", "max"})),
 			},
 		},
@@ -94,7 +94,7 @@ func (s *Service) modelsPayload() map[string]any {
 			"id": "opencode-free", "name": "Free", "configured": true,
 			"bridgeProvider": "opencode", "source": "opencode", "group": "Free",
 			"models": []map[string]any{
-				row("deepseek-v4.1-flash-free", "Flash Free",
+				row("deepseek-v4.1-flash-free", "DeepSeek Flash Free",
 					variantsFor("opencode/deepseek-v4.1-flash-free", []string{"low", "high", "max"})),
 			},
 		},
@@ -102,14 +102,14 @@ func (s *Service) modelsPayload() map[string]any {
 			"id": "cmd", "name": "Command Code", "configured": true, "source": "library",
 			"quota": quotaBlock("cmd"),
 			"models": []map[string]any{
-				row("deepseek/deepseek-v4.1-flash", "Flash", []string{"low", "medium", "high"}),
+				row("deepseek/deepseek-v4.1-flash", "DeepSeek Flash", []string{"low", "medium", "high"}),
 			},
 		},
 		{
 			"id": "tokenhub", "name": "TokenHub", "configured": true, "source": "library",
 			"quota": quotaBlock("tokenhub"),
 			"models": []map[string]any{
-				row("MiniMax-M4", "M4", []string{"low", "medium", "high"}),
+				row("MiniMax-M4", "MiniMax M4", []string{"low", "medium", "high"}),
 			},
 		},
 	}

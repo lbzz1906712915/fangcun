@@ -3,10 +3,9 @@
     <!-- 书签、下载代取、登录态同步、密钥填充都走守护的管理面（局域网明文 HTTP / 隧道） -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <!-- 「应用」栏里的手指跟踪/视线焦点要用相机（明文 http 页面拿不到 getUserMedia，走原生桥） -->
+    <!-- 扫一扫与网页表单拍照用相机 -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <!-- 下载进度条挂通知栏：Android 13+ 要用户授权通知；下载本身走 dataSync 前台服务，切后台不断 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
@@ -58,11 +57,6 @@
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
         </activity>
-        <!-- 「应用」页在用相机时的保活前台服务（camera 类型）：切后台仍继续出帧 -->
-        <service
-            android:name=".ui.H5CamService"
-            android:exported="false"
-            android:foregroundServiceType="camera" />
         <!-- 下载前台服务（dataSync 类型）：通知栏进度条，切后台不中断下载 -->
         <service
             android:name=".data.DownloadService"

@@ -1,41 +1,241 @@
 package apidocs
 
 import (
+	"encoding/json"
+	"math"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"fangcun-guard/internal/feature/tunnelaccess"
 	"fangcun-guard/internal/gateway"
+	"fangcun-guard/internal/kernel"
 )
+
+const usageRecentLimit = 10
+
+type usageEvent struct {
+	At  string `json:"at"`
+	Src string `json:"src"`
+}
+
+type usageStat struct {
+	Total  int            `json:"total"`
+	Last   string         `json:"last"`
+	Days   map[string]int `json:"days"`
+	Recent []usageEvent   `json:"recent"`
+}
 
 type Service struct {
 	docsDir string
 	access  *tunnelaccess.Store
+
+	usagePath    string
+	usageMu      sync.Mutex
+	usage        map[string]*usageStat
+	deviceLookup func(id string) (string, bool)
+	modelLookup  func(model string) (string, bool)
+}
+
+func DefaultUsageFile() string {
+	for _, key := range []string{"FANGCUN_API_USAGE_FILE", "GUARD_API_USAGE_FILE"} {
+		if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+			return v
+		}
+	}
+	return filepath.Join(kernel.AIRoot(), "assets", "state", "api-usage.json")
+}
+
+func (s *Service) SetDeviceLookup(fn func(id string) (string, bool)) { s.deviceLookup = fn }
+
+func (s *Service) SetModelLookup(fn func(model string) (string, bool)) { s.modelLookup = fn }
+
+// androidModelFromUA 从 Android 默认 HttpURLConnection 的 User-Agent 里取机型代号：
+// Dalvik/2.1.0 (Linux; U; Android 15; 25060RK16C Build/...)。
+func androidModelFromUA(ua string) string {
+	if !strings.Contains(ua, "Android") {
+		return ""
+	}
+	parts := strings.Split(ua, ";")
+	if len(parts) < 3 {
+		return ""
+	}
+	model := strings.TrimSpace(parts[len(parts)-1])
+	if i := strings.Index(model, " Build/"); i >= 0 {
+		model = model[:i]
+	} else if i := strings.Index(model, ")"); i >= 0 {
+		model = model[:i]
+	}
+	model = strings.TrimSpace(model)
+	if model == "" || strings.HasPrefix(strings.ToLower(model), "android") {
+		return ""
+	}
+	return model
 }
 
 func DefaultDocsDir() string {
-	home, _ := os.UserHomeDir()
 	if v := strings.TrimSpace(os.Getenv("FANGCUN_API_DOCS_DIR")); v != "" {
 		return v
 	}
 	if v := strings.TrimSpace(os.Getenv("GUARD_API_DOCS_DIR")); v != "" {
 		return v
 	}
-	return filepath.Join(home, "Project", "assets", "api-docs")
+	return filepath.Join(kernel.AIRoot(), "assets", "api-docs")
 }
 
 func New(access *tunnelaccess.Store) *Service {
-	return &Service{docsDir: DefaultDocsDir(), access: access}
+	s := &Service{docsDir: DefaultDocsDir(), access: access, usagePath: DefaultUsageFile()}
+	s.loadUsage()
+	return s
 }
 
 func (s *Service) Register(g *gateway.Gateway) {
+	g.SetObserver(s.observe)
 	g.GET("/api/v1/api-docs", "接口文档（控制台 App 中枢页数据源）", s.handleList)
 	g.GET("/api/v1/api-docs/md", "接口文档的静态 Markdown 正文", s.handleMD)
+}
+
+func (s *Service) loadUsage() {
+	s.usage = map[string]*usageStat{}
+	raw, err := os.ReadFile(s.usagePath)
+	if err != nil || len(raw) == 0 {
+		return
+	}
+	var doc map[string]*usageStat
+	if json.Unmarshal(raw, &doc) != nil {
+		return
+	}
+	for k, st := range doc {
+		if st == nil {
+			continue
+		}
+		if st.Days == nil {
+			st.Days = map[string]int{}
+		}
+		s.usage[k] = st
+	}
+}
+
+func (s *Service) observe(method, pattern string, r *http.Request) {
+	s.record(method, pattern, s.sourceOf(r))
+}
+
+func (s *Service) sourceOf(r *http.Request) string {
+	if id := strings.TrimSpace(r.Header.Get("X-Device-ID")); id != "" {
+		if s.deviceLookup != nil {
+			if name, ok := s.deviceLookup(id); ok && strings.TrimSpace(name) != "" {
+				return name
+			}
+		}
+		if model := androidModelFromUA(r.UserAgent()); model != "" {
+			if s.modelLookup != nil {
+				if name, ok := s.modelLookup(model); ok && strings.TrimSpace(name) != "" {
+					return name
+				}
+			}
+			return model
+		}
+		return "未登记设备"
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	ip := net.ParseIP(host)
+	if host == "localhost" || (ip != nil && ip.IsLoopback()) {
+		return "本机"
+	}
+	if ip != nil && isLocalInterfaceIP(ip) {
+		return "tunnel"
+	}
+	return "lan"
+}
+
+var localIPsOnce sync.Once
+var localIPs map[string]bool
+
+func isLocalInterfaceIP(ip net.IP) bool {
+	localIPsOnce.Do(func() {
+		localIPs = map[string]bool{}
+		addrs, _ := net.InterfaceAddrs()
+		for _, a := range addrs {
+			if n, ok := a.(*net.IPNet); ok && !n.IP.IsLoopback() {
+				localIPs[n.IP.String()] = true
+			}
+		}
+	})
+	return localIPs[ip.String()]
+}
+
+func (s *Service) record(method, pattern, src string) {
+	method = strings.ToUpper(strings.TrimSpace(method))
+	pattern = strings.TrimSpace(pattern)
+	if method == "" || pattern == "" {
+		return
+	}
+	key := method + " " + pattern
+	now := time.Now()
+	day := now.Format("2006-01-02")
+	event := usageEvent{At: now.Format("2006-01-02 15:04:05"), Src: src}
+	s.usageMu.Lock()
+	defer s.usageMu.Unlock()
+	st := s.usage[key]
+	if st == nil {
+		st = &usageStat{Days: map[string]int{}}
+		s.usage[key] = st
+	}
+	if st.Days == nil {
+		st.Days = map[string]int{}
+	}
+	st.Total++
+	st.Last = day
+	st.Days[day]++
+	st.Recent = append([]usageEvent{event}, st.Recent...)
+	if len(st.Recent) > usageRecentLimit {
+		st.Recent = st.Recent[:usageRecentLimit]
+	}
+	s.saveUsageLocked()
+}
+
+func (s *Service) saveUsageLocked() {
+	_ = kernel.WriteJSONAtomic(s.usagePath, s.usage, 0o600)
+}
+
+type usageView struct {
+	total   int
+	recent7 int
+	last    any
+	recent  []any
+}
+
+func (s *Service) usageFor(key string, now time.Time) usageView {
+	s.usageMu.Lock()
+	defer s.usageMu.Unlock()
+	st := s.usage[key]
+	if st == nil {
+		return usageView{recent: []any{}}
+	}
+	recent := make([]any, 0, len(st.Recent))
+	for _, ev := range st.Recent {
+		recent = append(recent, map[string]any{"at": ev.At, "src": ev.Src})
+	}
+	recent7 := 0
+	for i := 0; i < 7; i++ {
+		recent7 += st.Days[now.AddDate(0, 0, -i).Format("2006-01-02")]
+	}
+	var last any
+	if len(st.Recent) > 0 {
+		last = st.Recent[0].At
+	} else if st.Last != "" {
+		last = st.Last
+	}
+	return usageView{total: st.Total, recent7: recent7, last: last, recent: recent}
 }
 
 var moduleOrder = []string{"状态", "资产", "日志", "隧道", "额度", "模型", "文件", "规则", "技能",
@@ -194,19 +394,33 @@ func (s *Service) Modules() []map[string]any {
 
 func (s *Service) handleList(w http.ResponseWriter, r *http.Request) {
 	routes, order := s.allRoutes()
+	now := time.Now()
 	byMod := map[string][]map[string]any{}
+	maxRecent7 := 0
 	for _, rt := range routes {
 		tunnel, locked := false, false
 		if s.access != nil {
 			tunnel, locked = s.access.StateOf(rt.Method, rt.Path)
 		}
+		u := s.usageFor(rt.Method+" "+rt.Path, now)
+		if u.recent7 > maxRecent7 {
+			maxRecent7 = u.recent7
+		}
 		item := map[string]any{
 			"method": rt.Method, "path": rt.Path, "plane": rt.Plane,
 			"purpose": rt.Purpose, "summary": rt.Purpose, "params": []any{},
-			"heat": 0, "total": 0, "lastUsed": nil, "recent7": 0, "recent": []any{},
+			"heat": 0, "total": u.total, "lastUsed": u.last, "recent7": u.recent7, "recent": u.recent,
 			"tunnel": tunnel, "tunnelLocked": locked,
 		}
 		byMod[rt.Module] = append(byMod[rt.Module], item)
+	}
+	for _, items := range byMod {
+		for _, item := range items {
+			r7, _ := item["recent7"].(int)
+			if maxRecent7 > 0 && r7 > 0 {
+				item["heat"] = math.Round(float64(r7)/float64(maxRecent7)*100) / 100
+			}
+		}
 	}
 	modules := make([]map[string]any, 0, len(order))
 	for _, m := range order {

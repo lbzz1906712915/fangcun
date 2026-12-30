@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"fangcun-guard/internal/gateway"
+	"fangcun-guard/internal/kernel"
 )
 
 type Service struct {
@@ -20,17 +21,7 @@ type Service struct {
 	wsCmd  *exec.Cmd
 }
 
-func aiRoot() string {
-	for _, k := range []string{"FANGCUN_AI_ROOT", "GUARD_AI_ROOT"} {
-		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
-			return v
-		}
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "Project")
-}
-
-func New() *Service { return &Service{aiRoot: aiRoot()} }
+func New() *Service { return &Service{aiRoot: kernel.AIRoot()} }
 
 var searchLabels = map[string]string{
 	"memory": "记忆", "component": "组件", "skill": "技能", "api": "接口文档", "tool": "工具",

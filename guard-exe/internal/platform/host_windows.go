@@ -68,5 +68,3 @@ func Notify(title, msg string) {
 	// SHELLNOTIFYICONDATAW 的 SzInfoTitle/SzInfo 需要重建结构体，直接走托盘消息。
 	trayNotify(hwnd, nid, title, msg)
 }
-
-var _ = mbIconError

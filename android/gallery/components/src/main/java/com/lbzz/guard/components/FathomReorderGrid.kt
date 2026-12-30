@@ -64,10 +64,10 @@ private data class GridDrop(val targetId: String?, val before: Boolean, val colu
 /**
  * 宫格拖动排序：平板三列、手机单列，同一套手势与落点判定。
  *
- * 常态下卡片就是普通内容；长按任意卡片进编辑态，整块卡片轻微抖动、盖一层透明手势层：
- * 拖它换位，松开即确认并自动退出编辑态，点它也能退出；不需要宿主另放「完成」按钮。
- * 拖动时先按横坐标判列（列容器自己登记，空列也算），再在列内按落点或竖向最近卡定位——
- * 只按"最近卡"判会让空列永远落不进去。
+ * 常态下卡片就是普通内容；长按任意卡片直接进入拖拽状态，同一个手势继续跟手换位，
+ * 松手即确认落点并自动退出编辑态，不需要抬手再按，也不需要宿主另放「完成」按钮；
+ * 编辑态下按住卡片拖同样换位，点一下松手即退出。拖动时先按横坐标判列（列容器自己登记，
+ * 空列也算），再在列内按落点或竖向最近卡定位——只按"最近卡"判会让空列永远落不进去。
  *
  * 拖动过程中别的卡片就按预览顺序让位（位移只改图层，不重新测量），抬手才把结果交给宿主：
  * 落手前后位置一致，不会先弹一下再排。
@@ -186,7 +186,6 @@ fun FathomReorderGrid(
                 }
             },
             onDragEnd = { endDrag() },
-            onTap = { onEditingChange(false) },
         ) { itemContent(slot.id) }
     }
 
@@ -219,7 +218,7 @@ fun FathomReorderGrid(
 }
 
 /**
- * 可拖动卡片外壳：非编辑态挂长按，编辑态盖一层透明手势层（拖动换序 / 点按退出）。
+ * 可拖动卡片外壳：长按后同一个手势直接拖动换序，编辑态下点按松手退出。
  */
 @Composable
 private fun FathomGridItem(
@@ -234,7 +233,6 @@ private fun FathomGridItem(
     onDragStart: () -> Unit,
     onDrag: (Offset) -> Unit,
     onDragEnd: () -> Unit,
-    onTap: () -> Unit,
     content: @Composable () -> Unit,
 ) {
     val view = LocalView.current
@@ -277,9 +275,23 @@ private fun FathomGridItem(
                 // 否则按下就被子控件消费掉了，只有卡片留白能长按。
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    // 编辑态交给上面那层手势层管。这里的 return 必须放在 awaitFirstDown 之后：
-                    // 空转的 awaitEachGesture 不会挂起，直接 return 会在主线程上死循环（整机卡死）。
-                    if (editingNow) return@awaitEachGesture
+                    // 已在编辑态：按下直接开始拖，点一下松手即退出编辑态。
+                    if (editingNow) {
+                        Haptics.grab(view)
+                        dragStartNow()
+                        var pressed = true
+                        while (pressed) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            event.changes.forEach { change ->
+                                val delta = change.position - change.previousPosition
+                                if (delta.x != 0f || delta.y != 0f) dragNow(delta)
+                                change.consume()
+                            }
+                            pressed = event.changes.any { it.pressed }
+                        }
+                        dragEndNow()
+                        return@awaitEachGesture
+                    }
                     val longPressed = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
                         var event = awaitPointerEvent(PointerEventPass.Initial)
                         while (
@@ -293,43 +305,26 @@ private fun FathomGridItem(
                         true
                     } == null
                     if (!longPressed) return@awaitEachGesture
+                    // 长按即开始拖：同一个手势继续跟手移动，松手落位并退出编辑态，不用抬手再按。
                     Haptics.longPress(view)
                     longPressNow()
-                    // 已经算长按，后续事件吃掉，别让子控件再去处理滑动
+                    Haptics.grab(view)
+                    dragStartNow()
                     var pressed = true
                     while (pressed) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
-                        event.changes.forEach { it.consume() }
+                        event.changes.forEach { change ->
+                            val delta = change.position - change.previousPosition
+                            if (delta.x != 0f || delta.y != 0f) dragNow(delta)
+                            change.consume()
+                        }
                         pressed = event.changes.any { it.pressed }
                     }
+                    dragEndNow()
                 }
             },
     ) {
         content()
-        if (editing) {
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                    ) { onTap() }
-                    .pointerInput(id) {
-                        detectDragGestures(
-                            onDragStart = {
-                                Haptics.grab(view)
-                                dragStartNow()
-                            },
-                            onDrag = { change, amount ->
-                                change.consume()
-                                dragNow(amount)
-                            },
-                            onDragEnd = { dragEndNow() },
-                            onDragCancel = { dragEndNow() },
-                        )
-                    },
-            )
-        }
     }
 }
 

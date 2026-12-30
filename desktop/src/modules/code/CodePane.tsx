@@ -407,7 +407,14 @@ export default function CodePane({ 打开 }: { 打开?: 定位请求 | null }) {
             </div>
           ) : 文本类(文件.kind) ? (
             <div className="码区">
-              <源码 文本={文件.text} 名={文件.name} 取={取正文} 改={() => set脏(true)} 存={保存} />
+              <源码
+                文本={文件.text}
+                名={文件.name}
+                路径={文件.path}
+                取={取正文}
+                改={() => set脏(true)}
+                存={保存}
+              />
               {是MD(文件.name) && (
                 <button
                   className="预览钮"
@@ -829,12 +836,14 @@ function 编辑器扩展(板: 色板) {
 function 源码({
   文本,
   名,
+  路径,
   取,
   改,
   存,
 }: {
   文本: string;
   名: string;
+  路径: string;
   /** 让外层随时取到当前正文（保存用） */
   取: { current: null | (() => string) };
   改: () => void;
@@ -888,9 +897,9 @@ function 源码({
       视图.current = null;
       view.destroy();
     };
-    // 板只用于初始主题，之后靠下面的 reconfigure；列进依赖会在换肤时重建、丢掉未保存的改动
+    // 只按文件身份重建；保存后正文变化不重建，光标/选区/撤销栈都留着。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [文本, 名]);
+  }, [路径, 名]);
 
   // 换肤：只重配主题，文档一个字都不动
   useEffect(() => {

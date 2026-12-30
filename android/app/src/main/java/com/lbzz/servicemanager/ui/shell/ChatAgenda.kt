@@ -15,17 +15,20 @@ import com.lbzz.servicemanager.ui.feature.chat.ChatSessionMeta
 object ChatAgenda {
     var sessions by mutableStateOf<List<ChatSessionMeta>>(emptyList())
     var currentId by mutableStateOf<String?>(null)
+    /** 当前设备 id：区分 running/peerRunning 两套状态属于哪台机器。 */
+    var activeDeviceId by mutableStateOf("")
     var running by mutableStateOf<Set<String>>(emptySet())
     var waiting by mutableStateOf<Map<String, Set<String>>>(emptyMap())
     var compacting by mutableStateOf<Set<String>>(emptySet())
+    /** 非当前设备的运行态（设备 id -> 会话 id）：会话清单汇总多机后，呼吸灯要按归属设备取。 */
+    var peerRunning by mutableStateOf<Map<String, Set<String>>>(emptyMap())
+    var peerWaiting by mutableStateOf<Map<String, Map<String, Set<String>>>>(emptyMap())
+    var peerCompacting by mutableStateOf<Map<String, Set<String>>>(emptyMap())
     /** 用户锁住的会话：行首挂锁标，深夜记忆提炼后原文保留。 */
     var locks by mutableStateOf<Set<String>>(emptySet())
     /** 从归档里拉回普通列表的会话：旧会话按日期进归档，取消归档后要先留在这边。 */
     var restored by mutableStateOf<Set<String>>(emptySet())
     var error by mutableStateOf<String?>(null)
-
-    /** 正在按当前设备读会话清单：抽屉里给加载动画，读完置 false。 */
-    var loading by mutableStateOf(false)
 
     /** 抽屉点了条目："" 表示新建会话，其余是会话 id；聊天页消费后清空。 */
     var openRequest by mutableStateOf<String?>(null)
@@ -38,4 +41,20 @@ object ChatAgenda {
 
     /** 切了设备：清单要按新设备重拉（每台机器的会话各不相干）。 */
     var reload: () -> Unit = {}
+
+    private fun isHost(meta: ChatSessionMeta): Boolean =
+        meta.deviceId.isBlank() || meta.deviceId == activeDeviceId
+
+    fun isRunning(meta: ChatSessionMeta): Boolean =
+        if (isHost(meta)) meta.id in running else meta.id in peerRunning[meta.deviceId].orEmpty()
+
+    fun isWaiting(meta: ChatSessionMeta): Boolean =
+        if (isHost(meta)) {
+            waiting[meta.id]?.isNotEmpty() == true
+        } else {
+            peerWaiting[meta.deviceId]?.get(meta.id)?.isNotEmpty() == true
+        }
+
+    fun isCompacting(meta: ChatSessionMeta): Boolean =
+        if (isHost(meta)) meta.id in compacting else meta.id in peerCompacting[meta.deviceId].orEmpty()
 }

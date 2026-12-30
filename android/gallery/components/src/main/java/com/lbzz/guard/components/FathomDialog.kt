@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -97,6 +98,8 @@ fun FathomDialog(
             decorFitsSystemWindows = false,
         ),
     ) {
+        // 弹窗是独立窗口里的实色面板：不继承宿主玻璃面板的"内部不再叠玻璃"上下文
+        CompositionLocalProvider(LocalFathomInsideGlass provides false) {
         Box(Modifier.fillMaxSize()) {
             // 遮罩只铺一层，不压死：面板之外点一下就是关
             Box(
@@ -183,6 +186,7 @@ fun FathomDialog(
                     }
                 }
             }
+        }
         }
     }
 }

@@ -1,6 +1,7 @@
 package updates
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -39,6 +40,10 @@ type Service struct {
 	log       *kernel.Logger
 	client    *http.Client
 	restart   func()
+	peerBases func(ctx context.Context) ([]string, error)
+	peerToken func(ctx context.Context, base string) string
+	autoCheck func() bool
+	notify    func(title, msg string)
 	mu        sync.Mutex
 	cacheTime time.Time
 	cacheBody map[string]any
@@ -46,6 +51,20 @@ type Service struct {
 
 // SetRestart 注入优雅重启入口：先把响应写完，再由主进程停监听、排空请求并退出。
 func (s *Service) SetRestart(fn func()) { s.restart = fn }
+
+// SetPeerBases 注入子机入口发现：只有主机注入后才会把更新通知推给子机。
+func (s *Service) SetPeerBases(fn func(ctx context.Context) ([]string, error)) {
+	s.peerBases = fn
+}
+
+func (s *Service) SetPeerTokenProvider(fn func(ctx context.Context, base string) string) {
+	s.peerToken = fn
+}
+
+func (s *Service) SetPushPolicy(autoCheck func() bool, notify func(title, msg string)) {
+	s.autoCheck = autoCheck
+	s.notify = notify
+}
 
 func New(base func() string, project func() string, paths kernel.Paths, log *kernel.Logger) *Service {
 	return &Service{
@@ -58,6 +77,80 @@ func (s *Service) Register(g *gateway.Gateway) {
 	g.GET("/api/v1/update", "检查方寸更新", s.handleCheck)
 	g.POST("/api/v1/update/check", "立即重新检查更新", s.handleCheck)
 	g.POST("/api/v1/update/apply", "下载校验并热更新方寸二进制", s.handleApply)
+	g.POST("/api/v1/update/published", "本机发布新版本后把更新通知分发给子机", s.handlePublished)
+	g.POST("/api/v1/update/push", "接收主机推送的更新通知", s.handlePush)
+}
+
+func (s *Service) logf(format string, args ...any) {
+	if s.log != nil {
+		s.log.Printf(format, args...)
+	}
+}
+
+func (s *Service) handlePublished(w http.ResponseWriter, _ *http.Request) {
+	info := s.Check(true)
+	if s.peerBases != nil {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			defer cancel()
+			bases, err := s.peerBases(ctx)
+			if err != nil {
+				s.logf("更新通知分发：列举子机失败: %v", err)
+				return
+			}
+			client := &http.Client{Timeout: 20 * time.Second}
+			for _, base := range bases {
+				target := strings.TrimRight(strings.TrimSpace(base), "/") + "/api/v1/update/push"
+				req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, strings.NewReader("{}"))
+				if err != nil {
+					s.logf("更新通知分发失败 %s: %v", base, err)
+					continue
+				}
+				req.Header.Set("Content-Type", "application/json")
+				if s.peerToken != nil {
+					if tok := strings.TrimSpace(s.peerToken(ctx, base)); tok != "" {
+						req.Header.Set("Authorization", "Bearer "+tok)
+					}
+				}
+				resp, err := client.Do(req)
+				if err != nil {
+					s.logf("更新通知分发失败 %s: %v", base, err)
+					continue
+				}
+				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+				resp.Body.Close()
+				if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+					s.logf("更新通知分发失败 %s: HTTP %d", base, resp.StatusCode)
+					continue
+				}
+				s.logf("更新通知已分发给子机 %s", base)
+			}
+		}()
+	}
+	gateway.OK(w, map[string]any{
+		"started": true, "latestVersion": info["latestVersion"],
+		"updateAvailable": info["updateAvailable"],
+	})
+}
+
+func (s *Service) handlePush(w http.ResponseWriter, _ *http.Request) {
+	if s.autoCheck != nil && !s.autoCheck() {
+		gateway.OK(w, map[string]any{"skipped": true})
+		return
+	}
+	info := s.Check(true)
+	avail, _ := info["updateAvailable"].(bool)
+	msg, _ := info["message"].(string)
+	if avail {
+		s.logf("收到主机更新通知: %s", msg)
+		if s.notify != nil {
+			s.notify("方寸更新", msg)
+		}
+	}
+	gateway.OK(w, map[string]any{
+		"updateAvailable": avail, "latestVersion": info["latestVersion"],
+		"currentVersion": info["currentVersion"], "message": msg,
+	})
 }
 
 func (s *Service) handleCheck(w http.ResponseWriter, r *http.Request) {

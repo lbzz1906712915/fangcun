@@ -56,7 +56,7 @@ suspend fun openLink(context: Context, nav: GuardNavState, url: String, names: M
 
 /** 本地 HTML 不经阅读页，直接甩给浏览器 App。 */
 suspend fun openHtmlFile(context: Context, path: String) {
-    openHtmlInBrowser(context, path, { GuardApi.activeBase() }, GuardApi.deviceId)
+    openHtmlInBrowser(context, path, { GuardApi.activeBase() }, GuardApi.deviceId, GuardApi.authToken)
 }
 
 /** 站外链接的落点在组件库里统一，这里只是给聊天页留的入口。 */

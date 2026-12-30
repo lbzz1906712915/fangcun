@@ -17,36 +17,14 @@ import (
 	"strings"
 
 	"fangcun-guard/internal/gateway"
+	"fangcun-guard/internal/kernel"
 )
-
-type plugin struct {
-	id, name, desc, icon, dir string
-}
-
-var plugins = []plugin{
-	{"finger", "手指跟踪", "手机本地识别 · 指尖标记", "finger", "finger"},
-	{"gaze", "视线焦点", "手机本地识别 · 焦点光标", "eye", "gaze"},
-	{"gomoku", "五子棋", "人机对弈 · 本地 AI", "gomoku", "gomoku"},
-	{"chess", "象棋", "人机对弈 · 本地 AI", "chess", "chess"},
-	{"neural", "神经网络", "资产全景 · 三维连接", "neural", "neural"},
-	{"manju", "漫剧追更", "红果漫剧 · 新集提醒", "manju", "manju"},
-}
 
 var depRe = regexp.MustCompile(`(?:\.\./|/)(_[A-Za-z0-9_\-]+)/`)
 
 type Service struct{ root string }
 
-func aiRoot() string {
-	for _, k := range []string{"FANGCUN_AI_ROOT", "GUARD_AI_ROOT"} {
-		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
-			return v
-		}
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "Project")
-}
-
-func New() *Service { return &Service{root: filepath.Join(aiRoot(), "assets", "h5")} }
+func New() *Service { return &Service{root: filepath.Join(kernel.AIRoot(), "assets", "h5")} }
 
 func (s *Service) Register(g *gateway.Gateway) {
 	g.GET("/api/v1/h5/tools", "扩展工具资源清点", s.handleTools)
@@ -146,40 +124,18 @@ func dirVersion(dir string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+// handleTools 现在只托管共享算法库（供原生模块的 WebView 页面取 three.js 等静态资源）；
+// 浏览器「应用」里的 H5 扩展已迁到方寸原生热更模块，不再从清单里下发页面包。
 func (s *Service) handleTools(w http.ResponseWriter, _ *http.Request) {
 	shared := sharedDirs(s.root)
-	stats := map[string][2]int64{}
-	usedBy := map[string][]string{}
-	for _, sd := range shared {
-		f, b := dirStats(filepath.Join(s.root, sd))
-		stats[sd] = [2]int64{int64(f), b}
-	}
-	items := make([]map[string]any, 0, len(plugins))
-	for _, p := range plugins {
-		dir := filepath.Join(s.root, p.dir)
-		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-			continue
-		}
-		files, size := dirStats(dir)
-		ds := deps(s.root, p.dir, shared)
-		var sharedBytes int64
-		for _, d := range ds {
-			usedBy[d] = append(usedBy[d], p.dir)
-			sharedBytes += stats[d][1]
-		}
-		items = append(items, map[string]any{
-			"plugin": p.dir, "id": p.id, "name": p.name, "description": p.desc, "icon": p.icon,
-			"files": files, "bytes": size, "shared": ds, "sharedBytes": sharedBytes,
-			"totalBytes": size + sharedBytes, "version": dirVersion(dir),
-		})
-	}
 	sharedItems := make([]map[string]any, 0, len(shared))
 	for _, sd := range shared {
+		f, b := dirStats(filepath.Join(s.root, sd))
 		sharedItems = append(sharedItems, map[string]any{
-			"name": sd, "files": stats[sd][0], "bytes": stats[sd][1], "usedBy": usedBy[sd],
+			"name": sd, "files": f, "bytes": b, "usedBy": []string{},
 		})
 	}
-	gateway.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "items": items, "shared": sharedItems})
+	gateway.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "items": []any{}, "shared": sharedItems})
 }
 
 func safePlugin(name string) bool {

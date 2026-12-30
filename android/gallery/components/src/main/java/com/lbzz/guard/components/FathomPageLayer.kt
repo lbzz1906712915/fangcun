@@ -79,6 +79,7 @@ fun FathomPageLayer(
             backProgress.snapTo(0f)
         }
     }
+
     AnimatedVisibility(
         visible = visible,
         modifier = modifier.fillMaxSize().fathomBackPreview { backProgress.value },

@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 
@@ -38,7 +39,12 @@ fun <T> FathomSegmented(
     track: Color? = null,
     compact: Boolean = false,
     enabled: (T) -> Boolean = { true },
+    /** 选项字号档：null 用组件默认档；宿主字号整体放大时传自己的档。 */
+    labelStyle: TextStyle? = null,
 ) {
+    // 玻璃面板里不铺不透明轨道/格子底，只留选中项的强调浅底。
+    val insideGlass = LocalFathomInsideGlass.current
+    val showTrack = track != null && !insideGlass
     val cells: @Composable (Modifier) -> Unit = { rowModifier ->
         Row(
             rowModifier.fillMaxWidth(),
@@ -49,7 +55,8 @@ fun <T> FathomSegmented(
                 val usable = enabled(item)
                 Text(
                     text = label(item),
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    style = (labelStyle ?: MaterialTheme.typography.labelMedium)
+                        .copy(fontWeight = FontWeight.SemiBold),
                     color = when {
                         !usable -> FathomColors.MutedDim
                         active -> FathomColors.AccentHi
@@ -58,12 +65,12 @@ fun <T> FathomSegmented(
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(if (track != null) FathomRadius.pill else FathomRadius.row))
+                        .clip(RoundedCornerShape(if (showTrack) FathomRadius.pill else FathomRadius.row))
                         .background(
                             when {
                                 active && usable -> FathomColors.AccentSoft
-                                // 整排已经有底：未选中的格子不再铺实底
-                                track != null -> Color.Transparent
+                                // 整排已经有底，或在玻璃面板里：未选中的格子不再铺实底
+                                showTrack || insideGlass -> Color.Transparent
                                 else -> FathomColors.CardInner
                             }
                         )
@@ -73,7 +80,7 @@ fun <T> FathomSegmented(
             }
         }
     }
-    if (track != null) {
+    if (showTrack) {
         Row(
             modifier
                 .fillMaxWidth()

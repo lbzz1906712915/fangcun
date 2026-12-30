@@ -3,6 +3,7 @@ package platform
 import "context"
 
 type TrayCallbacks struct {
+	Pair        func()
 	OpenStatus  func()
 	OpenLogs    func()
 	CheckUpdate func()

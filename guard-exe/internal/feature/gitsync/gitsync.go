@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"fangcun-guard/internal/gateway"
+	"fangcun-guard/internal/kernel"
 	"fangcun-guard/internal/platform"
 )
 
@@ -27,17 +28,7 @@ var secretPatterns = []*regexp.Regexp{
 
 type Service struct{ aiRoot string }
 
-func aiRoot() string {
-	for _, k := range []string{"FANGCUN_AI_ROOT", "GUARD_AI_ROOT"} {
-		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
-			return v
-		}
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "Project")
-}
-
-func New() *Service { return &Service{aiRoot: aiRoot()} }
+func New() *Service { return &Service{aiRoot: kernel.AIRoot()} }
 
 func (s *Service) Register(g *gateway.Gateway) {
 	g.POST("/v1/git/sync", "Git 资产盘点 / 提交 / 推送", s.handleSync)

@@ -70,17 +70,32 @@ type Runtime struct {
 	Current       string           `json:"currentVersion,omitempty"`
 	Previous      string           `json:"previousVersion,omitempty"`
 	TargetVersion string           `json:"targetVersion,omitempty"`
-	Installed     []Installed      `json:"installed,omitempty"`
+	// LastSize 是上次卸载时记下的体积，用来在未安装状态下继续显示模块大小。
+	LastSize  int64       `json:"lastSize,omitempty"`
+	Installed []Installed `json:"installed,omitempty"`
 }
 
 type Service struct {
-	store      *catalog.File[Runtime]
-	runtimeDir string
-	updateDir  string
-	baseURL    func() string
-	bus        *kernel.Bus
-	log        *kernel.Logger
-	client     *http.Client
+	store       *catalog.File[Runtime]
+	runtimeDir  string
+	updateDir   string
+	baseURL     func() string
+	bus         *kernel.Bus
+	log         *kernel.Logger
+	client      *http.Client
+	runtimeGate func(string) error
+}
+
+// SetRuntimeGate 由功能模块表注入：模块关闭时它依赖的运行时不下发，也不允许检查或下载。
+func (s *Service) SetRuntimeGate(fn func(runtimeID string) error) {
+	s.runtimeGate = fn
+}
+
+func (s *Service) gateRuntime(id string) error {
+	if s.runtimeGate == nil {
+		return nil
+	}
+	return s.runtimeGate(id)
 }
 
 var idRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
@@ -141,21 +156,12 @@ var seedSpecs = []seedSpec{
 	{ID: "postgresql", Name: "PostgreSQL", Kind: "postgresql", Provider: "postgresql-binaries", Channel: "stable", Version: "19.0.0", Dir: "postgresql/19.0.0", Bin: "bin/postgres"},
 	{ID: "python", Name: "Python", Kind: "python", Provider: "python-build-standalone", Channel: "stable", Version: "3.14.10", Dir: "python/cpython-3.14.10", Bin: "bin/python3.14"},
 	{ID: "uv", Name: "uv", Kind: "uv", Provider: "github-release", Channel: "stable", Version: "0.13.9", Dir: "uv/0.13.9", Bin: "uv"},
-}
-
-func agentRoot() string {
-	for _, k := range []string{"FANGCUN_AGENT_ROOT", "GUARD_AGENT_ROOT"} {
-		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
-			return v
-		}
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "Project", "agent")
+	{ID: "git", Name: "Git", Kind: "git", Provider: "git-for-windows", Channel: "stable", Version: "2.56.1.2", Dir: "git/2.56.1.2", Bin: "cmd/git.exe", Description: "子机内置 Git（MinGit），用于自动拉取 Agent 私有仓库。"},
 }
 
 // loadSeedSpecs 优先读 Agent 仓库的环境声明表，读不到时回落到内置清单。
 func loadSeedSpecs() []seedSpec {
-	raw, err := os.ReadFile(filepath.Join(agentRoot(), "assets", "runtimes.json"))
+	raw, err := os.ReadFile(filepath.Join(kernel.AgentRoot(), "assets", "runtimes.json"))
 	if err != nil {
 		return seedSpecs
 	}
@@ -168,6 +174,9 @@ func loadSeedSpecs() []seedSpec {
 	out := make([]seedSpec, 0, len(doc.Runtimes))
 	for _, sp := range doc.Runtimes {
 		if strings.TrimSpace(sp.ID) == "" || strings.TrimSpace(sp.Name) == "" || strings.TrimSpace(sp.Bin) == "" {
+			continue
+		}
+		if sp.ID == "git" && runtime.GOOS != "windows" {
 			continue
 		}
 		if sp.Channel == "" {
@@ -231,6 +240,9 @@ func seedRuntimes(runtimeDir string) []Runtime {
 	specs := loadSeedSpecs()
 	out := make([]Runtime, 0, len(specs))
 	for _, sp := range specs {
+		if sp.ID == "git" && runtime.GOOS != "windows" {
+			continue
+		}
 		sp.Bin = platformBinOverride(sp.ID, sp.Bin)
 		rt := Runtime{
 			ID: sp.ID, Name: sp.Name, Kind: sp.Kind, Provider: sp.Provider,
@@ -344,15 +356,20 @@ func New(registryPath, runtimeDir, updateDir string, baseURL func() string, bus 
 	return svc, nil
 }
 
-func (s *Service) Register(g *gateway.Gateway) {
-	g.GET("/api/v1/envs", "运行环境包清单（含 OpenCode）", s.handleList)
-	g.POST("/api/v1/envs", "新增或修改环境包声明", s.handleUpsert)
-	g.DELETE("/api/v1/envs/{id}", "删除环境包声明", s.handleDelete)
-	g.POST("/api/v1/envs/{id}/check", "检查环境包更新", s.handleCheck)
-	g.POST("/api/v1/envs/{id}/update", "下载校验并安装环境包更新", s.handleUpdate)
-	g.POST("/api/v1/envs/{id}/rollback", "回滚环境包到上一版本", s.handleRollback)
-	g.POST("/api/v1/envs/{id}/cleanup", "清理旧版本目录与残留安装包", s.handleCleanup)
-	g.POST("/api/v1/envs/{id}/channel", "切换环境包更新通道", s.handleChannel)
+func (s *Service) Register(g *gateway.Gateway) { s.registerAt(g, "/api/v1/envs") }
+
+// RegisterInternal 供 env 模块进程反向代理到常驻底座的环境登记服务。
+func (s *Service) RegisterInternal(g *gateway.Gateway) { s.registerAt(g, "/internal/envs") }
+
+func (s *Service) registerAt(g *gateway.Gateway, base string) {
+	g.GET(base, "运行环境包清单（含 OpenCode）", s.handleList)
+	g.POST(base, "新增或修改环境包声明", s.handleUpsert)
+	g.DELETE(base+"/{id}", "删除环境包声明", s.handleDelete)
+	g.POST(base+"/{id}/check", "检查环境包更新", s.handleCheck)
+	g.POST(base+"/{id}/update", "下载校验并安装环境包更新", s.handleUpdate)
+	g.POST(base+"/{id}/rollback", "回滚环境包到上一版本", s.handleRollback)
+	g.POST(base+"/{id}/cleanup", "清理旧版本目录与残留安装包", s.handleCleanup)
+	g.POST(base+"/{id}/channel", "切换环境包更新通道", s.handleChannel)
 }
 
 func (s *Service) installedBin(rt Runtime, inst *Installed) string {
@@ -563,6 +580,9 @@ func (s *Service) ListViews() []map[string]any {
 	items := s.store.List()
 	out := make([]map[string]any, 0, len(items))
 	for _, rt := range items {
+		if s.gateRuntime(rt.ID) != nil {
+			continue
+		}
 		out = append(out, s.view(rt))
 	}
 	return out
@@ -573,6 +593,9 @@ func (s *Service) Check(id string) (map[string]any, error) {
 	if !ok {
 		return nil, errors.New("没有这个环境")
 	}
+	if err := s.gateRuntime(id); err != nil {
+		return nil, err
+	}
 	return s.checkInfo(rt), nil
 }
 
@@ -581,8 +604,82 @@ func (s *Service) Update(id, version string) (map[string]any, bool, error) {
 	if !ok {
 		return nil, false, errors.New("没有这个环境")
 	}
+	if err := s.gateRuntime(id); err != nil {
+		return nil, false, err
+	}
 	res, err := s.install(&rt, strings.TrimSpace(version))
 	return res, true, err
+}
+
+// HasRuntime 判断环境声明表里是否有这个 id（模块加载时用它跳过尚未登记的内容）。
+func (s *Service) HasRuntime(id string) bool {
+	_, ok := s.store.Get(id)
+	return ok
+}
+
+// RuntimeSize 返回某个环境当前占用的字节数；已卸载时退回上次卸载记下的体积。
+func (s *Service) RuntimeSize(id string) int64 {
+	rt, ok := s.store.Get(id)
+	if !ok {
+		return 0
+	}
+	if size := dirSize(filepath.Join(s.runtimeDir, id)); size > 0 {
+		return size
+	}
+	return rt.LastSize
+}
+
+func dirSize(root string) int64 {
+	var total int64
+	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d == nil || d.IsDir() {
+			return nil
+		}
+		if info, ierr := d.Info(); ierr == nil && !info.IsDir() {
+			total += info.Size()
+		}
+		return nil
+	})
+	return total
+}
+
+// Uninstall 清掉某个环境的全部已安装内容（版本目录、稳定入口与下载残留），保留声明表条目。
+// 功能模块关闭时走这里，让“关掉即清掉内容”与是否还能再下载解耦。
+func (s *Service) Uninstall(id string) error {
+	rt, ok := s.store.Get(id)
+	if !ok {
+		return errors.New("没有这个环境")
+	}
+	base := filepath.Join(s.runtimeDir, rt.ID)
+	if rel, err := filepath.Rel(s.runtimeDir, base); err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+		return errors.New("非法的环境目录")
+	}
+	if size := dirSize(base); size > 0 {
+		rt.LastSize = size
+	}
+	if err := os.RemoveAll(base); err != nil {
+		return err
+	}
+	if entries, err := os.ReadDir(s.updateDir); err == nil {
+		for _, e := range entries {
+			name := e.Name()
+			if strings.HasPrefix(name, rt.ID+"-") && (strings.HasSuffix(name, ".download") || strings.HasSuffix(name, ".zip")) {
+				_ = os.Remove(filepath.Join(s.updateDir, name))
+			}
+		}
+	}
+	rt.Current = ""
+	rt.Previous = ""
+	rt.Installed = nil
+	if err := s.store.Upsert(rt); err != nil {
+		return err
+	}
+	s.WriteShellEnv()
+	s.bus.Publish("envs.changed", map[string]any{"id": id, "removed": true, "to": ""})
+	if s.log != nil {
+		s.log.Printf("环境包 %s 已移除", id)
+	}
+	return nil
 }
 
 func (s *Service) Rollback(id string) (map[string]any, error) {
@@ -761,6 +858,10 @@ func (s *Service) handleCheck(w http.ResponseWriter, r *http.Request) {
 		gateway.Fail(w, http.StatusNotFound, "not-found", "没有这个环境")
 		return
 	}
+	if err := s.gateRuntime(rt.ID); err != nil {
+		gateway.Fail(w, http.StatusConflict, "module-disabled", err.Error())
+		return
+	}
 	gateway.OK(w, s.checkInfo(rt))
 }
 
@@ -769,6 +870,10 @@ func (s *Service) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	rt, ok := s.store.Get(id)
 	if !ok {
 		gateway.Fail(w, http.StatusNotFound, "not-found", "没有这个环境")
+		return
+	}
+	if err := s.gateRuntime(id); err != nil {
+		gateway.Fail(w, http.StatusConflict, "module-disabled", err.Error())
 		return
 	}
 	var body struct {
@@ -784,6 +889,9 @@ func (s *Service) handleUpdate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) install(rt *Runtime, wanted string) (map[string]any, error) {
+	if err := s.gateRuntime(rt.ID); err != nil {
+		return nil, err
+	}
 	var rel Release
 	var mu string
 	if runtime.GOOS == "windows" {

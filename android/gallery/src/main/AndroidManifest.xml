@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- 文档正文与接口清单由守护在局域网/隧道上只读提供，明文 HTTP -->
+    <!-- 应用内更新走守护的更新清单，明文 HTTP -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- 应用内更新要拉起系统安装器（其余服务与 provider 由组件库清单合并） -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -9,69 +9,22 @@
         android:theme="@style/GalleryTheme"
         android:enableOnBackInvokedCallback="true"
         android:allowBackup="false"
-        android:label="控制台"
+        android:label="组件库"
         android:usesCleartextTraffic="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round">
         <!-- 横竖屏自己扛（configChanges，设计闸门 R7）：旋转只重排、不重建 Activity，
-             否则页面状态（当前板块、阅读位置、搜索词）全丢，用户被弹回首页。 -->
+             否则当前打开的组件页会丢。 -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:label="控制台"
+            android:label="组件库"
             android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-            <!-- 站内跳转：别的 App/桌面脚本带 path 指到某个文件，直接进阅读器 -->
-            <intent-filter>
-                <action android:name="com.lbzz.componentlibrary.action.OPEN_FILE" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-            <!-- 「打开方式」里选 AI资产：别的 App 点手机上的文件（文件管理器、微信、
-                 下载器给的 content:// 或 file://）都走这一路。控制台不存手机文件，
-                 收下先传到电脑 ~/Project/.tmp/ 再进阅读页——与「分享到 控制台·传到电脑」同一套口径，
-                 只是多走一步直接打开。 -->
-            <intent-filter android:label="控制台·打开文件">
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:scheme="content" android:mimeType="*/*" />
-                <data android:scheme="file" android:mimeType="*/*" />
-            </intent-filter>
-            <!-- 同上，但不带类型的 Intent：IntentFilter 里写了 mimeType 就只认带类型的 Intent，
-                 文件管理器手动「打开方式」常发一个没有类型的 file://，得另立一条只按 scheme 匹配的。 -->
-            <intent-filter android:label="控制台·打开文件">
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:scheme="content" />
-                <data android:scheme="file" />
-            </intent-filter>
-            <!-- 站外点链接进来（「打开方式」选了 AI资产）：一条待办，问一句要不要下载到电脑。
-                 控制台不当浏览器：链接只交给守护代抓，落 ~/Project/.tmp/，与「浏览器」App 同一接口。
-                 故意不声明 BROWSABLE：带 BROWSABLE 会被系统当成浏览器候选，
-                 「默认浏览器」里就会列出 控制台；默认浏览器仍归「浏览器」App。 -->
-            <intent-filter android:label="控制台·下载到电脑">
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:scheme="http" />
-                <data android:scheme="https" />
-            </intent-filter>
-            <!-- 系统文件器/相册「分享到 控制台·传到电脑」：收 Android 标准分享流
-                 （单文件 EXTRA_STREAM、多选 EXTRA_STREAM 列表），收到手里的文件经守护上传到
-                 电脑 ~/Project/.tmp/。SEND_MULTIPLE 也必须声明——相册多选、文件管理器多选走它，
-                 只声明 SEND 时那些入口压根不会把本 App 列进面板。 -->
-            <intent-filter android:label="控制台·传到电脑">
-                <action android:name="android.intent.action.SEND" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="*/*" />
-            </intent-filter>
-            <intent-filter android:label="控制台·传到电脑">
-                <action android:name="android.intent.action.SEND_MULTIPLE" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
     </application>

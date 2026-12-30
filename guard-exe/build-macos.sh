@@ -33,9 +33,6 @@ done
 echo "构建 go 二进制…"
 CGO_ENABLED=1 "$GO_BIN" build -trimpath -ldflags "-s -w" -o "$APP_TMP/Contents/MacOS/fangcun-backend" ./cmd/fangcun-backend
 
-echo "构建 3D 重建 worker…"
-swiftc -O -parse-as-library "$ROOT/internal/feature/model3d/worker/main.swift" -o "$APP_TMP/Contents/MacOS/model3d-worker"
-
 echo "生成图标…"
 ICONSET="$TMP/AppIcon.iconset"
 mkdir -p "$ICONSET"
@@ -54,7 +51,6 @@ if ! security find-identity -v -p codesigning | grep -q "\"$SIGN_ID\""; then
   echo "找不到代码签名证书：$SIGN_ID（先在本机钥匙串创建，或用 FANGCUN_SIGN_ID 指定）" >&2
   exit 1
 fi
-codesign --force --sign "$SIGN_ID" "$APP_TMP/Contents/MacOS/model3d-worker"
 codesign --force --sign "$SIGN_ID" "$APP_TMP"
 
 rm -rf "$APP"
@@ -64,11 +60,10 @@ echo "生成热更新代码包（只含二进制与静态资源，不含 runtime
 UPDATE_STAGE="$TMP/update"
 mkdir -p "$UPDATE_STAGE/assets"
 cp "$APP/Contents/MacOS/fangcun-backend" "$UPDATE_STAGE/fangcun-backend"
-cp "$APP/Contents/MacOS/model3d-worker" "$UPDATE_STAGE/model3d-worker"
 cp -R "$APP/Contents/Resources/assets/." "$UPDATE_STAGE/assets/" 2>/dev/null || true
 UPDATE_ZIP="$OUT_ROOT/方寸-${VERSION}-update.zip"
 rm -f "$UPDATE_ZIP"
-(cd "$UPDATE_STAGE" && zip -q -r "$UPDATE_ZIP" fangcun-backend model3d-worker assets)
+(cd "$UPDATE_STAGE" && zip -q -r "$UPDATE_ZIP" fangcun-backend assets)
 
 # 发布到更新通道目录：Mac 主体热更包 + versions.json 条目
 DL_ROOT="${FANGCUN_DL_DIR:-$HOME/Project/assets/dl}"
@@ -77,6 +72,11 @@ LATEST_ZIP="$DL_ROOT/fangcun-backend-macos-latest-update.zip"
 VERSIONED_ZIP="$DL_ROOT/fangcun-backend-macos-${VERSION}-update.zip"
 cp "$UPDATE_ZIP" "$LATEST_ZIP"
 cp "$UPDATE_ZIP" "$VERSIONED_ZIP"
+# 更新通道只留当前版本与 latest，上一版起旧包直接删，不在 dl 里堆积
+for old in "$DL_ROOT"/fangcun-backend-macos-*-update.zip; do
+  [ -f "$old" ] || continue
+  case "$old" in "$LATEST_ZIP"|"$VERSIONED_ZIP") ;; *) rm -f "$old" ;; esac
+done
 SHA="$(shasum -a 256 "$LATEST_ZIP" | awk '{print $1}')"
 SIZE="$(stat -f%z "$LATEST_ZIP")"
 python3 - "$DL_ROOT/versions.json" "$VERSION" "$SIZE" "$SHA" <<'PY'
@@ -108,6 +108,11 @@ tmp = manifest.with_name('.versions.json.part')
 tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
 tmp.replace(manifest)
 PY
+
+# 发布完立即通知本机主机把更新提醒推给子机，不再靠子机轮询版本清单。
+PORT="${FANGCUN_PORT:-${GUARD_CONTROL_PORT:-8888}}"
+curl -fsS --max-time 10 -X POST "http://127.0.0.1:${PORT}/api/v1/update/published" \
+  -H 'Content-Type: application/json' -d '{}' >/dev/null 2>&1 || true
 
 echo "产物：${APP}（版本 ${VERSION}）"
 echo "热更包：${UPDATE_ZIP}"

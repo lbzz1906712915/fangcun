@@ -12,8 +12,13 @@ import com.lbzz.servicemanager.ui.data.ChatQuestion
 import com.lbzz.servicemanager.ui.data.parseHistory
 import com.lbzz.servicemanager.ui.data.GuardApi
 import com.lbzz.servicemanager.ui.data.body
+import com.lbzz.servicemanager.ui.shell.DeviceDock
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -49,12 +54,16 @@ data class ChatSessionMeta(
      */
     val model: Pair<String, String>? = null,
     val variant: String? = null,
+    /** 会话归属哪台方寸后端；空串表示旧缓存没记来源。 */
+    val deviceId: String = "",
+    /** 子机标签（当前设备名）；主机留空不展示标签。 */
+    val deviceTag: String = "",
+    /** 主机归档栏里的子机转存记录：原会话所在的子机 id，空串表示普通会话。 */
+    val sourceDeviceId: String = "",
 )
 
 data class ChatSessions(
     val list: List<ChatSessionMeta>,
-    /** 压缩入口的用量阈值（守护回包默认 10，用户 2026-11-11 定：超阈值才放出压缩）。 */
-    val compactThreshold: Int,
 )
 
 /** 一次历史回包：默认 all=1 整段全取；旧口径按 rounds=N&roundPage=k 切片时 older 是切片前还剩的条数。 */
@@ -96,32 +105,140 @@ object ChatExtras {
     private const val MAX_UPLOAD_BYTES = 128L * 1024 * 1024
 
     private const val SESSIONS_PREFS = "chat_sessions"
+    private const val SESSIONS_FETCH_TIMEOUT_MS = 2500L
 
     /**
-     * 上次拿到的会话清单，按设备各存一份。
+     * 上次拿到的会话清单，按设备各存一份；列表侧把各设备缓存合并展示。
      *
      * 隧道首包要几百毫秒，切设备或冷启动时空着列表会让人以为会话丢了；
      * 先摆缓存再后台刷新，会话本身的正文仍以守护为准。
      */
     suspend fun cachedSessions(context: Context): ChatSessions? = withContext(Dispatchers.IO) {
-        val prefs = context.applicationContext.getSharedPreferences(SESSIONS_PREFS, Context.MODE_PRIVATE)
-        val raw = prefs.getString(sessionsKey(context), null) ?: return@withContext null
-        runCatching { parseSessions(JSONObject(raw)) }.getOrNull()
+        val app = context.applicationContext
+        val prefs = app.getSharedPreferences(SESSIONS_PREFS, Context.MODE_PRIVATE)
+        val out = ArrayList<ChatSessionMeta>()
+        var hit = false
+        for (device in GuardChannel.devices(app)) {
+            val raw = prefs.getString(sessionsKey(device.id), null) ?: continue
+            val parsed = runCatching {
+                parseSessions(JSONObject(raw), device.id, deviceTag(app, device))
+            }.getOrNull() ?: continue
+            hit = true
+            out.addAll(parsed.list)
+        }
+        if (hit) ChatSessions(dedupeSessions(out)) else null
     }
 
-    private fun sessionsKey(context: Context) = "device:${GuardChannel.activeId(context)}"
+    private fun sessionsKey(deviceId: String) = "device:$deviceId"
 
+    private fun deviceTag(context: Context, device: GuardChannel.Device): String =
+        if (device.platform == "darwin") "" else GuardChannel.displayName(context, device)
+
+    private fun sortSessions(list: List<ChatSessionMeta>): List<ChatSessionMeta> =
+        list.sortedWith(
+            compareByDescending<ChatSessionMeta> { it.updatedAt }
+                .thenByDescending { it.messageCount },
+        )
+
+    /** 子机原会话和主机转存副本共用同一个 id：优先留主机副本，归档栏里只出一行并带子机标签。 */
+    private fun dedupeSessions(list: List<ChatSessionMeta>): List<ChatSessionMeta> {
+        val byId = LinkedHashMap<String, ChatSessionMeta>()
+        for (meta in list) {
+            val prev = byId[meta.id]
+            if (prev == null || (prev.sourceDeviceId.isBlank() && meta.sourceDeviceId.isNotBlank())) {
+                byId[meta.id] = meta
+            }
+        }
+        return sortSessions(byId.values.toList())
+    }
+
+    /** 汇总所有设备的会话：各设备并发读自己的清单，失败的设备保留上次缓存。 */
     suspend fun sessions(context: Context, limit: Int = 50): ChatSessions = withContext(Dispatchers.IO) {
-        // 请求发出前定好缓存键：回包时可能已经切了设备，不能写到新设备名下
-        val key = sessionsKey(context)
-        val data = GuardApi.json("/api/v1/bridge/sessions?limit=$limit").body()
-        val out = parseSessions(data)
-        context.applicationContext.getSharedPreferences(SESSIONS_PREFS, Context.MODE_PRIVATE)
-            .edit().putString(key, data.toString()).apply()
-        return@withContext out
+        val app = context.applicationContext
+        val prefs = app.getSharedPreferences(SESSIONS_PREFS, Context.MODE_PRIVATE)
+        val devices = GuardChannel.devices(app)
+        val fetched = coroutineScope {
+            devices.map { device ->
+                async {
+                    val key = sessionsKey(device.id)
+                    val tag = deviceTag(app, device)
+                    val cached = {
+                        prefs.getString(key, null)?.let { raw ->
+                            runCatching {
+                                parseSessions(JSONObject(raw), device.id, tag)
+                            }.getOrNull()
+                        }
+                    }
+                    if (!DeviceDock.isOnline(app, device)) {
+                        return@async cached() to (null as Throwable?)
+                    }
+                    try {
+                        val data = fetchSessionsJson(app, device, limit)
+                        prefs.edit().putString(key, data.toString()).apply()
+                        parseSessions(data, device.id, tag) to (null as Throwable?)
+                    } catch (t: Throwable) {
+                        cached() to t
+                    }
+                }
+            }.awaitAll()
+        }
+        if (fetched.all { it.first == null } && fetched.isNotEmpty()) {
+            throw fetched.firstNotNullOfOrNull { it.second } ?: IllegalStateException("未连接守护")
+        }
+        val lists = fetched.mapIndexedNotNull { idx, pair ->
+            pair.first?.let { devices.getOrNull(idx) to it }
+        }
+        val combined = lists.flatMap { it.second.list }.toMutableList()
+        val hostDevice = devices.firstOrNull { it.platform == "darwin" }
+        if (hostDevice != null) {
+            val hostIds = lists.firstOrNull { it.first?.id == hostDevice.id }
+                ?.second?.list?.map { it.id }?.toSet().orEmpty()
+            val missing = lists
+                .filter { it.first?.platform?.let { p -> p != "darwin" } == true }
+                .flatMap { it.second.list.filter { m -> m.archived } }
+                .filter { it.id !in hostIds }
+                .distinctBy { it.id }
+            for (meta in missing.take(20)) {
+                val sub = devices.firstOrNull { it.id == meta.deviceId } ?: continue
+                runCatching {
+                    transferSubToHost(app, meta, sub, hostDevice)
+                }.onSuccess {
+                    combined.add(
+                        meta.copy(
+                            deviceTag = GuardChannel.displayName(app, sub).ifBlank { sub.name },
+                            deviceId = hostDevice.id,
+                            sourceDeviceId = sub.id,
+                            archived = true,
+                        ),
+                    )
+                }
+            }
+        }
+        ChatSessions(dedupeSessions(combined))
     }
 
-    private fun parseSessions(data: JSONObject): ChatSessions {
+    /**
+     * 点名读某台设备的会话清单：复用 [GuardApi.jsonForDevice] 的地址表、鉴权与网络错误换址，
+     * 只保留自己的短超时（会话清单要快，失败退回该设备缓存）。
+     */
+    private suspend fun fetchSessionsJson(
+        context: Context,
+        device: GuardChannel.Device,
+        limit: Int,
+    ): JSONObject = withTimeoutOrNull(SESSIONS_FETCH_TIMEOUT_MS) {
+        GuardApi.jsonForDevice(
+            context = context,
+            device = device,
+            path = "/api/v1/bridge/sessions?limit=$limit",
+            readTimeoutMs = 2000,
+        )
+    } ?: throw IllegalStateException("读取超时")
+
+    private fun parseSessions(
+        data: JSONObject,
+        deviceId: String = "",
+        deviceTag: String = "",
+    ): ChatSessions {
         val out = ArrayList<ChatSessionMeta>()
         data.optJSONArray("sessions")?.let { arr ->
             for (i in 0 until arr.length()) {
@@ -146,11 +263,14 @@ object ChatExtras {
                         },
                         variant = s.optJSONObject("model")?.optString("variant")
                             ?.takeIf { it.isNotBlank() },
+                        deviceId = deviceId,
+                        deviceTag = s.optString("deviceTag").ifBlank { deviceTag },
+                        sourceDeviceId = s.optString("sourceDeviceId"),
                     ),
                 )
             }
         }
-        return ChatSessions(out, data.optInt("compactThreshold", 10))
+        return ChatSessions(out)
     }
 
     /**
@@ -300,10 +420,29 @@ object ChatExtras {
      */
     suspend fun quoteMessage(context: Context, text: String): String? =
         ChatAttachments.enqueueText(context, text)
-    suspend fun deleteSession(id: String) {
-        GuardApi.json(
-            "/api/v1/bridge/session/delete", "POST",
-            JSONObject().put("id", id).toString(), 15000,
+    /** 点名敲某台设备；不传或就是当前设备时沿用全局连接，其余走该设备自己的地址表。 */
+    private suspend fun postAction(
+        context: Context,
+        deviceId: String?,
+        path: String,
+        body: JSONObject,
+        readTimeoutMs: Int,
+    ): JSONObject {
+        val app = context.applicationContext
+        val active = GuardChannel.activeDevice(app)
+        if (deviceId.isNullOrBlank() || deviceId == active.id) {
+            return GuardApi.json(path, "POST", body.toString(), readTimeoutMs)
+        }
+        val device = GuardChannel.devices(app).firstOrNull { it.id == deviceId }
+            ?: throw IllegalStateException("设备已不存在")
+        if (!DeviceDock.isOnline(app, device)) throw IllegalStateException("设备离线")
+        return GuardApi.jsonForDevice(app, device, path, "POST", body.toString(), readTimeoutMs)
+    }
+
+    suspend fun deleteSession(context: Context, deviceId: String, id: String) {
+        postAction(
+            context, deviceId, "/api/v1/bridge/session/delete",
+            JSONObject().put("id", id), 15000,
         )
     }
 
@@ -313,37 +452,124 @@ object ChatExtras {
      * 回包里的 locked 是这颗会话的最终锁态，端上只按它更新这一条，
      * 不拿整表回写，免得并发请求乱序返回时把别的锁标盖掉。
      */
-    suspend fun lockSession(id: String, locked: Boolean): Boolean {
-        val data = GuardApi.json(
-            "/api/v1/bridge/session/lock", "POST",
-            JSONObject().put("id", id).put("locked", locked).toString(), 15000,
+    suspend fun lockSession(context: Context, deviceId: String, id: String, locked: Boolean): Boolean {
+        val data = postAction(
+            context, deviceId, "/api/v1/bridge/session/lock",
+            JSONObject().put("id", id).put("locked", locked), 15000,
         ).body()
         return data.optBoolean("locked", locked)
     }
 
     /**
-     * 归档/取消归档会话：归档后左滑不再删除，会话收进侧栏「归档」列表。
+     * 归档/取消归档会话：子机在线时由 APP 归档动作把摘要送到主机待精炼列表，
+     * 成功后真删除子机原会话；取消归档只删主机副本。
      */
-    suspend fun archiveSession(id: String, archived: Boolean = true) {
-        GuardApi.json(
-            "/api/v1/bridge/session/archive", "POST",
-            JSONObject().put("id", id).put("archived", archived).toString(), 15000,
+    suspend fun archiveSession(context: Context, meta: ChatSessionMeta, archived: Boolean = true) {
+        val app = context.applicationContext
+        val devices = GuardChannel.devices(app)
+        val host = devices.firstOrNull { it.platform == "darwin" }
+        val target = devices.firstOrNull { it.id == meta.deviceId }
+        if (archived) {
+            if (target != null && target.platform != "darwin") {
+                if (host == null) throw IllegalStateException("找不到主机，无法归档")
+                transferSubToHost(app, meta, target, host)
+            } else {
+                postAction(
+                    app, meta.deviceId, "/api/v1/bridge/session/archive",
+                    JSONObject().put("id", meta.id).put("archived", true), 15000,
+                )
+            }
+            return
+        }
+        if (meta.sourceDeviceId.isNotBlank()) {
+            if (host != null) removeHostImport(app, host, meta.id)
+            return
+        }
+        postAction(
+            app, meta.deviceId, "/api/v1/bridge/session/archive",
+            JSONObject().put("id", meta.id).put("archived", false), 15000,
         )
     }
 
-    /** 分支：serve 原生分身，回新会话 id。 */    suspend fun forkSession(id: String): String {
-        val data = GuardApi.json(
-            "/api/v1/bridge/session/fork", "POST",
-            JSONObject().put("id", id).toString(), 20000,
+    private suspend fun fetchSubDigest(
+        context: Context,
+        target: GuardChannel.Device,
+        encodedId: String,
+    ): JSONObject {
+        val raw = try {
+            GuardApi.jsonForDevice(
+                context, target,
+                "/api/v1/bridge/session/digest?id=$encodedId&maxMessages=500&maxChars=80000",
+                "GET", null, 15000,
+            )
+        } catch (e: Exception) {
+            throw IllegalStateException("子机摘要接口不可用，请先更新子机：${e.message ?: "连接失败"}")
+        }
+        val digest = raw.optJSONObject("data") ?: raw
+        if (!digest.has("messages")) throw IllegalStateException("子机没有返回会话摘要")
+        // 只有模型/模式切换、没有正文的空会话也允许归档：照常存一条空记录并删掉子机原会话。
+        return digest
+    }
+
+    private suspend fun transferSubToHost(
+        context: Context,
+        meta: ChatSessionMeta,
+        target: GuardChannel.Device,
+        host: GuardChannel.Device,
+    ) {
+        val id = java.net.URLEncoder.encode(meta.id, "UTF-8")
+        val digest = fetchSubDigest(context, target, id)
+        val messages = digest.optJSONArray("messages") ?: JSONArray()
+        val body = JSONObject()
+            .put("sessionId", meta.id)
+            .put("sourceDeviceId", target.id)
+            .put("sourceDeviceName", GuardChannel.displayName(context, target).ifBlank { target.name })
+            .put("title", meta.title)
+            .put("agent", meta.agent)
+            .put("updatedAt", meta.updatedAt)
+            .put("messageCount", meta.messageCount)
+            .put(
+                "digest",
+                JSONObject()
+                    .put("messages", messages)
+                    .put("totalChars", digest.optInt("totalChars"))
+                    .put("totalMessages", digest.optInt("totalMessages")),
+            )
+        GuardApi.jsonForDevice(
+            context, host, "/v1/archive/import", "POST", body.toString(), 15000,
+        )
+        try {
+            GuardApi.jsonForDevice(
+                context, target, "/api/v1/bridge/session/delete", "POST",
+                JSONObject().put("id", meta.id).toString(), 15000,
+            )
+        } catch (e: Exception) {
+            runCatching { removeHostImport(context, host, meta.id) }
+            throw e
+        }
+    }
+
+    private suspend fun removeHostImport(context: Context, host: GuardChannel.Device, id: String) {
+        GuardApi.jsonForDevice(
+            context, host, "/v1/archive/import/remove", "POST",
+            JSONObject().put("sessionId", id).toString(), 15000,
+        )
+    }
+
+    /** 分支：serve 原生分身，回新会话 id。 */
+    suspend fun forkSession(context: Context, deviceId: String, id: String): String {
+        val data = postAction(
+            context, deviceId, "/api/v1/bridge/session/fork",
+            JSONObject().put("id", id), 20000,
         ).body()
         return data.optString("sessionID")
     }
 
     /** 主动压缩：回包只代表受理，完成与否以会话事件为准。 */
-    suspend fun compactSession(id: String): Boolean {
-        val data = GuardApi.json(
-            "/api/v1/bridge/compact", "POST",
-            JSONObject().put("id", id).toString(), 20000,
+    suspend fun compactSession(context: Context, deviceId: String, id: String): Boolean {
+        val data = postAction(
+            context, deviceId, "/api/v1/bridge/compact",
+            JSONObject().put("id", id), 20000,
         ).body()
         return data.optBoolean("ok", true)
     }
@@ -359,14 +585,6 @@ object ChatExtras {
                 .toString(),
             15000,
         )
-    }
-
-    /** 本地模型选择（与「模型」页同一个 prefs）。 */
-    fun readModel(context: Context): Pair<String, String>? {
-        val prefs = context.getSharedPreferences("chat_model", Context.MODE_PRIVATE)
-        val provider = prefs.getString("provider", null)?.takeIf { it.isNotBlank() } ?: return null
-        val model = prefs.getString("model", null)?.takeIf { it.isNotBlank() } ?: return null
-        return provider to model
     }
 
     /** 内容选择器回的 Uri 先落本机缓存；引擎不收的图（HEIC/AVIF）重编码成 JPEG 92。 */
@@ -419,12 +637,6 @@ object ChatExtras {
             .takeIf { it.isNotBlank() }?.let { ".$it" }.orEmpty()
         val stamp = SimpleDateFormat("HHmmssSSS", Locale.US).format(Date())
         return "$stem-$stamp$dot"
-    }
-
-    /** 按扩展名猜是不是图：收件箱回的最少字段只有路径，图片标记要自己判。 */
-    fun isImageName(name: String): Boolean {
-        val ext = name.substringAfterLast('.', "").lowercase()
-        return ext in setOf("jpg", "jpeg", "png", "gif", "webp", "heic", "bmp")
     }
 
     /** 历史气泡与发送气泡同款附件标记：一行一个 `[图片 名字](绝对路径)` / `[附件 名字]` / `[模型 名字](地址)`。 */

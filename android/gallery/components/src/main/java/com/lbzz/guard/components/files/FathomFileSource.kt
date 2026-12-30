@@ -24,4 +24,7 @@ interface FathomFileSource {
 
     /** 设备标识：raw / 预览请求带 `X-Device-ID`，MediaPlayer 带 `device_id` 查询参数。 */
     val deviceId: String
+
+    /** 配对令牌：普通请求带 Authorization 头；MediaPlayer 这类发不了头的客户端带 token 查询参数。 */
+    val authToken: String get() = ""
 }

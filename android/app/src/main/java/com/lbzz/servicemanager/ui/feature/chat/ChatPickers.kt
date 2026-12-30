@@ -30,6 +30,8 @@ internal fun ChatPickerOverlays(
     pageWidthPx: Int,
     /** 选中一个模型：group.id / model.id / 保留的思考档位（不支持则为 null）。 */
     onPickModel: (provider: String, model: String, variant: String?) -> Unit,
+    /** 长按设为默认模型：只改新对话默认，不改当前会话。 */
+    onSetDefaultModel: (provider: String, model: String, variant: String?) -> Unit,
 ) {
     val nav = LocalGuardNav.current
     val density = LocalDensity.current
@@ -37,32 +39,35 @@ internal fun ChatPickerOverlays(
     val edgePx = with(density) { FathomSpace.md.toPx() }.toInt()
 
     val curSel = ChatModelSelection.effective
+    val defaultSel = ChatModelSelection.fallback
     val curVariant = ChatModelSelection.effectiveVariant?.takeIf { v ->
         curSel != null && v in catalog?.variantsOf(curSel.first, curSel.second).orEmpty()
     }
 
     // 模型选择：分组只占一行字、用量压在同一行右端，模型全部平铺不折叠
-    run {
-        val left = (pickerLeftPx - pageLeftPx).coerceAtLeast(edgePx)
-        val top = pickerBottomPx - pageTopPx + gapPx
-        val widthPx = (pageWidthPx - left - edgePx).coerceAtLeast(0)
-        ModelPickerOverlay(
-            open = modelOpen,
-            offset = IntOffset(left, top),
-            width = with(density) { widthPx.toDp() },
-            catalog = catalog,
-            selected = curSel,
-            onPick = { group, model ->
-                // 同一个思考档位在新模型上也支持就留着，否则回到默认档
-                onPickModel(group.id, model.id, curVariant?.takeIf { it in model.variants })
-                onModelOpenChange(false)
-            },
-            // 余额页入口：点分组行右端的用量数字（顶栏不再挂这枚数字）
-            onOpenBalance = {
-                onModelOpenChange(false)
-                nav.push(Route("balance", "余额"))
-            },
-            onDismiss = { onModelOpenChange(false) },
-        )
-    }
+    val left = (pickerLeftPx - pageLeftPx).coerceAtLeast(edgePx)
+    val top = pickerBottomPx - pageTopPx + gapPx
+    val widthPx = (pageWidthPx - left - edgePx).coerceAtLeast(0)
+    ModelPickerOverlay(
+        open = modelOpen,
+        offset = IntOffset(left, top),
+        width = with(density) { widthPx.toDp() },
+        catalog = catalog,
+        selected = curSel,
+        defaultModel = defaultSel,
+        onPick = { group, model ->
+            // 同一个思考档位在新模型上也支持就留着，否则回到默认档
+            onPickModel(group.id, model.id, curVariant?.takeIf { it in model.variants })
+            onModelOpenChange(false)
+        },
+        onSetDefault = { group, model ->
+            onSetDefaultModel(group.id, model.id, curVariant?.takeIf { it in model.variants })
+        },
+        // 余额页入口：点分组行右端的用量数字（顶栏不再挂这枚数字）
+        onOpenBalance = {
+            onModelOpenChange(false)
+            nav.push(Route("balance", "余额"))
+        },
+        onDismiss = { onModelOpenChange(false) },
+    )
 }

@@ -22,7 +22,7 @@ func sess(sid, day string) Session {
 }
 
 func TestDaysOldCountsCalendarDays(t *testing.T) {
-	today := time.Date(2026, 12, 21, 12, 0, 0, 0, time.Local)
+	today := time.Now()
 	if got := daysOld(daysAgo(0), today); got != 0 {
 		t.Fatalf("today got %d", got)
 	}
@@ -52,7 +52,7 @@ func TestPromptListsSessionIDsNotLedgerKeys(t *testing.T) {
 }
 
 func TestDueDeleteOnlyAfterTwoDays(t *testing.T) {
-	today := time.Date(2026, 12, 21, 12, 0, 0, 0, time.Local)
+	today := time.Now()
 	sessions := []Session{
 		sess("ses_today", daysAgo(0)), sess("ses_yday", daysAgo(1)),
 		sess("ses_two", daysAgo(2)), sess("ses_old", daysAgo(3)),
@@ -74,7 +74,7 @@ func TestDueDeleteOnlyAfterTwoDays(t *testing.T) {
 }
 
 func TestDueDeleteRequiresLedgerEntry(t *testing.T) {
-	today := time.Date(2026, 12, 21, 12, 0, 0, 0, time.Local)
+	today := time.Now()
 	if got := dueDelete([]Session{sess("ses_old", daysAgo(5))}, map[string]LedgerEntry{}, today); len(got) != 0 {
 		t.Fatalf("got %v", got)
 	}
@@ -121,6 +121,7 @@ type fakeOps struct {
 	busy            map[string]bool
 	locked          map[string]bool
 	updated         []string
+	liveCount       int
 	deleteFail      bool
 	deleteFalseGone bool
 }
@@ -184,6 +185,8 @@ func (f *fakeOps) BusySessions() (map[string]bool, error) {
 
 func (f *fakeOps) UpdatedMemoryToday() ([]string, error) { return f.updated, nil }
 
+func (f *fakeOps) CurrentMemoryCount() (int, error) { return f.liveCount, nil }
+
 func (f *fakeOps) OpenDedicated(prompt, provider, model string) (string, error) {
 	idx := f.openCount
 	spec := provider + "/" + model
@@ -218,18 +221,19 @@ func (f *fakeOps) WaitTurn(ctx context.Context, sessionID string) (bool, string)
 func (f *fakeOps) AbortSession(sessionID string) { f.aborted = append(f.aborted, sessionID) }
 
 func newTestEngine(ops *fakeOps) (*Engine, time.Time) {
-	today := time.Date(2026, 12, 21, 12, 0, 0, 0, time.Local)
+	today := time.Now()
 	return New(ops, Config{Now: func() time.Time { return today }, Models: []string{"a/x"}, SkillBody: "skill"}), today
 }
 
 func TestTodayIsNeverDistilled(t *testing.T) {
-	ops := &fakeOps{sessions: []Session{sess("ses_today", daysAgo(0))}}
+	ops := &fakeOps{sessions: []Session{sess("ses_today", daysAgo(0))}, liveCount: 7}
 	engine, _ := newTestEngine(ops)
 	ok, result := engine.RunOnce(context.Background())
 	if !ok {
 		t.Fatalf("should be ok: %s", result)
 	}
-	if strings.Count(result, "今天的会话留到明晚") != 1 || !strings.Contains(result, "落档 0 条记忆") {
+	if strings.Count(result, "今天的会话留到明晚") != 1 || !strings.Contains(result, "落档 0 条记忆") ||
+		!strings.Contains(result, "精炼 0 条") || !strings.Contains(result, "当前记忆 7 条") {
 		t.Fatalf("unexpected result: %s", result)
 	}
 	if len(ops.openSpecs) != 0 {
@@ -240,9 +244,10 @@ func TestTodayIsNeverDistilled(t *testing.T) {
 func TestYesterdayIsDistilledButKeptOneMoreDay(t *testing.T) {
 	yday := sess("ses_yday", daysAgo(1))
 	ops := &fakeOps{
-		sessions: []Session{yday},
-		turns:    []bool{true},
-		updated:  []string{"a.md"},
+		sessions:  []Session{yday},
+		turns:     []bool{true},
+		updated:   []string{"a.md"},
+		liveCount: 42,
 	}
 	ops.waitHook = func(idx int, sid string) {
 		ops.ledgerEntries = map[string]LedgerEntry{LedgerKey("ses_yday"): {At: daysAgo(0) + "T04:00:00Z"}}
@@ -257,7 +262,8 @@ func TestYesterdayIsDistilledButKeptOneMoreDay(t *testing.T) {
 			t.Fatalf("yesterday must not be deleted: %v", ops.deleted)
 		}
 	}
-	if !strings.Contains(result, "落档 1 条记忆") || !strings.Contains(result, "原文明晚进归档") {
+	if !strings.Contains(result, "精炼 1 条") || !strings.Contains(result, "落档 1 条记忆") ||
+		!strings.Contains(result, "当前记忆 42 条") || !strings.Contains(result, "原文明晚进归档") {
 		t.Fatalf("unexpected result: %s", result)
 	}
 }

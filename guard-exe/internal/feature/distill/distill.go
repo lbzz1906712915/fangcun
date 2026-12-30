@@ -58,6 +58,7 @@ type Ops interface {
 	LockedSessions() (map[string]bool, error)
 	BusySessions() (map[string]bool, error)
 	UpdatedMemoryToday() ([]string, error)
+	CurrentMemoryCount() (int, error)
 	OpenDedicated(prompt, provider, model string) (sessionID string, err error)
 	WaitTurn(ctx context.Context, sessionID string) (ok bool, detail string)
 	AbortSession(sessionID string)
@@ -424,7 +425,13 @@ func (e *Engine) RunOnce(ctx context.Context) (bool, string) {
 		parts = append(parts, fmt.Sprintf("%d 条今天的会话留到明晚提炼", len(fresh)))
 	}
 	if len(todo) == 0 {
-		parts = append(parts, "落档 0 条记忆")
+		parts = append(parts, "精炼 0 条", "落档 0 条记忆")
+		if count, err := e.ops.CurrentMemoryCount(); err != nil {
+			ok = false
+			parts = append(parts, "当前记忆计数失败("+err.Error()+")")
+		} else {
+			parts = append(parts, fmt.Sprintf("当前记忆 %d 条", count))
+		}
 		return ok, strings.Join(parts, "；")
 	}
 
@@ -491,9 +498,16 @@ func (e *Engine) RunOnce(ctx context.Context) (bool, string) {
 		}
 	}
 	e.cfg.Logf("opencode_distill 本班提炼 %d 条、专用会话 %d 条", len(distilled), procDeleted)
+	parts = append(parts, fmt.Sprintf("精炼 %d 条", len(distilled)))
 	parts = append(parts, fmt.Sprintf("落档 %d 条记忆", len(memoryFiles)))
 	if memErr != nil {
 		parts = append(parts, "记忆计数失败("+memErr.Error()+")")
+	}
+	if count, err := e.ops.CurrentMemoryCount(); err != nil {
+		ok = false
+		parts = append(parts, "当前记忆计数失败("+err.Error()+")")
+	} else {
+		parts = append(parts, fmt.Sprintf("当前记忆 %d 条", count))
 	}
 	if specUsed != "" {
 		parts = append(parts, "用 "+specUsed)

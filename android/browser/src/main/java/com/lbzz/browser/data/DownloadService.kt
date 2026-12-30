@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import android.webkit.URLUtil
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -104,6 +105,9 @@ class DownloadService : Service() {
 
         /** 上一轮还没收尾就点了继续：等它退出再起新一轮，避免两条连接写同一个文件。 */
         @Volatile var resumeWhenStopped = false
+
+        /** 通知栏进度节流：120ms 一刷会把通知栏与系统服务刷爆，最多 500ms 一次。 */
+        @Volatile var lastNotifyAt = 0L
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -250,7 +254,11 @@ class DownloadService : Service() {
                     handle = entry.handle,
                 ) { read, total ->
                     PhoneDownloads.updateTask(entry.id, read, total)
-                    if (!entry.canceled) notify(buildNotification())
+                    val now = SystemClock.elapsedRealtime()
+                    if (!entry.canceled && (now - entry.lastNotifyAt >= 500 || (total > 0 && read >= total))) {
+                        entry.lastNotifyAt = now
+                        notify(buildNotification())
+                    }
                 }
             }
 
@@ -321,8 +329,8 @@ class DownloadService : Service() {
         val percent = if (total > 0) ((read * 100) / total).toInt().coerceIn(0, 100) else 0
         val text = when {
             allPaused -> "已暂停 · 在下载列表里点一下继续"
-            total > 0 -> "${H5Apps.fmtBytes(read)} / ${H5Apps.fmtBytes(total)} · $percent%"
-            read > 0 -> "已下载 ${H5Apps.fmtBytes(read)}"
+            total > 0 -> "${fmtBytes(read)} / ${fmtBytes(total)} · $percent%"
+            read > 0 -> "已下载 ${fmtBytes(read)}"
             else -> "正在连接…"
         }
         return NotificationCompat.Builder(this, CHANNEL)

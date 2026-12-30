@@ -17,9 +17,9 @@ import org.json.JSONObject
  *
  * 2026-12-02 用户定：**模型是会话自己的**。切会话要按那个会话的模型回填顶栏，
  * 不能把上一个会话的模型套过去（会悄悄改掉别的会话的模型）。所以：
- * - [ChatModelSelection.current] 只在「有会话且它有模型」时有值，并且记住属于哪个会话；
- * - 新会话（还没建号）不填 current，顶栏与发送按落盘偏好（= 上次的选择）；
- * - 会话里换了模型只改本会话（current），落盘只当"下次新会话的默认"。
+ * - [ChatModelSelection.current] 记住当前会话自己选的模型（新对话里是本次临时选择）；
+ * - 新会话默认只认长按设置的 [ChatModelSelection.fallback]，普通点选不改它；
+ * - 会话里换了模型只改本会话（current），默认模型靠长按模型行单独设置并落盘。
  */
 private const val CHAT_MODEL_PREFS = "chat_model"
 
@@ -27,7 +27,7 @@ private const val CHAT_MODEL_PREFS = "chat_model"
  * 当前会话自己的模型（进程内真源）。
  *
  * 顶栏标签、模型浮层、发送时的 provider/model 都读它；会话没有自己的模型时为 null，
- * 顶栏与发送回落到落盘偏好（见 [ChatExtras.readModel]）。
+ * 顶栏与发送回落到落盘偏好（见 [readDefaultSelection]）。
  */
 internal object ChatModelSelection {
     /** 当前会话的模型（分组 id, 模型 id）；null = 这个会话没有自己的选择（或还没建号）。 */
@@ -43,9 +43,9 @@ internal object ChatModelSelection {
         private set
 
     /**
-     * 新对话的默认（来自 chat_model 偏好，启动时由 [loadFallback] 灌入，
-     * 之后每次选模型同步更新）。界面当状态读，不能留一份静态快照——
-     * 否则本次运行里换了模型，开新对话还会退回启动时的旧值。
+     * 新对话的默认模型（来自 chat_model 偏好，启动时由 [loadFallback] 灌入，
+     * 长按模型行设为默认时更新）。界面当状态读，不能留一份静态快照——
+     * 否则本次运行里换了默认，开新对话还会退回启动时的旧值。
      */
     var fallback: Pair<String, String>? by mutableStateOf(null)
         private set
@@ -72,7 +72,7 @@ internal object ChatModelSelection {
         variant = nextVariant?.takeIf { it.isNotBlank() }
     }
 
-    /** 新对话（还没有会话 id）：顶栏与发送回落到落盘偏好。 */
+    /** 新对话（还没有会话 id）：顶栏与发送回落到落盘默认。 */
     fun clear() {
         sessionId = null
         current = null
@@ -91,31 +91,38 @@ internal object ChatModelSelection {
     }
 }
 
+private fun modelPrefs(context: Context) =
+    context.getSharedPreferences(CHAT_MODEL_PREFS, Context.MODE_PRIVATE)
+
+/** 落盘的新对话默认模型；偏好只在这里读，别处不再自己拼 prefs 键名。 */
+internal fun readDefaultSelection(context: Context): Pair<String, String>? {
+    val prefs = modelPrefs(context)
+    val provider = prefs.getString("provider", null)?.takeIf { it.isNotBlank() } ?: return null
+    val model = prefs.getString("model", null)?.takeIf { it.isNotBlank() } ?: return null
+    return provider to model
+}
+
 /** 当前生效的模型：本会话自己的优先，其次落盘偏好（新对话）。 */
 internal fun effectiveSelection(context: Context): Pair<String, String>? =
-    ChatModelSelection.effective ?: ChatExtras.readModel(context)
+    ChatModelSelection.effective ?: readDefaultSelection(context)
 
 /** 当前模型的思考强度档位；null=引擎默认（进程内真源优先，其次偏好）。 */
 internal fun readVariant(context: Context): String? {
     ChatModelSelection.effectiveVariant?.let { return it }
-    return context.getSharedPreferences(CHAT_MODEL_PREFS, Context.MODE_PRIVATE)
-        .getString("variant", null)?.takeIf { it.isNotBlank() }
+    return modelPrefs(context).getString("variant", null)?.takeIf { it.isNotBlank() }
 }
 
 /**
- * 选中一个模型：更新本会话的进程内真源（顶栏立即跟着换），并落盘作为新对话的默认。
- *
- * 2026-12-02 用户定：换模型只影响当前会话；落盘那份不驱动别的会话（它们各按自己的模型）。
+ * 长按模型行设为默认：只更新新对话默认并落盘，不改当前会话正在用的模型。
  */
-internal fun writeSelection(
+internal fun writeDefaultSelection(
     context: Context,
     provider: String,
     model: String,
     variant: String? = null,
 ) {
-    ChatModelSelection.update(provider to model, variant?.takeIf { it.isNotBlank() })
     ChatModelSelection.loadFallback(provider to model, variant)
-    context.getSharedPreferences(CHAT_MODEL_PREFS, Context.MODE_PRIVATE)
+    modelPrefs(context)
         .edit()
         .putString("provider", provider)
         .putString("model", model)

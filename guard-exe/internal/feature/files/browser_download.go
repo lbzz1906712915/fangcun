@@ -207,7 +207,8 @@ func (s *Service) handleBrowserDownload(w http.ResponseWriter, r *http.Request) 
 	buf := make([]byte, 256*1024)
 	for {
 		if time.Now().After(deadline) {
-			f.Close(); os.Remove(tmp)
+			f.Close()
+			os.Remove(tmp)
 			fail(w, 504, "download-timeout", "下载超过 60 秒，已中断", nil)
 			return
 		}
@@ -215,12 +216,14 @@ func (s *Service) handleBrowserDownload(w http.ResponseWriter, r *http.Request) 
 		if n > 0 {
 			written += int64(n)
 			if written > maxUploadBytes {
-				f.Close(); os.Remove(tmp)
+				f.Close()
+				os.Remove(tmp)
 				fail(w, 413, "download-too-large", "文件超过 128 MB 上限", nil)
 				return
 			}
 			if _, werr := f.Write(buf[:n]); werr != nil {
-				f.Close(); os.Remove(tmp)
+				f.Close()
+				os.Remove(tmp)
 				fail(w, 502, "download-failed", "落盘失败: "+werr.Error(), nil)
 				return
 			}
@@ -229,7 +232,8 @@ func (s *Service) handleBrowserDownload(w http.ResponseWriter, r *http.Request) 
 			break
 		}
 		if rerr != nil {
-			f.Close(); os.Remove(tmp)
+			f.Close()
+			os.Remove(tmp)
 			fail(w, 502, "download-failed", "下载中断: "+rerr.Error(), nil)
 			return
 		}

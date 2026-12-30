@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +58,8 @@ fun FathomGlassPopover(
     offset: IntOffset,
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(FathomRadius.card),
+    /** 玻璃背后加磨砂模糊（同 FathomGlassSurface.frosted）；默认磨砂模糊，透明玻璃传 false。 */
+    frosted: Boolean = FathomGlass.frostedDefault,
     /**
      * 展开那一下要不要震。默认震：面板是被点开出来的，手里得有一点"开了"的回执
      * （2026-11-28 用户定）。对象是纯程序化弹出（首屏自动展开一类）时传 false。
@@ -95,39 +98,46 @@ fun FathomGlassPopover(
     }
 
     if (mounted) {
-        Box(Modifier.fillMaxSize()) {
-            // 垫层只接点击、不着色：点面板外任一位置收起
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onDismiss,
-                    ),
-            )
-            // 玻璃和内容分成两层兄弟：玻璃那层只做位移（不套透明度），内容单独一层淡。
-            // 反过来把整块（玻璃 + 内容）套一个 alpha 就会出问题：那是一个离屏图层，
-            // 系统合成器画 backdrop 糊底时会丢掉这一层的圆角裁剪，露出方角
-            // （2026-12-02 用户报「模型选择器的玻璃弹窗框仍然有拆切问题」）。
-            Box(
-                modifier
-                    .offset { offset }
-                    // 展开方向是"从锚点那边滑过来"：收起位往上（更贴锚点）偏 8dp
-                    .graphicsLayer { translationY = -PopoverSlide.toPx() * slide.value },
-            ) {
-                FathomGlassSurface(
-                    modifier = Modifier.matchParentSize(),
-                    shape = shape,
-                    // 糊底不跟着层透明度走，只能靠半径一起收（见类注释）
-                    blurStrength = { fade.value },
-                    fade = { fade.value },
-                    fallback = FathomColors.Panel,
-                    content = {},
+        // 浮层是一块独立玻璃面板：即使从玻璃里的控件弹出，也重新作为外层玻璃渲染。
+        CompositionLocalProvider(LocalFathomInsideGlass provides false) {
+            Box(Modifier.fillMaxSize()) {
+                // 垫层只接点击、不着色：点面板外任一位置收起
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onDismiss,
+                        ),
                 )
-                // 内容自己这一层可以放心套透明度：它不在玻璃那层的图层里，裁不到糊底
-                Box(Modifier.graphicsLayer { alpha = fade.value }) {
-                    content()
+                // 玻璃和内容分成两层兄弟：玻璃那层只做位移（不套透明度），内容单独一层淡。
+                // 反过来把整块（玻璃 + 内容）套一个 alpha 就会出问题：那是一个离屏图层，
+                // 系统合成器画 backdrop 糊底时会丢掉这一层的圆角裁剪，露出方角
+                // （2026-12-02 用户报「模型选择器的玻璃弹窗框仍然有拆切问题」）。
+                Box(
+                    modifier
+                        .offset { offset }
+                        // 展开方向是"从锚点那边滑过来"：收起位往上（更贴锚点）偏 8dp
+                        .graphicsLayer { translationY = -PopoverSlide.toPx() * slide.value },
+                ) {
+                    FathomGlassSurface(
+                        modifier = Modifier.matchParentSize(),
+                        shape = shape,
+                        frosted = frosted,
+                        // 糊底不跟着层透明度走，只能靠半径一起收（见类注释）
+                        blurStrength = { fade.value },
+                        fade = { fade.value },
+                        fallback = FathomColors.Panel,
+                        content = {},
+                    )
+                    // 内容在浮层玻璃内部：不再叠玻璃，也不铺不透明容器底
+                    CompositionLocalProvider(LocalFathomInsideGlass provides true) {
+                        // 内容自己这一层可以放心套透明度：它不在玻璃那层的图层里，裁不到糊底
+                        Box(Modifier.graphicsLayer { alpha = fade.value }) {
+                            content()
+                        }
+                    }
                 }
             }
         }

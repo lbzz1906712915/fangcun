@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"fangcun-guard/internal/gateway"
+	"fangcun-guard/internal/kernel"
 	"fangcun-guard/internal/platform"
 )
 
@@ -58,28 +59,18 @@ type Job struct {
 }
 
 type Service struct {
-	root     string
-	mu       sync.Mutex
-	jobs     map[string]*Job
-	procs    map[string]*exec.Cmd
-	started  map[string]time.Time
-	sem      chan struct{}
-}
-
-func aiRoot() string {
-	for _, k := range []string{"FANGCUN_AI_ROOT", "GUARD_AI_ROOT"} {
-		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
-			return v
-		}
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "Project")
+	root    string
+	mu      sync.Mutex
+	jobs    map[string]*Job
+	procs   map[string]*exec.Cmd
+	started map[string]time.Time
+	sem     chan struct{}
 }
 
 func New() *Service {
 	root := strings.TrimSpace(os.Getenv("FANGCUN_MODEL3D_DIR"))
 	if root == "" {
-		root = filepath.Join(aiRoot(), "assets", "state", "model3d")
+		root = filepath.Join(kernel.AIRoot(), "assets", "state", "model3d")
 	}
 	s := &Service{
 		root:    root,
@@ -392,7 +383,7 @@ func (s *Service) workerPath() string {
 		candidates = append(candidates, filepath.Join(filepath.Dir(exe), "model3d-worker"))
 	}
 	candidates = append(candidates,
-		filepath.Join(aiRoot(), "assets", "runtime", "model3d", "bin", "model3d-worker"),
+		filepath.Join(kernel.AIRoot(), "assets", "runtime", "model3d", "bin", "model3d-worker"),
 	)
 	for _, p := range candidates {
 		if st, err := os.Stat(p); err == nil && !st.IsDir() {

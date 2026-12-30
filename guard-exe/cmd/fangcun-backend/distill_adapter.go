@@ -3,10 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
-	"strings"
-	"time"
 
 	"fangcun-guard/internal/feature/archive"
 	"fangcun-guard/internal/feature/bridge"
@@ -107,6 +103,10 @@ func (o *distillOps) UpdatedMemoryToday() ([]string, error) {
 	return o.memory.UpdatedOn(""), nil
 }
 
+func (o *distillOps) CurrentMemoryCount() (int, error) {
+	return o.memory.LiveCount()
+}
+
 func (o *distillOps) OpenDedicated(prompt, provider, model string) (string, error) {
 	return o.bridge.OpenDedicatedSession(prompt, provider, model)
 }
@@ -118,15 +118,3 @@ func (o *distillOps) WaitTurn(ctx context.Context, sessionID string) (bool, stri
 func (o *distillOps) AbortSession(sessionID string) {
 	o.bridge.AbortSession(sessionID)
 }
-
-func distillAIRoot() string {
-	for _, k := range []string{"FANGCUN_AI_ROOT", "GUARD_AI_ROOT"} {
-		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
-			return v
-		}
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "Project")
-}
-
-var _ = time.Second

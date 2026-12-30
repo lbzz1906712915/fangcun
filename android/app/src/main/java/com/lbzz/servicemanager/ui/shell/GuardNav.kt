@@ -1,6 +1,18 @@
 package com.lbzz.servicemanager.ui.shell
 
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import com.lbzz.servicemanager.ui.components.GuardSubPage
+import com.lbzz.servicemanager.plugin.PluginManager
+import com.lbzz.servicemanager.plugin.GuardModuleHost
+import com.lbzz.guard.plugin.FangcunModule
+import com.lbzz.guard.plugin.LocalModuleHost
+import com.lbzz.guard.components.FathomSubPageHint
+import com.lbzz.guard.components.FathomButton
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -20,17 +32,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import com.lbzz.guard.components.FathomBottomDrawer
 import com.lbzz.guard.components.FathomColors
-import com.lbzz.guard.components.FathomPageLayer
+import com.lbzz.guard.components.FathomPageStack
 import com.lbzz.guard.components.FathomSpace
 import com.lbzz.guard.components.LoadingBlock
-import com.lbzz.guard.components.files.FathomFileScreen
+import com.lbzz.guard.update.GuardChannel
 import com.lbzz.servicemanager.ui.components.LocalGuardSubPageInDrawer
+import com.lbzz.servicemanager.ui.feature.console.FilesScreen
 import com.lbzz.servicemanager.ui.feature.quota.BalanceScreen
-import com.lbzz.servicemanager.ui.feature.reader.readerFileSource
-import com.lbzz.servicemanager.ui.feature.rules.RulesScreen
-import com.lbzz.servicemanager.ui.feature.skills.SkillsScreen
-import com.lbzz.servicemanager.ui.feature.schedule.ScheduleScreen
+import com.lbzz.servicemanager.ui.feature.reader.GuardFileScreen
 import com.lbzz.servicemanager.ui.feature.settings.SettingsScreen
+import com.lbzz.servicemanager.ui.feature.tools.ToolsScreen
 
 /**
  * 子页面路由表（Compose 侧唯一一份）。
@@ -57,9 +68,9 @@ class GuardNavState {
 
     fun push(route: Route) {
         if (stack.lastOrNull() == route) return
-        // 只留一层子页面（2026-11-19 用户定）：在任何子页面里再点开别的页面，
-        // 直接顶掉当前页，不在上面叠嵌套。返回一下就是聊天页，不用连按几次返回。
-        stack = listOf(route)
+        // 进入下一级子页面时压栈：返回先退当前级，再退回上一级（如工具 → 模块 → 返回工具）。
+        // 阅读页仍在 GuardScreenHost 里用 clearAll()，返回直接回聊天页。
+        stack = stack + route
     }
 
     /** 返回一层；栈已空返回 false（交给系统退出）。 */
@@ -97,20 +108,19 @@ val LocalGuardNav = staticCompositionLocalOf<GuardNavState> {
  */
 @Composable
 fun GuardNavHost(nav: GuardNavState, modifier: Modifier = Modifier) {
-    // 退场动画期间栈已经空了，但那一页还得继续画出去：两个承载形态各记最后一次的路由
-    var keptDrawer by remember { mutableStateOf<Route?>(null) }
-    var keptPage by remember { mutableStateOf<Route?>(null) }
-    val top = nav.top
-    val drawerTop = top?.takeIf { it.id in BottomDrawerRoutes }
-    LaunchedEffect(top) {
-        if (top != null) {
-            if (top.id in BottomDrawerRoutes) keptDrawer = top else keptPage = top
-        }
-    }
     val onBack: () -> Unit = { nav.pop() }
+    val stack = nav.stack
+    val drawerTop = stack.lastOrNull()?.takeIf { it.id in BottomDrawerRoutes }
+    val pages = stack.filterNot { it.id in BottomDrawerRoutes }
 
-    // 预测性返回预览（2026-12-02 用户定）已经收进组件库的页面层：这里只把「按返回该退哪一层」
-    // 交给它，缩纸卡、露底页、松手才退这些口径全 App 共用一份（FathomPageLayer / FathomBottomDrawer）。
+    // 退场动画期间栈里已经没有抽屉了，但抽屉那页还得继续画出去
+    var keptDrawer by remember { mutableStateOf<Route?>(null) }
+    LaunchedEffect(drawerTop) {
+        if (drawerTop != null) keptDrawer = drawerTop
+    }
+
+    // 预测性返回预览（2026-12-02 用户定）收在组件库：多级子页交给 FathomPageStack 逐层隔离，
+    // 按住返回只缩当前层、露出上一级子页面；抽屉层仍走 FathomBottomDrawer。
     Box(modifier.fillMaxSize()) {
         FathomBottomDrawer(
             visible = drawerTop != null,
@@ -125,16 +135,13 @@ fun GuardNavHost(nav: GuardNavState, modifier: Modifier = Modifier) {
                 }
             }
         }
-        FathomPageLayer(
-            visible = drawerTop == null && top != null,
-            predictiveBack = if (drawerTop == null && top != null) onBack else null,
-        ) {
-            val route = if (drawerTop == null) top else keptPage
-            if (route != null) {
-                // 按路由 id 建键：换页就是换一棵子组合树，旧页的 WebView / MediaPlayer / 图片
-                // 随组合一起销毁，不会因为"同一个调用点"被复用下来（2026-11-18 用户定）。
-                key(route.id) { GuardScreenHost(route, onBack) }
-            }
+        FathomPageStack(
+            pages = pages,
+            pageId = { it.id },
+            onBack = onBack,
+            backEnabled = drawerTop == null,
+        ) { route ->
+            GuardScreenHost(route, onBack)
         }
     }
 }
@@ -160,21 +167,19 @@ private fun GuardScreenHost(route: Route, onBack: () -> Unit) {
     val nav = LocalGuardNav.current
     when {
         // ---- 侧栏与聊天页顶栏入口 ----
+        route.id == "tools" -> ToolsScreen(onBack = onBack)
         route.id == "balance" -> BalanceScreen(onBack = onBack)
-        route.id == "schedule" -> ScheduleScreen(onBack = onBack)
-        route.id == "rules" -> RulesScreen(onBack = onBack)
-        route.id == "skills" -> SkillsScreen(onBack = onBack)
+        route.id == "files" -> FilesScreen(onBack = onBack, initialPath = "~/Project/.tmp")
         route.id == "settings" -> SettingsScreen(onBack = onBack)
+        route.id in PluginRouteIds -> PluginRouteHost(route.id, route.title, onBack)
 
         // ---- 带参数页面 ----
         // 阅读页不参与嵌套（2026-11-18 用户定）：它是从文件清单点进来的一层，
         // 返回就直接回聊天页，不管之前从哪一路进来；系统返回键同口径，
         // 否则按钮回主页、返回键退一层，两层行为对不上。
         route.id.startsWith(ReaderRoutePrefix) -> {
-            val context = LocalContext.current
-            FathomFileScreen(
+            GuardFileScreen(
                 path = route.id.removePrefix(ReaderRoutePrefix),
-                source = remember(context) { readerFileSource(context) },
                 onBack = { nav.clearAll() },
             )
         }
@@ -198,6 +203,61 @@ private fun PendingScreen(route: Route, onBack: () -> Unit) {
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(horizontal = FathomSpace.pageEdge),
             )
+        }
+    }
+}
+
+/** 插件路由宿主：打开页面先检查主机清单热更模块，再加载 DEX 渲染模块自己的 Compose 界面。 */
+@Composable
+internal fun PluginRouteHost(routeId: String, title: String, onBack: () -> Unit, argument: String = "") {
+    val context = LocalContext.current
+    var retry by remember { mutableStateOf(0) }
+    var loading by remember { mutableStateOf(true) }
+    var module by remember { mutableStateOf<FangcunModule?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(routeId, retry) {
+        loading = true
+        error = null
+        val result = withContext(Dispatchers.IO) {
+            val syncError = runCatching { PluginManager.sync(context) }.exceptionOrNull()
+            runCatching { PluginManager.load(context, routeId) }.fold(
+                onSuccess = { Result.success(it) },
+                onFailure = { e ->
+                    val msg = if (!PluginManager.isInstalled(context, routeId) && syncError != null) {
+                        "模块未安装，获取清单失败：${syncError.message ?: "主机不可达"}"
+                    } else {
+                        e.message ?: "模块加载失败"
+                    }
+                    Result.failure(IllegalStateException(msg))
+                },
+            )
+        }
+        result.onSuccess {
+            module = it
+            loading = false
+        }.onFailure {
+            module = null
+            error = it.message ?: "模块加载失败"
+            loading = false
+        }
+    }
+    val loaded = module
+    if (loaded != null) {
+        GuardModuleHost.setArgument(argument)
+        androidx.compose.runtime.CompositionLocalProvider(LocalModuleHost provides GuardModuleHost) {
+            loaded.Content(GuardModuleHost, onBack)
+        }
+        return
+    }
+    GuardSubPage(title = title, onBack = onBack) {
+        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (loading) {
+                FathomSubPageHint("正在加载模块…")
+            } else {
+                FathomSubPageHint("模块不可用：${error ?: "未知错误"}")
+                Spacer(Modifier.height(FathomSpace.md))
+                FathomButton(text = "重试", onClick = { retry++ })
+            }
         }
     }
 }

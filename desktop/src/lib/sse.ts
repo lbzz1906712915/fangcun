@@ -10,6 +10,7 @@ export function openSse(
   path: string,
   onEvent: (e: SseEvent) => void,
   onError?: (msg: string) => void,
+  onOpen?: () => void,
 ): () => void {
   const controller = new AbortController();
 
@@ -23,6 +24,7 @@ export function openSse(
       if (!res.ok || !res.body) {
         throw new Error(`事件流连不上（HTTP ${res.status}）`);
       }
+      onOpen?.();
 
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
@@ -42,6 +44,7 @@ export function openSse(
           cut = buffer.indexOf("\n\n");
         }
       }
+      if (!controller.signal.aborted) onError?.("事件流已结束");
     } catch (e) {
       if (controller.signal.aborted) return;
       onError?.((e as Error).message);

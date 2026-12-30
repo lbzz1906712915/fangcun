@@ -24,17 +24,16 @@ import (
 
 // Repo 是配置表里的一条仓库记录：路径、远端地址、分支都在表里维护，代码不内置任何仓库地址。
 type Repo struct {
-	ID              string `json:"id"`
-	Name            string `json:"name,omitempty"`
-	Path            string `json:"path"`
-	Remote          string `json:"remote"`
-	Branch          string `json:"branch"`
-	Enabled         bool   `json:"enabled"`
-	DebounceSec     int    `json:"debounceSec,omitempty"`
-	PullIntervalSec int    `json:"pullIntervalSec,omitempty"`
-	AutoPull        *bool  `json:"autoPull,omitempty"`
-	AutoPush        *bool  `json:"autoPush,omitempty"`
-	CommitPrefix    string `json:"commitPrefix,omitempty"`
+	ID           string `json:"id"`
+	Name         string `json:"name,omitempty"`
+	Path         string `json:"path"`
+	Remote       string `json:"remote"`
+	Branch       string `json:"branch"`
+	Enabled      bool   `json:"enabled"`
+	DebounceSec  int    `json:"debounceSec,omitempty"`
+	AutoPull     *bool  `json:"autoPull,omitempty"`
+	AutoPush     *bool  `json:"autoPush,omitempty"`
+	CommitPrefix string `json:"commitPrefix,omitempty"`
 }
 
 func (r Repo) autoPush() bool {
@@ -50,13 +49,6 @@ func (r Repo) debounce() time.Duration {
 		return time.Duration(r.DebounceSec) * time.Second
 	}
 	return 2 * time.Second
-}
-
-func (r Repo) pullInterval() time.Duration {
-	if r.PullIntervalSec > 0 {
-		return time.Duration(r.PullIntervalSec) * time.Second
-	}
-	return 60 * time.Second
 }
 
 func (r Repo) commitPrefix() string {
@@ -120,8 +112,8 @@ func validate(r Repo) error {
 	if !branchRe.MatchString(r.Branch) {
 		return errors.New("仓库 branch 不能为空且只能包含字母、数字、._/-")
 	}
-	if r.DebounceSec < 0 || r.PullIntervalSec < 0 {
-		return errors.New("debounceSec / pullIntervalSec 不能为负数")
+	if r.DebounceSec < 0 {
+		return errors.New("debounceSec 不能为负数")
 	}
 	return nil
 }
@@ -241,8 +233,8 @@ func (s *Service) worker(ctx context.Context, repo Repo) {
 		errs = watcher.Errors
 	}
 
-	// 启动即对齐一次：补推离线期间留下的提交，也吸收远端新提交。
-	s.syncAndStore(ctx, repo, true)
+	// 启动只处理本地待提交/推送；远端拉取统一交由 repos_sync 定时任务和手动同步。
+	s.syncAndStore(ctx, repo, false)
 
 	var timer *time.Timer
 	var timerC <-chan time.Time
@@ -266,9 +258,6 @@ func (s *Service) worker(ctx context.Context, repo Repo) {
 			timer.Stop()
 		}
 	}()
-
-	poll := time.NewTicker(2 * time.Second)
-	defer poll.Stop()
 
 	for {
 		select {
@@ -300,11 +289,6 @@ func (s *Service) worker(ctx context.Context, repo Repo) {
 		case <-timerC:
 			timerC = nil
 			s.syncAndStore(ctx, repo, true)
-		case <-poll.C:
-			// 监听建不起来（目录暂时缺失等）时用轮询兜底本地改动；正常监听走事件。
-			if repo.autoPush() && watcher == nil && s.hasLocalChanges(ctx, repo.Path) {
-				s.syncAndStore(ctx, repo, false)
-			}
 		}
 	}
 }
@@ -646,18 +630,17 @@ func (s *Service) getStatus(id string) Status {
 
 func (s *Service) view(repo Repo) map[string]any {
 	return map[string]any{
-		"id":              repo.ID,
-		"name":            repo.Name,
-		"path":            repo.Path,
-		"remote":          repo.Remote,
-		"branch":          repo.Branch,
-		"enabled":         repo.Enabled,
-		"debounceSec":     int(repo.debounce() / time.Second),
-		"pullIntervalSec": int(repo.pullInterval() / time.Second),
-		"autoPull":        repo.autoPull(),
-		"autoPush":        repo.autoPush(),
-		"commitPrefix":    repo.commitPrefix(),
-		"status":          s.getStatus(repo.ID),
+		"id":           repo.ID,
+		"name":         repo.Name,
+		"path":         repo.Path,
+		"remote":       repo.Remote,
+		"branch":       repo.Branch,
+		"enabled":      repo.Enabled,
+		"debounceSec":  int(repo.debounce() / time.Second),
+		"autoPull":     repo.autoPull(),
+		"autoPush":     repo.autoPush(),
+		"commitPrefix": repo.commitPrefix(),
+		"status":       s.getStatus(repo.ID),
 	}
 }
 
@@ -744,9 +727,6 @@ func (s *Service) handleUpsert(w http.ResponseWriter, r *http.Request) {
 		if in.DebounceSec == 0 {
 			in.DebounceSec = old.DebounceSec
 		}
-		if in.PullIntervalSec == 0 {
-			in.PullIntervalSec = old.PullIntervalSec
-		}
 		if in.CommitPrefix == "" {
 			in.CommitPrefix = old.CommitPrefix
 		}
@@ -759,9 +739,6 @@ func (s *Service) handleUpsert(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.DebounceSec == 0 {
 		in.DebounceSec = 2
-	}
-	if in.PullIntervalSec == 0 {
-		in.PullIntervalSec = 60
 	}
 	if err := validate(in); err != nil {
 		gateway.Fail(w, http.StatusBadRequest, "invalid-repo", err.Error())

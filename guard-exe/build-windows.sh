@@ -1,5 +1,5 @@
 #!/bin/sh
-# 在 Mac 上交叉编译 Windows 单 EXE（内嵌 OpenCode、frpc、Agent 仓库），并发布到更新通道。
+# 在 Mac 上交叉编译 Windows 极简单 EXE（只含精简后端与只读密钥，OpenCode/frpc/Git 走环境通道按需下载），并发布到更新通道。
 # 用法：build-windows.sh [--no-publish]
 set -eu
 cd "$(dirname "$0")"
@@ -59,20 +59,21 @@ fi
 ASSETS="$ROOT/internal/embedded/assets"
 mkdir -p "$ASSETS"
 cleanup() {
-  rm -f "$ASSETS/opencode.exe.gz" "$ASSETS/frpc.exe.gz" "$ASSETS/agent.tar.gz"
+  rm -f "$ASSETS/agent-deploy-key" "$ASSETS/frp-account.json"
 }
 trap cleanup EXIT
-[ -f "$ROOT/assets/opencode.exe.gz" ] || { echo "缺少 assets/opencode.exe.gz" >&2; exit 1; }
-[ -f "$ROOT/assets/frpc.exe.gz" ] || { echo "缺少 assets/frpc.exe.gz" >&2; exit 1; }
-cp "$ROOT/assets/opencode.exe.gz" "$ASSETS/opencode.exe.gz"
-cp "$ROOT/assets/frpc.exe.gz" "$ASSETS/frpc.exe.gz"
-AGENT_REPO="${AGENT_REPO:-$HOME/Project/agent}"
-if [ ! -d "$AGENT_REPO" ]; then
-  echo "找不到 Agent 仓库: $AGENT_REPO" >&2
-  exit 1
-fi
-tar -czf "$ASSETS/agent.tar.gz" --exclude=.git -C "$AGENT_REPO" .
-[ -f "$ASSETS/fangcun.ico" ] || cp "$ROOT/assets/fangcun.ico" "$ASSETS/fangcun.ico"
+AGENT_KEY="${FANGCUN_AGENT_KEY:-$HOME/Project/assets/state/agent-submachine-key}"
+[ -f "$AGENT_KEY" ] || { echo "缺少子机只读密钥: $AGENT_KEY" >&2; exit 1; }
+FRP_ACCOUNT="${FANGCUN_FRP_ACCOUNT:-$HOME/Project/assets/state/88frp-account.json}"
+[ -f "$FRP_ACCOUNT" ] || { echo "缺少 88FRP 面板账号: $FRP_ACCOUNT" >&2; exit 1; }
+cp "$AGENT_KEY" "$ASSETS/agent-deploy-key"
+cp "$FRP_ACCOUNT" "$ASSETS/frp-account.json"
+[ -f "$ROOT/assets/fangcun.ico" ] || cp "$ROOT/assets/fangcun.ico" "$ASSETS/fangcun.ico"
+
+# 图标唯一源 assets/fangcun.ico：每次构建重生成 EXE 资源并同步托盘/内嵌副本，避免 EXE 图标停在旧图。
+cp "$ROOT/assets/fangcun.ico" "$ROOT/internal/platform/tray_icon.ico"
+cp "$ROOT/assets/fangcun.ico" "$ROOT/internal/embedded/assets/fangcun.ico"
+"$GO_BIN" tool rsrc -ico "$ROOT/assets/fangcun.ico" -arch amd64 -o "$ROOT/cmd/fangcun-backend/rsrc_windows_amd64.syso"
 
 echo "构建 Windows EXE v$VERSION …"
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 "$GO_BIN" build -trimpath \
@@ -119,5 +120,10 @@ tmp = manifest.with_name(".versions.json.part")
 tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 tmp.replace(manifest)
 PY
+# 发布完立即通知本机主机把更新提醒推给子机，不再靠子机轮询版本清单。
+PORT="${FANGCUN_PORT:-${GUARD_CONTROL_PORT:-8888}}"
+curl -fsS --max-time 10 -X POST "http://127.0.0.1:${PORT}/api/v1/update/published" \
+  -H 'Content-Type: application/json' -d '{}' >/dev/null 2>&1 || true
+
 echo "产物：$OUT"
 echo "已发布更新通道：$DL_DIR/FangcunGuard.exe（project=fangcun-guard-windows，版本 $VERSION）"

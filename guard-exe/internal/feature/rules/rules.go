@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"fangcun-guard/internal/gateway"
+	"fangcun-guard/internal/kernel"
 )
 
 const maxRuleText = 4000
@@ -22,31 +23,31 @@ var (
 )
 
 type Service struct {
-	root string
+	root     string
+	hostFile string
 }
 
-func DefaultRoot() string {
-	for _, key := range []string{"FANGCUN_AGENT_ROOT", "GUARD_AGENT_ROOT", "FANGCUN_AI_ROOT", "GUARD_AI_ROOT"} {
-		if v := strings.TrimSpace(os.Getenv(key)); v != "" {
-			return v
-		}
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "."
-	}
-	return filepath.Join(home, "Project", "agent")
+type ruleFile struct {
+	path  string
+	name  string
+	label string
 }
 
-func New(aiRoot string) *Service {
+func DefaultRoot() string { return kernel.AgentRoot() }
+
+func New(aiRoot string, includeHost bool) *Service {
 	if strings.TrimSpace(aiRoot) == "" {
 		aiRoot = DefaultRoot()
 	}
-	return &Service{root: aiRoot}
+	s := &Service{root: aiRoot}
+	if includeHost {
+		s.hostFile = filepath.Join(filepath.Dir(aiRoot), "assets", "state", "host-rules.md")
+	}
+	return s
 }
 
 func (s *Service) Register(g *gateway.Gateway) {
-	g.GET("/api/v1/rules", "规则清单（只读 AI 根目录 AGENTS.md）", s.handleList)
+	g.GET("/api/v1/rules", "规则清单（通用规则 AGENTS.md 与主机规则 host-rules.md）", s.handleList)
 	g.POST("/api/v1/rules/edit", "定点改写一条规则", s.handleEdit)
 	g.POST("/api/v1/rules/delete", "删除一条规则", s.handleDelete)
 }
@@ -122,22 +123,34 @@ func (s *Service) rootFile() string {
 	return filepath.Join(s.root, "AGENTS.md")
 }
 
+func (s *Service) ruleFiles() []ruleFile {
+	out := []ruleFile{{path: s.rootFile(), name: "AGENTS.md", label: "通用规则"}}
+	if s.hostFile != "" {
+		if st, err := os.Stat(s.hostFile); err == nil && !st.IsDir() {
+			out = append(out, ruleFile{path: s.hostFile, name: "host-rules.md", label: "主机规则"})
+		}
+	}
+	return out
+}
+
 func (s *Service) listing() map[string]any {
-	path := s.rootFile()
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return map[string]any{"ok": true, "count": 0, "files": []any{}, "rules": []any{}}
+	items := make([]map[string]any, 0)
+	files := make([]map[string]any, 0)
+	for _, f := range s.ruleFiles() {
+		raw, err := os.ReadFile(f.path)
+		if err != nil {
+			continue
+		}
+		_, blocks := parse(string(raw))
+		for _, b := range blocks {
+			items = append(items, map[string]any{
+				"id": filepath.ToSlash(f.path) + ":" + itoa(b.line), "file": f.path, "fileLabel": f.label,
+				"section": b.section, "line": b.line, "endLine": b.endLine,
+				"text": b.text, "hash": b.hash,
+			})
+		}
+		files = append(files, map[string]any{"file": f.path, "fileLabel": f.label, "name": f.name, "count": len(blocks)})
 	}
-	_, blocks := parse(string(raw))
-	items := make([]map[string]any, 0, len(blocks))
-	for _, b := range blocks {
-		items = append(items, map[string]any{
-			"id": filepath.ToSlash(path) + ":" + itoa(b.line), "file": path, "fileLabel": "AI 根",
-			"section": b.section, "line": b.line, "endLine": b.endLine,
-			"text": b.text, "hash": b.hash,
-		})
-	}
-	files := []map[string]any{{"file": path, "fileLabel": "AI 根", "name": "AGENTS.md", "count": len(items)}}
 	return map[string]any{"ok": true, "count": len(items), "files": files, "rules": items}
 }
 
@@ -180,14 +193,15 @@ func resolvePath(p string) string {
 
 func (s *Service) target(raw string) string {
 	p := expandHome(raw)
-	if p == "" || filepath.Base(p) != "AGENTS.md" {
+	if p == "" {
 		return ""
 	}
-	rootFile := s.rootFile()
-	if resolvePath(p) != resolvePath(rootFile) {
-		return ""
+	for _, f := range s.ruleFiles() {
+		if resolvePath(p) == resolvePath(f.path) {
+			return p
+		}
 	}
-	return p
+	return ""
 }
 
 func locate(path string, line int, hash string) ([]string, block, map[string]any) {
@@ -225,7 +239,7 @@ func formatBlock(text string) []string {
 
 func writeAtomic(path, text string) error {
 	target := resolvePath(path)
-	tmp := filepath.Join(filepath.Dir(target), ".AGENTS.md.guard-tmp-"+itoa(os.Getpid())+"-"+itoa(int(time.Now().UnixNano())))
+	tmp := filepath.Join(filepath.Dir(target), "."+filepath.Base(target)+".guard-tmp-"+itoa(os.Getpid())+"-"+itoa(int(time.Now().UnixNano())))
 	if err := os.WriteFile(tmp, []byte(text), 0o644); err != nil {
 		return err
 	}
@@ -236,10 +250,10 @@ func writeAtomic(path, text string) error {
 func (s *Service) HandleEdit(rawPath string, line int, hash, text string) (map[string]any, string, string) {
 	path := s.target(rawPath)
 	if path == "" {
-		return nil, "not-allowed", "只能改 AI 资产根目录的 AGENTS.md"
+		return nil, "not-allowed", "只能改通用规则 AGENTS.md 或主机规则 host-rules.md"
 	}
 	if _, err := os.Stat(path); err != nil {
-		return nil, "not-allowed", "只能改 AI 资产根目录的 AGENTS.md"
+		return nil, "not-allowed", "只能改通用规则 AGENTS.md 或主机规则 host-rules.md"
 	}
 	body := strings.TrimSpace(text)
 	if body == "" {
@@ -266,10 +280,10 @@ func (s *Service) HandleEdit(rawPath string, line int, hash, text string) (map[s
 func (s *Service) HandleDelete(rawPath string, line int, hash string) (map[string]any, string, string) {
 	path := s.target(rawPath)
 	if path == "" {
-		return nil, "not-allowed", "只能改 AI 资产根目录的 AGENTS.md"
+		return nil, "not-allowed", "只能改通用规则 AGENTS.md 或主机规则 host-rules.md"
 	}
 	if _, err := os.Stat(path); err != nil {
-		return nil, "not-allowed", "只能改 AI 资产根目录的 AGENTS.md"
+		return nil, "not-allowed", "只能改通用规则 AGENTS.md 或主机规则 host-rules.md"
 	}
 	lines, b, ferr := locate(path, line, hash)
 	if ferr != nil {

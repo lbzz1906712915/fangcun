@@ -8,7 +8,6 @@ import java.net.URL
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReferenceArray
 
 /**
  * 额度页数据源：手机自己直连各家供应商接口，不经守护、不留缓存、不轮询。
@@ -27,34 +26,9 @@ object QuotaDirect {
     private const val CONNECT_MS = 6000
     private const val READ_MS = 20000
     private const val OVERALL_S = 40L          // 各家并行，手机网络慢于 Mac，总超时放宽
-    // 几家供应商并发读取。
-    private val pool = Executors.newFixedThreadPool(8)
-
-    /** creds = 从模型配置列表各分组 quota 段拼出的凭据；done 回的就是额度页原来那套 providers 结构。 */
-    fun fetchAll(creds: JSONObject, done: (JSONObject) -> Unit) {
-        val providers = creds.optJSONObject("providers") ?: JSONObject()
-        val slots = AtomicReferenceArray<JSONObject>(2)
-        val latch = CountDownLatch(2)
-        val ids = arrayOf("opencode-go", "cmd")
-        val jobs = arrayOf(
-            { slots.set(0, openCodeGo(providers.optJSONObject("opencode-go"))) },
-            { slots.set(1, commandCode(providers.optJSONObject("cmd"))) })
-        for (i in ids.indices) {
-            val id = ids[i]
-            pool.execute {
-                try { jobs[i]() } catch (e: Exception) {
-                    slots.set(i, failure(id, "直连失败：${e.message ?: "网络错误"}"))
-                } finally { latch.countDown() }
-            }
-        }
-        pool.execute {
-            val finished = latch.await(OVERALL_S, TimeUnit.SECONDS)
-            if (!finished) for (i in ids.indices) if (slots.get(i) == null) slots.set(i, failure(ids[i], "读取超时（$OVERALL_S 秒未返回）"))
-            val arr = JSONArray()
-            for (i in ids.indices) if (slots.get(i) != null) arr.put(slots.get(i))
-            done(JSONObject().put("ok", true).put("updatedAt", nowIsoUtc()).put("providers", arr)
-                    .put("message", if (finished) "" else "部分供应商未在 ${OVERALL_S} 秒内返回"))
-        }
+    // 几家供应商并发读取；守护线程不阻止进程退出。
+    private val pool = Executors.newFixedThreadPool(8) { r ->
+        Thread(r, "quota-direct").apply { isDaemon = true }
     }
 
     /**
@@ -77,28 +51,17 @@ object QuotaDirect {
             val id = ids[i]
             pool.execute {
                 val r = try { jobs[i]() } catch (e: Exception) { failure(id, "直连失败：${e.message ?: "网络错误"}") }
-                onOne(r)
-                latch.countDown()
+                try {
+                    onOne(r)
+                } catch (_: Exception) {
+                } finally {
+                    latch.countDown()
+                }
             }
         }
         pool.execute {
             val finished = latch.await(OVERALL_S, TimeUnit.SECONDS)
             onAll(finished)
-        }
-    }
-
-    /** 单家直连读取：首页余额卡只拉正在用的那一家，不必各家全跑。回包形状与 fetchEach 的单家一致。 */
-    fun fetchOne(id: String, creds: JSONObject, onOne: (JSONObject) -> Unit) {
-        val providers = creds.optJSONObject("providers") ?: JSONObject()
-        pool.execute {
-            val r = try {
-                when (id) {
-                    "opencode-go" -> openCodeGo(providers.optJSONObject("opencode-go"))
-                    "cmd" -> commandCode(providers.optJSONObject("cmd"))
-                    else -> failure(id, "没有这家的额度口径")
-                }
-            } catch (e: Exception) { failure(id, "直连失败：${e.message ?: "网络错误"}") }
-            onOne(r)
         }
     }
 
@@ -170,11 +133,14 @@ object QuotaDirect {
             ?.let { numOrNull(it.opt("totalMonthlyCredits")) }
         val monthlyTotal = if (remaining != null && used != null) remaining + used else null
         // 月度池没有自己的 resetAt：额度周期末就是订阅的 currentPeriodEnd，取不到就空着不猜
-        val sub = subscription(base, auth)
-        val periodEnd = sub?.optString("currentPeriodEnd")?.ifBlank { null }
+        val sub = commandSubscription(base, auth)
+        val periodEnd = sub.periodEnd
         // 订阅到期（2026-12-18 用户定）：到期后额度接口照样回包、百分比照样有数，但付费模型一律
         // 400「insufficient credits」。只摆百分比会让人以为还能用，所以状态单独报出来、端上改摆「过期」。
-        val status = sub?.optString("status").orEmpty()
+        // 过期/取消后 /alpha/billing/subscriptions 回 {"success":true,"data":null}，缺口数据也算过期；
+        // 接口本身网络失败时为未知，退回百分比不误判。
+        val status = sub.status.lowercase()
+        val expired = sub.known && (status.isBlank() || status !in ACTIVE_SUB_STATUS)
         return ok(id, name)
             .put("fiveHour", windowOf(windows?.optJSONObject("fiveHour")))
             .put("weekly", windowOf(windows?.optJSONObject("weekly")))
@@ -182,9 +148,9 @@ object QuotaDirect {
                 .put("percent", if (monthlyTotal != null && monthlyTotal > 0)
                     round(used!! / monthlyTotal * 100, 0).toInt().coerceIn(0, 100) else JSONObject.NULL)
                 .put("resetsAt", periodEnd ?: JSONObject.NULL))
-            // 只有 active / trialing 算有效订阅；past_due（欠费）、canceled、unpaid 等一律按到期处理
-            .put("expired", status.isNotBlank() && status !in ACTIVE_SUB_STATUS)
-            .put("planStatus", status)
+            // 只有 active / trialing 算有效订阅；past_due（欠费）、canceled、unpaid、没有订阅数据一律按到期处理
+            .put("expired", expired)
+            .put("planStatus", sub.status)
             .put("credits", JSONObject()
                 .put("monthlyRemaining", remaining ?: JSONObject.NULL)
                 .put("monthlyUsed", used ?: JSONObject.NULL))
@@ -202,9 +168,28 @@ object QuotaDirect {
             .put("resetsAt", resetMs?.let { isoFromMs(it) } ?: JSONObject.NULL)
     }
 
-    /** 订阅详情（GET /alpha/billing/subscriptions 的 data）：月度周期末与订阅状态都从这一跳取。 */
-    private fun subscription(base: String, auth: Map<String, String>): JSONObject? =
-        getJson("$base/alpha/billing/subscriptions", auth)?.optJSONObject("data")
+    /** 订阅详情（GET /alpha/billing/subscriptions）：月度周期末与订阅状态都从这一跳取。 */
+    private data class CmdSubscription(
+        /** 接口是否正常应答；网络失败时为 false，不据此判过期。 */
+        val known: Boolean,
+        val status: String,
+        val periodEnd: String?,
+    )
+
+    private fun commandSubscription(base: String, auth: Map<String, String>): CmdSubscription {
+        val resp = getJson("$base/alpha/billing/subscriptions", auth)
+            ?: return CmdSubscription(false, "", null)
+        val data = resp.optJSONObject("data")
+        if (data == null) {
+            // 正常应答但 data 为 null：没有有效订阅（过期/取消后 Command Code 就回这种），算已知且无有效订阅
+            return CmdSubscription(resp.optBoolean("success", true), "", null)
+        }
+        return CmdSubscription(
+            known = true,
+            status = data.optString("status"),
+            periodEnd = data.optString("currentPeriodEnd").ifBlank { null },
+        )
+    }
 
     /** 有效订阅状态白名单：其余（past_due / canceled / unpaid …）都按「过期」处理。 */
     private val ACTIVE_SUB_STATUS = setOf("active", "trialing")
@@ -237,23 +222,8 @@ object QuotaDirect {
         return obj to cookie
     }
 
-    /** 取不回 JSON 时把网络层原因带出来，提示里要能看出是连不上还是回了非 JSON。 */
-    private fun getJsonE(url: String, headers: Map<String, String>): Pair<JSONObject?, String?> =
-        try { open(url, "GET", headers).let { readJson(it)?.first to null } } catch (e: Exception) { null to (e.message ?: e.javaClass.simpleName) }
-
     private fun getJson(url: String, headers: Map<String, String>): JSONObject? =
-        getJsonE(url, headers).first
-
-    /** 返回的 JSONObject 额外带一个 cookie 字段，供下一跳带会话用。 */
-    private fun postJson(url: String, body: String, headers: Map<String, String>?): JSONObject? {
-        return try {
-            val c = open(url, "POST", (headers ?: emptyMap()) + mapOf("Content-Type" to "application/json"))
-            c.doOutput = true
-            c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-            val (obj, cookie) = readJson(c) ?: return null
-            obj.put("cookie", cookie)
-        } catch (e: Exception) { null }
-    }
+        try { open(url, "GET", headers).let { readJson(it)?.first } } catch (_: Exception) { null }
 
     // ---- 结果装配 ---------------------------------------------------------
 
@@ -275,10 +245,9 @@ object QuotaDirect {
 
     private fun failure(id: String, message: String) = failure(id, NAMES[id] ?: id, message)
 
-    private fun nowIsoUtc(): String =
-        java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
-            .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
-            .format(java.util.Date())
-
-    private val NAMES = mapOf("opencode-go" to "OpenCode Go", "cmd" to "Command Code")
+    private val NAMES = mapOf(
+        "opencode-go" to "OpenCode Go",
+        "cmd" to "Command Code",
+        "tokenhub" to "TokenHub",
+    )
 }

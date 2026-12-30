@@ -36,6 +36,7 @@ const (
 	tpmReturnCmd    = 0x0100
 	tpmNoNotify     = 0x0080
 	idiApplication  = 32512
+	menuPair        = 1000
 	menuOpenStatus  = 1001
 	menuOpenLogs    = 1002
 	menuCheckUpdate = 1003
@@ -205,6 +206,7 @@ func showTrayMenu(hwnd uintptr, cb TrayCallbacks) {
 	appendItem := func(label string, id uintptr) {
 		procAppendMenuW.Call(menu, mfString, id, uintptr(unsafe.Pointer(utf16Ptr(label))))
 	}
+	appendItem("配对", menuPair)
 	appendItem("打开状态", menuOpenStatus)
 	appendItem("打开日志目录", menuOpenLogs)
 	appendItem("检查更新", menuCheckUpdate)
@@ -217,6 +219,10 @@ func showTrayMenu(hwnd uintptr, cb TrayCallbacks) {
 		uintptr(pt.X), uintptr(pt.Y), 0, hwnd, 0)
 	procPostMessageW.Call(hwnd, wmNull, 0, 0)
 	switch cmd {
+	case menuPair:
+		if cb.Pair != nil {
+			go cb.Pair()
+		}
 	case menuOpenStatus:
 		if cb.OpenStatus != nil {
 			go cb.OpenStatus()

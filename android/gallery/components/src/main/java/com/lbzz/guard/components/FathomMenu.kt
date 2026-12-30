@@ -18,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -187,40 +188,43 @@ fun FathomMenu(
                 onDismissRequest = onDismiss,
                 properties = PopupProperties(focusable = true),
             ) {
-                // 菜单自己是一个窗口：先让系统把这整块窗口后面的画面糊掉（窗口级模糊），
-                // 玻璃只负责雾、边光与投影——这才是真玻璃。返回值是「真糊上了没有」：
-                // 这台机器不给窗口模糊（厂商关了、系统太旧、视图还没挂上）就铺回实色面。
-                val blurred = if (windowBlur) {
-                    FathomPopupWindowBlur(FathomGlass.sheetBlurRadius) { fade.value }
-                } else {
-                    false
-                }
-                FathomGlassSurface(
-                    modifier = Modifier
-                        .graphicsLayer {
-                            alpha = fade.value
-                            translationY = MenuSlide.toPx() * slide.value *
-                                if (side == FathomMenuSide.Below) -1f else 1f
-                        }
-                        .shadow(MenuShadow, RoundedCornerShape(MenuCorner))
-                        .width(menuWidth)
-                        .heightIn(max = MenuMaxHeight),
-                    shape = RoundedCornerShape(MenuCorner),
-                    // 雾跟主题：深色黑雾、浅色白雾，浓度走组件库默认档；没糊上时不叠雾
-                    mistAlpha = if (blurred) null else 0f,
-                    // 独立窗口的糊底由窗口级模糊负责，同窗 Haze 采不到宿主；
-                    // 窗口没糊上时退回不透明 Sheet 实底托字
-                    blurBackground = false,
-                    tint = FathomColors.Sheet,
-                    tintAlpha = if (blurred) 0f else 0.72f,
-                    fallback = if (blurred) Color.Transparent else FathomColors.Sheet,
-                ) {
-                    Column(Modifier.verticalScroll(rememberScrollState())) {
-                        items.forEach { item ->
-                            if (item.separatorBefore) MenuSeparator()
-                            MenuItemRow(item) {
-                                onDismiss()
-                                item.onClick()
+                // 浮层是独立一层玻璃：即使从玻璃面板里的行弹出，也重新作为外层玻璃渲染。
+                CompositionLocalProvider(LocalFathomInsideGlass provides false) {
+                    // 菜单自己是一个窗口：先让系统把这整块窗口后面的画面糊掉（窗口级模糊），
+                    // 玻璃只负责雾、边光与投影——这才是真玻璃。返回值是「真糊上了没有」：
+                    // 这台机器不给窗口模糊（厂商关了、系统太旧、视图还没挂上）就铺回实色面。
+                    val blurred = if (windowBlur) {
+                        FathomPopupWindowBlur(FathomGlass.sheetBlurRadius) { fade.value }
+                    } else {
+                        false
+                    }
+                    FathomGlassSurface(
+                        modifier = Modifier
+                            .graphicsLayer {
+                                alpha = fade.value
+                                translationY = MenuSlide.toPx() * slide.value *
+                                    if (side == FathomMenuSide.Below) -1f else 1f
+                            }
+                            .shadow(MenuShadow, RoundedCornerShape(MenuCorner))
+                            .width(menuWidth)
+                            .heightIn(max = MenuMaxHeight),
+                        shape = RoundedCornerShape(MenuCorner),
+                        // 雾跟主题：深色黑雾、浅色白雾，浓度走组件库默认档；没糊上时不叠雾
+                        mistAlpha = if (blurred) null else 0f,
+                        // 独立窗口的糊底由窗口级模糊负责，同窗 Haze 采不到宿主；
+                        // 窗口没糊上时退回不透明 Sheet 实底托字
+                        blurBackground = false,
+                        tint = FathomColors.Sheet,
+                        tintAlpha = if (blurred) 0f else 0.72f,
+                        fallback = if (blurred) Color.Transparent else FathomColors.Sheet,
+                    ) {
+                        Column(Modifier.verticalScroll(rememberScrollState())) {
+                            items.forEach { item ->
+                                if (item.separatorBefore) MenuSeparator()
+                                MenuItemRow(item) {
+                                    onDismiss()
+                                    item.onClick()
+                                }
                             }
                         }
                     }

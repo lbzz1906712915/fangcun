@@ -23,8 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.ContextCompat
 import com.lbzz.browser.data.GuardApi
-import com.lbzz.guard.update.FathomUpdateGate
-import com.lbzz.guard.update.UpdateCenter
+import com.lbzz.guard.components.FathomUpdateGate
 import com.lbzz.browser.ui.BrowserScreen
 import com.lbzz.browser.ui.BrowserTheme
 import com.lbzz.guard.components.FathomColors
@@ -34,7 +33,7 @@ import com.lbzz.guard.components.FathomTheme
 /**
  * 浏览器 App 的唯一 Activity。
  *
- * 页面本体（地址栏、书签首页、WebView、登录态同步、下载交电脑、密钥填充）
+ * 页面本体（地址栏、书签首页、WebView、多标签、下载落手机、密钥填充）
  * 与方寸里的内置浏览页是同一份代码搬过来的，这里只负责三件事：
  * 起主题、把 Activity 收到的 http(s) 链接交给浏览页、把返回键交回系统。
  *
@@ -88,6 +87,7 @@ class MainActivity : ComponentActivity() {
         ) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 4301)
         }
+        val reopenSettings = BrowserTheme.consumeReopenSettings()
         setContent {
             FathomTheme {
                 FathomUpdateGate {
@@ -100,7 +100,7 @@ class MainActivity : ComponentActivity() {
                             startDownloads = downloadsRequested,
                             onStartDownloadsHandled = { downloadsRequested = false },
                             // 切主题会重建 Activity：重建后直接回设置页，别把人弹回书签首页
-                            startInSettings = BrowserTheme.consumeReopenSettings(),
+                            startInSettings = reopenSettings,
                         )
                     }
                 }
@@ -115,17 +115,6 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIntent(intent, false)
-    }
-
-    /** 更新下载完成时判断能不能直接拉起安装器：只有前台才允许。 */
-    override fun onStart() {
-        super.onStart()
-        UpdateCenter.foreground = true
-    }
-
-    override fun onStop() {
-        super.onStop()
-        UpdateCenter.foreground = false
     }
 
     /**

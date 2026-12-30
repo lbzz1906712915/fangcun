@@ -14,7 +14,7 @@ const (
 )
 
 // Version 默认是 Mac 后端版本；Windows 构建时用 ldflags -X 覆盖为独立版本号。
-var Version = "0.1.17"
+var Version = "0.1.89"
 
 type Paths struct {
 	DataDir      string
@@ -23,6 +23,7 @@ type Paths struct {
 	RuntimeDir   string
 	UpdateDir    string
 	AssetsDir    string
+	ModulesDir   string
 	ConfigFile   string
 	LogFile      string
 	Executable   string
@@ -57,14 +58,7 @@ func DefaultPaths() Paths {
 	runtimeDir := filepath.Join(data, "runtime")
 	if runtime.GOOS == "darwin" {
 		// 运行时统一放在 Project/assets/runtime，不打进 App 包：包体小、更新不碰环境。
-		aiRoot := strings.TrimSpace(os.Getenv("FANGCUN_AI_ROOT"))
-		if aiRoot == "" {
-			aiRoot = strings.TrimSpace(os.Getenv("GUARD_AI_ROOT"))
-		}
-		if aiRoot == "" {
-			aiRoot = filepath.Join(home, "Project")
-		}
-		runtimeDir = filepath.Join(aiRoot, "assets", "runtime")
+		runtimeDir = filepath.Join(AIRoot(), "assets", "runtime")
 	}
 	assetsDir := filepath.Join(data, "assets")
 	appBundle := ""
@@ -85,6 +79,7 @@ func DefaultPaths() Paths {
 		RuntimeDir:   runtimeDir,
 		UpdateDir:    filepath.Join(data, "update"),
 		AssetsDir:    assetsDir,
+		ModulesDir:   filepath.Join(data, "assets", "modules"),
 		ConfigFile:   filepath.Join(data, "config.json"),
 		LogFile:      filepath.Join(data, "logs", "backend.log"),
 		Executable:   exe,
@@ -102,11 +97,14 @@ func DefaultPaths() Paths {
 	if v := os.Getenv("FANGCUN_ASSETS_DIR"); v != "" {
 		p.AssetsDir = v
 	}
+	if v := os.Getenv("FANGCUN_MODULES_DIR"); v != "" {
+		p.ModulesDir = v
+	}
 	return p
 }
 
 func (p Paths) Ensure() error {
-	dirs := []string{p.DataDir, p.StateDir, p.LogsDir, p.RuntimeDir, p.UpdateDir, p.AssetsDir, filepath.Dir(p.LogFile)}
+	dirs := []string{p.DataDir, p.StateDir, p.LogsDir, p.RuntimeDir, p.UpdateDir, p.AssetsDir, p.ModulesDir, filepath.Dir(p.LogFile)}
 	for _, dir := range dirs {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err

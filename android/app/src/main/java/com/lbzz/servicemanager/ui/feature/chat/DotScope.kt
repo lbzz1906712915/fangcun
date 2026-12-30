@@ -48,8 +48,8 @@ import kotlin.math.tanh
 internal fun DotWave(level: Float, color: Color, modifier: Modifier = Modifier) {
     val scope = remember { DotScope() }
     val latest by rememberUpdatedState(level.coerceIn(0f, 1f))
-    // 每帧 +1：让 Canvas 跟着重画，仿真本身不在组合里跑
-    var frame by remember { mutableIntStateOf(0) }
+    // 每帧 +1：只在 draw 阶段读，重画 Canvas 而不重组整块卡片
+    val frame = remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) {
         var last = 0L
         while (true) {
@@ -60,12 +60,10 @@ internal fun DotWave(level: Float, color: Color, modifier: Modifier = Modifier) 
             }
             scope.advance((now - last) / 1_000_000_000f, latest)
             last = now
-            frame++
+            frame.intValue++
         }
     }
-    // 读一下，订阅帧计数
-    val tick = frame
-    Canvas(modifier) { drawDotScope(scope, color, tick) }
+    Canvas(modifier) { drawDotScope(scope, color, frame.intValue) }
 }
 
 /** 画一次点阵：格距按 dp 固定，整块区域铺满点，再逐点按亮度给半径与透明度。 */
@@ -98,7 +96,7 @@ private fun DrawScope.drawDotScope(scope: DotScope, color: Color, @Suppress("UNU
 @Composable
 internal fun DotMeteor(color: Color, modifier: Modifier = Modifier) {
     val scope = remember { MeteorScope() }
-    var frame by remember { mutableIntStateOf(0) }
+    val frame = remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) {
         var last = 0L
         while (true) {
@@ -109,11 +107,10 @@ internal fun DotMeteor(color: Color, modifier: Modifier = Modifier) {
             }
             scope.advance((now - last) / 1_000_000_000f)
             last = now
-            frame++
+            frame.intValue++
         }
     }
-    val tick = frame
-    Canvas(modifier) { drawMeteor(scope, color, tick) }
+    Canvas(modifier) { drawMeteor(scope, color, frame.intValue) }
 }
 
 /** 画一次转写点阵：格距与在听时同一套算法，保证切换时点的密度不变。 */
@@ -863,7 +860,7 @@ private val DOT_PITCH = 2.6.dp
 private val REFERENCE_SPAN = 320.dp
 
 /** 一块卡上最多铺这么多点：超过就放大格距，宽屏才铺得满又不至于拖垮帧率。 */
-private const val MAX_DOTS = 7000f
+private const val MAX_DOTS = 3600f
 
 /** 音量放大：麦克风正常说话只到 0.3 左右，乘 2.4 才推得满振幅。 */
 private const val WAVE_GAIN = 2.4f

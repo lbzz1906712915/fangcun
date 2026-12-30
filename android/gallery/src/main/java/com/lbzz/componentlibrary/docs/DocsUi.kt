@@ -47,20 +47,27 @@ object DocsUiState {
     var font by mutableStateOf(DocsFont.Normal)
         private set
 
+    private const val PREFS = "dev_docs"
+
+    private fun prefString(context: Context, key: String): String? =
+        runCatching {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(key, null)
+        }.getOrNull()
+
     fun load(context: Context) {
-        theme = DocsTheme.of(DocsApi.prefStringOrNull(context, KEY_THEME))
-        font = DocsFont.of(DocsApi.prefStringOrNull(context, KEY_FONT))
+        theme = DocsTheme.of(prefString(context, KEY_THEME))
+        font = DocsFont.of(prefString(context, KEY_FONT))
     }
 
     fun setTheme(context: Context, value: DocsTheme) {
         theme = value
-        context.getSharedPreferences(DocsApi.PREFS, Context.MODE_PRIVATE)
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putString(KEY_THEME, value.key).apply()
     }
 
     fun setFont(context: Context, value: DocsFont) {
         font = value
-        context.getSharedPreferences(DocsApi.PREFS, Context.MODE_PRIVATE)
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putString(KEY_FONT, value.key).apply()
     }
 }

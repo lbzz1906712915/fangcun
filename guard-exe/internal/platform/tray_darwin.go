@@ -38,14 +38,18 @@ func goTrayAction(action C.int) {
 			cb.OpenStatus()
 		}
 	case 2:
+		if cb.Pair != nil {
+			cb.Pair()
+		}
+	case 3:
 		if cb.OpenLogs != nil {
 			cb.OpenLogs()
 		}
-	case 3:
+	case 4:
 		if cb.CheckUpdate != nil {
 			cb.CheckUpdate()
 		}
-	case 4:
+	case 5:
 		if cb.Quit != nil {
 			cb.Quit()
 		}

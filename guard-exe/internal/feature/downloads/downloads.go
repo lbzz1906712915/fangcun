@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"fangcun-guard/internal/gateway"
+	"fangcun-guard/internal/kernel"
 )
 
 type Service struct {
@@ -27,15 +28,7 @@ func DefaultRoot() string {
 	if v := strings.TrimSpace(os.Getenv("GUARD_DL_ROOT")); v != "" {
 		return v
 	}
-	aiRoot := strings.TrimSpace(os.Getenv("FANGCUN_AI_ROOT"))
-	if aiRoot == "" {
-		aiRoot = strings.TrimSpace(os.Getenv("GUARD_AI_ROOT"))
-	}
-	if aiRoot == "" {
-		home, _ := os.UserHomeDir()
-		aiRoot = filepath.Join(home, "Project")
-	}
-	return filepath.Join(aiRoot, "assets", "dl")
+	return filepath.Join(kernel.AIRoot(), "assets", "dl")
 }
 
 func New(root string, tunnel func() (string, int)) *Service {
@@ -47,10 +40,28 @@ func (s *Service) Register(g *gateway.Gateway) {
 	g.Handle(http.MethodHead, "/dl/{file}", "安装包下载与 App 更新清单", s.handleGet)
 	g.GET("/dl/runtime/{rest...}", "运行时环境包清单与安装包下载", s.handleRuntime)
 	g.Handle(http.MethodHead, "/dl/runtime/{rest...}", "运行时环境包清单与安装包下载", s.handleRuntime)
+	g.GET("/dl/modules/{rest...}", "独立模块包清单与安装包下载", s.handleModules)
+	g.Handle(http.MethodHead, "/dl/modules/{rest...}", "独立模块包清单与安装包下载", s.handleModules)
+	g.GET("/dl/plugins/{rest...}", "方寸 App 热更模块清单与 DEX 包下载", s.handlePlugins)
+	g.Handle(http.MethodHead, "/dl/plugins/{rest...}", "方寸 App 热更模块清单与 DEX 包下载", s.handlePlugins)
+}
+
+// handlePlugins 托管 App 底座热更模块：/dl/plugins/index.json、各模块 manifest.json 与 dex。
+func (s *Service) handlePlugins(w http.ResponseWriter, r *http.Request) {
+	s.serveSubtree(w, r, filepath.Join(s.root, "plugins"))
+}
+
+// handleModules 托管 /dl/modules/index.json、各包 manifest.json 与 zip 安装包。
+func (s *Service) handleModules(w http.ResponseWriter, r *http.Request) {
+	s.serveSubtree(w, r, filepath.Join(s.root, "modules"))
 }
 
 // handleRuntime 托管 /dl/runtime/<id>/manifest.json 及该环境的安装包文件。
 func (s *Service) handleRuntime(w http.ResponseWriter, r *http.Request) {
+	s.serveSubtree(w, r, filepath.Join(s.root, "runtime"))
+}
+
+func (s *Service) serveSubtree(w http.ResponseWriter, r *http.Request, base string) {
 	rest := strings.Trim(gateway.Param(r, "rest"), "/")
 	if rest == "" || strings.Contains(rest, "\\") || strings.Contains(rest, "\x00") {
 		gateway.Fail(w, http.StatusNotFound, "not-found", "没有这个文件")
@@ -62,7 +73,6 @@ func (s *Service) handleRuntime(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	base := filepath.Join(s.root, "runtime")
 	target := filepath.Join(base, filepath.FromSlash(rest))
 	absBase, err1 := filepath.Abs(base)
 	absTarget, err2 := filepath.Abs(target)
@@ -167,7 +177,11 @@ func (s *Service) serveVersions(w http.ResponseWriter, r *http.Request, target s
 	tunnelURL := ""
 	if s.tunnel != nil {
 		if addr, port := s.tunnel(); addr != "" && port > 0 {
-			tunnelURL = fmt.Sprintf("http://%s:%d/", addr, port)
+			scheme := "http"
+			if net.ParseIP(strings.TrimSpace(addr)) == nil {
+				scheme = "https"
+			}
+			tunnelURL = fmt.Sprintf("%s://%s:%d/", scheme, addr, port)
 		}
 	}
 	routes := []map[string]any{}

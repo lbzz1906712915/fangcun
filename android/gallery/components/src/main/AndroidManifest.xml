@@ -6,7 +6,22 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
+    <permission
+        android:name="com.lbzz.guard.SHARE_CREDENTIALS"
+        android:protectionLevel="signature" />
+    <!-- 读取主 App 的 GuardShareProvider 需要声明同签名权限，否则查询会被系统拒绝 -->
+    <uses-permission android:name="com.lbzz.guard.SHARE_CREDENTIALS" />
+
+    <queries>
+        <package android:name="com.lbzz.servicemanager" />
+    </queries>
+
     <application>
+        <provider
+            android:name="com.lbzz.guard.update.GuardShareProvider"
+            android:authorities="${applicationId}.guardprovider"
+            android:exported="true"
+            android:readPermission="com.lbzz.guard.SHARE_CREDENTIALS" />
         <!-- 更新下载前台服务与安装包 FileProvider 全 App 共用一份，由这里合并进每个 App 的清单 -->
         <service
             android:name="com.lbzz.guard.update.UpdateService"

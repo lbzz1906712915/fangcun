@@ -102,6 +102,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import androidx.compose.ui.unit.dp
@@ -113,6 +114,7 @@ import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.lbzz.guard.components.FathomBarIndeterminate
 import com.lbzz.guard.components.FathomButton
 import com.lbzz.guard.components.R
 import com.lbzz.guard.components.FathomButtonSize
@@ -159,10 +161,12 @@ import java.net.URLEncoder
  * - 文本：等宽正文可选中，可进编辑态写回；markdown 按 Markdown 渲染；HTML 交给浏览器 App；
  * - Word（.docx）：守护把正文摊成 HTML，只读，不给编辑钮；
  * - 表格（.xlsx 等）：守护解析好的表头 + 行，多工作表给一行切换钮；
- * - PDF：接口回 base64，落 cacheDir 后分页渲染（要打印就走分享面板里的系统打印项）；
+ * - PDF：走 raw 接口流式落 cacheDir 后分页渲染（要打印就走分享面板里的系统打印项）；
  * - 音频：MediaPlayer 流式播 raw，prepared 即自动播，退场 release；
  * - 视频：Media3 ExoPlayer 直接播 raw，带内置播放/暂停/拖动条，退场 release；
  * - 图片 / SVG：raw（SVG 走守护侧预览位图）落 cache 后采样解码，捏合/双击/拖拽缩放；
+ * - 三维模型（stl/obj/ply/3mf/glb/gltf）：raw 落 cache 后交给宿主传入的 modelPane 渲染
+ *   （Filament/SceneView 放 App 侧，不把引擎塞进每个宿主；没传就如实提示不支持）；
  * - XML：根标签是 `<vector>` 的自己解析自己画，其余照文本读；
  * - 目录：正文里的目录链接落这里，列出来点哪个进哪个。
  *
@@ -170,7 +174,11 @@ import java.net.URLEncoder
  * canEdit / canShare 与 toggleEdit / share 摆出来，格式逻辑只有这一份。
  */
 @Composable
-fun FathomFileOpener(state: FathomFileOpenerState, modifier: Modifier = Modifier) {
+fun FathomFileOpener(
+    state: FathomFileOpenerState,
+    modifier: Modifier = Modifier,
+    modelPane: (@Composable (FathomFileOpenerState, Modifier) -> Unit)? = null,
+) {
     val readingScroll = rememberScrollState()
     LaunchedEffect(state.path, state.mode, state.sheet) { state.load() }
     DisposableEffect(state.path) { onDispose { state.release() } }
@@ -202,6 +210,11 @@ fun FathomFileOpener(state: FathomFileOpenerState, modifier: Modifier = Modifier
                 ReaderMode.Image -> ImagePane(state = state, modifier = Modifier.fillMaxSize())
                 // SVG 走守护侧预览位图，端上同一条「图片预览」腿（见 ImagePane）
                 ReaderMode.Svg -> ImagePane(state = state, modifier = Modifier.fillMaxSize(), svg = true)
+                ReaderMode.Model -> if (modelPane != null) {
+                    modelPane(state, Modifier.fillMaxSize())
+                } else {
+                    FailureHint("当前 App 不支持三维模型预览")
+                }
                 // 安卓矢量图（<vector>）直接渲成位图看形状，其余 XML 照文本读
                 ReaderMode.Xml -> XmlPane(
                     state = state,
@@ -265,7 +278,8 @@ fun FathomFileOpener(state: FathomFileOpenerState, modifier: Modifier = Modifier
  * 用 [rememberFathomFileOpener] 创建；换文件（[path] 变了）会换一份新状态，旧的那份自己清缓存。
  */
 class FathomFileOpenerState internal constructor(
-    internal val path: String,
+    /** 当前打开的文件在电脑上的路径；目录带尾斜杠。 */
+    val path: String,
     private val context: Context,
     private val scope: CoroutineScope,
     internal val notice: FathomNoticeState,
@@ -286,6 +300,7 @@ class FathomFileOpenerState internal constructor(
         ext in AUDIO_EXTS -> ReaderMode.Audio
         ext in IMAGE_EXTS -> ReaderMode.Image
         ext in SVG_EXTS -> ReaderMode.Svg
+        ext in MODEL_EXTS -> ReaderMode.Model
         ext in XML_EXTS -> ReaderMode.Xml
         else -> ReaderMode.Document
     }
@@ -303,9 +318,10 @@ class FathomFileOpenerState internal constructor(
     /** 正文可编辑（文本 / markdown）：页头可以摆编辑钮。 */
     val canEdit: Boolean get() = mode == ReaderMode.Document && doc is DocState.Body
 
-    /** 能分享（文档、图片、SVG）：页头可以摆分享钮。 */
+    /** 能分享（文档、图片、SVG、三维模型）：页头可以摆分享钮。 */
     val canShare: Boolean get() =
-        mode == ReaderMode.Document || mode == ReaderMode.Image || mode == ReaderMode.Svg
+        mode == ReaderMode.Document || mode == ReaderMode.Image ||
+            mode == ReaderMode.Svg || mode == ReaderMode.Model
 
     val isEditing: Boolean get() = editing
     val isSaving: Boolean get() = saving
@@ -451,15 +467,30 @@ class FathomFileOpenerState internal constructor(
         }
         return when (root.optString("kind")) {
             "pdf" -> {
-                val bytes = runCatching { Base64.decode(root.optString("data"), Base64.DEFAULT) }.getOrNull()
-                if (bytes == null || bytes.isEmpty()) {
-                    DocResult(DocState.Failed(root.optString("message", "PDF 暂不支持预览")))
+                val streamed = runCatching {
+                    withContext(Dispatchers.IO) {
+                        val file = downloadRawPdf(target)
+                        val pdf = measurePdfFile(context, file)
+                        if (pdf == null) runCatching { file.delete() }
+                        pdf
+                    }
+                }.getOrNull()
+                if (streamed != null) {
+                    DocResult(streamed, streamed.file)
+                } else if (root.optString("url").isNotBlank()) {
+                    DocResult(DocState.Failed("读取 PDF 失败，请检查与守护的连接"))
                 } else {
-                    val pdf = withContext(Dispatchers.IO) { measurePdf(context, bytes) }
-                    if (pdf == null) {
-                        DocResult(DocState.Failed("PDF 预览失败：无法读取页数"))
+                    // 老守护仍回 base64：兼容旧版本，新链路走上面的 raw 流式。
+                    val bytes = runCatching { Base64.decode(root.optString("data"), Base64.DEFAULT) }.getOrNull()
+                    if (bytes == null || bytes.isEmpty()) {
+                        DocResult(DocState.Failed(root.optString("message", "PDF 暂不支持预览")))
                     } else {
-                        DocResult(pdf, pdf.file)
+                        val pdf = withContext(Dispatchers.IO) { measurePdf(context, bytes) }
+                        if (pdf == null) {
+                            DocResult(DocState.Failed("PDF 预览失败：无法读取页数"))
+                        } else {
+                            DocResult(pdf, pdf.file)
+                        }
                     }
                 }
             }
@@ -470,7 +501,7 @@ class FathomFileOpenerState internal constructor(
                 ),
             )
             "html" -> {
-                val opened = openHtmlInBrowser(context, target, { source.baseUrl() }, source.deviceId)
+                val opened = openHtmlInBrowser(context, target, { source.baseUrl() }, source.deviceId, source.authToken)
                 DocResult(
                     DocState.Failed(
                         if (opened) "HTML 文件已交给浏览器打开" else "未连接守护程序，打不开 HTML 文件",
@@ -528,6 +559,7 @@ class FathomFileOpenerState internal constructor(
         conn.connectTimeout = 3000
         conn.readTimeout = 60000
         conn.setRequestProperty("X-Device-ID", source.deviceId)
+        if (source.authToken.isNotBlank()) conn.setRequestProperty("Authorization", "Bearer ${source.authToken}")
         // 二进制回包不与后续 JSON 请求共用连接
         conn.setRequestProperty("Connection", "close")
         return conn
@@ -551,6 +583,48 @@ class FathomFileOpenerState internal constructor(
                 throw e
             }
             return tmp
+        } finally {
+            runCatching { conn.disconnect() }
+        }
+    }
+
+    /**
+     * 把当前文件原样流式落到 cacheDir 的临时文件（大文件、二进制预览如三维模型用）。
+     * 走 raw 接口，不把整份文件读进内存/JSON；调用方用完自己删，失败不留半截文件。
+     */
+    suspend fun downloadRawFile(suffix: String): File {
+        val conn = openRaw(path)
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) throw IllegalStateException(rawErrorMessage(conn, code))
+            val clean = suffix.trimStart('.').ifBlank { "bin" }
+            val file = File.createTempFile("preview-", ".$clean", context.cacheDir)
+            try {
+                conn.inputStream.use { input -> file.outputStream().use { input.copyTo(it, 8192) } }
+            } catch (e: Exception) {
+                runCatching { file.delete() }
+                throw e
+            }
+            return file
+        } finally {
+            runCatching { conn.disconnect() }
+        }
+    }
+
+    /** 流式下载 PDF 到 cacheDir：走 raw 接口，不把整份 PDF 读进内存/JSON。 */
+    internal suspend fun downloadRawPdf(target: String): File {
+        val conn = openRaw(target)
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) throw IllegalStateException(rawErrorMessage(conn, code))
+            val file = File(context.cacheDir, "preview-${System.currentTimeMillis()}.pdf")
+            try {
+                conn.inputStream.use { input -> file.outputStream().use { input.copyTo(it, 8192) } }
+            } catch (e: Exception) {
+                runCatching { file.delete() }
+                throw e
+            }
+            return file
         } finally {
             runCatching { conn.disconnect() }
         }
@@ -599,7 +673,7 @@ fun rememberFathomFileOpener(
     return state
 }
 
-internal enum class ReaderMode { Document, Directory, Audio, Video, Image, Svg, Xml }
+internal enum class ReaderMode { Document, Directory, Audio, Video, Image, Svg, Model, Xml }
 
 internal sealed interface DocState {
     data object Loading : DocState
@@ -874,7 +948,8 @@ private fun AudioPane(state: FathomFileOpenerState, modifier: Modifier) {
         runCatching {
             // MediaPlayer 自带 HTTP 客户端，发不了 X-Device-ID 头：设备标识改走 device_id 查询参数
             val url = "$base/api/v1/files/raw?path=" + URLEncoder.encode(path, "UTF-8") +
-                "&device_id=" + URLEncoder.encode(state.source.deviceId, "UTF-8")
+                "&device_id=" + URLEncoder.encode(state.source.deviceId, "UTF-8") +
+                state.source.authToken.takeIf { it.isNotBlank() }?.let { "&token=" + URLEncoder.encode(it, "UTF-8") }.orEmpty()
             player.setDataSource(url)
             player.setOnPreparedListener { mp ->
                 duration = mp.duration
@@ -1028,9 +1103,19 @@ internal fun VideoPane(
     val path = state.path
     val context = LocalContext.current
     val activity = remember(context) { context.findHostActivity() }
-    val exo = remember(path) { ExoPlayer.Builder(context).build() }
+    val exo = remember(path) {
+        ExoPlayer.Builder(context)
+            // 在线播放要边下边播：起播等 1.5 秒缓冲，播放中最多向前缓冲 30 秒
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(15_000, 30_000, 1_500, 3_000)
+                    .build(),
+            )
+            .build()
+    }
     var error by remember(path) { mutableStateOf<String?>(null) }
     var playing by remember(path) { mutableStateOf(false) }
+    var buffering by remember(path) { mutableStateOf(true) }
     var duration by remember(path) { mutableIntStateOf(0) }
     var position by remember(path) { mutableIntStateOf(0) }
     var buffered by remember(path) { mutableIntStateOf(0) }
@@ -1048,19 +1133,32 @@ internal fun VideoPane(
         val listener = object : Player.Listener {
             override fun onPlayerError(e: PlaybackException) {
                 playing = false
-                error = "这个视频播放失败（${e.errorCodeName}）：系统或内置解码器不支持该格式"
+                buffering = false
+                val reason = if (e.errorCodeName.startsWith("ERROR_CODE_IO")) {
+                    "读取视频流失败，请检查与守护的连接"
+                } else {
+                    "系统或内置解码器不支持该格式"
+                }
+                error = "这个视频播放失败（${e.errorCodeName}）：$reason"
             }
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_READY) {
-                    error = null
-                    val d = exo.duration
-                    if (d > 0 && d <= Int.MAX_VALUE) duration = d.toInt()
-                } else if (playbackState == Player.STATE_ENDED) {
-                    playing = false
-                    if (duration > 0) {
-                        position = duration
-                        buffered = duration
+                when (playbackState) {
+                    Player.STATE_BUFFERING -> buffering = true
+                    Player.STATE_READY -> {
+                        buffering = false
+                        error = null
+                        val d = exo.duration
+                        if (d > 0 && d <= Int.MAX_VALUE) duration = d.toInt()
                     }
+                    Player.STATE_ENDED -> {
+                        playing = false
+                        buffering = false
+                        if (duration > 0) {
+                            position = duration
+                            buffered = duration
+                        }
+                    }
+                    Player.STATE_IDLE -> buffering = false
                 }
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -1073,6 +1171,10 @@ internal fun VideoPane(
 
     LaunchedEffect(exo, attempt, path) {
         error = null
+        buffering = true
+        position = 0
+        buffered = 0
+        duration = 0
         exo.stop()
         exo.clearMediaItems()
         val base = withContext(Dispatchers.IO) { state.source.baseUrl() }
@@ -1081,7 +1183,8 @@ internal fun VideoPane(
             return@LaunchedEffect
         }
         val url = "$base/api/v1/files/raw?path=" + URLEncoder.encode(path, "UTF-8") +
-            "&device_id=" + URLEncoder.encode(state.source.deviceId, "UTF-8")
+            "&device_id=" + URLEncoder.encode(state.source.deviceId, "UTF-8") +
+            state.source.authToken.takeIf { it.isNotBlank() }?.let { "&token=" + URLEncoder.encode(it, "UTF-8") }.orEmpty()
         runCatching {
             exo.setMediaItem(MediaItem.fromUri(url))
             exo.prepare()
@@ -1089,8 +1192,9 @@ internal fun VideoPane(
         }.onFailure { error = "无法播放视频：${it.message ?: "未知错误"}" }
     }
 
-    LaunchedEffect(exo, playing, scrubbing) {
-        while (playing) {
+    // 暂停/起播缓冲时也读缓冲位置，进度条上的已缓冲段才跟得上真实下载进度
+    LaunchedEffect(exo, scrubbing) {
+        while (true) {
             if (!scrubbing) {
                 position = exo.currentPosition.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
                 buffered = exo.bufferedPosition.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
@@ -1166,6 +1270,7 @@ internal fun VideoPane(
             exo = exo,
             error = error,
             playing = playing,
+            buffering = buffering,
             position = position,
             duration = duration,
             buffered = buffered,
@@ -1189,6 +1294,7 @@ private fun VideoStage(
     exo: ExoPlayer,
     error: String?,
     playing: Boolean,
+    buffering: Boolean,
     position: Int,
     duration: Int,
     buffered: Int,
@@ -1354,7 +1460,21 @@ private fun VideoStage(
         }
 
         AnimatedVisibility(
-            visible = message == null && controlsVisible && !playing,
+            visible = message == null && buffering,
+            enter = fadeIn(tween(FathomDuration.fade)),
+            exit = fadeOut(tween(FathomDuration.fade)),
+            modifier = Modifier.align(Alignment.Center),
+        ) {
+            FathomBarIndeterminate(
+                modifier = Modifier.width(120.dp),
+                color = ink,
+                trackColor = ink.copy(alpha = 0.22f),
+                thickness = 3.dp,
+            )
+        }
+
+        AnimatedVisibility(
+            visible = message == null && controlsVisible && !playing && !buffering,
             enter = fadeIn(tween(FathomDuration.fade)) + scaleIn(
                 initialScale = 0.88f,
                 animationSpec = tween(FathomDuration.fade),
@@ -1990,24 +2110,32 @@ private fun measurePdf(context: Context, bytes: ByteArray): DocState.Pdf? {
     val file = File(context.cacheDir, "preview-${System.currentTimeMillis()}.pdf")
     return try {
         file.writeBytes(bytes)
-        var descriptor: ParcelFileDescriptor? = null
-        var renderer: PdfRenderer? = null
-        try {
-            descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-            renderer = PdfRenderer(descriptor)
-            val count = renderer.pageCount
-            val first = renderer.openPage(0)
-            val width = first.width
-            val height = first.height
-            first.close()
-            DocState.Pdf(file, count, width, height)
-        } finally {
-            runCatching { renderer?.close() }
-            runCatching { descriptor?.close() }
-        }
+        measurePdfFile(context, file)
     } catch (_: Exception) {
         runCatching { file.delete() }
         null
+    }
+}
+
+/** 已经落在本地的 PDF：只量页数/首页尺寸，文件交给 PdfPane 缓存，失败由调用方删。 */
+private fun measurePdfFile(context: Context, file: File): DocState.Pdf? {
+    var descriptor: ParcelFileDescriptor? = null
+    var renderer: PdfRenderer? = null
+    return try {
+        descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        renderer = PdfRenderer(descriptor)
+        val count = renderer.pageCount
+        val first = renderer.openPage(0)
+        val width = first.width
+        val height = first.height
+        first.close()
+        DocState.Pdf(file, count, width, height)
+    } catch (_: Exception) {
+        runCatching { file.delete() }
+        null
+    } finally {
+        runCatching { renderer?.close() }
+        runCatching { descriptor?.close() }
     }
 }
 
@@ -2028,6 +2156,7 @@ private val VIDEO_EXTS = setOf(
 private val AUDIO_EXTS = setOf("mp3", "wav", "m4a", "aac", "flac", "ogg", "opus", "amr", "wma")
 private val IMAGE_EXTS = setOf("jpg", "jpeg", "png", "bmp", "gif", "webp", "ico", "heic", "heif", "avif", "tif", "tiff")
 private val SVG_EXTS = setOf("svg")
+private val MODEL_EXTS = setOf("stl", "obj", "ply", "3mf", "glb", "gltf")
 private val XML_EXTS = setOf("xml")
 /**
  * 松手速度：取离松手 120ms 内最早的采样与最后一个采样算；

@@ -1,7 +1,9 @@
 package com.lbzz.servicemanager.ui.feature.chat
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,6 +28,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.lbzz.guard.components.FathomChip
+import com.lbzz.guard.components.FathomChipPadding
+import com.lbzz.guard.components.FathomChipShape
+import com.lbzz.guard.components.FathomChipTone
 import com.lbzz.guard.components.FathomColors
 import com.lbzz.guard.components.FathomFonts
 import com.lbzz.guard.components.FathomGlassPopover
@@ -58,7 +64,9 @@ internal fun ModelPickerOverlay(
     width: Dp,
     catalog: ModelCatalog?,
     selected: Pair<String, String>?,
+    defaultModel: Pair<String, String>?,
     onPick: (GuardModelGroup, GuardModel) -> Unit,
+    onSetDefault: (GuardModelGroup, GuardModel) -> Unit,
     onOpenBalance: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -122,7 +130,10 @@ internal fun ModelPickerOverlay(
                                 ModelPanelRow(
                                     model = model,
                                     picked = selected?.first == group.id && selected.second == model.id,
+                                    isDefault = defaultModel?.first == group.id &&
+                                        defaultModel.second == model.id,
                                     onClick = { onPick(group, model) },
+                                    onLongClick = { onSetDefault(group, model) },
                                 )
                             }
                         }
@@ -180,15 +191,28 @@ private fun ModelGroupLine(
     }
 }
 
-/** 一个模型一行：只摆名字，不再带单价；正在用的那行铺淡蓝底并挂勾。 */
+/** 一个模型一行：只摆名字，不再带单价；正在用的那行铺淡蓝底并挂勾，长按设为默认。 */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ModelPanelRow(model: GuardModel, picked: Boolean, onClick: () -> Unit) {    Row(
+private fun ModelPanelRow(
+    model: GuardModel,
+    picked: Boolean,
+    isDefault: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    Row(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = FathomSpace.xs)
             .clip(RoundedCornerShape(FathomRadius.row))
             .background(if (picked) FathomColors.AccentSoft else Color.Transparent)
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClickLabel = "选择模型",
+                onLongClickLabel = "设为默认模型",
+                onClick = onClick,
+                onLongClick = { if (!isDefault) onLongClick() },
+            )
             .padding(
                 start = FathomSpace.sm,
                 top = FathomSpace.xxs,
@@ -197,14 +221,34 @@ private fun ModelPanelRow(model: GuardModel, picked: Boolean, onClick: () -> Uni
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = model.name,
-            style = MaterialTheme.typography.bodySmall,
-            color = if (picked) FathomColors.AccentHi else FathomColors.White,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
+        Row(
+            Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = model.name,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (picked) FathomColors.AccentHi else FathomColors.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (isDefault) {
+                Spacer(Modifier.width(FathomSpace.xs))
+                FathomChip(
+                    text = "默",
+                    tone = FathomChipTone.Accent,
+                    shape = FathomChipShape.Square,
+                    padding = FathomChipPadding.Compact,
+                    padH = FathomSpace.xs,
+                    padV = 0.dp,
+                    textStyle = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = FathomFonts.Mono,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                )
+            }
+        }
         if (picked) {
             Spacer(Modifier.width(FathomSpace.sm))
             Text(

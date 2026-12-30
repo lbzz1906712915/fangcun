@@ -2,7 +2,10 @@ package settings
 
 import (
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 
@@ -29,22 +32,29 @@ type Settings struct {
 	Tunnel        TunnelConfig `json:"tunnel"`
 }
 
+const (
+	HostProxyName     = "9QtTNAcVuTjG"
+	HostRemotePort    = 16178
+	WindowsProxyName  = "bRNzmoTDEW1v"
+	WindowsRemotePort = 57313
+)
+
 var defaults = defaultSettings()
 
 func defaultSettings() Settings {
 	s := Settings{
-		UpdateBase:    "http://8.137.212.122:16178",
+		UpdateBase:    "http://47.108.81.129:16178",
 		UpdateProject: "fangcun-backend-macos",
 		Channel:       "stable",
 		AutoCheck:     true,
 		CheckInterval: 60,
 		AutoRelaunch:  true,
 		Tunnel: TunnelConfig{
-			ServerAddr: "8.137.212.122",
+			ServerAddr: "47.108.81.129",
 			ServerPort: 1210,
 			User:       "hPcCI57t4SPv",
-			ProxyName:  "9QtTNAcVuTjG",
-			RemotePort: 16178,
+			ProxyName:  HostProxyName,
+			RemotePort: HostRemotePort,
 		},
 	}
 	applyPlatformDefaults(&s)
@@ -76,31 +86,92 @@ func New(path string) (*Service, error) {
 	if s.cur.CheckInterval <= 0 {
 		s.cur.CheckInterval = defaults.CheckInterval
 	}
-	if s.cur.Tunnel.ServerAddr == "" {
+	changed := false
+	if s.cur.Tunnel.ServerAddr == "" || net.ParseIP(strings.TrimSpace(s.cur.Tunnel.ServerAddr)) == nil {
 		s.cur.Tunnel = defaults.Tunnel
+		changed = true
+	}
+	if base, err := directBaseURL(s.cur.UpdateBase); err != nil {
+		s.cur.UpdateBase = defaults.UpdateBase
+		changed = true
+	} else {
+		s.cur.UpdateBase = base
+	}
+	if changed {
+		_ = kernel.WriteJSONAtomic(path, s.cur, 0o600)
 	}
 	return s, nil
 }
 
-func (s *Service) UpdateTunnel(cfg TunnelConfig) error {
+// directBaseURL 只认 IP 直连入口：域名入口已被云厂商按未备案拦截，不再允许写回配置。
+func directBaseURL(raw string) (string, error) {
+	v := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if v == "" {
+		return "", errors.New("updateBase 不能为空")
+	}
+	u, err := url.Parse(v)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", errors.New("updateBase 格式非法")
+	}
+	if net.ParseIP(u.Hostname()) == nil {
+		return "", errors.New("updateBase 只支持 IP 直连，不再使用域名入口")
+	}
+	return v, nil
+}
+
+func normalizeTunnel(cfg TunnelConfig) (TunnelConfig, error) {
 	cfg.ServerAddr = strings.TrimSpace(cfg.ServerAddr)
 	cfg.User = strings.TrimSpace(cfg.User)
 	cfg.ProxyName = strings.TrimSpace(cfg.ProxyName)
-	if cfg.ServerAddr == "" {
-		return errors.New("serverAddr 不能为空")
+	if net.ParseIP(cfg.ServerAddr) == nil {
+		return cfg, errors.New("serverAddr 只支持 88FRP 节点 IP 直连，不再使用域名")
 	}
 	if cfg.ServerPort < 1 || cfg.ServerPort > 65535 {
-		return errors.New("serverPort 范围 1-65535")
+		return cfg, errors.New("serverPort 范围 1-65535")
 	}
 	if cfg.RemotePort < 1 || cfg.RemotePort > 65535 {
-		return errors.New("remotePort 范围 1-65535")
+		return cfg, errors.New("remotePort 范围 1-65535")
 	}
 	if cfg.LocalPort < 0 || cfg.LocalPort > 65535 {
-		return errors.New("localPort 范围 0-65535（0 表示使用控制端口）")
+		return cfg, errors.New("localPort 范围 0-65535（0 表示使用控制端口）")
+	}
+	return cfg, nil
+}
+
+func (s *Service) UpdateTunnel(cfg TunnelConfig) error {
+	cfg, err := normalizeTunnel(cfg)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// 换隧道节点时更新地址要跟着换，否则后台热更新还去连旧节点。
+	oldBase := tunnelURL(s.cur.Tunnel.ServerAddr, s.cur.Tunnel.RemotePort)
+	newBase := tunnelURL(cfg.ServerAddr, cfg.RemotePort)
+	if strings.TrimRight(s.cur.UpdateBase, "/") == oldBase {
+		s.cur.UpdateBase = newBase
+	}
+	s.cur.Tunnel = cfg
+	return kernel.WriteJSONAtomic(s.path, s.cur, 0o600)
+}
+
+func tunnelURL(host string, port int) string {
+	return fmt.Sprintf("http://%s:%d", strings.TrimSpace(host), port)
+}
+
+// ApplyRemoteTunnel 应用远端配置：隧道节点与 updateBase 一起切换，子机始终跟着主机的公网入口。
+func (s *Service) ApplyRemoteTunnel(cfg TunnelConfig, updateBase string) error {
+	cfg, err := normalizeTunnel(cfg)
+	if err != nil {
+		return err
+	}
+	if updateBase, err = directBaseURL(updateBase); err != nil {
+		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.cur.Tunnel = cfg
+	s.cur.UpdateBase = updateBase
 	return kernel.WriteJSONAtomic(s.path, s.cur, 0o600)
 }
 
@@ -129,9 +200,9 @@ func (s *Service) Update(p patch) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if p.UpdateBase != nil {
-		v := strings.TrimRight(strings.TrimSpace(*p.UpdateBase), "/")
-		if v == "" {
-			return errors.New("updateBase 不能为空")
+		v, err := directBaseURL(*p.UpdateBase)
+		if err != nil {
+			return err
 		}
 		s.cur.UpdateBase = v
 	}

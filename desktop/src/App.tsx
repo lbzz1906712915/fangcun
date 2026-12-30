@@ -313,10 +313,10 @@ export default function App() {
 
   /**
    * 按 CSS 像素改窗口宽度（高度不动）。
-   * 动 = true 时逐帧推过去（200ms，ease-out），开合代码面板用这个；
-   * 浏览器里没有 Tauri API，直接忽略；原生窗口里按实测宽度补差，避免边框误差。
+   * 浏览器里没有 Tauri API，直接忽略；原生窗口一次设到目标并补差。
+   * 不再逐帧调 setSize：每帧改原生窗口会触发整页 WebView 重排，开合动画改由 CSS 面板自己滑。
    */
-  const 设窗宽 = async (目标: number, 动 = false) => {
+  const 设窗宽 = async (目标: number, _动 = false) => {
     if (!("__TAURI_INTERNALS__" in window)) return; // 浏览器预览
     if (满屏()) return;
     try {
@@ -325,33 +325,12 @@ export default function App() {
       const 物理 = await 窗.innerSize();
       const 缩放 = window.devicePixelRatio || 1;
       const 高 = Math.round(物理.height / 缩放);
-      const 补差 = async () => {
-        // 内容宽和 setSize 的外框宽可能差一两像素，按实测再来一遍
-        await 窗.setSize(new LogicalSize(Math.round(目标), 高));
-        const 差 = 目标 - document.documentElement.clientWidth;
-        if (Math.abs(差) >= 2) {
-          await 窗.setSize(new LogicalSize(Math.round(目标 + 差), 高));
-        }
-      };
-      const 慢 = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      const 起 = document.documentElement.clientWidth;
-      if (!动 || 慢 || Math.abs(目标 - 起) < 4) {
-        await 补差();
-        return;
+      // 内容宽和 setSize 的外框宽可能差一两像素，按实测再来一遍
+      await 窗.setSize(new LogicalSize(Math.round(目标), 高));
+      const 差 = 目标 - document.documentElement.clientWidth;
+      if (Math.abs(差) >= 2) {
+        await 窗.setSize(new LogicalSize(Math.round(目标 + 差), 高));
       }
-      // 逐帧改：面板在窗口里是被右侧裁开慢慢露出来的，读起来像推门
-      await new Promise<void>((完) => {
-        const 始 = performance.now();
-        const 步 = (现在: number) => {
-          const t = Math.min(1, (现在 - 始) / 200);
-          const e = 1 - Math.pow(1 - t, 3);
-          void 窗.setSize(new LogicalSize(Math.round(起 + (目标 - 起) * e), 高));
-          if (t < 1) requestAnimationFrame(步);
-          else 完();
-        };
-        requestAnimationFrame(步);
-      });
-      await 补差();
     } catch (e) {
       set错误(`调整窗口宽度失败：${(e as Error).message}`);
     }
@@ -760,7 +739,7 @@ export default function App() {
                     className="后端输"
                     value={后端输入}
                     onChange={(e) => set后端输入(e.target.value)}
-                    placeholder="192.168.1.65:8888 或 8.137.212.122:57313"
+                    placeholder="192.168.1.65:8888 或 39.107.24.155:16178"
                     spellCheck={false}
                     aria-label="后端地址"
                   />

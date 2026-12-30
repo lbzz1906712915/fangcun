@@ -1,17 +1,22 @@
 package browser
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"fangcun-guard/internal/db"
 	"fangcun-guard/internal/gateway"
 	"fangcun-guard/internal/kernel"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const (
@@ -22,31 +27,32 @@ const (
 )
 
 type Service struct {
-	mu   sync.Mutex
-	root string
+	mu       sync.Mutex
+	root     string
+	db       *db.Service
+	imported bool
 }
 
-func aiRoot() string {
-	for _, k := range []string{"FANGCUN_AI_ROOT", "GUARD_AI_ROOT"} {
-		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
-			return v
-		}
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "Project")
+func New() *Service {
+	s := &Service{root: kernel.AIRoot(), db: db.New(nil)}
+	kernel.MigrateLegacyStateFiles(
+		s.stateDir(),
+		filepath.Join(s.root, "assets", "state"),
+		"browser-downloads.json",
+	)
+	return s
 }
-
-func New() *Service { return &Service{root: aiRoot()} }
 
 func (s *Service) stateDir() string {
-	if v := strings.TrimSpace(os.Getenv("FANGCUN_STATE_DIR")); v != "" {
-		return v
-	}
-	return filepath.Join(s.root, "assets", "state")
+	return kernel.StateRoot()
 }
 
 func (s *Service) bookmarksFile() string {
 	return filepath.Join(s.stateDir(), "browser-bookmarks.json")
+}
+
+func (s *Service) legacyBookmarksFile() string {
+	return filepath.Join(s.root, "assets", "state", "browser-bookmarks.json")
 }
 
 func (s *Service) downloadsFile() string {
@@ -82,48 +88,160 @@ func randomID() string {
 	return string(b)
 }
 
-func (s *Service) readBookmarks() map[string]any {
-	var doc map[string]any
-	_ = kernel.ReadJSON(s.bookmarksFile(), &doc)
-	if doc == nil {
-		doc = map[string]any{"version": 1, "items": []any{}, "updatedAt": nowISO()}
+type bookmarkRow struct {
+	ID        string
+	URL       string
+	Title     string
+	Order     float64
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+func (b bookmarkRow) wire() map[string]any {
+	return map[string]any{
+		"id": b.ID, "url": b.URL, "title": b.Title, "order": b.Order,
+		"createdAt": b.CreatedAt.Format("2006-01-02T15:04:05"),
+		"updatedAt": b.UpdatedAt.Format("2006-01-02T15:04:05"),
 	}
-	raw, _ := doc["items"].([]any)
-	items := make([]any, 0, len(raw))
-	for _, it := range raw {
-		if m, ok := it.(map[string]any); ok {
-			if u, _ := m["url"].(string); u != "" {
-				items = append(items, m)
-			}
+}
+
+func parseLegacyTime(v any) time.Time {
+	raw, _ := v.(string)
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return time.Time{}
+	}
+	for _, layout := range []string{"2006-01-02T15:04:05", time.RFC3339} {
+		if t, err := time.ParseInLocation(layout, raw, time.Local); err == nil {
+			return t
 		}
 	}
-	doc["items"] = items
-	return doc
+	return time.Time{}
 }
 
-func (s *Service) writeBookmarks(doc map[string]any) error {
-	return kernel.WriteJSONAtomic(s.bookmarksFile(), doc, 0o600)
+func (s *Service) bookmarksPool(ctx context.Context) (*pgxpool.Pool, error) {
+	pool, err := s.db.Pool(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.ensureBookmarksImported(ctx, pool); err != nil {
+		return nil, err
+	}
+	return pool, nil
 }
 
-func (s *Service) handleBookmarks(w http.ResponseWriter, _ *http.Request) {
+// ensureBookmarksImported 把旧 JSON 书签搬进库一次，登记在 core.bootstraps。
+func (s *Service) ensureBookmarksImported(ctx context.Context, pool *pgxpool.Pool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	doc := s.readBookmarks()
-	items := doc["items"].([]any)
-	sort.SliceStable(items, func(i, j int) bool {
-		a, _ := items[i].(map[string]any)
-		b, _ := items[j].(map[string]any)
-		ao, _ := a["order"].(float64)
-		bo, _ := b["order"].(float64)
-		if ao != bo {
-			return ao < bo
+	if s.imported {
+		return nil
+	}
+	var done bool
+	if err := pool.QueryRow(ctx, "select exists(select 1 from core.bootstraps where name='browser-bookmarks-import')").Scan(&done); err != nil {
+		return err
+	}
+	if done {
+		s.imported = true
+		return nil
+	}
+	paths := []string{s.bookmarksFile(), s.legacyBookmarksFile()}
+	var raw []byte
+	for _, p := range paths {
+		if b, err := os.ReadFile(p); err == nil && len(strings.TrimSpace(string(b))) > 0 {
+			raw = b
+			break
 		}
-		ac, _ := a["createdAt"].(string)
-		bc, _ := b["createdAt"].(string)
-		return ac < bc
-	})
+	}
+	if len(raw) > 0 {
+		var doc struct {
+			Items []map[string]any `json:"items"`
+		}
+		_ = json.Unmarshal(raw, &doc)
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		now := time.Now()
+		for _, it := range doc.Items {
+			u, _ := it["url"].(string)
+			if strings.TrimSpace(u) == "" {
+				continue
+			}
+			id, _ := it["id"].(string)
+			if strings.TrimSpace(id) == "" {
+				id = randomID()
+			}
+			title, _ := it["title"].(string)
+			order, _ := it["order"].(float64)
+			createdAt := parseLegacyTime(it["createdAt"])
+			if createdAt.IsZero() {
+				createdAt = now
+			}
+			updatedAt := parseLegacyTime(it["updatedAt"])
+			if updatedAt.IsZero() {
+				updatedAt = createdAt
+			}
+			if _, err := tx.Exec(ctx, `insert into browser.bookmarks(id, url, title, sort_order, created_at, updated_at)
+values ($1,$2,$3,$4,$5,$6) on conflict (id) do nothing`, id, u, title, order, createdAt, updatedAt); err != nil {
+				_ = tx.Rollback(ctx)
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, "insert into core.bootstraps(name) values ('browser-bookmarks-import') on conflict do nothing"); err != nil {
+			_ = tx.Rollback(ctx)
+			return err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return err
+		}
+		for _, p := range paths {
+			_ = os.Remove(p)
+		}
+	} else if _, err := pool.Exec(ctx, "insert into core.bootstraps(name) values ('browser-bookmarks-import') on conflict do nothing"); err != nil {
+		return err
+	}
+	s.imported = true
+	return nil
+}
+
+func (s *Service) handleBookmarks(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
+	pool, err := s.bookmarksPool(ctx)
+	if err != nil {
+		gateway.Fail(w, http.StatusServiceUnavailable, "bookmark-db-unavailable", "书签数据库暂不可用")
+		return
+	}
+	rows, err := pool.Query(ctx, `select id, url, title, sort_order, created_at, updated_at
+from browser.bookmarks order by sort_order, created_at, id`)
+	if err != nil {
+		gateway.Fail(w, http.StatusInternalServerError, "bookmark-read-failed", "书签读取失败")
+		return
+	}
+	defer rows.Close()
+	items := make([]map[string]any, 0)
+	var updated time.Time
+	for rows.Next() {
+		var b bookmarkRow
+		if err := rows.Scan(&b.ID, &b.URL, &b.Title, &b.Order, &b.CreatedAt, &b.UpdatedAt); err != nil {
+			gateway.Fail(w, http.StatusInternalServerError, "bookmark-read-failed", "书签读取失败")
+			return
+		}
+		if b.UpdatedAt.After(updated) {
+			updated = b.UpdatedAt
+		}
+		items = append(items, b.wire())
+	}
+	if err := rows.Err(); err != nil {
+		gateway.Fail(w, http.StatusInternalServerError, "bookmark-read-failed", "书签读取失败")
+		return
+	}
+	if updated.IsZero() {
+		updated = time.Now()
+	}
 	gateway.WriteJSON(w, http.StatusOK, map[string]any{
-		"ok": true, "updatedAt": doc["updatedAt"], "items": items,
+		"ok": true, "updatedAt": updated.Format("2006-01-02T15:04:05"), "items": items,
 	})
 }
 
@@ -162,52 +280,65 @@ func (s *Service) handleBookmarkSave(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	id, _ := body["id"].(string)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	doc := s.readBookmarks()
-	items := doc["items"].([]any)
-	now := nowISO()
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
+	pool, err := s.bookmarksPool(ctx)
+	if err != nil {
+		gateway.Fail(w, http.StatusServiceUnavailable, "bookmark-db-unavailable", "书签数据库暂不可用")
+		return
+	}
 	if id != "" {
-		for _, it := range items {
-			m := it.(map[string]any)
-			if m["id"] == id {
-				m["url"] = u
-				m["title"] = title
-				m["updatedAt"] = now
-				doc["updatedAt"] = now
-				if err := s.writeBookmarks(doc); err != nil {
-					gateway.Fail(w, http.StatusInternalServerError, "bookmark-write-failed", "书签写入失败")
-					return
-				}
-				gateway.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "item": m})
-				return
-			}
+		var row bookmarkRow
+		err := pool.QueryRow(ctx, `update browser.bookmarks set url=$2, title=$3, updated_at=now()
+where id=$1 returning id, url, title, sort_order, created_at, updated_at`, id, u, title).
+			Scan(&row.ID, &row.URL, &row.Title, &row.Order, &row.CreatedAt, &row.UpdatedAt)
+		if err == pgx.ErrNoRows {
+			gateway.Fail(w, http.StatusNotFound, "bookmark-not-found", "没有这条书签，可能已被别的设备删掉")
+			return
 		}
-		gateway.Fail(w, http.StatusNotFound, "bookmark-not-found", "没有这条书签，可能已被别的设备删掉")
+		if err != nil {
+			gateway.Fail(w, http.StatusInternalServerError, "bookmark-write-failed", "书签写入失败")
+			return
+		}
+		gateway.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "item": row.wire()})
 		return
 	}
-	if len(items) >= bookmarkMax {
-		gateway.Fail(w, http.StatusBadRequest, "bookmark-limit", "书签已达上限")
-		return
-	}
-	order := 10.0
-	if len(items) > 0 {
-		if last, ok := items[len(items)-1].(map[string]any); ok {
-			if lo, ok := last["order"].(float64); ok {
-				order = lo + 10
-			}
-		}
-	}
-	item := map[string]any{
-		"id": randomID(), "url": u, "title": title, "order": order, "createdAt": now, "updatedAt": now,
-	}
-	doc["items"] = append(items, item)
-	doc["updatedAt"] = now
-	if err := s.writeBookmarks(doc); err != nil {
+	tx, err := pool.Begin(ctx)
+	if err != nil {
 		gateway.Fail(w, http.StatusInternalServerError, "bookmark-write-failed", "书签写入失败")
 		return
 	}
-	gateway.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "item": item})
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, "select pg_advisory_xact_lock(hashtext('browser.bookmarks'))"); err != nil {
+		gateway.Fail(w, http.StatusInternalServerError, "bookmark-write-failed", "书签写入失败")
+		return
+	}
+	var count int
+	if err := tx.QueryRow(ctx, "select count(*) from browser.bookmarks").Scan(&count); err != nil {
+		gateway.Fail(w, http.StatusInternalServerError, "bookmark-write-failed", "书签写入失败")
+		return
+	}
+	if count >= bookmarkMax {
+		gateway.Fail(w, http.StatusBadRequest, "bookmark-limit", "书签已达上限")
+		return
+	}
+	var order float64
+	if err := tx.QueryRow(ctx, "select coalesce(max(sort_order), 0) + 10 from browser.bookmarks").Scan(&order); err != nil {
+		gateway.Fail(w, http.StatusInternalServerError, "bookmark-write-failed", "书签写入失败")
+		return
+	}
+	var row bookmarkRow
+	if err := tx.QueryRow(ctx, `insert into browser.bookmarks(id, url, title, sort_order)
+values ($1,$2,$3,$4) returning id, url, title, sort_order, created_at, updated_at`, randomID(), u, title, order).
+		Scan(&row.ID, &row.URL, &row.Title, &row.Order, &row.CreatedAt, &row.UpdatedAt); err != nil {
+		gateway.Fail(w, http.StatusInternalServerError, "bookmark-write-failed", "书签写入失败")
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
+		gateway.Fail(w, http.StatusInternalServerError, "bookmark-write-failed", "书签写入失败")
+		return
+	}
+	gateway.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "item": row.wire()})
 }
 
 func (s *Service) handleBookmarkDelete(w http.ResponseWriter, r *http.Request) {
@@ -221,25 +352,20 @@ func (s *Service) handleBookmarkDelete(w http.ResponseWriter, r *http.Request) {
 		gateway.Fail(w, http.StatusBadRequest, "bad-request", "id 必填")
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	doc := s.readBookmarks()
-	items := doc["items"].([]any)
-	kept := make([]any, 0, len(items))
-	for _, it := range items {
-		m := it.(map[string]any)
-		if m["id"] != id {
-			kept = append(kept, m)
-		}
-	}
-	if len(kept) == len(items) {
-		gateway.Fail(w, http.StatusNotFound, "bookmark-not-found", "没有这条书签，可能已被别的设备删掉")
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
+	pool, err := s.bookmarksPool(ctx)
+	if err != nil {
+		gateway.Fail(w, http.StatusServiceUnavailable, "bookmark-db-unavailable", "书签数据库暂不可用")
 		return
 	}
-	doc["items"] = kept
-	doc["updatedAt"] = nowISO()
-	if err := s.writeBookmarks(doc); err != nil {
+	tag, err := pool.Exec(ctx, "delete from browser.bookmarks where id=$1", id)
+	if err != nil {
 		gateway.Fail(w, http.StatusInternalServerError, "bookmark-write-failed", "书签写入失败")
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		gateway.Fail(w, http.StatusNotFound, "bookmark-not-found", "没有这条书签，可能已被别的设备删掉")
 		return
 	}
 	gateway.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "removed": true})

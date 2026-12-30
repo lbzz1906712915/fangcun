@@ -98,6 +98,7 @@ type Service struct {
 	port       int
 	log        *kernel.Logger
 	stopCh     chan struct{}
+	wake       chan struct{}
 	started    bool
 	client     *http.Client
 }
@@ -178,7 +179,7 @@ func validate(j Job) error {
 func New(jobsPath, statePath string, log *kernel.Logger) (*Service, error) {
 	seed := []Job{
 		{ID: "nightly", Name: "夜间固定链", Tag: "运维",
-			Description: "依次清理临时文件、确保服务与隧道在线、隧道签到；任何一步失败都不拦后面的步骤。",
+			Description: "依次清理临时文件、确保服务与隧道在线、隧道测速巡检（断开或过慢时换节点）、隧道签到；任何一步失败都不拦后面的步骤。",
 			Enabled:     true, Trigger: Trigger{Type: "daily", At: "04:00"},
 			Action: Action{Kind: "builtin", Builtin: "nightly.run", TimeoutSec: 300}},
 		{ID: "repos_sync", Name: "仓库同步", Tag: "运维",
@@ -189,6 +190,10 @@ func New(jobsPath, statePath string, log *kernel.Logger) (*Service, error) {
 			Description: "把 OpenCode 会话提炼成长期记忆，核对后删除已提炼的会话。",
 			Enabled:     true, Trigger: Trigger{Type: "daily", At: "03:00"},
 			Action: Action{Kind: "builtin", Builtin: "opencode.distill", TimeoutSec: 2400}},
+		{ID: "memory_dream", Name: "记忆整理", Tag: "记忆", AI: true,
+			Description: "审计并合并重复记忆、补同主题关联、补齐登记，每 7 天写一次反思。",
+			Enabled:     true, Trigger: Trigger{Type: "daily", At: "04:10"},
+			Action: Action{Kind: "builtin", Builtin: "memory.dream", TimeoutSec: 1800}},
 	}
 	store, err := catalog.Open(jobsPath, 1, seed, func(j Job) string { return j.ID }, validate)
 	if err != nil {
@@ -197,7 +202,7 @@ func New(jobsPath, statePath string, log *kernel.Logger) (*Service, error) {
 	s := &Service{
 		store: store, statePath: statePath, runtime: map[string]*jobRuntime{},
 		running: map[string]bool{}, builtins: map[string]BuiltinFunc{},
-		log: log, stopCh: make(chan struct{}),
+		log: log, stopCh: make(chan struct{}), wake: make(chan struct{}, 1),
 		client: &http.Client{},
 	}
 	_ = kernel.ReadJSON(statePath, &stateDoc{})
@@ -243,16 +248,74 @@ func (s *Service) Stop() {
 }
 
 func (s *Service) loop() {
-	t := time.NewTicker(time.Second)
-	defer t.Stop()
+	timer := time.NewTimer(0)
+	defer timer.Stop()
 	for {
 		select {
 		case <-s.stopCh:
 			return
-		case now := <-t.C:
+		case <-s.wake:
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			timer.Reset(0)
+		case now := <-timer.C:
 			s.tick(now)
+			timer.Reset(s.waitDuration(time.Now()))
 		}
 	}
+}
+
+func (s *Service) signal() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Service) waitDuration(now time.Time) time.Duration {
+	wait := 24 * time.Hour
+	for _, job := range s.store.List() {
+		if !s.autoEnabled(job) {
+			continue
+		}
+		s.mu.Lock()
+		rt := s.runtime[job.ID]
+		running := s.running[job.ID]
+		nextStr := ""
+		if rt != nil {
+			nextStr = rt.NextRun
+		}
+		if rt == nil || nextStr == "" {
+			if rt == nil {
+				rt = &jobRuntime{}
+				s.runtime[job.ID] = rt
+			}
+			next := nextRun(job.Trigger, now)
+			rt.NextRun = next.Format(time.RFC3339)
+			nextStr = rt.NextRun
+		}
+		s.mu.Unlock()
+		if running {
+			continue
+		}
+		if next, err := time.Parse(time.RFC3339, nextStr); err == nil {
+			d := time.Until(next)
+			if d < 0 {
+				d = 0
+			}
+			if d < wait {
+				wait = d
+			}
+		}
+	}
+	if wait < 0 {
+		return 0
+	}
+	return wait
 }
 
 func (s *Service) tick(now time.Time) {
@@ -467,6 +530,7 @@ func (s *Service) saveState() {
 	if err := kernel.WriteJSONAtomic(s.statePath, doc, 0o600); err != nil {
 		s.log.Printf("保存任务状态失败: %v", err)
 	}
+	s.signal()
 }
 
 func (s *Service) view(job Job) map[string]any {
@@ -490,6 +554,7 @@ func (s *Service) view(job Job) map[string]any {
 }
 
 func (s *Service) RegisterHTTP(g *gateway.Gateway) {
+	g.GET("/api/v1/schedule/timeline", "方寸后端时间链路", s.handleTimeline)
 	g.GET("/api/v1/schedule/jobs", "定时任务清单", s.handleList)
 	g.POST("/api/v1/schedule/jobs", "新增或修改定时任务", s.handleUpsert)
 	g.DELETE("/api/v1/schedule/jobs/{id}", "删除定时任务", s.handleDelete)
@@ -519,6 +584,7 @@ func (s *Service) handleUpsert(w http.ResponseWriter, r *http.Request) {
 		gateway.Fail(w, http.StatusBadRequest, "invalid-job", err.Error())
 		return
 	}
+	s.signal()
 	gateway.OK(w, map[string]any{"job": s.view(job)})
 }
 
@@ -698,6 +764,7 @@ func (s *Service) TaskAction(id, action string, body map[string]any) (map[string
 		if err := s.store.Upsert(job); err != nil {
 			return nil, err
 		}
+		s.signal()
 		return map[string]any{"ok": true, "id": job.ID, "enabled": job.Enabled, "task": s.taskMap(job.ID)}, nil
 	case "run":
 		seconds, err := s.runNow(job)

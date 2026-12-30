@@ -159,6 +159,12 @@ func (r *Registry) Act(id, action string, body map[string]any) (map[string]any, 
 				return nil, err
 			}
 		default:
+			// 服务与运行时可能同名（postgresql 既托管进程又是环境包），非服务动作交给运行时处理
+			if runtime != nil {
+				if res, found, err := runtime.RuntimeAct(id, action, body); found {
+					return res, err
+				}
+			}
 			return nil, errors.New("未知动作: " + action)
 		}
 		return map[string]any{"id": id, "action": action}, nil
@@ -288,15 +294,7 @@ func logFileExists(port int) bool {
 	if port <= 0 {
 		return false
 	}
-	home, _ := os.UserHomeDir()
-	aiRoot := strings.TrimSpace(os.Getenv("FANGCUN_AI_ROOT"))
-	if aiRoot == "" {
-		aiRoot = strings.TrimSpace(os.Getenv("GUARD_AI_ROOT"))
-	}
-	if aiRoot == "" {
-		aiRoot = filepath.Join(home, "Project")
-	}
-	if info, err := os.Stat(filepath.Join(aiRoot, "assets", "state", "api-logs", fmt.Sprintf("%d.log", port))); err == nil {
+	if info, err := os.Stat(filepath.Join(kernel.AIRoot(), "assets", "state", "api-logs", fmt.Sprintf("%d.log", port))); err == nil {
 		return info.Size() > 0
 	}
 	return false

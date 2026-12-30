@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -241,5 +240,3 @@ Remove-Item -Recurse -Force '%s' -ErrorAction SilentlyContinue
 	fmt.Println("uninstalled")
 	return 0
 }
-
-var _ = exec.Command

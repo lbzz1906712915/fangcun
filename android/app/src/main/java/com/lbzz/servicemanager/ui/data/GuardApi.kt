@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.Settings
 import com.lbzz.guard.update.GuardChannel
+import com.lbzz.guard.update.GuardTransport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
@@ -86,9 +87,14 @@ object GuardApi {
     }
 
     fun init(context: Context) {
-        appContext = context.applicationContext
+        val app = context.applicationContext
+        appContext = app
         androidId = Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown"
+        // 隧道地址、换网刷新与 88FRP 面板取当前节点统一收在组件库，所有 App 同一套。
+        GuardChannel.bootstrap(app)
     }
+
+    internal fun contextOrNull(): Context? = appContext
 
     /**
      * 返回原始 JSON 字符串；失败抛异常，调用方按"如实文案"展示。
@@ -102,24 +108,11 @@ object GuardApi {
         body: String? = null,
         readTimeoutMs: Int = 8000,
     ): String = withContext(Dispatchers.IO) {
-        // 先把首选地址试一遍，失败换另一个，成功后把首选固定下来
-        val list = currentBases()
-        val start = preferred.coerceIn(0, (list.size - 1).coerceAtLeast(0))
-        val order = list.indices.map { (start + it) % list.size }
-        var lastError: Exception? = null
-        for (index in order) {
-            val base = list[index]
-            try {
-                val result = call("$base$path", method, body, readTimeoutMs)
-                preferred = index
-                appContext?.let { GuardChannel.refreshAsync(it, base) }
-                if (!GuardChannel.isLan(base)) probeLanIfTunnelled(base)
-                return@withContext result
-            } catch (e: Exception) {
-                lastError = e
-            }
-        }
-        throw lastError ?: IllegalStateException("无法连接守护")
+        val app = appContext ?: throw IllegalStateException("无法连接守护")
+        GuardTransport.request(app, preferred, onSuccess = { index, base ->
+            preferred = index
+            if (!GuardChannel.isLan(base)) probeLanIfTunnelled(base)
+        }) { base -> call("$base$path", method, body, readTimeoutMs) }
     }
 
     /**
@@ -135,6 +128,68 @@ object GuardApi {
         JSONObject(raw(path, method, body, readTimeoutMs))
     }
 
+    /** 一次指定基址的 HTTP 应答（配对认领这类不进路由回退、由调用方自己判状态的请求用）。 */
+    class HttpReply(val code: Int, val text: String)
+
+    /**
+     * 在指定基址上发一次 JSON 请求，不走候选地址回退也不带鉴权头。
+     * 配对时地址就是用户扫码/手输给的那个，失败由调用方决定继续换地址还是如实报错。
+     */
+    suspend fun requestAt(
+        base: String,
+        path: String,
+        method: String = "POST",
+        body: String? = null,
+        connectTimeoutMs: Int = 4000,
+        readTimeoutMs: Int = 10000,
+    ): HttpReply = withContext(Dispatchers.IO) {
+        val c = URL("${base.trimEnd('/')}$path").openConnection() as HttpURLConnection
+        try {
+            c.requestMethod = method
+            c.connectTimeout = connectTimeoutMs
+            c.readTimeout = readTimeoutMs
+            c.setRequestProperty("Accept", "application/json")
+            c.setRequestProperty("X-Device-ID", androidId)
+            if (body != null) {
+                c.doOutput = true
+                c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            }
+            val code = c.responseCode
+            val stream = if (code in 200..299) c.inputStream else c.errorStream
+            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            HttpReply(code, text)
+        } finally {
+            runCatching { c.disconnect() }
+        }
+    }
+
+    /** 点名访问某台设备：不改当前设备指针，按它自己的地址表逐条试。 */
+    suspend fun jsonForDevice(
+        context: Context,
+        device: GuardChannel.Device,
+        path: String,
+        method: String = "GET",
+        body: String? = null,
+        readTimeoutMs: Int = 8000,
+    ): JSONObject = withContext(Dispatchers.IO) {
+        var lastError: Exception? = null
+        for (attempt in 0..1) {
+            val target = if (attempt == 0) device else GuardChannel.devices(context).firstOrNull { it.id == device.id } ?: device
+            for (base in GuardChannel.candidates(target)) {
+                try {
+                    return@withContext JSONObject(call("$base$path", method, body, readTimeoutMs))
+                } catch (e: java.io.IOException) {
+                    // 只有网络层失败才换地址/刷新路由重试；HTTP 业务错误原样抛给调用方，避免重复写。
+                    lastError = e
+                }
+            }
+            if (attempt == 0 && GuardChannel.refreshRoutesOnFailure(context, "连接失败")) continue
+            break
+        }
+        throw lastError ?: IllegalStateException("无法连接守护")
+    }
+
     /**
      * 原始字节流上传：`POST /api/v1/files/upload?name=<文件名>`，回电脑侧绝对路径。
      *
@@ -142,21 +197,10 @@ object GuardApi {
      * 流式模式必须先写完正文再取响应码，否则服务端在等 Content-Length 时撞 EOF。
      */
     suspend fun upload(name: String, file: File): String = withContext(Dispatchers.IO) {
-        val list = currentBases()
-        val start = preferred.coerceIn(0, (list.size - 1).coerceAtLeast(0))
-        val order = list.indices.map { (start + it) % list.size }
-        var lastError: Exception? = null
-        for (index in order) {
-            try {
-                val path = sendFile("${list[index]}/api/v1/files/upload?name=${Uri.encode(name)}", file)
-                preferred = index
-                appContext?.let { GuardChannel.refreshAsync(it, list[index]) }
-                return@withContext path
-            } catch (e: Exception) {
-                lastError = e
-            }
+        val app = appContext ?: throw IllegalStateException("无法连接守护")
+        GuardTransport.request(app, preferred, onSuccess = { index, _ -> preferred = index }) { base ->
+            sendFile("$base/api/v1/files/upload?name=${Uri.encode(name)}", file)
         }
-        throw lastError ?: IllegalStateException("无法连接守护")
     }
 
     private fun sendFile(url: String, file: File): String {
@@ -169,6 +213,7 @@ object GuardApi {
         c.setRequestProperty("Content-Type", "application/octet-stream")
         c.setRequestProperty("Accept", "application/json")
         c.setRequestProperty("X-Device-ID", androidId)
+        applyAuth(c)
         c.outputStream.use { out -> file.inputStream().use { it.copyTo(out, 8192) } }
         val code = c.responseCode
         val stream = if (code in 200..299) c.inputStream else c.errorStream
@@ -189,23 +234,11 @@ object GuardApi {
      * 非 2xx 按服务端 message 抛出。
      */
     suspend fun bytes(path: String, readTimeoutMs: Int = 30000): ByteArray = withContext(Dispatchers.IO) {
-        val list = currentBases()
-        val start = preferred.coerceIn(0, (list.size - 1).coerceAtLeast(0))
-        val order = list.indices.map { (start + it) % list.size }
-        var lastError: Exception? = null
-        for (index in order) {
-            val base = list[index]
-            try {
-                val data = receiveBytes("$base$path", readTimeoutMs)
-                preferred = index
-                appContext?.let { GuardChannel.refreshAsync(it, base) }
-                if (!GuardChannel.isLan(base)) probeLanIfTunnelled(base)
-                return@withContext data
-            } catch (e: Exception) {
-                lastError = e
-            }
-        }
-        throw lastError ?: IllegalStateException("无法连接守护")
+        val app = appContext ?: throw IllegalStateException("无法连接守护")
+        GuardTransport.request(app, preferred, onSuccess = { index, base ->
+            preferred = index
+            if (!GuardChannel.isLan(base)) probeLanIfTunnelled(base)
+        }) { base -> receiveBytes("$base$path", readTimeoutMs) }
     }
 
     /**
@@ -215,35 +248,31 @@ object GuardApi {
      * 选中的地址写回首选并触发回家探局域网。
      */
     suspend fun activeBase(): String = withContext(Dispatchers.IO) {
-        val list = currentBases()
-        if (list.isEmpty()) throw IllegalStateException("未连接守护程序")
-        val start = preferred.coerceIn(0, (list.size - 1).coerceAtLeast(0))
-        val order = list.indices.map { (start + it) % list.size }
-        var lastError: Exception? = null
-        for (index in order) {
-            val base = list[index]
-            try {
-                val c = URL("$base/help").openConnection() as HttpURLConnection
-                c.requestMethod = "GET"
-                c.connectTimeout = connectTimeoutFor("$base/help")
-                c.readTimeout = 2500
-                c.setRequestProperty("X-Device-ID", androidId)
-                c.setRequestProperty("Connection", "close")
-                try {
-                    val code = c.responseCode
-                    (if (code in 200..299) c.inputStream else c.errorStream)?.use { it.readBytes() }
-                } finally {
-                    runCatching { c.disconnect() }
-                }
-                preferred = index
-                appContext?.let { GuardChannel.refreshAsync(it, base) }
-                if (!GuardChannel.isLan(base)) probeLanIfTunnelled(base)
-                return@withContext base
-            } catch (e: Exception) {
-                lastError = e
-            }
+        val app = appContext ?: throw IllegalStateException("未连接守护程序")
+        GuardTransport.request(app, preferred, onSuccess = { index, base ->
+            preferred = index
+            if (!GuardChannel.isLan(base)) probeLanIfTunnelled(base)
+        }) { base ->
+            pingHelp(base)
+            base
         }
-        throw lastError ?: IllegalStateException("无法连接守护")
+    }
+
+    /** /help 探活：只要拿到 HTTP 响应就算这个地址通（接口本身回 500/401 也算连得上）。 */
+    private fun pingHelp(base: String) {
+        val c = URL("$base/help").openConnection() as HttpURLConnection
+        c.requestMethod = "GET"
+        c.connectTimeout = connectTimeoutFor("$base/help")
+        c.readTimeout = 2500
+        c.setRequestProperty("X-Device-ID", androidId)
+        applyAuth(c)
+        c.setRequestProperty("Connection", "close")
+        try {
+            val code = c.responseCode
+            (if (code in 200..299) c.inputStream else c.errorStream)?.use { it.readBytes() }
+        } finally {
+            runCatching { c.disconnect() }
+        }
     }
 
     private fun receiveBytes(url: String, readTimeoutMs: Int): ByteArray {
@@ -252,6 +281,7 @@ object GuardApi {
         c.connectTimeout = connectTimeoutFor(url)
         c.readTimeout = readTimeoutMs
         c.setRequestProperty("X-Device-ID", androidId)
+        applyAuth(c)
         // 二进制回包不与后续 JSON 请求共用连接（理由见 ChatImages.loadChatImage）。
         c.setRequestProperty("Connection", "close")
         try {
@@ -274,28 +304,38 @@ object GuardApi {
      */
     suspend fun download(path: String, sink: java.io.OutputStream): Unit = withContext(Dispatchers.IO) {
         val list = currentBases()
-        val start = preferred.coerceIn(0, (list.size - 1).coerceAtLeast(0))
-        val order = list.indices.map { (start + it) % list.size }
         var lastError: Exception? = null
-        for (index in order) {
+        for (index in orderedRouteIndices(list.size)) {
+            val base = list[index]
+            var wrote = false
             try {
-                receiveFile("${list[index]}/api/v1/files/raw?path=${Uri.encode(path)}", sink)
+                receiveFile("$base/api/v1/files/raw?path=${Uri.encode(path)}", sink) { wrote = true }
                 preferred = index
-                appContext?.let { GuardChannel.refreshAsync(it, list[index]) }
+                appContext?.let { GuardChannel.refreshAsync(it, base) }
+                if (!GuardChannel.isLan(base)) probeLanIfTunnelled(base)
                 return@withContext
-            } catch (e: Exception) {
+            } catch (e: java.io.IOException) {
+                // 已往调用方流里写过字节就不能再换地址重下，否则文件会拼成半截加一份。
+                if (wrote) throw e
                 lastError = e
             }
         }
         throw lastError ?: IllegalStateException("无法连接守护")
     }
 
-    private fun receiveFile(url: String, sink: java.io.OutputStream) {
+    private fun orderedRouteIndices(size: Int): List<Int> {
+        if (size <= 0) return emptyList()
+        val start = preferred.coerceIn(0, size - 1)
+        return List(size) { (start + it) % size }
+    }
+
+    private fun receiveFile(url: String, sink: java.io.OutputStream, onWrite: () -> Unit) {
         val c = URL(url).openConnection() as HttpURLConnection
         c.requestMethod = "GET"
         c.connectTimeout = connectTimeoutFor(url)
         c.readTimeout = 120000
         c.setRequestProperty("X-Device-ID", androidId)
+        applyAuth(c)
         // 二进制回包不与后续 JSON 请求共用连接（理由见 ChatImages.loadChatImage）。
         c.setRequestProperty("Connection", "close")
         try {
@@ -305,6 +345,7 @@ object GuardApi {
                 val message = runCatching { JSONObject(resp).optString("message") }.getOrDefault("")
                 throw IllegalStateException(message.ifBlank { "HTTP $code" })
             }
+            onWrite()
             c.inputStream.use { it.copyTo(sink, 8192) }
         } finally {
             runCatching { c.disconnect() }
@@ -324,6 +365,13 @@ object GuardApi {
 
     /** 媒体请求也要带 X-Device-ID：管理面对非回环来源按设备白名单校验。 */
     val deviceId: String get() = androidId
+
+    val authToken: String get() = appContext?.let { GuardChannel.authToken(it) }.orEmpty()
+
+    private fun applyAuth(c: HttpURLConnection) {
+        val token = appContext?.let { GuardChannel.authToken(it) }.orEmpty()
+        if (token.isNotEmpty()) c.setRequestProperty("Authorization", "Bearer $token")
+    }
 
     private fun call(url: String, method: String, body: String?, readTimeoutMs: Int): String {
         var attempt = exchange(url, method, body, readTimeoutMs, false)
@@ -367,6 +415,7 @@ object GuardApi {
         c.readTimeout = readTimeoutMs
         c.setRequestProperty("Accept", "application/json")
         c.setRequestProperty("X-Device-ID", androidId)
+        applyAuth(c)
         if (close) c.setRequestProperty("Connection", "close")
         if (body != null) {
             c.doOutput = true
@@ -399,10 +448,31 @@ object GuardApi {
      * 连上之后断开就抛给调用方带 `since` 续传，不在单条流内静默换地址（换连接会重复推送）。
      * 读超时 20 秒（守护每 15 秒必然写一次 ping，超时＝连接真死了）。
      */
-    fun sseLines(path: String, onOpen: () -> Unit = {}, onAlive: () -> Unit = {}): Flow<String> = flow {
-        val list = currentBases()
+    fun sseLines(path: String, onOpen: () -> Unit = {}, onAlive: () -> Unit = {}): Flow<String> =
+        sseLinesTo(currentBases(), path, preferred, onOpen, onAlive) { index, base ->
+            preferred = index
+            appContext?.let { GuardChannel.refreshAsync(it, base) }
+        }
+
+    /** 点名连某台设备的长连接：设备状态流固定连主机，不跟随当前设备指针。 */
+    fun sseLinesForDevice(
+        device: GuardChannel.Device,
+        path: String,
+        onOpen: () -> Unit = {},
+        onAlive: () -> Unit = {},
+    ): Flow<String> = sseLinesTo(GuardChannel.candidates(device), path, 0, onOpen, onAlive) { _, _ -> }
+
+    private fun sseLinesTo(
+        bases: List<String>,
+        path: String,
+        preferredIndex: Int,
+        onOpen: () -> Unit,
+        onAlive: () -> Unit,
+        onWinner: (Int, String) -> Unit,
+    ): Flow<String> = flow {
+        val list = bases
         if (list.isEmpty()) throw IllegalStateException("无法连接守护")
-        val start = preferred.coerceIn(0, (list.size - 1).coerceAtLeast(0))
+        val start = preferredIndex.coerceIn(0, (list.size - 1).coerceAtLeast(0))
         val order = list.indices.map { (start + it) % list.size }
         coroutineScope {
             val results = Channel<Any>(Channel.UNLIMITED)
@@ -421,6 +491,7 @@ object GuardApi {
                             conn.readTimeout = SSE_READ_TIMEOUT_MS
                             conn.setRequestProperty("Accept", "text/event-stream")
                             conn.setRequestProperty("X-Device-ID", androidId)
+                            applyAuth(conn)
                             val code = conn.responseCode
                             if (code !in 200..299) throw IllegalStateException("HTTP $code")
                             val reader = conn.inputStream.bufferedReader()
@@ -451,8 +522,7 @@ object GuardApi {
                     conns.forEach { runCatching { it.disconnect() } }
                     conns.clear()
                 }
-                preferred = open.index
-                appContext?.let { GuardChannel.refreshAsync(it, open.base) }
+                onWinner(open.index, open.base)
                 // 只是握手成功，不代表业务链路已恢复：交给调用方用真数据（快照/首条事件）
                 // 确认后再撤「正在重连」，别让等待条一闪就没。
                 onOpen()
@@ -559,8 +629,8 @@ data class GuardModelGroup(
  * 白名单按**当前连着的守机平台**取（GuardChannel.activeDevice().platform，守护自述的
  * darwin/windows），不是手机系统：两台守机的 /api/v1/models 分组 id 不一样，
  * 同一份白名单套到另一台上会整列表空掉（2026-12-19 Windows lite 就是这么空的）。
- * - Mac：opengo-deepseek 的 Flash、opencode-free 的 Free Flash、Command Code 的 Flash、TokenHub 的 M4。
- * - Windows lite：provider id 是 opencode-go / opencode，只放行 OpenCode Go 的普通 Flash。
+ * - Mac：opengo-deepseek 的 DeepSeek Flash、opencode-free 的 DeepSeek Flash Free、Command Code 的 DeepSeek Flash、TokenHub 的 MiniMax M4。
+ * - Windows lite：provider id 是 opencode-go / opencode，只放行 OpenCode Go 的 DeepSeek Flash。
  */
 object ModelPickHidden {
     private val macGroups = setOf(

@@ -23,6 +23,7 @@ type Service struct{}
 func New() *Service { return &Service{} }
 
 func (s *Service) Register(g *gateway.Gateway) {
+	g.GET("/api/v1/mac/overview", "Mac 指标快照（CPU/内存/磁盘/电量）", s.handleOverview)
 	g.GET("/api/v1/mac/processes", "Mac 快照：高占用进程与运行程序清单", s.handleProcesses)
 	g.POST("/api/v1/mac/processes/close", "关闭当前用户拥有的 Mac 进程", s.handleClose)
 	g.GET("/api/v1/mac/volume", "读取 Mac 系统输出音量（0-100）与静音状态", s.handleVolumeGet)
@@ -318,4 +319,14 @@ func Metrics() map[string]any {
 		}
 	}
 	return out
+}
+
+func (s *Service) handleOverview(w http.ResponseWriter, _ *http.Request) {
+	gateway.OK(w, map[string]any{
+		"units":         []any{},
+		"servicesOrder": []any{},
+		"devices": []any{map[string]any{
+			"key": "mac", "name": "我的 Mac", "deviceId": "mac", "metrics": Metrics(),
+		}},
+	})
 }

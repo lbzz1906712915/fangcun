@@ -30,6 +30,7 @@ object GuardSettings {
     /** 旧版「深色模式」开关，只用于迁移，不再写入。 */
     private const val KEY_DARK_LEGACY = "dark_theme"
     private const val KEY_AUTO_COMPACT = "auto_compact"
+    private const val KEY_AUTO_UPDATE = "auto_update"
     private const val KEY_AGENT = "chat_agent"
 
     /** 可选档位下限/上限：再小看不清，再大会把卡片挤烂。 */
@@ -66,6 +67,10 @@ object GuardSettings {
     var autoCompact by mutableIntStateOf(DEFAULT_AUTO_COMPACT)
         private set
 
+    /** 打开 App 时是否展示非强制更新（默认开）；强制更新不受这个开关影响。 */
+    var autoUpdate by mutableStateOf(true)
+        private set
+
     /**
      * 聊天模式：OpenCode 的 build / plan 两档，端上叫「执行 / 规划」。
      * 模式是**会话级**的（存在 OpenCode 会话的 agent 字段里）：切会话按会话自己的值刷，
@@ -95,6 +100,7 @@ object GuardSettings {
                 ?: if (store.getBoolean(KEY_DARK_LEGACY, true)) ThemeMode.Dark else ThemeMode.Light
             autoCompact = (store.getInt(KEY_AUTO_COMPACT, DEFAULT_AUTO_COMPACT))
                 .coerceIn(MIN_AUTO_COMPACT, MAX_AUTO_COMPACT)
+            autoUpdate = store.getBoolean(KEY_AUTO_UPDATE, true)
             // 没存过偏好（新装）才落默认；老用户存过的照旧，不强行切档
             agentMode = store.getString(KEY_AGENT, null)
                 ?.let { key -> AgentMode.entries.firstOrNull { it.key == key } }
@@ -128,6 +134,12 @@ object GuardSettings {
         if (next == autoCompact) return
         autoCompact = next
         prefs?.edit()?.putInt(KEY_AUTO_COMPACT, next)?.apply()
+    }
+
+    fun updateAutoUpdate(value: Boolean) {
+        if (value == autoUpdate) return
+        autoUpdate = value
+        prefs?.edit()?.putBoolean(KEY_AUTO_UPDATE, value)?.apply()
     }
 
     /** 改档：记到该会话的草稿里；同时落全局偏好，新会话就沿用这一次选择。 */

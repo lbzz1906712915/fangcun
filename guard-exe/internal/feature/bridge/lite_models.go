@@ -46,7 +46,7 @@ func (s *Service) handleLiteModels(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	models := []map[string]any{{
-		"id": "deepseek-v4.1-flash", "name": "Flash", "enabled": true, "variants": variants,
+		"id": "deepseek-v4.1-flash", "name": "DeepSeek Flash", "enabled": true, "variants": variants,
 	}}
 	provider := map[string]any{
 		"id": "opencode-go", "name": "OpenCode Go", "configured": true,

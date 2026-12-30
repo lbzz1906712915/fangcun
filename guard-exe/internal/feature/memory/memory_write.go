@@ -1,7 +1,6 @@
 package memory
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -14,9 +13,13 @@ import (
 	"time"
 
 	"fangcun-guard/internal/gateway"
+	"fangcun-guard/internal/kernel"
 )
 
 var writeMu sync.Mutex
+
+// maxLiveDocs active+core 现行记忆篇数上限（README 与 archive 层不计）。
+const maxLiveDocs = 120
 
 var knownTypes = map[string]bool{"feedback": true, "project": true, "reference": true, "user": true, "note": true}
 
@@ -42,9 +45,27 @@ func writeFail(w http.ResponseWriter, status int, code, msg string, details any)
 }
 
 func (s *Service) RegisterWrite(g *gateway.Gateway) {
-	g.POST("/v1/memory/write", "记忆写入唯一入口（查重与校验内置）", s.handleWrite)
+	wrap := func(h http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if s.remoteWriteBase != nil {
+				if base := strings.TrimSpace(s.remoteWriteBase()); base != "" {
+					s.proxyWrite(w, r, base)
+					return
+				}
+			}
+			h(w, r)
+		}
+	}
+	g.POST("/v1/memory/write", "记忆写入唯一入口（查重与校验内置）", wrap(s.handleWrite))
+	g.GET("/api/v1/memory/forget", "自动遗忘审计（水位、候选与每日配额）", wrap(s.handleForgetAudit))
+	g.POST("/api/v1/memory/forget", "立即执行一轮自动遗忘", wrap(s.handleForgetRun))
+	g.GET("/v1/memory/forget", "自动遗忘审计（v1 别名）", wrap(s.handleForgetAudit))
+	g.POST("/v1/memory/forget", "立即执行一轮自动遗忘（v1 别名）", wrap(s.handleForgetRun))
+	g.GET("/api/v1/memory/dream", "夜间整理审计（候选合并、待互指与状态）", wrap(s.handleDreamAudit))
+	g.POST("/api/v1/memory/dream", "立即执行一轮夜间记忆整理", wrap(s.handleDreamRun))
+	g.GET("/v1/memory/dream", "夜间整理审计（候选合并、待互指与状态）", wrap(s.handleDreamAudit))
+	g.POST("/v1/memory/dream", "立即执行一轮夜间记忆整理（v1 别名）", wrap(s.handleDreamRun))
 }
-
 func cleanAliasList(v any) []string {
 	var items []string
 	switch x := v.(type) {
@@ -99,7 +120,7 @@ func safeRel(name, root string) (string, string, error) {
 func frontmatterText(meta map[string]string) string {
 	var b strings.Builder
 	b.WriteString("---\n")
-	for _, key := range []string{"name", "description", "aliases", "type", "scope", "related", "pinned", "layer", "created", "updated"} {
+	for _, key := range []string{"name", "description", "aliases", "type", "scope", "related", "pinned", "layer", "archived", "created", "updated"} {
 		v := strings.ReplaceAll(strings.TrimSpace(meta[key]), "\n", " ")
 		if v != "" {
 			b.WriteString(key + ": " + v + "\n")
@@ -394,13 +415,7 @@ func (s *Service) refreshCoreBrief() {
 }
 
 func kernelStateRoot() string {
-	for _, k := range []string{"FANGCUN_AI_ROOT", "GUARD_AI_ROOT"} {
-		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
-			return filepath.Join(v, "assets", "state")
-		}
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "Project", "assets", "state")
+	return filepath.Join(kernel.AIRoot(), "assets", "state")
 }
 
 func (s *Service) handleWrite(w http.ResponseWriter, r *http.Request) {
@@ -598,7 +613,7 @@ func (s *Service) writeMemory(payload map[string]any) (any, *memError) {
 			return nil, &memError{"MEMORY_DUPLICATE", 409, msg, map[string]any{"duplicates": dups}}
 		}
 	}
-	// capacity gate: active+core docs max 120
+	// capacity gate: active+core docs max maxLiveDocs
 	docs, _ := s.loadDocs()
 	live := 0
 	for _, d := range docs {
@@ -607,19 +622,32 @@ func (s *Service) writeMemory(payload map[string]any) (any, *memError) {
 		}
 	}
 	wasLive := before != "" && strings.ToLower(oldMeta["layer"]) != "archive"
-	if layer != "archive" && live+(map[bool]int{true: 0, false: 1}[wasLive]) > 120 {
-		return nil, &memError{"MEMORY_FULL", 409, fmt.Sprintf("记忆库已到上限：写完是 %d/120 篇。先合并或退役再写", live+1), map[string]any{"capacity": map[string]any{"docs": live, "maxDocs": 120}}}
+	if layer != "archive" && live+(map[bool]int{true: 0, false: 1}[wasLive]) > maxLiveDocs {
+		return nil, &memError{"MEMORY_FULL", 409, fmt.Sprintf("记忆库已到上限：写完是 %d/%d 篇。先合并或退役再写", live+1, maxLiveDocs), map[string]any{"capacity": map[string]any{"docs": live, "maxDocs": maxLiveDocs}}}
 	}
 	today := time.Now().Format("2006-01-02")
 	created := oldMeta["created"]
 	if created == "" {
 		created = today
 	}
+	archived := strings.TrimSpace(oldMeta["archived"])
+	if layer == "archive" {
+		if archived == "" {
+			if before != "" && strings.ToLower(oldMeta["layer"]) == "archive" {
+				archived = oldMeta["updated"]
+			}
+			if archived == "" {
+				archived = today
+			}
+		}
+	} else {
+		archived = ""
+	}
 	meta := map[string]string{
 		"name": name, "description": desc, "aliases": strings.Join(aliases, ", "), "type": kind,
 		"scope": strings.TrimSpace(asStr(payload["scope"])), "related": strings.Join(related, ", "),
 		"pinned": map[bool]string{true: "true", false: ""}[pinned], "layer": layer,
-		"created": created, "updated": today,
+		"archived": archived, "created": created, "updated": today,
 	}
 	if meta["scope"] == "" {
 		meta["scope"] = oldMeta["scope"]
@@ -747,6 +775,7 @@ func (s *Service) retireMemory(root, rel, label string) (any, *memError) {
 			_ = os.WriteFile(d.path, []byte(strings.Join(lines, "\n")), 0o644)
 		}
 	}
+	s.cleanupUsage(rel)
 	s.refreshCoreBrief()
 	name := meta["name"]
 	if name == "" {
@@ -775,23 +804,9 @@ func (s *Service) UpdatedOn(day string) []string {
 	return out
 }
 
-// MakeRoom 给夜间提炼前腾容量；Go 版先做容量报告，不做自动归档目录搬移。
+// MakeRoom 给夜间提炼前腾容量：执行一轮带配额的自动遗忘。
 func (s *Service) MakeRoom() map[string]any {
-	docs, _ := s.loadDocs()
-	live, archive := 0, 0
-	for _, d := range docs {
-		if d.file == "README.md" {
-			continue
-		}
-		if d.layer == "archive" {
-			archive++
-		} else {
-			live++
-		}
-	}
-	msg := fmt.Sprintf("容量 %d/120 篇（归档 %d 篇）", live, archive)
-	return map[string]any{"ok": true, "result": msg, "archived": []any{}}
+	return s.RunForget()
 }
 
 // 避免 unused import 在精简实现下报错。
-var _ = json.Marshal

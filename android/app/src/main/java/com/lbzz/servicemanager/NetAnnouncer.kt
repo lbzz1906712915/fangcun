@@ -7,6 +7,8 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.util.Log
 import com.lbzz.guard.update.GuardChannel
+import com.lbzz.servicemanager.ui.data.GuardApi
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 
 /**
@@ -59,7 +61,14 @@ object NetAnnouncer {
         }
         Thread {
             try {
-                ControlLink.post(context, RUN_PATH, JSONObject().put("auto", true), readTimeoutMs = READ_TIMEOUT_MS)
+                runBlocking {
+                    GuardApi.json(
+                        RUN_PATH,
+                        method = "POST",
+                        body = JSONObject().put("auto", true).toString(),
+                        readTimeoutMs = READ_TIMEOUT_MS,
+                    )
+                }
                 Log.d("NetAnnouncer", "上线信号已发（$reason）")
             } catch (e: Exception) {
                 if (!silent) Log.w("NetAnnouncer", "上线信号未送达（$reason）: ${e.message}")

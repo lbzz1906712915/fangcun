@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -408,5 +407,3 @@ func mergeEnv(base []string, extra map[string]string) []string {
 	}
 	return out
 }
-
-var _ = runtime.GOOS

@@ -71,6 +71,31 @@ func stringField(m map[string]any, key string) string {
 	return ""
 }
 
+// GitHubToken 读取配置库里 GitHub 分类的令牌；环境变量优先，方便临时覆盖或测试。
+func GitHubToken() string {
+	for _, key := range []string{"FANGCUN_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"} {
+		if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+			return v
+		}
+	}
+	path := vaultPath()
+	if path == "" {
+		return ""
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	var doc map[string]any
+	if json.Unmarshal(raw, &doc) != nil {
+		return ""
+	}
+	cats, _ := doc["categories"].(map[string]any)
+	github, _ := cats["github"].(map[string]any)
+	data, _ := github["data"].(map[string]any)
+	return strings.TrimSpace(stringField(data, "token"))
+}
+
 // Providers 按「现结构 llm.providers → 历史 categories.llm.data.providers」顺序返回配置库条目。
 func Providers() []Provider {
 	path := vaultPath()

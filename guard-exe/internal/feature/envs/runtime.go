@@ -11,6 +11,9 @@ func (s *Service) RuntimeUnits() []map[string]any {
 	items := s.store.List()
 	out := make([]map[string]any, 0, len(items))
 	for _, rt := range items {
+		if s.gateRuntime(rt.ID) != nil {
+			continue
+		}
 		status := rt.Current
 		_, resolvedVer, ok := s.Resolve(rt.ID)
 		if !ok {
@@ -52,6 +55,9 @@ func (s *Service) RuntimeAct(id, action string, body map[string]any) (map[string
 	rt, ok := s.store.Get(id)
 	if !ok {
 		return nil, false, nil
+	}
+	if err := s.gateRuntime(id); err != nil {
+		return nil, true, err
 	}
 	switch action {
 	case "check":

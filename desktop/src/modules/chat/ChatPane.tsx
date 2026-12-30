@@ -1,5 +1,6 @@
 import {
   isValidElement,
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -144,51 +145,62 @@ function 过程图标({ 图标 }: { 图标: 过程行["图标"] }) {
 }
 
 /** 工作过程面板：头部「已使用 N 个工具」+ 尖角，展开逐条列（只列最后 5 条）。 */
-function 过程块({ 行们, 在跑 }: { 行们: 过程行[]; 在跑: boolean }) {
-  const [展开, set展开] = useState(false);
-  const 显示 = 行们.slice(-5);
-  return (
-    <div className={展开 ? "过程 展开中" : "过程"}>
-      <button
-        className="过程头"
-        aria-expanded={展开}
-        onClick={() => set展开((v) => !v)}
-        title={展开 ? "收起执行过程" : "展开执行过程"}
-      >
-        <span className="过程数字">已使用 {行们.length} 个工具</span>
-        <svg className="尖角" width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <path
-            d="M9 5.5 15.5 12 9 18.5"
-            stroke="currentColor"
-            strokeWidth="1.9"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      </button>
+const 过程块 = memo(
+  function 过程块({ 行们, 在跑 }: { 行们: 过程行[]; 在跑: boolean }) {
+    const [展开, set展开] = useState(false);
+    const 显示 = 行们.slice(-5);
+    return (
+      <div className={展开 ? "过程 展开中" : "过程"}>
+        <button
+          className="过程头"
+          aria-expanded={展开}
+          onClick={() => set展开((v) => !v)}
+          title={展开 ? "收起执行过程" : "展开执行过程"}
+        >
+          <span className="过程数字">已使用 {行们.length} 个工具</span>
+          <svg className="尖角" width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path
+              d="M9 5.5 15.5 12 9 18.5"
+              stroke="currentColor"
+              strokeWidth="1.9"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </button>
 
-      <div className="过程身">
-        <div className="过程裁">
-          <div className="过程内">
-            {显示.map((行, i) => (
-              <div
-                className={在跑 && i === 显示.length - 1 ? "过程行 跑" : "过程行"}
-                key={i}
-                style={{ animationDelay: `${i * 18}ms` }}
-              >
-                <span className="过程图标">
-                  <过程图标 图标={行.图标} />
-                </span>
-                <span className="过程名">{行.名}</span>
-                <span className="过程细节">{行.细节}</span>
-              </div>
-            ))}
+        <div className="过程身">
+          <div className="过程裁">
+            <div className="过程内">
+              {显示.map((行, i) => (
+                <div
+                  className={在跑 && i === 显示.length - 1 ? "过程行 跑" : "过程行"}
+                  key={i}
+                  style={{ animationDelay: `${i * 18}ms` }}
+                >
+                  <span className="过程图标">
+                    <过程图标 图标={行.图标} />
+                  </span>
+                  <span className="过程名">{行.名}</span>
+                  <span className="过程细节">{行.细节}</span>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       </div>
-    </div>
-  );
-}
+    );
+  },
+  (前, 后) => {
+    if (前.在跑 !== 后.在跑 || 前.行们.length !== 后.行们.length) return false;
+    for (let i = 0; i < 前.行们.length; i++) {
+      const a = 前.行们[i];
+      const b = 后.行们[i];
+      if (a.名 !== b.名 || a.细节 !== b.细节 || a.图标 !== b.图标) return false;
+    }
+    return true;
+  },
+);
 
 export default function ChatPane({
   sessionId,
@@ -304,47 +316,71 @@ export default function ChatPane({
   }, [sessionId, 读历史]);
 
   // 切会话时补一次真实状态：手机上正跑着的会话点进来，按钮就该是「停止」；
-  // SSE 只在状态变化时推，不重放历史状态，光靠它判断不出来
-  useEffect(() => {
-    set在跑(false);
+  // SSE 只在状态变化时推，不重放历史状态，之后靠流事件 + 断线重连补快照，不再每 8 秒轮询。
+  const 对表 = useCallback(async () => {
     if (!sessionId) return;
-    let 活 = true;
-    const 对表 = async () => {
-      try {
-        const 们 = await api.chatSnapshot();
-        if (!活) return;
-        const 我 = 们.find((s) => s.sessionId === sessionId);
-        set在跑(!!我 && (我.status === "busy" || 我.status === "retry"));
-      } catch {
-        /* 取不到就沿用事件流判断 */
-      }
-    };
-    对表();
-    const 钟 = window.setInterval(对表, 8000);
-    return () => {
-      活 = false;
-      window.clearInterval(钟);
-    };
+    try {
+      const 们 = await api.chatSnapshot();
+      const 我 = 们.find((s) => s.sessionId === sessionId);
+      set在跑(!!我 && (我.status === "busy" || 我.status === "retry"));
+    } catch {
+      /* 取不到就沿用事件流判断 */
+    }
   }, [sessionId]);
 
   useEffect(() => {
+    set在跑(false);
     if (!sessionId) return;
-    const 断开 = openSse(
-      "/api/v1/chat/events",
-      ({ data }) => {
-        try {
-          const ev = JSON.parse(data);
-          if (ev.sessionId && ev.sessionId !== sessionId) return;
-          if (ev.type === "status") set在跑(ev.status === "busy" || ev.status === "retry");
-          安排刷新();
-        } catch {
-          /* 非 JSON 心跳之类，忽略 */
-        }
-      },
-      (msg) => set错误(`事件流断开：${msg}`),
-    );
-    return 断开;
-  }, [sessionId, 安排刷新]);
+    void 对表();
+  }, [sessionId, 对表]);
+
+  useEffect(() => {
+    if (!sessionId) return;
+    let 销毁 = false;
+    let 重试 = 1000;
+    let 钟: number | undefined;
+    let 断开: (() => void) | undefined;
+    const 连 = () => {
+      if (销毁) return;
+      断开 = openSse(
+        "/api/v1/chat/events",
+        ({ data }) => {
+          try {
+            const ev = JSON.parse(data);
+            if (ev.sessionId && ev.sessionId !== sessionId) return;
+            if (ev.type === "status") set在跑(ev.status === "busy" || ev.status === "retry");
+            安排刷新();
+          } catch {
+            /* 非 JSON 心跳之类，忽略 */
+          }
+        },
+        (msg) => {
+          if (销毁) return;
+          set错误(`事件流断开：${msg}`);
+          if (钟 === undefined) {
+            钟 = window.setTimeout(() => {
+              钟 = undefined;
+              连();
+            }, 重试);
+            重试 = Math.min(重试 * 2, 4000);
+          }
+        },
+        () => {
+          重试 = 1000;
+          set错误((前) => (前.startsWith("事件流断开") ? "" : 前));
+          // 断线期间可能错过事件，重连成功补拉一次当前会话状态与历史。
+          void 对表();
+          void 读历史(sessionId);
+        },
+      );
+    };
+    连();
+    return () => {
+      销毁 = true;
+      if (钟 !== undefined) window.clearTimeout(钟);
+      断开?.();
+    };
+  }, [sessionId, 安排刷新, 读历史, 对表]);
 
   /**
    * 自动跟随：口径跟手机端一致——贴底锁存开着才跟，用户把内容滑离底部就关，滑回底部又开。
@@ -719,77 +755,84 @@ function 代码块({ children, ...rest }: ComponentProps<"pre">) {
   );
 }
 
-function 条({
-  消息,
-  onOpenFile,
-  新,
-}: {
-  消息: Message;
-  onOpenFile?: (path: string) => void;
-  /** 刚到达：给一次入场动画 */
-  新?: boolean;
-}) {
-  const 角色 = 消息.role;
-  const 入 = 新 ? " 入" : "";
-  if (角色 === "user") {
+const 条 = memo(
+  function 条({
+    消息,
+    onOpenFile,
+    新,
+  }: {
+    消息: Message;
+    onOpenFile?: (path: string) => void;
+    /** 刚到达：给一次入场动画 */
+    新?: boolean;
+  }) {
+    const 角色 = 消息.role;
+    const 入 = 新 ? " 入" : "";
+    if (角色 === "user") {
+      return (
+        <div className={"条 user" + 入}>
+          <div className="气泡">{消息.text}</div>
+        </div>
+      );
+    }
+    if (角色 === "tool" || 角色 === "system") {
+      return <div className={`条 ${角色}${入}`}>{消息.text}</div>;
+    }
     return (
-      <div className={"条 user" + 入}>
-        <div className="气泡">{消息.text}</div>
+      <div className={"条 assistant" + 入}>
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm]}
+          rehypePlugins={[rehypeHighlight]}
+          components={{
+            pre: ({ node: _块, ...p }) => <代码块 {...p} />,
+            a: ({ node: _n, ...p }) => {
+              const 目标 = p.href ?? "";
+              if (onOpenFile && 像文件(目标)) {
+                return (
+                  <a
+                    href={目标}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      onOpenFile(目标);
+                    }}
+                  >
+                    {p.children}
+                  </a>
+                );
+              }
+              return <a {...p} target="_blank" rel="noreferrer" />;
+            },
+            code: ({ node: _节点, className, children, ...rest }) => {
+              const 文 = String(children ?? "").trim();
+              // 块级代码带语言 class，不参与链接；行内路径才可点
+              if (!className && onOpenFile && 像文件(文)) {
+                return (
+                  <button
+                    type="button"
+                    className="文件链"
+                    title={`在代码面板打开 ${文}`}
+                    onClick={() => onOpenFile(文)}
+                  >
+                    {children}
+                  </button>
+                );
+              }
+              return (
+                <code className={className} {...rest}>
+                  {children}
+                </code>
+              );
+            },
+          }}
+        >
+          {消息.text}
+        </ReactMarkdown>
       </div>
     );
-  }
-  if (角色 === "tool" || 角色 === "system") {
-    return <div className={`条 ${角色}${入}`}>{消息.text}</div>;
-  }
-  return (
-    <div className={"条 assistant" + 入}>
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        rehypePlugins={[rehypeHighlight]}
-        components={{
-          pre: ({ node: _块, ...p }) => <代码块 {...p} />,
-          a: ({ node: _n, ...p }) => {
-            const 目标 = p.href ?? "";
-            if (onOpenFile && 像文件(目标)) {
-              return (
-                <a
-                  href={目标}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    onOpenFile(目标);
-                  }}
-                >
-                  {p.children}
-                </a>
-              );
-            }
-            return <a {...p} target="_blank" rel="noreferrer" />;
-          },
-          code: ({ node: _节点, className, children, ...rest }) => {
-            const 文 = String(children ?? "").trim();
-            // 块级代码带语言 class，不参与链接；行内路径才可点
-            if (!className && onOpenFile && 像文件(文)) {
-              return (
-                <button
-                  type="button"
-                  className="文件链"
-                  title={`在代码面板打开 ${文}`}
-                  onClick={() => onOpenFile(文)}
-                >
-                  {children}
-                </button>
-              );
-            }
-            return (
-              <code className={className} {...rest}>
-                {children}
-              </code>
-            );
-          },
-        }}
-      >
-        {消息.text}
-      </ReactMarkdown>
-    </div>
-  );
-}
+  },
+  (前, 后) =>
+    前.新 === 后.新 &&
+    前.onOpenFile === 后.onOpenFile &&
+    前.消息.role === 后.消息.role &&
+    前.消息.text === 后.消息.text,
+);

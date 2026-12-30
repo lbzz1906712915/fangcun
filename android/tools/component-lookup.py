@@ -51,6 +51,10 @@ def main(argv):
         print('登记表解析失败：FathomCatalog.kt 没有可以认出的条目。', file=sys.stderr)
         return 2
 
+    if '--help' in argv or '-h' in argv:
+        print(__doc__.strip())
+        return 0
+
     if '--list-tokens' in argv:
         for obj, vals in cd.load_tokens().items():
             print(f'## {obj}')

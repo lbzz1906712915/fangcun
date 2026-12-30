@@ -3,7 +3,6 @@ package manju
 
 import (
 	"bufio"
-	"bytes"
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
@@ -21,6 +20,7 @@ import (
 
 	"fangcun-guard/internal/feature/envs"
 	"fangcun-guard/internal/gateway"
+	"fangcun-guard/internal/kernel"
 	"fangcun-guard/internal/platform"
 )
 
@@ -53,23 +53,14 @@ type Service struct {
 	upcomingItems []map[string]any
 }
 
-func aiRoot() string {
-	for _, k := range []string{"FANGCUN_AI_ROOT", "GUARD_AI_ROOT"} {
-		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
-			return v
-		}
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "Project")
+func New() *Service {
+	s := &Service{aiRoot: kernel.AIRoot()}
+	kernel.MigrateLegacyStateFiles(s.stateDir(), filepath.Join(s.aiRoot, "assets", "state"), "manju-follows.json")
+	return s
 }
 
-func New() *Service { return &Service{aiRoot: aiRoot()} }
-
 func (s *Service) stateDir() string {
-	if v := strings.TrimSpace(os.Getenv("FANGCUN_STATE_DIR")); v != "" {
-		return v
-	}
-	return filepath.Join(s.aiRoot, "assets", "state")
+	return kernel.StateRoot()
 }
 
 func (s *Service) followFile() string { return filepath.Join(s.stateDir(), "manju-follows.json") }
@@ -297,16 +288,7 @@ func (s *Service) loadLedger() (map[string]any, error) {
 
 func (s *Service) saveLedger(doc map[string]any) error {
 	doc["updatedAt"] = nowStr()
-	p := s.followFile()
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		return err
-	}
-	raw, _ := json.MarshalIndent(doc, "", "  ")
-	tmp := filepath.Join(filepath.Dir(p), ".manju-follows.json.part")
-	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, p)
+	return kernel.WriteJSONAtomic(s.followFile(), doc, 0o644)
 }
 
 func cover(url string) string {
@@ -433,7 +415,8 @@ func decorate(entry map[string]any) map[string]any {
 			return n
 		}(),
 		"status": entry["status"], "hasNew": hasNew, "viewed": viewed, "change": kind,
-		"newEpisodes": newEps, "checkedAt": entry["checkedAt"],
+		"newEpisodes": newEps, "checkedAt": entry["checkedAt"], "followedAt": entry["followedAt"],
+		"foundAt": entry["foundAt"],
 		"pending": entry["pending"] == true, "needLookup": entry["needLookup"] == true,
 		"premiereAt": entry["premiereAt"], "reserveCount": entry["reserveCount"], "keyword": kw,
 		"bilipai":  "bilipai://search?keyword=" + url.QueryEscape(kw),
@@ -453,16 +436,19 @@ func (s *Service) followsPayload() map[string]any {
 		}
 	}
 	sort.SliceStable(items, func(i, j int) bool {
-		ai, aj := str(items[i]["checkedAt"]), str(items[j]["checkedAt"])
-		if ai != aj {
-			return ai > aj
-		}
-		return false
-	})
-	sort.SliceStable(items, func(i, j int) bool {
 		vi, _ := items[i]["viewed"].(bool)
 		vj, _ := items[j]["viewed"].(bool)
-		return !vi && vj
+		if vi != vj {
+			return !vi
+		}
+		ai, aj := str(items[i]["followedAt"]), str(items[j]["followedAt"])
+		if ai == "" {
+			ai = str(items[i]["checkedAt"])
+		}
+		if aj == "" {
+			aj = str(items[j]["checkedAt"])
+		}
+		return ai > aj
 	})
 	fresh, unviewed := 0, 0
 	for _, it := range items {
@@ -1144,5 +1130,3 @@ func (s *Service) handleCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	gateway.WriteJSON(w, 200, res)
 }
-
-var _ = bytes.NewBuffer

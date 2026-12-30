@@ -90,7 +90,7 @@ class Handle {
  * 口径：
  * 1. Android 10+ 走 MediaStore.Downloads（RELATIVE_PATH=Download，免存储权限、同名由系统自动改名）；
  *    更低版本落 App 外部私有目录，报真实路径，同样不申请存储权限；
- * 2. 落完在 `browser_downloads` 里记一条索引（id/名字/uri/体积/时刻），主页「下载」折叠框按它列；
+ * 2. 落完在 `browser_downloads` 里记一条索引（id/名字/uri/体积/时刻），下载屏按它列；
  * 3. 删除＝连文件一起删：content:// 走 contentResolver，文件路径走 File.delete；
  * 4. 台账只是缓存，文件被系统清理或用户在文件管理里删掉时，删条目照样当成功。
  */
@@ -370,7 +370,8 @@ object PhoneDownloads {
             ?.trim()
             ?.toLongOrNull() ?: -1L
 
-    /** 半截文件作废（对端不支持断点、或改从头下时）。 */    private fun drop(context: Context, uri: Uri) {
+    /** 半截文件作废（对端不支持断点、或改从头下时）。 */
+    private fun drop(context: Context, uri: Uri) {
         if (uri.scheme == "content") {
             context.contentResolver.delete(uri, null, null)
         } else {
@@ -501,4 +502,11 @@ object PhoneDownloads {
         MimeTypeMap.getSingleton()
             .getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
             ?: "application/octet-stream"
+}
+
+/** 体积按 KB/MB 说人话，不甩字节数。 */
+internal fun fmtBytes(b: Long): String = when {
+    b >= 1024 * 1024 -> "%.1fMB".format(b / 1024.0 / 1024.0)
+    b >= 1024 -> "%.0fKB".format(b / 1024.0)
+    else -> "${b}B"
 }

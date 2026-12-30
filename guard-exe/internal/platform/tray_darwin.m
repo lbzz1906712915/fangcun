@@ -71,10 +71,11 @@ void fc_tray_start(const void *data, int len, const char *tip) {
 
         gMenu = [[NSMenu alloc] initWithTitle:@"方寸"];
         fc_add_item(@"打开状态页", 1);
-        fc_add_item(@"打开日志目录", 2);
-        fc_add_item(@"检查更新", 3);
+        fc_add_item(@"配对", 2);
+        fc_add_item(@"打开日志目录", 3);
+        fc_add_item(@"检查更新", 4);
         [gMenu addItem:[NSMenuItem separatorItem]];
-        fc_add_item(@"退出方寸", 4);
+        fc_add_item(@"退出方寸", 5);
 
         [NSApp run];
     }

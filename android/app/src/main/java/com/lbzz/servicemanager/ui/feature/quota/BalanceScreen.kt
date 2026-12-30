@@ -1,5 +1,6 @@
 package com.lbzz.servicemanager.ui.feature.quota
 
+import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +29,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -47,6 +49,7 @@ import com.lbzz.guard.components.fathomResize
 import com.lbzz.guard.components.LoadingHint
 import com.lbzz.servicemanager.QuotaDirect
 import com.lbzz.servicemanager.ui.components.GuardSubPage
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONObject
@@ -71,9 +74,6 @@ import kotlin.coroutines.resume
 /** 额度页的卡序：TokenHub 2026-11-14、b.ai 2026-12-18 整组删除，2026-11-15 加入 Command Code（cmd）。 */
 private val QuotaOrder = listOf("opencode-go", "cmd")
 
-/** 额度密钥的内存缓存（旧 quotaCreds）：从模型配置列表拼出一次，之后各家直连。 */
-private var quotaCreds: JSONObject? = null
-
 /**
  * 模型浮层里各分组右端那枚额度（2026-11-25 用户定；原来摆在聊天页顶栏，同日撤下）：
  * 口径随分组走——OpenCode Go 与 Command Code 是总额度（本月）已用百分比，
@@ -94,8 +94,26 @@ internal object TopQuota {
     var failed by mutableStateOf(false)
         private set
 
+    /** 本轮额度回包是否全部收齐：自动压缩遇到额度托管的模型先等这个结果，别在过期确认前误压。 */
+    var loaded by mutableStateOf(false)
+        private set
+
     private var loading = false
+    private var activeLoad: CompletableDeferred<Unit>? = null
+    private var epoch = 0
     private val main = Handler(Looper.getMainLooper())
+
+    /** 切设备：上一台的额度读数作废，在途回包按 epoch 丢弃。 */
+    fun clearForDevice() {
+        epoch += 1
+        percents = emptyMap()
+        expired = emptySet()
+        failed = false
+        loaded = false
+        loading = false
+        activeLoad = null
+        groupQuotaIds = emptyMap()
+    }
 
     /** 模型配置列表里划分组 id → 额度卡 id；随模型清单刷新。 */
     @Volatile
@@ -111,6 +129,20 @@ internal object TopQuota {
             else -> null
         }
 
+    /** 这个分组的模型有没有对应的额度状态（过期/正常）。 */
+    fun isManaged(provider: String?): Boolean = quotaIdOf(provider) != null
+
+    /** 这个分组是否已经确认过期：过期时不自动压缩，先把额度问题摆出来。 */
+    fun isExpired(provider: String?): Boolean = quotaIdOf(provider)?.let { it in expired } ?: false
+
+    /** 已过期时给用户的一句额度警告；没过期或还没查清返回 null。 */
+    fun expiredMessage(provider: String?): String? {
+        if (!isExpired(provider)) return null
+        val raw = provider.orEmpty()
+        val name = configuredProviderName(raw, raw).ifBlank { "当前模型" }
+        return "$name 订阅已过期，暂无可用额度，请切换模型或续订"
+    }
+
     /** 顶栏文本：订阅制摆「42%」（总额度已用，不带字），到期摆「过期」，Free 分组摆「免费」，未读到摆 null。 */
     fun text(provider: String?): String? {
         if (provider == "opencode-free") return "免费"
@@ -120,30 +152,35 @@ internal object TopQuota {
         }
     }
 
-    suspend fun load() {
-        if (loading) return
+    suspend fun load(context: Context) {
+        if (loading) {
+            // 已有一次在拉就等它带回结果，不要在额度还没查清时直接返回
+            activeLoad?.await()
+            if (loaded || loading) return
+        }
+        val myEpoch = epoch
         loading = true
+        val gate = CompletableDeferred<Unit>()
+        activeLoad = gate
+        // 每次重取先清掉上一轮结果：不能把上次的 100% 或过期状态留到这一次回包
+        percents = emptyMap()
+        expired = emptySet()
+        failed = false
+        loaded = false
         try {
-            var ready = quotaCreds
-            if (ready == null) {
-                val root = ModelsCache.root ?: refreshModelsCache()
-                val quota = quotaConfigFromModels(root)
-                if (quota != null) {
-                    groupQuotaIds = quota.groupQuotaId
-                    ready = quota.credentials
-                    quotaCreds = ready
-                }
-            } else {
-                quotaConfigFromModels(ModelsCache.root)?.let { groupQuotaIds = it.groupQuotaId }
-            }
-            val creds = ready
-            if (creds == null) {
+            val root = ModelsCache.current(context) ?: refreshModelsCache(context)
+            if (myEpoch != epoch) return
+            val quota = quotaConfigFromModels(root)
+            if (quota == null) {
+                groupQuotaIds = emptyMap()
                 failed = true
+                loaded = true
                 return
             }
+            groupQuotaIds = quota.groupQuotaId
             suspendCancellableCoroutine { cont ->
                 QuotaDirect.fetchEach(
-                    creds,
+                    quota.credentials,
                     onOne = { provider ->
                         val id = provider.optString("id")
                         // TokenHub 摆套餐已用百分比（(总额度 − 剩余) ÷ 总额度）；其余订阅制看总额度已用：
@@ -158,21 +195,34 @@ internal object TopQuota {
                         }
                         val isExpired = provider.optBoolean("expired")
                         main.post {
-                            if (percent != null) percents = percents + (id to percent)
-                            if (isExpired) expired = expired + id
+                            if (myEpoch != epoch) return@post
+                            if (isExpired) {
+                                expired = expired + id
+                                percents = percents - id
+                            } else {
+                                expired = expired - id
+                                if (percent != null) percents = percents + (id to percent)
+                            }
                             failed = percents.isEmpty() && expired.isEmpty()
                         }
                     },
                     onAll = { _ ->
                         main.post {
-                            failed = percents.isEmpty() && expired.isEmpty()
+                            if (myEpoch == epoch) {
+                                failed = percents.isEmpty() && expired.isEmpty()
+                                loaded = true
+                            }
                             if (cont.isActive) cont.resume(Unit)
                         }
                     },
                 )
             }
         } finally {
-            loading = false
+            if (myEpoch == epoch) {
+                loading = false
+                if (activeLoad === gate) activeLoad = null
+            }
+            gate.complete(Unit)
         }
     }
 }
@@ -184,6 +234,7 @@ fun BalanceScreen(
     insetTop: Boolean = true,
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val main = remember { Handler(Looper.getMainLooper()) }
 
     var rows by remember {
@@ -240,20 +291,13 @@ fun BalanceScreen(
         msgOverridden = false
         message = "正在读取供应商额度…"
         // 模型配置列表同时带分组显示名与各家额度凭据；拿不到就如实报错
-        val root = ModelsCache.root ?: refreshModelsCache()
+        val root = ModelsCache.current(context) ?: refreshModelsCache(context)
         if (my == serial && root != null) {
             rows = rows.map { it.copy(name = configuredProviderName(it.id, it.name)) }
         }
 
-        var creds = quotaCreds
-        if (creds == null) {
-            val quota = quotaConfigFromModels(root)
-            if (quota != null) {
-                creds = quota.credentials
-                quotaCreds = creds
-            }
-        }
-        if (creds == null) {
+        val quota = quotaConfigFromModels(root)
+        if (quota == null) {
             if (my == serial) {
                 rows = emptyList()
                 message = if (root == null) "拿不到模型配置（守护未响应）" else "模型配置里没有各家额度密钥"
@@ -265,7 +309,7 @@ fun BalanceScreen(
         }
 
         // 各家并行、各自回包：回包线程切回主线程再写界面
-        val ready = creds ?: return
+        val ready = quota.credentials
         QuotaDirect.fetchEach(
             ready,
             onOne = { provider -> main.post { if (my == serial) onArrive(provider) } },

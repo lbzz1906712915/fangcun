@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -8,12 +9,30 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/fsnotify/fsnotify"
+
 	"fangcun-guard/internal/gateway"
+	"fangcun-guard/internal/kernel"
 )
 
-type Service struct{ root string }
+type Service struct {
+	root            string
+	stateDir        string
+	dreamMu         sync.Mutex
+	dreamAI         DreamAI
+	dreamModels     []string
+	beforeRead      func()
+	remoteWriteBase func() string
+}
+
+// SetBeforeRead 在每次记忆读取前回调，主机用它按需拉取最新 Agent 仓库。
+func (s *Service) SetBeforeRead(fn func()) { s.beforeRead = fn }
+
+// SetRemoteWriteBase 让子机把记忆写操作转发给主机，保证 Agent 仓库只有一个写入方。
+func (s *Service) SetRemoteWriteBase(fn func() string) { s.remoteWriteBase = fn }
 
 func DefaultRoot() string {
 	for _, k := range []string{"FANCUN_MEMORY_DIR", "GUARD_MEMORY_DIR"} {
@@ -21,24 +40,109 @@ func DefaultRoot() string {
 			return v
 		}
 	}
-	home, _ := os.UserHomeDir()
-	for _, k := range []string{"FANGCUN_AI_ROOT", "GUARD_AI_ROOT"} {
-		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
-			return filepath.Join(v, "knowledge")
-		}
-	}
-	return filepath.Join(home, "Project", "agent", "knowledge")
+	return filepath.Join(kernel.AIRoot(), "knowledge")
 }
 
 func New(root string) *Service {
 	if strings.TrimSpace(root) == "" {
 		root = DefaultRoot()
 	}
-	return &Service{root: root}
+	return &Service{root: root, stateDir: kernelStateRoot()}
 }
 
 func (s *Service) Register(g *gateway.Gateway) {
 	g.GET("/api/v1/memory", "「记忆」板块只读浏览（全目录 / 取整篇 / 全文检索）", s.handleGet)
+	g.GET("/api/v1/memory/events", "记忆文档变更事件流", s.handleEvents)
+}
+
+func (s *Service) resolvedRoot() string {
+	root := s.root
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		root = resolved
+	}
+	return root
+}
+
+func (s *Service) watchRoot(w *fsnotify.Watcher) error {
+	return filepath.WalkDir(s.resolvedRoot(), func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if !d.IsDir() {
+			return nil
+		}
+		if p != s.resolvedRoot() && strings.HasPrefix(d.Name(), ".") {
+			return filepath.SkipDir
+		}
+		_ = w.Add(p)
+		return nil
+	})
+}
+
+func (s *Service) handleEvents(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		gateway.Fail(w, http.StatusInternalServerError, "stream-unsupported", "streaming unsupported")
+		return
+	}
+	watcher, err := fsnotify.NewWatcher()
+	if err != nil {
+		gateway.Fail(w, http.StatusInternalServerError, "watch-failed", err.Error())
+		return
+	}
+	defer watcher.Close()
+	root := s.resolvedRoot()
+	_ = s.watchRoot(watcher)
+	target := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(r.URL.Query().Get("file"))), "/")
+
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.WriteHeader(http.StatusOK)
+	_, _ = fmt.Fprint(w, ": ok\n\n")
+	flusher.Flush()
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case ev, ok := <-watcher.Events:
+			if !ok {
+				return
+			}
+			if ev.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Remove|fsnotify.Rename) == 0 {
+				continue
+			}
+			if info, err := os.Stat(ev.Name); err == nil && info.IsDir() {
+				if ev.Op&fsnotify.Create != 0 {
+					_ = s.watchRoot(watcher)
+				}
+				continue
+			}
+			rel, err := filepath.Rel(root, ev.Name)
+			if err != nil {
+				continue
+			}
+			rel = filepath.ToSlash(rel)
+			if !strings.HasSuffix(strings.ToLower(rel), ".md") {
+				continue
+			}
+			if target != "" && rel != target {
+				continue
+			}
+			raw, _ := json.Marshal(map[string]any{"file": rel})
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", raw)
+			flusher.Flush()
+		case _, ok := <-watcher.Errors:
+			if !ok {
+				return
+			}
+		case <-ticker.C:
+			_, _ = fmt.Fprint(w, ": ping\n\n")
+			flusher.Flush()
+		}
+	}
 }
 
 var fmLine = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9_-]*)\s*:\s*(.*)$`)
@@ -82,22 +186,23 @@ func splitAliases(raw string) []string {
 }
 
 type doc struct {
-	file    string
-	path    string
-	name    string
-	desc    string
-	typ     string
-	scope   string
-	layer   string
-	pinned  bool
-	created string
-	updated string
-	aliases []string
-	related []string
-	bytes   int64
-	lines   int
-	body    string
-	bodyLow string
+	file     string
+	path     string
+	name     string
+	desc     string
+	typ      string
+	scope    string
+	layer    string
+	pinned   bool
+	created  string
+	updated  string
+	archived string
+	aliases  []string
+	related  []string
+	bytes    int64
+	lines    int
+	body     string
+	bodyLow  string
 }
 
 func (s *Service) readme() string {
@@ -193,7 +298,7 @@ func (s *Service) loadDocs() ([]doc, error) {
 		docs = append(docs, doc{
 			file: relSlash, path: p, name: name, desc: meta["description"], typ: typ,
 			scope: meta["scope"], layer: layer, pinned: pinned, created: meta["created"],
-			updated: meta["updated"], aliases: splitAliases(meta["aliases"]),
+			updated: meta["updated"], archived: meta["archived"], aliases: splitAliases(meta["aliases"]),
 			related: splitAliases(meta["related"]), bytes: info.Size(), lines: lines,
 			body: body, bodyLow: strings.ToLower(body),
 		})
@@ -206,7 +311,7 @@ func (s *Service) loadDocs() ([]doc, error) {
 func (d doc) metaMap() map[string]any {
 	out := map[string]any{
 		"file": d.file, "name": d.name, "description": d.desc, "type": d.typ,
-		"scope": d.scope, "layer": d.layer, "created": d.created, "updated": d.updated,
+		"scope": d.scope, "layer": d.layer, "created": d.created, "updated": d.updated, "archived": d.archived,
 		"bytes": d.bytes, "lines": d.lines,
 	}
 	if len(d.aliases) > 0 {
@@ -262,6 +367,22 @@ func (s *Service) IndexItems() []map[string]any {
 	return out
 }
 
+// LiveCount 返回现行记忆篇数（不含 README 与历史归档）。
+func (s *Service) LiveCount() (int, error) {
+	docs, err := s.loadDocs()
+	if err != nil {
+		return 0, err
+	}
+	live := 0
+	for _, d := range docs {
+		if d.file == "README.md" || d.layer == "archive" {
+			continue
+		}
+		live++
+	}
+	return live, nil
+}
+
 func (s *Service) ClaimLinks() [][2]string {
 	docs, err := s.loadDocs()
 	if err != nil {
@@ -315,6 +436,9 @@ func (s *Service) ClaimLinks() [][2]string {
 }
 
 func (s *Service) handleGet(w http.ResponseWriter, r *http.Request) {
+	if s.beforeRead != nil {
+		s.beforeRead()
+	}
 	q := r.URL.Query()
 	kind := strings.ToLower(strings.TrimSpace(q.Get("kind")))
 	queryText := strings.TrimSpace(q.Get("q"))
@@ -415,6 +539,7 @@ func (s *Service) handleDoc(w http.ResponseWriter, r *http.Request, file string)
 		gateway.Fail(w, 500, "memory-unavailable", err.Error())
 		return
 	}
+	s.recordUsage(clean, "api-doc")
 	text := string(raw)
 	meta, body := parseFrontmatter(text)
 	name := meta["name"]
@@ -490,6 +615,7 @@ func (s *Service) handleSearch(w http.ResponseWriter, r *http.Request, docs []do
 		m := h.d.metaMap()
 		m["score"] = h.score
 		items = append(items, m)
+		s.recordUsage(h.d.file, "api-search")
 	}
 	gateway.OK(w, withOperation(map[string]any{"query": queryText, "count": len(items), "hits": items}, "memory.search"))
 }
@@ -509,5 +635,3 @@ func (s *Service) handleCore(w http.ResponseWriter, docs []doc) {
 	}
 	gateway.OK(w, withOperation(map[string]any{"text": b.String(), "chars": len(b.String()), "generatedAt": time.Now().UTC().Format(time.RFC3339)}, "memory.core"))
 }
-
-var _ = fmt.Sprintf

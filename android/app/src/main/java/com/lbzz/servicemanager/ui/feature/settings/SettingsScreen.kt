@@ -6,7 +6,6 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,12 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.input.clearText
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -28,37 +22,32 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import com.lbzz.guard.components.FathomButton
-import com.lbzz.guard.components.FathomButtonSize
-import com.lbzz.guard.components.FathomButtonTone
 import com.lbzz.guard.components.FathomCard
 import com.lbzz.guard.components.FathomColors
-import com.lbzz.guard.components.FathomInput
+import com.lbzz.guard.components.FathomPageLayer
 import com.lbzz.guard.components.FathomNoticeHost
 import com.lbzz.guard.components.FathomNoticeState
 import com.lbzz.guard.components.FathomFontSizeRow
 import com.lbzz.guard.components.FathomSegmented
 import com.lbzz.guard.components.FathomSlider
 import com.lbzz.guard.components.FathomSpace
+import com.lbzz.guard.components.FathomSwitchRow
 import com.lbzz.guard.components.rememberFathomNotice
 import com.lbzz.servicemanager.ui.components.GuardSubPage
 import com.lbzz.servicemanager.ui.components.findActivity
 import com.lbzz.servicemanager.ui.shell.GuardSettings
+import com.lbzz.servicemanager.ui.shell.PairingRow
+import com.lbzz.servicemanager.ui.shell.QrScanPage
+import com.lbzz.servicemanager.ui.shell.handlePairQr
 import com.lbzz.servicemanager.ui.shell.ThemeMode
-import com.lbzz.guard.update.FathomUpdateCard
-import com.lbzz.guard.update.GuardChannel
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import com.lbzz.guard.components.FathomUpdateCard
 import kotlin.math.roundToInt
 
 /** 字体档位走组件库的 FathomFontSizeRow（四档刻度），这里只管提交与重建。 */
@@ -96,6 +85,7 @@ fun SettingsScreen(
     }
     // 检查更新的结果走屏幕下侧的提示条，不弹系统 Toast、也不占页面版面
     val notice = rememberFathomNotice()
+    var scanning by remember { mutableStateOf(false) }
     GuardSubPage(title = "设置", onBack = onBack, modifier = modifier, insetTop = insetTop) { topInset ->
         Box(Modifier.fillMaxSize()) {
             Column(
@@ -105,6 +95,13 @@ fun SettingsScreen(
                     .padding(horizontal = FathomSpace.pageEdge),
             ) {
                 Spacer(Modifier.height(topInset + FathomSpace.md))
+                FathomCard {
+                    PairingRow(
+                        onNotice = { msg, isError -> notice.show(msg, isError) },
+                        onScan = { scanning = true },
+                    )
+                }
+                Spacer(Modifier.height(FathomSpace.md))
                 FathomCard {
                     ThemeRow(selected = theme, onSelect = ::pickTheme)
                     Box(
@@ -125,9 +122,20 @@ fun SettingsScreen(
                             .background(FathomColors.Border),
                     )
                     AutoCompactRow()
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = FathomSpace.lg)
+                            .height(1.dp)
+                            .background(FathomColors.Border),
+                    )
+                    FathomSwitchRow(
+                        title = "自动更新",
+                        checked = GuardSettings.autoUpdate,
+                        onCheckedChange = { GuardSettings.updateAutoUpdate(it) },
+                        titleStyle = MaterialTheme.typography.bodyMedium,
+                    )
                 }
-                Spacer(Modifier.height(FathomSpace.md))
-                DevicesCard(notice)
                 Spacer(Modifier.height(FathomSpace.md))
                 FathomUpdateCard(onNotice = { notice.show(it) })
                 Spacer(Modifier.height(FathomSpace.xxxl))
@@ -136,6 +144,21 @@ fun SettingsScreen(
                 state = notice,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
+            FathomPageLayer(
+                visible = scanning,
+                predictiveBack = { scanning = false },
+            ) {
+                QrScanPage(
+                    onCancel = { scanning = false },
+                    onResult = { text ->
+                        if (handlePairQr(text)) {
+                            scanning = false
+                        } else {
+                            notice.show("不是方寸配对二维码", true)
+                        }
+                    },
+                )
+            }
         }
     }
 }
@@ -187,11 +210,6 @@ private fun AutoCompactRow() {
                 color = FathomColors.AccentHi,
             )
         }
-        Text(
-            "上下文占用到线就自动压缩",
-            style = MaterialTheme.typography.bodySmall,
-            color = FathomColors.Muted,
-        )
         FathomSlider(
             value = shown.toFloat(),
             onValueChange = {
@@ -211,155 +229,3 @@ private fun AutoCompactRow() {
 }
 
 /** 浏览器角色判断与「默认浏览器」卡片已移除（2026-11-16 用户定）：设置页不再摆这一项。 */
-
-/**
- * 设备（2026-12-17 用户定）：一台机器一条记录，点一下就把全部请求切过去。
- *
- * 设备身份取守护 discovery 的 instanceId，名字取机器名——同一台机器换 IP、
- * 换隧道都不用重配，只要还在这张表里。第一次接 Windows 那台必须手填 IP:端口：
- * App 手上没有它的任何地址，mDNS 也不是每个路由器都放行。
- */
-@Composable
-private fun DevicesCard(notice: FathomNoticeState, onDeviceChanged: () -> Unit = {}) {
-    val context = LocalContext.current
-    var devices by remember { mutableStateOf(GuardChannel.devices(context)) }
-    var active by remember { mutableStateOf(GuardChannel.activeId(context)) }
-    var adding by remember { mutableStateOf(false) }
-    val input = rememberTextFieldState("")
-    val scope = rememberCoroutineScope()
-
-    fun refresh() {
-        devices = GuardChannel.devices(context)
-        active = GuardChannel.activeId(context)
-    }
-
-    fun submit() {
-        if (adding) return
-        val value = input.text.toString().trim()
-        if (value.isEmpty()) return
-        adding = true
-        scope.launch {
-            try {
-                val device = withContext(Dispatchers.IO) { GuardChannel.addDevice(context, value) }
-                input.clearText()
-                refresh()
-                onDeviceChanged()
-            } catch (t: Throwable) {
-                notice.show(t.message?.takeIf { it.isNotBlank() } ?: "连不上这台设备", true)
-            } finally {
-                adding = false
-            }
-        }
-    }
-
-    FathomCard {
-        Column(Modifier.fillMaxWidth()) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = FathomSpace.lg, vertical = FathomSpace.md),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    "设备",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = FathomColors.White,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    "${devices.size}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = FathomColors.MutedDim,
-                )
-            }
-            devices.forEach { device ->
-                val selected = device.id == active
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clickable(enabled = !selected) {
-                            GuardChannel.selectDevice(context, device.id)
-                            refresh()
-                            onDeviceChanged()
-                        }
-                        .padding(horizontal = FathomSpace.lg, vertical = FathomSpace.sm),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(if (selected) FathomColors.AccentHi else FathomColors.Track),
-                    )
-                    Spacer(Modifier.width(FathomSpace.sm))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            device.title,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (selected) FathomColors.White else FathomColors.Muted,
-                            maxLines = 1,
-                        )
-                        if (device.subtitle.isNotBlank()) {
-                            Text(
-                                device.subtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = FathomColors.MutedDim,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                    if (selected) {
-                        Text(
-                            "当前",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = FathomColors.AccentHi,
-                        )
-                    } else if (GuardChannel.isBuiltin(device.id)) {
-                        // 内置的两台守机删不掉：开关里永远有它，这里也给个能对齐的占位。
-                        Spacer(Modifier.size(24.dp))
-                    } else {
-                        Box(
-                            Modifier
-                                .size(24.dp)
-                                .clip(CircleShape)
-                                .clickable(onClickLabel = "删除 ${device.title}") {
-                                    GuardChannel.removeDevice(context, device.id)
-                                    refresh()
-                                    onDeviceChanged()
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text("×", style = MaterialTheme.typography.labelMedium, color = FathomColors.MutedDim)
-                        }
-                    }
-                }
-            }
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = FathomSpace.lg)
-                    .padding(bottom = FathomSpace.md),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(Modifier.weight(1f)) {
-                    FathomInput(
-                        state = input,
-                        placeholder = "192.168.1.20:8888",
-                        maxLines = 1,
-                        glass = false,
-                        fill = FathomColors.Track,
-                        verticalPadding = FathomSpace.sm,
-                        onImeSend = { submit() },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                Spacer(Modifier.width(FathomSpace.sm))
-                FathomButton(
-                    text = "添加",
-                    onClick = { submit() },
-                    size = FathomButtonSize.Small,
-                    enabled = input.text.isNotBlank() && !adding,
-                )
-            }
-        }
-    }
-}
-
